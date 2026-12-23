@@ -48,6 +48,17 @@ async function call(name, args = {}) {
 }
 const text = async (name, args) => (await call(name, args)).text
 
+/** Whether an answer tells of a script that has not ended. */
+const goesOn = (answer) => /^.*: (running|waiting|paused) after/.test(answer)
+
+/** Runs a script until it ends or the time is up. The game answers sooner when there is news, such as a death; that is not the end. */
+async function ran(args, seconds) {
+  const until = Date.now() + seconds * 1000
+  let now = await text('run', { ...args, wait: Math.min(seconds, 300) }), all = now
+  while (goesOn(now) && Date.now() < until) all += `\n${now = await text('status', { script: args.name ?? args.script, wait: Math.min((until - Date.now()) / 1000, 300) })}`
+  return all
+}
+
 /** This computer has room for so many test games and builds, of all copies together; for one game less while the player plays. */
 const ROOM = { game: +(process.env.PSYCHOMODE_GAMES ?? 4), build: 1 }
 /** Whether the player's own game runs. Test games and Gradle are java.exe. When it can't be told, it does. */
@@ -392,7 +403,7 @@ async function proxy() {
 /** Runs the clock of the game so many times as fast, and is done when it does. */
 async function speed(times) {
   if (!(times >= 0.1 && times <= 50)) throw new Error('a speed from 0.1 to 50')
-  const out = await text('run', { name: 'dev speed', code: `// @background\nplayer.command('dev speed ${times}')\nawait tick(5)\n'set'`, wait: 20 })
+  const out = await ran({ name: 'dev speed', code: `// @background\nplayer.command('dev speed ${times}')\nawait tick(5)\n'set'` }, 20)
   if (!/^result: "set"$/m.test(out)) throw new Error(`the speed was not set: ${out}`)
 }
 
@@ -424,7 +435,7 @@ async function checkpoint(what, name) {
 /** Saves, changes everything, loads, and compares; then once more after a new start. */
 async function checkpoints(restart) {
   const ask = async (code) => {
-    const out = await text('run', { name: 'checkpoint test', code: `// @background\n${code}`, wait: 60 })
+    const out = await ran({ name: 'checkpoint test', code: `// @background\n${code}` }, 60)
     if (!/: done after/.test(out)) throw new Error(out)
     return out.match(/^result: (.*)$/m)?.[1]
   }
@@ -494,7 +505,7 @@ async function test(words) {
     const name = `test ${file.slice(0, -3).replace('/', ' ')}`, begun = Date.now(), since = logs()
     const gone = (e) => `the game is gone: ${e.cause ?? e}`
     let now = await text('run', { code: readFileSync(join(tests, file), 'utf8'), wait: 60, name }).catch(gone), out = now
-    const runs = () => /^.*: (running|waiting|paused) after/.test(now)
+    const runs = () => goesOn(now)
     // Each answer has only the lines that are new.
     while (runs() && Date.now() - begun < 900_000 / Math.min(3, Math.max(1, times))) out += `\n${now = await text('status', { script: name, wait: 60 }).catch(gone)}`
     // Or it would go on beside the next one.
@@ -523,8 +534,8 @@ const commands = {
   load: () => checkpoint('load', rest[0]),
   checkpoints: () => checkpoints(true),
   server: () => server(Object.fromEntries(rest.map((w) => w.split('=')).map(([k, v]) => [k, +v]))),
-  run: async () => console.log(await text('run', { code: readFileSync(rest[0], 'utf8'), wait: +(rest[1] ?? 60), name: 'test' })),
-  script: async () => console.log(await text('run', { script: rest[0], args: JSON.parse(rest[1] ?? '{}'), wait: +(rest[2] ?? 60) })),
+  run: async () => console.log(await ran({ code: readFileSync(rest[0], 'utf8'), name: 'test' }, +(rest[1] ?? 60))),
+  script: async () => console.log(await ran({ script: rest[0], args: JSON.parse(rest[1] ?? '{}') }, +(rest[2] ?? 60))),
   watch: () => watch(rest[0], +(rest[1] ?? 600)),
   status: async () => console.log(await text('status', rest[0] ? { script: rest[0] } : {})),
   stop: async () => console.log(await text('stop', rest[0] ? { script: rest[0] } : {})),
