@@ -1,7 +1,7 @@
 // @library
 // What the jobs share: the areas the player allows, what is in the chests, trips, furnaces, getting things, and a runner
 // that can be stopped and started again at any point. See docs/AUTOPILOT.md.
-import { distance, pickUp } from './lib.ts'
+import { distance, FILLERS, pickUp } from './lib.ts'
 import { FUELS, load, plan, slots, stops, total, type Count, type Plan, type Recipe, type Sources, type Step } from './plan.ts'
 
 /** Errors of one step that a job goes round, instead of ending. */
@@ -83,6 +83,22 @@ async function scan(a: { from: Pos; to: Pos }, each: (state: string, x: number, 
 }
 const loaded = (a: Area) => [a.from, a.to, { ...a.from, z: a.to.z }, { ...a.to, z: a.from.z }].every((p) => world.loaded(p))
 
+/** Goes somewhere. Out of a pit it dug in a gather area it makes itself steps, there and nowhere else. */
+export async function walk(to: any, options: Parameters<typeof player.goTo>[1] = {}) {
+  try {
+    return await player.goTo(to, options)
+  } catch (error) {
+    const { block: me } = player.state()
+    if (error.name !== 'NoPath' || !allowed(me, 'gather')) throw error
+    const steps: Pos[] = []
+    for (let x = me.x - 5; x <= me.x + 5; x++) for (let z = me.z - 5; z <= me.z + 5; z++) for (let y = me.y; y <= me.y + 8; y++) if (allowed({ x, y, z }, 'gather') && !world.is({ x, y, z }, ['air', 'cave_air'])) steps.push({ x, y, z })
+    return player.goTo(to, { ...options, dig: steps }).catch((again) => {
+      if (again.name !== 'NoPath') throw again
+      return player.goTo(to, { ...options, dig: steps, place: FILLERS })
+    })
+  }
+}
+
 // ---------- stock ----------
 
 /** A chest as it was seen last. `items` go by kind: the id, with what makes one special behind it. */
@@ -145,7 +161,7 @@ export async function visit<T extends Pos>(places: T[], act: (at: T) => unknown)
   const left = new Set(places), failed: T[] = [], tries = new Map<T, number>()
   while (left.size) {
     try {
-      await player.goTo([...left], { see: true, minutes: 3 })
+      await walk([...left], { see: true, minutes: 3 })
     } catch (error) {
       if (!LOST.includes(error.name)) throw error
       failed.push(...left)
@@ -192,7 +208,7 @@ async function unreached(places: Pos[]) {
   const rest = reachable()
   try {
     if (!rest.length) throw fail('NoPath', '')
-    await player.goTo(rest, { see: true, minutes: 3 })
+    await walk(rest, { see: true, minutes: 3 })
   } catch (error) {
     if (error.name !== 'NoPath') throw error
     const { x, y, z } = player.state().block
@@ -371,29 +387,53 @@ function exposed(blocks: string[], skip: Set<string>) {
   return out.sort((a, b) => a.cost - b.cost).slice(0, 48)
 }
 
+/** Picks up what lies around in a gather area, also down in a hole. */
+async function collect(id: string, range = 7) {
+  const given = new Set<number>()
+  const next = () => world.entities({ type: 'item', range }).find((e) => e.item!.id === id && !given.has(e.id))
+  // What was broken just now takes a moment to appear.
+  await until(next, 6)
+  for (let drop = next(); drop && inventory.free() > 0; drop = next()) {
+    given.add(drop.id)
+    for (const reach of [1, 0]) {
+      try { await walk(drop, { reach, minutes: 0.3 }) } catch (error) { if (!LOST.includes(error.name)) throw error; break }
+      if (await until(() => !world.entity(drop!), 12)) break
+    }
+  }
+}
+
 /** Breaks blocks in the gather areas until there are so many more of an item. Returns how many it got. */
 async function dig(id: string, count: number, show: (got: number) => void) {
   const { blocks } = digs(id)!, start = inventory.count(id), skip = new Set<string>()
   const got = () => inventory.count(id) - start
+  // From the top down, so that it never stands in a hole; trees from below.
+  const tree = /_(log|stem)$/.test(blocks[0])
+  let layers = !tree
   for (let idle = 0; got() < count && inventory.free() > 1 && idle < 6;) {
     show(got())
     let near = exposed(blocks, skip)
     if (isOre(blocks[0])) near = near.filter((b) => world.sees(b))
     if (!near.length) break
     const had = got()
+    if (layers) { const top = Math.max(...near.map((b) => b.y)); near = near.filter((b) => b.y >= top - 1) }
     try {
       await player.goTo(near, { see: true, minutes: 2 }).catch((error) => {
         if (error.name !== 'NoPath') throw error
-        return player.goTo(near, { see: true, dig: '*_leaves', minutes: 2 })
+        return player.goTo(near, { see: true, dig: '*_leaves', minutes: 2 }).catch((again) => {
+          if (again.name !== 'NoPath') throw again
+          return walk(near, { see: true, minutes: 2 })
+        })
       })
     } catch (error) {
       if (!LOST.includes(error.name)) throw error
+      if (layers && error.name === 'NoPath') { layers = false; continue }
       near.forEach((b) => skip.add(key(b)))
       idle++
       continue
     }
     const eye = eyes(), { block: feet } = player.state()
     const under = (b: Pos) => b.x === feet.x && b.z === feet.z && b.y < feet.y
+    if (!tree && near.some((b) => b.y >= feet.y - 1 && distance(middle(b), eye) < 4.7)) near = near.filter((b) => b.y >= feet.y - 1)
     let mined = 0
     for (const b of near.filter((b) => !under(b) && distance(middle(b), eye) < 4.7).concat(near.filter(under).slice(0, 1))) {
       if (got() + mined * (digs(id)!.gives ?? 1) >= count) break
@@ -408,8 +448,7 @@ async function dig(id: string, count: number, show: (got: number) => void) {
       }
     }
     if (!mined) skip.add(key(near[0]))
-    await tick(3)
-    await pickUp(id, 7)
+    await collect(id)
     idle = got() > had ? 0 : idle + 1
   }
   return got()
@@ -498,7 +537,7 @@ async function workbench() {
   const near = tables.filter((t) => !lost.has(key(t)))
   if (near.length) {
     try {
-      await player.goTo(near, { see: true })
+      await walk(near, { see: true })
       return async () => {}
     } catch (error) {
       if (!LOST.includes(error.name)) throw error
@@ -877,8 +916,8 @@ export class Job {
     this.script = script
     const before = memory.get(`job ${script}`) as JobRecord | undefined
     const same = before && before.state === 'running' && JSON.stringify(before.args) === JSON.stringify(args)
-    // Stopped a moment ago, it still knows what is whose. Later on, all that is carried is the player's.
-    const { own, worn, died } = before && before.state === 'running' && now() - before.changed < 600 ? before : { own: carried(), worn: this.wears(), died: undefined }
+    // Stopped or failed a moment ago, it still knows what is whose. Later on, all that is carried is the player's.
+    const { own, worn, died } = before && before.state !== 'done' && now() - before.changed < 1800 ? before : { own: carried(), worn: this.wears(), died: undefined }
     this.record = { script, args, state: 'running', note: '', progress: 0, began: same ? before.began : now(), changed: now(), own, worn, died }
     on('death', (at) => {
       this.record.died = { ...at, dimension: player.state().dimension }
