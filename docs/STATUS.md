@@ -13,7 +13,7 @@ landed are in `docs/handoff/`.
 | Guard, gather, wall, librarian roller | Live tests pass; librarian knows no owners. Guard won 18 of 18 test fights, against the mobs in the tests |
 | Internals, plugins, `scripts.call`, crafting, smelting, containers, signs, books | Live tests pass; `making` and `things` not run again since the planner and `Turns` changed |
 | Materials, organise chests, areas, find, jobs | Passed live before the newer guard, planner and `Turns`; not run again since |
-| `agent.ask`, `agent.tell`, the tools `answer` and `send` | Live tests pass, with `dev/agent.mjs` in the place of an agent. A real model in OpenCode, given only the tools, answered a question once, and once gave a running `gather` another block |
+| `agent.ask`, `agent.tell`, the tools `answer` and `send` | Live tests pass, with `dev/agent.mjs` in the place of an agent. A real model in OpenCode, given only the tools, answered a question once, and once gave a running `gather` another block; once it did both in one job and built a wall of 24 blocks, in 111 s |
 | Type checking of scripts, the Rust agent proxy, results as data | Live tests pass; the proxy worked in OpenCode, from Code Mode |
 | Wire format, planner, who holds the character | Tear properties pass; each caught a planted bug, and two real bugs were found this way |
 | Schematic builder | **Has never finished a schematic.** Best: 140 of 149 blocks, then it drowned; now 132 to 136, without a death, then stuck for water |

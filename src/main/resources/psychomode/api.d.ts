@@ -400,6 +400,7 @@ declare const schematic: {
 declare const ui: {
   /** What the script is doing, shown in the overlay, and how far it is from 0 to 1. */
   status(text: string, progress?: number): void
+  /** A short notice for the player; agents get it in the log. */
   toast(title: string, text?: string): void
   /** A line in the chat only the player sees. */
   message(text: string): void

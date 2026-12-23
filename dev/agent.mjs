@@ -138,6 +138,10 @@ try {
     const { data, error } = await tool('run', { name: 'fails', code: "// @background\nconst nothing = 1\nawait player.goTo({ x: 200, y: 101, z: 200000 })" })
     return !error && !fits('run', data).length && data.state === 'failed' && data.error.name === 'NoPath' && data.error.message.startsWith('there is no way') && data.error.line === 3 && !('result' in data) || [error, fits('run', data), data]
   })
+  await check('what a script shows the player is in its log', async () => {
+    const { data } = await tool('run', { name: 'shows', code: "ui.toast('Wall', 'Out of cobblestone')\nui.toast('Done')" })
+    return isDeepStrictEqual(data.log.map((l) => l.text), ['Wall: Out of cobblestone', 'Done']) || data
+  })
   await check('a question is data too, and so is the status', async () => {
     const { data } = await tool('run', { name: 'asks-data', code: "// @background\nawait agent.ask('Which?', { data: { of: ['a', 'b'] }, seconds: 20, otherwise: null })", wait: 20 }), [q] = data.questions
     if (fits('run', data).length || q?.text !== 'Which?' || q.data.of[1] !== 'b') return [fits('run', data), data]

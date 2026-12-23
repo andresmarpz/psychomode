@@ -59,7 +59,10 @@ public final class UiApi {
 			return null;
 		});
 		now("ui.toast", a -> {
-			Psychomode.toast(a.text(0), a.has(1) ? a.get(1).toString() : null);
+			String more = a.has(1) ? a.get(1).toString() : null;
+			Psychomode.toast(a.text(0), more);
+			// An agent does not see the screen, and this is where scripts say why they stopped.
+			a.run().log(0, more == null ? a.text(0) : a.text(0) + ": " + more);
 			return null;
 		});
 		now("ui.message", a -> {
