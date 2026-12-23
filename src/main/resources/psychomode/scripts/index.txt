@@ -2,6 +2,7 @@ lib.ts
 plan.ts
 base.ts
 layout.ts
+trades.ts
 guard.ts
 gather.ts
 wall.ts
@@ -11,4 +12,5 @@ areas.ts
 materials.ts
 organise.ts
 find.ts
+hall.ts
 jobs.ts

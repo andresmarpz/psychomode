@@ -68,7 +68,7 @@ const keepOut = () => { const out = areas('keep out'); return (p: Pos) => out.so
 export const allowed = (p: Pos, ...uses: Use[]) => uses.some((u) => areas(u).some((a) => inside(a, p))) && !keepOut()(p)
 
 /** The blocks of an area that match, by looking at a copy of it, a few layers at a time. */
-async function scan(a: { from: Pos; to: Pos }, each: (state: string, x: number, y: number, z: number, r: Region) => void, wanted: (state: string) => boolean) {
+export async function scan(a: { from: Pos; to: Pos }, each: (state: string, x: number, y: number, z: number, r: Region) => void, wanted: (state: string) => boolean) {
   const layer = (a.to.x - a.from.x + 1) * (a.to.z - a.from.z + 1), high = Math.max(1, Math.floor(60000 / layer))
   for (let y = a.from.y; y <= a.to.y; y += high) {
     const r = region({ ...a.from, y }, { ...a.to, y: Math.min(a.to.y, y + high - 1) })
@@ -791,7 +791,7 @@ export class Getter {
   }
 
   /** The tools that are needed for so many blocks, out of the chests or made. False when there is none at all. */
-  private async tool(least: string, blocks = 1, gathers = '') {
+  async tool(least: string, blocks = 1, gathers = '') {
     const good = better(least), needs = this.needs()
     // Some of what it gets anyway may go into the tool.
     delete needs[gathers]
