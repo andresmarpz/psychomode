@@ -14,6 +14,7 @@ landed are in `docs/handoff/`.
 | Internals, plugins, `scripts.call`, crafting, smelting, containers, signs, books | Live tests pass; `making` and `things` not run again since the planner and `Turns` changed |
 | Materials, organise chests, areas, find, jobs | Passed live before the newer guard, planner and `Turns`; not run again since |
 | `agent.ask`, `agent.tell`, the tools `answer` and `send` | Live tests pass, with `dev/agent.mjs` in the place of an agent. A real model in OpenCode, given only the tools, answered a question once, and once gave a running `gather` another block; once it did both in one job and built a wall of 24 blocks, in 111 s |
+| Events that wake an agent | `dev/wake.mjs` passes: test game, private OpenCode 2.6.7, a stand-in for the model. A question, a death, a failed, a stuck and a finished script each started one session, also with two projects open and after OpenCode or the game was closed in between. A real model made the automation from one sentence; the one that was woken met its provider's free limit, so no real model has handled an event yet |
 | Type checking of scripts, the Rust agent proxy, results as data | Live tests pass; the proxy worked in OpenCode, from Code Mode |
 | Wire format, planner, who holds the character | Tear properties pass; each caught a planted bug, and two real bugs were found this way |
 | Schematic builder | Finishes the hut of the tests, 174 blocks with all of it in the inventory: 4 of 4 at 1x, nothing left over. Has not finished anything bigger: best 147 of 149 of the iron farm and 1075 of 1085 of the house |
@@ -101,6 +102,12 @@ The jar built from `6d67817` has no classes of the test game in it.
 - `making`: now and then the server "does not craft" a furnace or sticks from what is laid out, once at 1x and once at 4x;
   other crafting checks failed once each at 4x. Cause not looked into.
 - `bundled`, "backs off and eats when hurt": once at 1x the character was dead before `guard` began.
+- Events go through a beta of MCP, on its protocol 2026-07-28 only. An OpenCode that is told to use the old one with
+  `"protocol": "legacy"`, and programs without events, have the tools and nothing else. After OpenCode was killed, its
+  automations begin again after about a minute.
+- Each event goes to one watch, the one that has been there longest; another gets it only if that one does not confirm
+  it. The limits, 3 messages a minute and 20 an hour with some kept for questions and deaths, are in `agent/Wake.java`.
+- "Stuck" is no change for 5 minutes in how far a script says it is, so one that never says it is never stuck.
 - After an update OpenCode may show an agent the tools of the version before for one session: it keeps their list.
 - `scripts.send` with `retarget` reaches every script that listens, and its options are not checked; the tool `send` does
   both better.

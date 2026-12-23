@@ -61,6 +61,9 @@ Settings, Copy Agent Setup puts an MCP server entry for the agent's configuratio
 `docs`, `run`, `status`, `answer`, `send`, `stop`, `save` and `screenshot`. The server listens only on this computer and
 wants the token in `psychomode/agent.json`; it can be turned off in the settings.
 
+With Wake Agents in the settings, which is off at first, a question, a death or a failed script can start an agent
+through an automation of OpenCode.
+
 What an agent writes is checked for type errors first, and neither run nor saved while it has any.
 
 Scripts reach only the game, not files or the network. The exception are scripts marked `// @internals`: they can use

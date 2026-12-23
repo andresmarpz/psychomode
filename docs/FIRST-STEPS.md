@@ -71,6 +71,10 @@ If you use an AI agent that knows MCP, Settings, Copy Agent Setup puts the entry
 Then ask it for what you want done in the game. It sees the documentation, runs scripts and reads their logs. If you
 don't use one, turn AI Agents off there.
 
+An agent can also be started by what happens in the game: a script asks agents something, or one that an agent started
+dies, fails, is stuck or ends a long job, and no agent is waiting for it. This works with
+[OpenCode](https://opencode.ai). Turn on Wake Agents in the settings, then ask OpenCode to make an automation that
+starts an agent when `psychomode` needs one. Each time costs a turn of its model: at most 3 a minute and 20 an hour.
 ## When something is wrong
 
 - **It stands still**: a screen is open, you have the controls (`H`), or another script has the character. The overlay
