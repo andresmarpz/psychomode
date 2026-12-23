@@ -7,6 +7,7 @@ import dev.psychomode.plugin.Registry;
 import dev.psychomode.plugin.ScriptPlugin;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.Vec3;
 
 import java.io.IOException;
 import java.net.Socket;
@@ -53,6 +54,30 @@ public final class DevPlugin implements ScriptPlugin {
 		});
 		registry.now("hold", c -> {
 			host("hold", c.num(0));
+			return null;
+		});
+		registry.later("joins", c -> Second.join(c.text(0)));
+		registry.now("leaves", c -> {
+			Second.leave();
+			return null;
+		});
+		registry.now("other", c -> Second.get().state());
+		registry.later("goes", c -> Second.get().go(Vec3.atBottomCenterOf(c.block(0))));
+		registry.now("uses", c -> {
+			Second.get().use(c.block(0));
+			return null;
+		});
+		registry.now("clicks", c -> {
+			Second.get().click((int) c.num(0));
+			return null;
+		});
+		registry.now("closes", c -> {
+			Second.get().close();
+			return null;
+		});
+		registry.later("breaks", c -> Second.get().breaks(c.block(0), (int) c.num(1)));
+		registry.now("hits", c -> {
+			Second.get().hit();
 			return null;
 		});
 		registry.now("fail", c -> {

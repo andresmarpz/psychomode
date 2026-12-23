@@ -6,6 +6,21 @@ declare const psychomodeDev: {
   console(command: string): void
   /** Nothing gets from or to the test server for so many milliseconds, and then all of it at once. */
   hold(ms: number): void
+  /** Another player comes onto the test server; what follows is what they do. They have no body here but the one one sees. */
+  joins(name: string): Promise<void>
+  leaves(): void
+  other(): { id: number; x: number; y: number; z: number; health: number; menu: string | null; items: { slot: number; id: string; count: number }[] }
+  /** Walks there in a straight line. */
+  goes(at: At): Promise<void>
+  /** Right-clicks the top of a block. */
+  uses(at: At): void
+  /** Moves the stack in a slot of the open menu over to the other side. */
+  clicks(slot: number): void
+  closes(): void
+  /** Breaks a block, which has to take no more than so many ticks. */
+  breaks(at: At, ticks: number): Promise<void>
+  /** Hits the character. */
+  hits(): void
   above(at: At, by?: number): { at: Pos; all: Pos[] }
   /** Always fails, with NoLuck when it gets a text. */
   fail(text?: string): never
