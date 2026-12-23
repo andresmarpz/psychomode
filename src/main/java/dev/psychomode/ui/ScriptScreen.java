@@ -187,9 +187,8 @@ final class ScriptScreen extends Screen {
 		}
 
 		Row(String label, AbstractWidget widget) {
-			boolean fits = font.width(label) <= LABEL;
-			this.text = Language.getInstance().getVisualOrder(FormattedText.of(fits ? label : font.plainSubstrByWidth(label, LABEL - font.width("…")) + "…"));
-			if (!fits) widget.setTooltip(Tooltip.create(Component.literal(label)));
+			this.text = Language.getInstance().getVisualOrder(FormattedText.of(Overlay.cut(font, label, LABEL)));
+			if (font.width(label) > LABEL) widget.setTooltip(Tooltip.create(Component.literal(label)));
 			this.color = 0xFFFFFFFF;
 			this.widget = widget;
 		}

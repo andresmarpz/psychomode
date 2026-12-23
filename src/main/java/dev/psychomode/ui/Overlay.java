@@ -105,7 +105,7 @@ public final class Overlay {
 		}
 	}
 
-	private static String cut(Font font, String text, int width) {
+	static String cut(Font font, String text, int width) {
 		return font.width(text) <= width ? text : font.plainSubstrByWidth(text, width - font.width("…")) + "…";
 	}
 

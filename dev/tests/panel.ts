@@ -24,10 +24,10 @@ await check('a name with a j can be searched for', async () => {
   const s = shown()
   return is('ScriptsScreen') && s.includes('Run') && s.length < before || s
 })
-await check('settings', async () => { await press('Settings'); return is('SettingsScreen') && shown().some((t) => t.startsWith('Controls')) || shown() })
+await check('settings', async () => { await press('Settings'); return is('SettingsScreen') && shown().some((t) => t.startsWith('Take Controls')) || shown() })
 await check('a key that does two things is shown', async () => {
   const other = mc.options.keyAdvancements, before = java.get(other, 'key')
-  const text = () => shown().find((t) => t.startsWith('Controls')) ?? ''
+  const text = () => shown().find((t) => t.startsWith('Take Controls')) ?? ''
   const alone = text()
   other.setKey(java.get(mod.handKey(), 'key'))
   Keys.resetMapping()
@@ -40,10 +40,10 @@ await check('a key that does two things is shown', async () => {
 })
 await check('it leads to the key binds and back', () => {
   // They pause the game, and with it this script: there and back without waiting.
-  click('Controls')
+  click('Take Controls')
   const there = is('KeyBindsScreen')
   open().onClose()
-  return there && is('SettingsScreen') && !shown().find((t) => t.startsWith('Controls'))!.includes('[') || shown()
+  return there && is('SettingsScreen') && !shown().find((t) => t.startsWith('Take Controls'))!.includes('[') || shown()
 })
 command('dev esc', 'dev esc')
 await tick(3)

@@ -168,7 +168,7 @@ public final class ScriptsScreen extends Screen {
 			if (file.internals() && after < room) g.text(font, font.plainSubstrByWidth(Component.translatable("psychomode.internals").getString(), room - after), x + after, getContentYMiddle() - 10, 0xFFFFAA00);
 			if (last != null) g.fill(getContentX(), getContentYMiddle() - 11, getContentX() + 2, getContentYMiddle() + 10, Overlay.color(last));
 			String line = last == null ? file.description() : state(last);
-			g.text(font, font.plainSubstrByWidth(line, room), x, getContentYMiddle() + 2, last != null && last.state() == Run.State.FAILED ? 0xFFFF5555 : 0xFFAAAAAA);
+			g.text(font, Overlay.cut(font, line, room), x, getContentYMiddle() + 2, last != null && last.state() == Run.State.FAILED ? 0xFFFF5555 : 0xFFAAAAAA);
 		}
 
 		@Override

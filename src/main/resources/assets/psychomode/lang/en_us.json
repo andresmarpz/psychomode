@@ -48,7 +48,7 @@
   "psychomode.settings.copied": "Copied",
   "psychomode.settings.copy.help": "Copies the MCP server entry for your agent's configuration.",
   "psychomode.settings.menu": "Open Scripts",
-  "psychomode.settings.hand": "Controls",
+  "psychomode.settings.hand": "Take Controls",
   "psychomode.settings.keys.help": "Opens Minecraft's key binds.",
   "psychomode.clash": "%s does two things",
   "psychomode.clash.text": "%s, and %s. Another key can be chosen in Minecraft's key binds.",
