@@ -20,6 +20,7 @@
   "psychomode.state.paused": "Paused",
   "psychomode.state.waiting": "Waiting for its turn",
   "psychomode.state.blocked": "Close this screen to go on",
+  "psychomode.state.asks": "Asks the agent: %s",
   "psychomode.state.done": "Done",
   "psychomode.state.stopped": "Stopped",
   "psychomode.state.failed": "Failed",

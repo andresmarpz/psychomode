@@ -39,7 +39,7 @@ unsafe fn text<'a>(ptr: *const u8, len: usize) -> &'a str {
 /// The version of this ABI, which the jar checks before anything else.
 #[unsafe(no_mangle)]
 pub extern "C" fn ps_abi() -> u32 {
-    2
+    3
 }
 
 /// Starts the engine on this thread. `functions` has a line `s path` or `a path` for each host function, whose id is
@@ -123,14 +123,12 @@ pub unsafe extern "C" fn ps_wants(ptr: *const u8, len: usize) -> u32 {
     with(|e| e.wants(name)) as u32
 }
 
-/// An event for one script, or for all when `script` is 0.
+/// An event for one script, or for all when `script` is 0. Returns how many listen for it.
 ///
 /// # Safety
 /// The strings must be readable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ps_event(script: u64, name: *const u8, name_len: usize, value: *const u8, len: usize) {
+pub unsafe extern "C" fn ps_event(script: u64, name: *const u8, name_len: usize, value: *const u8, len: usize) -> u32 {
     let (name, value) = unsafe { (text(name, name_len), wire::read(bytes(value, len))) };
-    if let Ok(value) = value {
-        with(|e| e.event(script, name, value));
-    }
+    value.map_or(0, |value| with(|e| e.event(script, name, value)))
 }

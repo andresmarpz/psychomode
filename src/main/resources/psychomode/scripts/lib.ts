@@ -34,17 +34,33 @@ export async function pickUp(items: Names = '*', range = 8) {
   }
 }
 
+const place = (p: Pos) => `${p.x} ${p.y} ${p.z}`
+const now = () => Math.floor(Date.now() / 1000)
+
+/** The blocks of this dimension that nobody got to in the last ten minutes. Notes more of them. */
+export function unreachable(more: Pos[] = []) {
+  const key = `unreachable ${player.state().dimension}`
+  const all: Record<string, number> = Object.fromEntries(Object.entries(memory.get(key, {}) as Record<string, number>).filter(([, at]) => at > now() - 600))
+  for (const p of more) all[place(p)] = now()
+  if (more.length) memory.set(key, all)
+  return new Set(Object.keys(all))
+}
+
 /**
- * Mines blocks nearby until so many of the item they give are in the inventory. Returns how many there are.
+ * Mines blocks nearby until so many of the item they give are in the inventory, or `stop` says so. Returns how many
+ * there are.
  * gather('*_log', 16)   gather('stone', 64, { item: 'cobblestone' })
  */
-export async function gather(blocks: Names, count: number, options: { item?: Names; range?: number; dig?: boolean; onProgress?: (have: number) => void } = {}) {
+export async function gather(blocks: Names, count: number, options: { item?: Names; range?: number; dig?: boolean; onProgress?: (have: number) => void; stop?: () => boolean } = {}) {
   const item = options.item ?? blocks
   const skip = new Set<string>()
-  const key = (p: Pos) => `${p.x} ${p.y} ${p.z}`
-  while (inventory.count(item) < count) {
+  // Where nobody got to a short while ago, also in another script, is left for the end.
+  const later = unreachable()
+  while (inventory.count(item) < count && !options.stop?.()) {
     options.onProgress?.(inventory.count(item))
-    const found = (await world.find(blocks, { range: options.range ?? 48, limit: 64 })).filter((b) => !skip.has(key(b)))
+    const there = (await world.find(blocks, { range: options.range ?? 48, limit: 64 })).filter((b) => !skip.has(place(b)))
+    const better = there.filter((b) => !later.has(place(b)))
+    const found = better.length ? better : there
     if (!found.length) {
       await pickUp(item, 16)
       break
@@ -57,14 +73,15 @@ export async function gather(blocks: Names, count: number, options: { item?: Nam
       })
     } catch (error) {
       if (!['NoPath', 'Stuck', 'Unsafe'].includes(error.name)) throw error
-      found.forEach((b) => skip.add(key(b)))
+      found.forEach((b) => skip.add(place(b)))
+      unreachable(found)
       continue
     }
     // Everything within reach from here, nearest first.
     const eye = { ...player.pos(), y: player.pos().y + 1.6 }
     let mined = 0
     for (const b of found.filter((b) => distance({ x: b.x + 0.5, y: b.y + 0.5, z: b.z + 0.5 }, eye) < 4.6)) {
-      if (inventory.count(item) + mined >= count) break
+      if (inventory.count(item) + mined >= count || options.stop?.()) break
       if (!world.sees(b)) continue
       try {
         await player.mine(b, { drop: true })
@@ -74,7 +91,7 @@ export async function gather(blocks: Names, count: number, options: { item?: Nam
         if (!['Unreachable', 'Unsafe'].includes(error.name)) throw error
       }
     }
-    if (!mined) skip.add(key(found[0]))
+    if (!mined) skip.add(place(found[0]))
     await tick(4)
     await pickUp('*', 6)
   }
@@ -116,7 +133,43 @@ export async function fillBuckets(count: number, keep: (p: Pos) => boolean = () 
 export const CHESTS = ['chest', 'trapped_chest', 'barrel']
 /** What goes wrong on the way to one of many blocks, when the next may do. */
 const ELSEWHERE = ['NoPath', 'Unreachable', 'NoMenu', 'Stuck', 'Unsafe', 'Timeout']
-const place = (p: Pos) => `${p.x} ${p.y} ${p.z}`
+/** A chest as it was seen last, `seen` in seconds since 1970. `items` go by kind: the id, with what makes one special behind it. */
+export interface Chest extends Pos { block: string; size: number; used: number; items: Record<string, number>; seen: number
+  /** Slots of the kinds that take more than their number says, such as maps of different places. */
+  odd?: Record<string, number>
+}
+
+/** What a stack counts as: "enchanted_book mending 1", or just the id. */
+export function kind(i: Item): string {
+  const special = [i.name && `"${i.name}"`, i.potion, i.contents?.length && `with ${i.contents.map((c) => `${c.count} ${kind(c)}`).sort().join(', ')}`, ...Object.entries(i.enchantments ?? {}).sort().map(([e, l]) => `${e} ${l}`)].filter(Boolean)
+  return special.length ? `${i.id} ${special.join(' ')}` : i.id
+}
+
+/** Calls into the game cost far more than a look into a map. */
+const sizes = new Map<string, number>()
+const stackIn = (id: string) => { try { return inventory.about(id).stack } catch { return 0 } }
+/** How many of an item go in a slot; 0 when there is no such item. */
+export function stackOf(id: string) {
+  let n = sizes.get(id)
+  if (n === undefined) sizes.set(id, n = stackIn(id))
+  return n
+}
+
+/** What the memory of the world calls a chest. All scripts share what they have seen in them. */
+export const chestKey = (p: Pos) => `chest ${player.state().dimension} ${place(p)}`
+export const knownChest = (p: Pos) => memory.get(chestKey(p)) as Chest | undefined
+
+/** Notes what is in the chest that is open. */
+export function noteChest(at: Pos & { block?: string }): Chest | undefined {
+  const s = container.state()
+  if (!s) return
+  const items: Record<string, number> = {}, taken: Record<string, number> = {}, odd: Record<string, number> = {}
+  for (const i of s.items) { const k = kind(i); items[k] = (items[k] ?? 0) + i.count; taken[k] = (taken[k] ?? 0) + 1 }
+  for (const k in taken) if (taken[k] > Math.ceil(items[k] / Math.max(1, stackOf(k.split(' ')[0])))) odd[k] = taken[k]
+  const c: Chest = { x: at.x, y: at.y, z: at.z, block: (at.block ?? world.block(at)).split('[')[0], size: s.size, used: s.items.length, items, seen: now(), ...(Object.keys(odd).length && { odd }) }
+  memory.set(chestKey(at), c)
+  return c
+}
 
 /** The chests nearby, nearest first; a double one once. */
 export async function chests(range = 24, near?: Pos) {
@@ -125,12 +178,11 @@ export async function chests(range = 24, near?: Pos) {
 
 /** Opens chests one after another and runs fn with what is in each, until it gives false. Ones it can't get to are left out. */
 export async function eachChest(all: Pos[], fn: (inside: NonNullable<ReturnType<typeof container.state>>, at: Pos) => unknown) {
-  const seen = store.get('chests', {})
   for (const chest of all) {
     let more: unknown
     try {
       more = await fn(await open(chest), chest)
-      seen[place(chest)] = [...new Set((container.state()?.items ?? []).map((i) => i.id))]
+      noteChest(chest)
     } catch (error) {
       if (!ELSEWHERE.includes(error.name)) throw error
     }
@@ -138,8 +190,10 @@ export async function eachChest(all: Pos[], fn: (inside: NonNullable<ReturnType<
     await tick(2)
     if (more === false) break
   }
-  store.set('chests', seen)
 }
+
+/** The ids of what was in a chest the last time; undefined when nobody has looked. */
+const held = (c: Pos) => { const known = knownChest(c); return known?.seen ? Object.keys(known.items).map((k) => k.split(' ')[0]) : undefined }
 
 /** Looks into all chests nearby. Returns how much there is of each item, and in which chests. */
 export async function survey(range = 24, near?: Pos) {
@@ -158,9 +212,8 @@ export async function survey(range = 24, near?: Pos) {
 export async function fetch(items: Record<string, number>, range = 24, near?: Pos) {
   const lacking = () => Object.fromEntries(Object.entries(items).map(([id, n]) => [id, n - inventory.count(id)] as const).filter(([, n]) => n > 0))
   if (!Object.keys(lacking()).length) return {}
-  const seen = store.get('chests', {})
   // Ones that had something of it the last time come first.
-  const promising = (c: Pos) => (seen[place(c)] ?? ['?']).some((id: string) => id === '?' || id in lacking())
+  const promising = (c: Pos) => held(c)?.some((id) => id in lacking()) ?? true
   const all = await chests(range, near)
   await eachChest([...all.filter(promising), ...all.filter((c) => !promising(c))], async (inside) => {
     for (const [id, n] of Object.entries(lacking())) if (inside.items.some((i) => i.id === id)) await container.take(id, n)
@@ -180,8 +233,7 @@ export async function stash(items: Names = '*', options: { keep?: Record<string,
     for (const id in out) if ((out[id] -= options.keep?.[id] ?? 0) <= 0) delete out[id]
     return out
   }
-  const seen = store.get('chests', {})
-  const known = (c: Pos) => (seen[place(c)] ?? []).some((id: string) => id in spare())
+  const known = (c: Pos) => held(c)?.some((id) => id in spare()) ?? false
   const all = await chests(options.range, options.near)
   const roomy: Pos[] = []
   const put = async (fits: (id: string) => boolean) => {

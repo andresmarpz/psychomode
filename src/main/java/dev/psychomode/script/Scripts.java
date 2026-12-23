@@ -156,6 +156,7 @@ public final class Scripts implements Engine.Host {
 		List.copyOf(run.children).forEach(this::stop);
 		Psychomode.body().forget(run);
 		Psychomode.forget(run);
+		if (run.parent == null) History.add(run);
 		if (run.then != null) run.then.run();
 		if (alive.isEmpty() && paused) resume();
 	}
@@ -205,6 +206,7 @@ public final class Scripts implements Engine.Host {
 		paused = true;
 		Psychomode.body().pause(true);
 		for (Run r : alive.values()) if (!r.background) r.pause(true);
+		news(Run.Kind.CONTROLS, "the player has taken the controls; scripts wait until they give them back");
 	}
 
 	public void resume() {
@@ -212,6 +214,22 @@ public final class Scripts implements Engine.Host {
 		paused = false;
 		for (Run r : alive.values()) if (!r.background) r.pause(false);
 		Psychomode.body().pause(false);
+		news(Run.Kind.CONTROLS, "the player has given the controls back");
+	}
+
+	/** Something that whoever waits for any of the scripts wants to know. */
+	public void news(Run.Kind kind, String text) {
+		for (Run r : alive.values()) if (r.parent == null) r.news(kind, text, null);
+	}
+
+	/** Sends an event to one script. New options for it are checked as if it were started with them. */
+	public void send(Run run, String type, Object value) {
+		if (type.equals("retarget")) {
+			ScriptFile f = find(run.script);
+			if (!(value instanceof Map<?, ?> to)) throw new ScriptError("TypeError", "retarget takes new values for the options, such as { \"count\": 64 }");
+			if (f != null) value = f.some(to);
+		}
+		if (Engine.event(run.id, type, value) == 0) throw new ScriptError("NotListening", run.script + " does not listen for \"" + type + "\"");
 	}
 
 	// ---------- what the engine asks ----------
@@ -233,7 +251,7 @@ public final class Scripts implements Engine.Host {
 	public void log(long script, int level, String text) {
 		Run run = alive.get(script);
 		if (run == null) return;
-		run.log(level, text);
+		run.log(Run.Kind.values()[level], text);
 		if (level > 0) Psychomode.LOG.warn("[{}] {}", run.name, text);
 		else Psychomode.LOG.info("[{}] {}", run.name, text);
 	}
@@ -246,7 +264,8 @@ public final class Scripts implements Engine.Host {
 		run.end(ok ? Run.State.DONE : Run.State.FAILED);
 		if (!ok) {
 			run.error = describe(value);
-			run.log(2, run.error);
+			if (value instanceof Map<?, ?> failure) run.failure = failure;
+			run.log(Run.Kind.ERROR, run.error);
 			Psychomode.LOG.warn("[{}] {}", run.name, run.error);
 			// Whoever ran code that is in no file, or called a script, gets the error themselves.
 			if (run.parent == null && find(run.script) != null) Psychomode.toast(run.name, run.error.lines().findFirst().orElse("failed"));

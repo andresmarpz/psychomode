@@ -7,11 +7,26 @@
 // @param dig boolean false May dig its way there
 import { gather } from './lib.ts'
 
-const item = args.item || args.block
-const start = inventory.count(item)
-const show = (have: number) => ui.status(`${have} of ${args.count}`, have / args.count)
+let changed = true
+on('retarget', (to) => {
+  Object.assign(args, to)
+  changed = true
+  player.halt()
+})
 
-const have = await gather(args.block, args.count, { item, range: args.range, dig: args.dig, onProgress: show })
-show(have)
-if (have < args.count) ui.toast('Gather', `Nothing more in reach; got ${have - start}`)
-have - start
+let got = 0
+while (changed) {
+  changed = false
+  const item = args.item || args.block
+  const start = inventory.count(item)
+  const show = (have: number) => ui.status(`${have} of ${args.count}`, have / args.count)
+  try {
+    show(await gather(args.block, args.count, { item, range: args.range, dig: args.dig, onProgress: show, stop: () => changed }))
+  } catch (error) {
+    // Something else is to be gathered now.
+    if (!changed) throw error
+  }
+  got = inventory.count(item) - start
+  if (!changed && inventory.count(item) < args.count) ui.toast('Gather', `Nothing more in reach; got ${got}`)
+}
+got

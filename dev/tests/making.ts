@@ -3,7 +3,7 @@ import { arena, check, command, done, error } from './test/check.ts'
 import { chests, clear, dress, fetch, make, smelt, stash, survey } from './lib.ts'
 
 const near = (block: string) => world.find(block, { range: 14 })
-store.set('chests')
+for (const k in memory.get()) if (k.startsWith('chest ')) memory.set(k)
 
 await arena({ oak_log: 3, cobblestone: 8, raw_iron: 3, coal: 1 })
 await check('a pickaxe out of logs, stone and raw iron', async () => await make('iron_pickaxe') && inventory.count('iron_pickaxe') === 1)

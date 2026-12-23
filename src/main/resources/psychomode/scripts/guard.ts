@@ -130,6 +130,8 @@ async function fight() {
   }
 }
 
+on('retarget', (to) => { Object.assign(args, to) })
+
 let kept = 0
 while (true) {
   await tick(3)

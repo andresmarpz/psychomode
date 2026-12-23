@@ -1,7 +1,7 @@
 // @library
 // What the jobs share: the areas the player allows, what is in the chests, trips, furnaces, getting things, and a runner
 // that can be stopped and started again at any point. See docs/AUTOPILOT.md.
-import { distance, FILLERS, pickUp } from './lib.ts'
+import { chestKey, distance, FILLERS, kind, noteChest, pickUp, stackOf, type Chest } from './lib.ts'
 import { FUELS, load, plan, slots, stops, total, type Count, type Plan, type Recipe, type Sources, type Step } from './plan.ts'
 
 /** Errors of one step that a job goes round, instead of ending. */
@@ -11,15 +11,6 @@ export const words = (id: string) => id.replaceAll('_', ' ')
 export const list = (c: Count, most = 6) => {
   const all = Object.entries(c).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1])
   return all.slice(0, most).map(([id, n]) => `${n} ${words(id)}`).join(', ') + (all.length > most ? ` and ${all.length - most} more` : '')
-}
-/** Calls into the game cost far more than a look into a map. */
-const sizes = new Map<string, number>()
-const stackIn = (id: string) => { try { return inventory.about(id).stack } catch { return 0 } }
-/** How many of an item go in a slot; 0 when there is no such item. */
-export function stackOf(id: string) {
-  let n = sizes.get(id)
-  if (n === undefined) sizes.set(id, n = stackIn(id))
-  return n
 }
 export const middle = (p: Pos) => ({ x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 })
 const eyes = () => { const { x, y, z } = player.pos(); return { x, y: y + 1.6, z } }
@@ -101,33 +92,14 @@ export async function walk(to: any, options: Parameters<typeof player.goTo>[1] =
 
 // ---------- stock ----------
 
-/** A chest as it was seen last. `items` go by kind: the id, with what makes one special behind it. */
-export interface Chest extends Pos { block: string; size: number; used: number; items: Count; seen: number
-  /** Slots of the kinds that take more than their number says, such as maps of different places. */
-  odd?: Count
-}
-
-/** What a stack counts as: "enchanted_book mending 1", or just the id. */
-export function kind(i: Item) {
-  const special = [i.name && `"${i.name}"`, i.potion, i.contents?.length && `with ${i.contents.map((c) => `${c.count} ${kind(c)}`).sort().join(', ')}`, ...Object.entries(i.enchantments ?? {}).sort().map(([e, l]) => `${e} ${l}`)].filter(Boolean)
-  return special.length ? `${i.id} ${special.join(' ')}` : i.id
-}
-
-const place = (p: Pos) => `chest ${player.state().dimension} ${key(p)}`
 /** Ones nobody got to in this run. */
 const lost = new Set<string>()
 let chests: Chest[] = []
 
 /** Notes what is in the chest that is open. */
 function note(at: Pos & { block?: string }) {
-  const s = container.state()
-  if (!s) return
-  const items: Count = {}
-  const taken: Count = {}, odd: Count = {}
-  for (const i of s.items) { add(items, kind(i), i.count); add(taken, kind(i), 1) }
-  for (const k in taken) if (taken[k] > Math.ceil(items[k] / Math.max(1, stackOf(k.split(' ')[0])))) odd[k] = taken[k]
-  const c: Chest = { x: at.x, y: at.y, z: at.z, block: at.block ?? world.block(at), size: s.size, used: s.items.length, items, seen: now(), ...(total(odd) && { odd }) }
-  memory.set(place(at), c)
+  const c = noteChest(at)
+  if (!c) return
   const i = chests.findIndex((o) => key(o) === key(at))
   if (i < 0) chests.push(c)
   else chests[i] = c
@@ -195,7 +167,7 @@ export async function visit<T extends Pos>(places: T[], act: (at: T) => unknown)
 /** Visits chests and notes what is in them. One that is changed counts as not seen until then, in case the script is stopped. */
 export const noted = async (cs: Chest[], act?: (c: Chest) => unknown) => {
   const failed = await visit(cs, async (c) => {
-    if (act) memory.set(place(c), { ...c, seen: 0 })
+    if (act) memory.set(chestKey(c), { ...c, seen: 0 })
     try { await act?.(c) } finally { note(c) }
   })
   await unreached(failed)

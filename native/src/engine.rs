@@ -476,13 +476,15 @@ impl Engine {
         self.0.scripts.borrow().values().any(|s| lock(&s.shared.events).contains_key(name))
     }
 
-    /// An event for one script, or for all when `script` is 0.
-    pub fn event(&self, script: u64, name: &str, value: HostValue) {
+    /// An event for one script, or for all when `script` is 0. Returns how many listen for it.
+    pub fn event(&self, script: u64, name: &str, value: HostValue) -> u32 {
+        let mut listen = 0;
         for (id, s) in self.0.scripts.borrow().iter() {
             if script != 0 && script != *id {
                 continue;
             }
             if let Some(e) = lock(&s.shared.events).get_mut(name) {
+                listen += 1;
                 if e.queue.len() == EVENT_QUEUE {
                     e.queue.remove(0);
                 }
@@ -490,6 +492,7 @@ impl Engine {
                 e.flush();
             }
         }
+        listen
     }
 
     pub fn pump(&self, kind: Pump, budget_us: u64) -> u32 {

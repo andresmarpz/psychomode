@@ -1,10 +1,13 @@
 package dev.psychomode.script;
 
 import dev.psychomode.engine.Engine;
+import dev.psychomode.engine.ScriptError;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** A script that runs, or did. */
 public final class Run {
@@ -31,14 +34,25 @@ public final class Run {
 	final java.util.List<Run> children = new java.util.ArrayList<>();
 	/** Runs when it has ended. */
 	public Runnable then;
-	/** What it returned, or its error. */
+	/** What it returned, or its error: for people, and with the name and line as the engine gives them. */
 	public Object result;
 	public String error;
+	public Map<?, ?> failure = Map.of();
 	private State end;
 	private boolean paused;
 	private boolean held;
 
-	public record Line(long number, int level, String text) {}
+	/** A line of a script, or news: what an agent that waits for the script wants to know at once. */
+	public enum Kind {
+		LOG, WARNING, ERROR, ASKS, TELLS, DIED, CONTROLS;
+
+		public boolean news() {
+			return ordinal() > ERROR.ordinal();
+		}
+	}
+
+	/** @param data what came with it, or null */
+	public record Line(long number, Kind kind, String text, Object data) {}
 
 	private static final int LINES = 400;
 	private final Deque<Line> log = new ArrayDeque<>();
@@ -58,6 +72,21 @@ public final class Run {
 	public Run root() {
 		return parent == null ? this : parent.root();
 	}
+
+	/** Whether this is that script, or waits for it. */
+	public boolean waitsFor(Run other) {
+		for (Run r = other; r != null; r = r.parent) if (r == this) return true;
+		return false;
+	}
+
+	/** The error it ended with, for one that called it. */
+	public ScriptError failure() {
+		String text = String.valueOf(failure.containsKey("message") ? failure.get("message") : error).lines().findFirst().orElse("failed");
+		Matcher named = NAMED.matcher(text);
+		return named.matches() ? new ScriptError(named.group(1), named.group(2)) : new ScriptError(text);
+	}
+
+	private static final Pattern NAMED = Pattern.compile("(\\w+): (.*)");
 
 	public long id() {
 		return id;
@@ -98,11 +127,19 @@ public final class Run {
 		if (parent != null) parent.children.remove(this);
 	}
 
-	public synchronized void log(int level, String text) {
-		for (String line : text.split("\n", -1)) {
-			if (log.size() == LINES) log.removeFirst();
-			log.addLast(new Line(++lines, level, line.length() > 2000 ? line.substring(0, 2000) + "…" : line));
-		}
+	public void log(Kind kind, String text) {
+		for (String line : text.split("\n", -1)) add(kind, line, null);
+	}
+
+	/** Tells an agent something, also one that waits for a script that waits for this one. */
+	public void news(Kind kind, String text, Object data) {
+		add(kind, text, data);
+		for (Run r = parent; r != null; r = r.parent) r.add(kind, script + ": " + text, data);
+	}
+
+	private synchronized void add(Kind kind, String text, Object data) {
+		if (log.size() == LINES) log.removeFirst();
+		log.addLast(new Line(++lines, kind, text.length() > 2000 ? text.substring(0, 2000) + "…" : text, data));
 	}
 
 	/** The lines after one of a number. */

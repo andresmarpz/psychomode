@@ -1,5 +1,6 @@
 package dev.psychomode;
 
+import dev.psychomode.agent.Tools;
 import dev.psychomode.api.Plugins;
 
 import java.io.IOException;
@@ -15,7 +16,7 @@ import java.util.HexFormat;
 public final class Bundled {
 	private Bundled() {}
 
-	static String text(String name) {
+	public static String text(String name) {
 		try (InputStream in = Bundled.class.getResourceAsStream("/psychomode/" + name)) {
 			if (in == null) throw new IllegalStateException("the jar has no " + name);
 			return new String(in.readAllBytes(), StandardCharsets.UTF_8).replace("\r\n", "\n");
@@ -35,7 +36,7 @@ public final class Bundled {
 			write(scripts.resolve("api.d.ts"), docs());
 			write(scripts.resolve("tsconfig.json"), text("tsconfig.json"));
 			write(Psychomode.dir().resolve("psychomode-mcp.mjs"), text("psychomode-mcp.mjs"));
-			write(Psychomode.dir().resolve("agent-tools.json"), text("agent-tools.json"));
+			write(Psychomode.dir().resolve("agent-tools.json"), Tools.definitions().toString());
 			for (String name : text("scripts/index.txt").split("\n")) if (!name.isBlank()) script(scripts, name.strip());
 			Config.get().save();
 		} catch (IOException e) {

@@ -40,6 +40,7 @@ public final class Api {
 		WorldApi.register();
 		SchematicApi.register();
 		UiApi.register();
+		AgentApi.register();
 		Internals.register();
 	}
 
@@ -122,5 +123,6 @@ public final class Api {
 		Runnable cancel = WORKING.remove(call);
 		if (cancel != null) cancel.run();
 		UiApi.cancel(call);
+		AgentApi.questions().cancel(call);
 	}
 }

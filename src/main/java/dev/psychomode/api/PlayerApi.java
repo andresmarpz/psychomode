@@ -155,6 +155,10 @@ final class PlayerApi {
 			return null;
 		});
 
+		now("player.halt", a -> {
+			Psychomode.body().halt(a.run());
+			return null;
+		});
 		later("body.take", a -> Psychomode.body().take(a.run(), (int) a.num(0, 0), a.call()));
 		now("body.free", a -> {
 			Psychomode.body().free(a.run());

@@ -164,6 +164,18 @@ public abstract class Turns<R, A> {
 		resolve(call(action), result);
 	}
 
+	/** Ends all that a script does or waits to do; it goes on with the error. */
+	public final void halt(R run) {
+		List<A> its = new ArrayList<>(waiting);
+		if (holder != null) its.addAll(holder.actions);
+		interrupted.forEach(h -> its.addAll(h.actions));
+		for (A a : its) {
+			if (run(a) != run) continue;
+			cancel(call(a));
+			resolve(call(a), new ScriptError("Replaced", "the script has stopped this"));
+		}
+	}
+
 	/** The script stopped waiting for this call. */
 	public final void cancel(long call) {
 		taking.removeIf(t -> t.call == call);

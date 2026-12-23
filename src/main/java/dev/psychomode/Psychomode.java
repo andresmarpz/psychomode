@@ -3,6 +3,7 @@ package dev.psychomode;
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.psychomode.act.Body;
 import dev.psychomode.agent.Bridge;
+import dev.psychomode.api.AgentApi;
 import dev.psychomode.api.Events;
 import dev.psychomode.api.Plugins;
 import dev.psychomode.api.UiApi;
@@ -79,12 +80,14 @@ public final class Psychomode implements ClientModInitializer {
 		});
 		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
 			if (body != null) scripts.stopAll();
+			UiApi.flush();
 			Bridge.stop();
 		});
 		ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> starting = 20);
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(() -> {
 			starting = -1;
 			if (body != null) scripts.stopAll();
+			UiApi.flush();
 		}));
 		ClientTickEvents.START_CLIENT_TICK.register(Psychomode::beforeTick);
 		ClientTickEvents.END_CLIENT_TICK.register(Psychomode::afterTick);
@@ -129,7 +132,9 @@ public final class Psychomode implements ClientModInitializer {
 				}
 			}
 		}
+		UiApi.tick();
 		if (scripts.alive().isEmpty()) return;
+		AgentApi.questions().tick(System.currentTimeMillis());
 		Events.tick(mc.player);
 		Engine.pump(false, TICK_BUDGET);
 	}
@@ -151,6 +156,7 @@ public final class Psychomode implements ClientModInitializer {
 	/** Forgets what a script that ended has left behind. */
 	public static void forget(Run run) {
 		UiApi.forget(run);
+		AgentApi.questions().forget(run);
 	}
 
 	private static final SystemToast.SystemToastId TOAST = new SystemToast.SystemToastId();

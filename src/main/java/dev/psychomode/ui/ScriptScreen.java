@@ -32,7 +32,7 @@ import java.util.function.Consumer;
 /** One script: its options and what it has logged. */
 final class ScriptScreen extends Screen {
 	private static final int GREY = 0xFFAAAAAA;
-	private static final int[] LEVELS = {0xFFDDDDDD, 0xFFFFFF55, 0xFFFF5555};
+	private static final int RED = 0xFFFF5555;
 
 	private final Screen parent;
 	private final ScriptFile file;
@@ -95,7 +95,7 @@ final class ScriptScreen extends Screen {
 		if (logged != null) {
 			out.add(new Row(logged));
 			for (Run.Line l : logged.log(0)) {
-				text(out, l.text(), LEVELS[l.level()]);
+				text(out, l.text(), color(l.kind()));
 				lines = l.number();
 			}
 		}
@@ -103,6 +103,15 @@ final class ScriptScreen extends Screen {
 		boolean end = scroll >= rows.maxScrollAmount() - 4 && scroll > 0;
 		rows.replaceEntries(out);
 		rows.setScrollAmount(end ? rows.maxScrollAmount() : scroll);
+	}
+
+	private static int color(Run.Kind kind) {
+		return switch (kind) {
+			case LOG -> 0xFFDDDDDD;
+			case WARNING -> 0xFFFFFF55;
+			case ERROR, DIED -> RED;
+			case ASKS, TELLS, CONTROLS -> 0xFF55FFFF;
+		};
 	}
 
 	private void text(List<Row> out, String text, int color) {
@@ -121,7 +130,7 @@ final class ScriptScreen extends Screen {
 				box.setValue(value instanceof Double d && d == Math.rint(d) ? String.valueOf(d.longValue()) : value.toString());
 				box.setResponder(text -> {
 					boolean good = !number || text.matches("-?\\d+(\\.\\d+)?");
-					box.setTextColor(good ? EditBox.DEFAULT_TEXT_COLOR : LEVELS[2]);
+					box.setTextColor(good ? EditBox.DEFAULT_TEXT_COLOR : RED);
 					if (good) set.accept(number ? (Object) Double.parseDouble(text) : text);
 				});
 				yield box;

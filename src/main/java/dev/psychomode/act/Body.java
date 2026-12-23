@@ -115,6 +115,11 @@ public final class Body {
 		return turns.start(action);
 	}
 
+	/** Ends all that a script does with the character. */
+	public void halt(Run run) {
+		turns.halt(run);
+	}
+
 	/** The script stopped waiting for this call. */
 	public void cancel(long call) {
 		turns.cancel(call);

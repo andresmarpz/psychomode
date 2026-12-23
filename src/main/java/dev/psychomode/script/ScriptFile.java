@@ -1,5 +1,7 @@
 package dev.psychomode.script;
 
+import dev.psychomode.engine.ScriptError;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -106,6 +108,24 @@ public record ScriptFile(String file, String name, String description, boolean b
 		Matcher m = EXPORT.matcher(code.replace("\r\n", "\n"));
 		while (m.find()) out.append(m.group()).append("\n\n");
 		return out.toString();
+	}
+
+	/** New values for some options, as the types they have. */
+	Map<String, Object> some(Map<?, ?> given) {
+		Map<String, Object> out = new LinkedHashMap<>();
+		given.forEach((name, v) -> {
+			Param p = params.stream().filter(o -> o.name.equals(name)).findFirst().orElseThrow(() -> new ScriptError("TypeError", "there is no option " + name + " in " + usage()));
+			String text = String.valueOf(v);
+			boolean good = switch (p.type) {
+				case "number" -> v instanceof Number;
+				case "boolean" -> v instanceof Boolean;
+				case "choice" -> p.choices.contains(text);
+				default -> v instanceof String;
+			};
+			if (!good) throw new ScriptError("TypeError", name + " must be a " + (p.choices.isEmpty() ? p.type : "choice of " + String.join(", ", p.choices)) + ", not " + text);
+			out.put(p.name, v);
+		});
+		return out;
 	}
 
 	/** The options a run gets: the defaults, then what was saved, then what the caller says. */

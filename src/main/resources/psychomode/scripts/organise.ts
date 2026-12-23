@@ -6,8 +6,8 @@
 // @param look number 5 Looks again into chests it has not seen for so many minutes
 // @param go choice(ask|show|yes) ask Ask before it begins, only show the plan, or just do it
 // @param guard boolean true Fight and eat meanwhile
-import { distance } from './lib.ts'
-import { Job, LOST, areas, carried, fail, guard, inside, kind, list, minus, noted, plus, putKind, reachable, stackOf, survey, takeKind, within, words, type Chest } from './base.ts'
+import { distance, kind, stackOf, type Chest } from './lib.ts'
+import { Job, LOST, areas, carried, fail, guard, inside, list, minus, noted, plus, putKind, reachable, survey, takeKind, within, words } from './base.ts'
 import { group, layout, matcher, parseRules, routing, type About, type Placing, type Spot, type Stop } from './layout.ts'
 import { slots, total, type Count } from './plan.ts'
 

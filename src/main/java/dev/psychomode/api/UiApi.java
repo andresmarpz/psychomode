@@ -1,10 +1,10 @@
 package dev.psychomode.api;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
+import dev.psychomode.Json;
 import dev.psychomode.Psychomode;
 import dev.psychomode.engine.Engine;
 import dev.psychomode.engine.ScriptError;
+import dev.psychomode.script.History;
 import dev.psychomode.script.Run;
 import dev.psychomode.ui.AskScreen;
 import net.minecraft.client.Minecraft;
@@ -27,9 +27,7 @@ import net.minecraft.world.scores.PlayerTeam;
 import net.minecraft.world.scores.Scoreboard;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -37,8 +35,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import static dev.psychomode.api.Api.later;
 import static dev.psychomode.api.Api.now;
@@ -104,7 +100,7 @@ public final class UiApi {
 			var finish = Api.finish(a, v -> v, () -> Psychomode.scripts().stop(child));
 			child.then = () -> finish.accept(switch (child.state()) {
 				case DONE -> child.result;
-				case FAILED -> failure(child);
+				case FAILED -> new ScriptError(child.failure().name, child.failure().getMessage() + " in " + child.script);
 				default -> new ScriptError("Stopped", child.name + " was stopped");
 			});
 			return Engine.PENDING;
@@ -115,6 +111,7 @@ public final class UiApi {
 			Psychomode.scripts().stop(r);
 			return true;
 		});
+		now("scripts.history", a -> History.of(a.has(0) ? a.text(0) : a.run().script));
 		now("scripts.send", a -> {
 			Events.send(a.text(0), a.get(1));
 			return null;
@@ -133,7 +130,7 @@ public final class UiApi {
 			Map<String, Object> m = memory();
 			if (a.has(1)) m.put(a.text(0), a.get(1));
 			else m.remove(a.text(0));
-			save(memoryFile(world()), m);
+			unsaved = Math.max(unsaved, 1);
 			return null;
 		});
 	}
@@ -160,13 +157,6 @@ public final class UiApi {
 		a.options(1).values().forEach((k, v) -> args.put(k.toString(), v));
 		if (a.text(0).equalsIgnoreCase(a.run().script)) throw new ScriptError("a script can't start itself again");
 		return args;
-	}
-
-	/** The error a script ended with, for the one that called it. */
-	private static ScriptError failure(Run run) {
-		String error = run.error.lines().findFirst().orElse("failed");
-		Matcher named = Pattern.compile("(\\w+): (.*)").matcher(error);
-		return named.matches() ? new ScriptError(named.group(1), named.group(2) + " in " + run.script) : new ScriptError(error + " in " + run.script);
 	}
 
 	// ---------- marks in the world ----------
@@ -224,7 +214,6 @@ public final class UiApi {
 
 	// ---------- what scripts remember ----------
 
-	private static final Gson GSON = new GsonBuilder().serializeNulls().create();
 	private static final Map<String, Map<String, Object>> STORES = new HashMap<>();
 
 	/** The memory of the world that is open, for all scripts together. */
@@ -242,13 +231,14 @@ public final class UiApi {
 	}
 
 	private static Path memoryFile(String world) {
-		return Psychomode.dir().resolve("memory").resolve(world.replaceAll("[^\\w\\-]", "_") + "_" + Integer.toHexString(world.hashCode()) + ".json");
+		return Psychomode.dir().resolve("memory").resolve(Json.file(world));
 	}
 
 	private static Map<String, Object> memory() {
 		String world = world();
 		if (!world.equals(remembered)) {
-			memory = read(memoryFile(world));
+			flush();
+			memory = Json.read(memoryFile(world));
 			remembered = world;
 		}
 		return memory;
@@ -259,27 +249,31 @@ public final class UiApi {
 	}
 
 	private static Map<String, Object> store(Run run) {
-		return STORES.computeIfAbsent(run.script, name -> read(file(run)));
-	}
-
-	@SuppressWarnings("unchecked")
-	private static Map<String, Object> read(Path file) {
-		try {
-			if (Files.exists(file)) return new TreeMap<>((Map<String, Object>) GSON.fromJson(Files.readString(file), Map.class));
-		} catch (IOException | RuntimeException e) {
-			Psychomode.LOG.warn("{} can't be read", file.getFileName(), e);
-		}
-		return new TreeMap<>();
+		return STORES.computeIfAbsent(run.script, name -> Json.read(file(run)));
 	}
 
 	private static void save(Path file, Map<String, Object> values) {
 		try {
-			Path part = file.resolveSibling(file.getFileName() + ".part");
-			Files.createDirectories(file.getParent());
-			Files.writeString(part, GSON.toJson(values));
-			Files.move(part, file, StandardCopyOption.REPLACE_EXISTING);
+			Json.save(file, values);
 		} catch (IOException e) {
 			throw new ScriptError("the value could not be saved: " + e.getMessage());
+		}
+	}
+
+	private static int unsaved;
+
+	/** Writes what is new in the memory, at most once a second: jobs note many chests one after another. */
+	public static void tick() {
+		if (unsaved > 0 && ++unsaved > 20) flush();
+	}
+
+	public static void flush() {
+		if (unsaved == 0) return;
+		unsaved = 0;
+		try {
+			Json.save(memoryFile(remembered), memory);
+		} catch (IOException e) {
+			Psychomode.LOG.error("the memory of this world could not be saved", e);
 		}
 	}
 }

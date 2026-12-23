@@ -1,8 +1,10 @@
 package dev.psychomode.api;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import dev.psychomode.Psychomode;
 import dev.psychomode.act.Items;
 import dev.psychomode.engine.Engine;
+import dev.psychomode.script.Run;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -83,7 +85,10 @@ public final class Events {
 			emit("hurt", () -> map("health", now, "lost", lost));
 		}
 		health = now;
-		if (p.isDeadOrDying() && !dead) emit("death", () -> PlayerApi.pos(p.position()));
+		if (p.isDeadOrDying() && !dead) {
+			emit("death", () -> PlayerApi.pos(p.position()));
+			Psychomode.scripts().news(Run.Kind.DIED, "the character died at " + p.blockPosition().toShortString());
+		}
 		dead = p.isDeadOrDying();
 		if (p.containerMenu != menu) {
 			menu = p.containerMenu;
