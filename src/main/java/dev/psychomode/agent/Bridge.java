@@ -184,7 +184,8 @@ public final class Bridge {
 			x.sendResponseHeaders(status, -1);
 			return;
 		}
-		byte[] bytes = new Gson().toJson(body).getBytes(StandardCharsets.UTF_8);
+		// With what is null in a result.
+		byte[] bytes = new GsonBuilder().serializeNulls().create().toJson(body).getBytes(StandardCharsets.UTF_8);
 		x.getResponseHeaders().set("Content-Type", "application/json");
 		x.sendResponseHeaders(status, bytes.length);
 		x.getResponseBody().write(bytes);

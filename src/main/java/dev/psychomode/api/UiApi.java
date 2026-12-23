@@ -37,8 +37,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import static dev.psychomode.api.Api.later;
 import static dev.psychomode.api.Api.now;
@@ -164,9 +162,8 @@ public final class UiApi {
 
 	/** The error a script ended with, for the one that called it. */
 	private static ScriptError failure(Run run) {
-		String error = run.error.lines().findFirst().orElse("failed");
-		Matcher named = Pattern.compile("(\\w+): (.*)").matcher(error);
-		return named.matches() ? new ScriptError(named.group(1), named.group(2) + " in " + run.script) : new ScriptError(error + " in " + run.script);
+		ScriptError e = run.failure();
+		return new ScriptError(e.name, e.getMessage() + " in " + run.script);
 	}
 
 	// ---------- marks in the world ----------

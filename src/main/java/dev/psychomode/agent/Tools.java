@@ -1,12 +1,9 @@
 package dev.psychomode.agent;
 
 import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.google.gson.JsonPrimitive;
-import com.google.gson.JsonSerializer;
 import com.mojang.blaze3d.platform.NativeImage;
 import dev.psychomode.Bundled;
 import dev.psychomode.Psychomode;
@@ -41,9 +38,7 @@ import java.util.concurrent.TimeoutException;
 final class Tools {
 	private Tools() {}
 
-	/** A script's numbers are all doubles; whole ones are written as such. */
-	private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().serializeSpecialFloatingPointValues()
-		.registerTypeAdapter(Double.class, (JsonSerializer<Double>) (d, type, c) -> d == Math.rint(d) && Math.abs(d) < 1e15 ? new JsonPrimitive(d.longValue()) : new JsonPrimitive(d)).create();
+	private static final Gson GSON = new Gson();
 	private static final int LONGEST = 24_000;
 
 	private static String resource(String name) {
@@ -92,6 +87,13 @@ final class Tools {
 
 	private static JsonObject text(String text, boolean error) {
 		return whole(text.length() > LONGEST ? text.substring(0, LONGEST) + "\n… (cut; " + text.length() + " characters)" : text, error);
+	}
+
+	/** As text for a reader, and as data for a program, which may get only that. */
+	private static JsonObject both(String text, JsonObject data) {
+		JsonObject out = text(text, false);
+		out.add("structuredContent", data);
+		return out;
 	}
 
 	/** Never cut. */
@@ -167,6 +169,7 @@ final class Tools {
 		Run run = game(() -> code
 			? Psychomode.scripts().launch(name, args.get("code").getAsString(), given)
 			: Psychomode.scripts().launch(args.get("script").getAsString(), given, null));
+		if (code && args.get("code").getAsString().stripTrailing().endsWith("}")) game(() -> told.blocks.add(run));
 		return waitFor(run, args.has("wait") ? args.get("wait").getAsDouble() : 15, told);
 	}
 
@@ -176,6 +179,8 @@ final class Tools {
 		final Map<Run, Long> lines = new WeakHashMap<>();
 		final Set<Run> ends = java.util.Collections.newSetFromMap(new WeakHashMap<>());
 		final Set<Integer> questions = new HashSet<>();
+		/** Those whose code ends with a block. */
+		final Set<Run> blocks = java.util.Collections.newSetFromMap(new WeakHashMap<>());
 		/** When it last got something that a script told. */
 		final Map<Run, Long> heard = new WeakHashMap<>();
 	}
@@ -211,67 +216,122 @@ final class Tools {
 		while (System.nanoTime() < until && !game(test)) Thread.sleep(50);
 	}
 
-	/** Waits until a script ends or there is news of it, and tells what is new about it. */
+	/** Waits until a script ends or there is news of it, and tells what is new about it. One that failed is no error of the call. */
 	private static JsonObject waitFor(Run run, double seconds, Told told) throws Exception {
 		await(seconds, () -> !run.alive() || news(run, told));
-		return game(() -> text(report(run, told), run.state() == Run.State.FAILED));
+		return game(() -> {
+			JsonObject r = report(run, told);
+			return both(Report.text(r), r);
+		});
 	}
 
-	private static String report(Run run, Told told) {
-		var open = AgentApi.questions().open().stream().filter(q -> run.waitsFor(q.run())).toList();
-		StringBuilder out = new StringBuilder(run.name + ": " + run.state().name().toLowerCase());
-		out.append(" after ").append(((run.alive() ? System.currentTimeMillis() : run.ended) - run.started) / 100 / 10.0).append(" s");
-		if (!run.status.isEmpty()) out.append(" · ").append(run.status);
-		if (run.progress >= 0) out.append(" · ").append(Math.round(run.progress * 100)).append(" %");
-		String doing = run.alive() ? Psychomode.body().doing(run) : "";
-		if (!doing.isEmpty()) out.append("\nnow: ").append(doing);
-		if (run.alive() && Psychomode.body().blocked()) out.append("\nIt waits for the player to close the screen that is open: ").append(Minecraft.getInstance().gui.screen().getTitle().getString());
-		if (Psychomode.scripts().paused() && run.alive()) out.append("\nThe player has taken the controls; scripts go on when they give them back.");
-		long seen = told.lines.getOrDefault(run, 0L);
-		for (Run.Line l : run.log(seen)) {
-			seen = l.number();
-			if (l.news() == Run.News.TOLD) told.heard.put(run, System.currentTimeMillis());
-			// It comes below.
-			if (open.stream().anyMatch(q -> l.text().startsWith("asks (question " + q.id() + ")"))) continue;
-			out.append('\n').append(l.news() != Run.News.NO ? "news: " : l.level() == 2 ? "error: " : l.level() == 1 ? "warning: " : "").append(l.text());
+	private static JsonObject report(Run run, Told told) {
+		JsonObject out = new JsonObject();
+		out.addProperty("script", run.script);
+		out.addProperty("name", run.name);
+		out.addProperty("state", run.state().name().toLowerCase());
+		out.addProperty("seconds", ((run.alive() ? System.currentTimeMillis() : run.ended) - run.started) / 100 / 10.0);
+		if (!run.status.isEmpty()) out.addProperty("status", run.status);
+		if (run.progress >= 0) out.addProperty("progress", run.progress);
+		if (run.alive()) {
+			String doing = Psychomode.body().doing(run);
+			if (!doing.isEmpty()) out.addProperty("doing", doing);
+			List<String> waiting = new ArrayList<>();
+			if (Psychomode.body().blocked()) waiting.add("It waits for the player to close the screen that is open: " + Minecraft.getInstance().gui.screen().getTitle().getString());
+			if (Psychomode.scripts().paused()) waiting.add("The player has taken the controls; scripts go on when they give them back.");
+			if (!waiting.isEmpty()) out.addProperty("waiting", String.join("\n", waiting));
 		}
-		told.lines.put(run, seen);
-		if (!run.alive()) told.ends.add(run);
+		var open = AgentApi.questions().open().stream().filter(q -> run.waitsFor(q.run())).toList();
+		List<Run.Line> lines = run.log(told.lines.getOrDefault(run, 0L));
+		if (!lines.isEmpty()) told.lines.put(run, lines.getLast().number());
+		else told.lines.putIfAbsent(run, 0L);
+		if (lines.stream().anyMatch(l -> l.news() == Run.News.TOLD)) told.heard.put(run, System.currentTimeMillis());
+		// Open questions come by themselves.
+		Report.log(out, lines.stream().filter(l -> open.stream().noneMatch(q -> l.text().startsWith("asks (question " + q.id() + ")"))).toList());
+		JsonArray questions = new JsonArray();
 		// They wake an agent once, but are told as long as they are open.
 		for (var q : open) {
 			told.questions.add(q.id());
-			out.append("\nopen question ").append(q.id()).append(", for ").append(Math.max(0, (q.until() - System.currentTimeMillis()) / 1000)).append(" s more: ").append(q.text());
-			if (q.data() != null) out.append(' ').append(GSON.toJson(q.data()));
+			JsonObject question = new JsonObject();
+			question.addProperty("id", q.id());
+			question.addProperty("seconds", Math.max(0, (q.until() - System.currentTimeMillis()) / 1000));
+			question.addProperty("text", q.text());
+			if (q.data() != null) question.add("data", Report.tree(q.data()));
+			questions.add(question);
 		}
-		if (run.state() == Run.State.DONE && run.result != null) out.append("\nresult: ").append(GSON.toJson(run.result));
-		return out.toString();
+		out.add("questions", questions);
+		if (!run.alive()) told.ends.add(run);
+		if (run.state() == Run.State.DONE) Report.result(out, run.result, told.blocks.contains(run));
+		if (run.state() == Run.State.FAILED) {
+			JsonObject error = new JsonObject();
+			ScriptError failure = run.failure();
+			error.addProperty("name", failure.name);
+			error.addProperty("message", failure.getMessage());
+			if (run.result instanceof Map<?, ?> e && e.get("line") instanceof Double line && line > 0) error.addProperty("line", line.intValue());
+			out.add("error", error);
+		}
+		return out;
+	}
+
+	private static JsonObject player(LocalPlayer p) {
+		JsonObject out = new JsonObject();
+		out.addProperty("name", p.getName().getString());
+		out.addProperty("dimension", p.level().dimension().identifier().getPath());
+		out.addProperty("x", Math.round(p.getX() * 100) / 100.0);
+		out.addProperty("y", Math.round(p.getY() * 100) / 100.0);
+		out.addProperty("z", Math.round(p.getZ() * 100) / 100.0);
+		out.addProperty("health", p.getHealth());
+		out.addProperty("food", p.getFoodData().getFoodLevel());
+		return out;
 	}
 
 	private static JsonObject status(JsonObject args, Told told) throws Exception {
-		if (args.has("script")) {
-			String name = args.get("script").getAsString();
-			Run run = game(() -> Psychomode.scripts().byName(name));
-			if (run == null) return text("No script " + name + " has run.", true);
-			return waitFor(run, args.has("wait") ? args.get("wait").getAsDouble() : 0, told);
-		}
-		boolean waits = args.has("wait") && args.get("wait").getAsDouble() > 0;
-		if (waits) await(args.get("wait").getAsDouble(), () -> Psychomode.scripts().alive().isEmpty() || Psychomode.scripts().all().stream().anyMatch(r -> r.parent == null && news(r, told)));
+		Run one = args.has("script") ? game(() -> Psychomode.scripts().byName(args.get("script").getAsString())) : null;
+		if (one == null && args.has("script")) return text("No script " + args.get("script").getAsString() + " has run.", true);
+		double wait = args.has("wait") ? args.get("wait").getAsDouble() : 0;
+		if (one != null) await(wait, () -> !one.alive() || news(one, told));
+		else if (wait > 0) await(wait, () -> Psychomode.scripts().alive().isEmpty() || Psychomode.scripts().all().stream().anyMatch(r -> r.parent == null && news(r, told)));
 		return game(() -> {
+			JsonObject data = new JsonObject();
 			StringBuilder out = new StringBuilder();
 			LocalPlayer p = Minecraft.getInstance().player;
 			if (p == null) {
 				out.append("Not in a world.");
 			} else {
+				data.add("player", player(p));
 				out.append("%s at %.1f %.1f %.1f, health %.0f, food %d".formatted(p.getName().getString(), p.getX(), p.getY(), p.getZ(), p.getHealth(), p.getFoodData().getFoodLevel()));
 			}
-			if (Psychomode.scripts().broken() != null) out.append('\n').append(Psychomode.scripts().broken());
+			data.addProperty("paused", Psychomode.scripts().paused());
 			if (Psychomode.scripts().paused()) out.append("\nThe player has the controls; scripts are paused.");
-			for (Run r : Psychomode.scripts().all()) if (r.alive() || r.parent == null && news(r, told)) out.append("\n\n").append(report(r, told));
-			if (waits) return text(out.toString(), false);
-			List<String> files = new ArrayList<>();
-			for (ScriptFile f : Psychomode.scripts().files()) files.add(f.usage() + (f.description().isEmpty() ? "" : ": " + f.description()));
-			out.append("\n\nSaved scripts, with their args as they are when left out:\n").append(String.join("\n", files));
-			return text(out.toString(), false);
+			if (Psychomode.scripts().broken() != null) {
+				data.addProperty("broken", Psychomode.scripts().broken());
+				out.append('\n').append(Psychomode.scripts().broken());
+			}
+			JsonArray scripts = new JsonArray();
+			data.add("scripts", scripts);
+			if (one != null) {
+				JsonObject r = report(one, told);
+				scripts.add(r);
+				return both(Report.text(r), data);
+			}
+			for (Run r : Psychomode.scripts().all()) {
+				if (!r.alive() && (r.parent != null || !news(r, told))) continue;
+				JsonObject o = report(r, told);
+				scripts.add(o);
+				out.append("\n\n").append(Report.text(o));
+			}
+			if (wait > 0) return both(out.toString(), data);
+			JsonArray saved = new JsonArray();
+			data.add("saved", saved);
+			out.append("\n\nSaved scripts, with their args as they are when left out:");
+			for (ScriptFile f : Psychomode.scripts().files()) {
+				JsonObject o = new JsonObject();
+				o.addProperty("usage", f.usage());
+				o.addProperty("description", f.description());
+				saved.add(o);
+				out.append('\n').append(f.usage()).append(f.description().isEmpty() ? "" : ": " + f.description());
+			}
+			return both(out.toString(), data);
 		});
 	}
 
@@ -303,7 +363,7 @@ final class Tools {
 			Run run = Psychomode.scripts().byName(args.get("script").getAsString());
 			if (run == null || !run.alive()) return text("That script is not running.", true);
 			Psychomode.scripts().stop(run);
-			return text(report(run, told), false);
+			return text(Report.text(report(run, told)), false);
 		});
 	}
 

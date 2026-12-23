@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const child = spawn(join(resolve(root, process.env.PSYCHOMODE_RUN ?? 'run'), 'psychomode', 'psychomode-mcp.exe'), [], { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true })
@@ -18,7 +19,7 @@ const ask = (method, params) => new Promise((done, reject) => {
   setTimeout(() => reject(new Error(`no answer to ${method}`)), 90_000).unref()
 })
 /** `agent` is the session that OpenCode would name. */
-const tool = async (name, args = {}, agent = 'ses_one') => { const { result } = await ask('tools/call', { name, arguments: args, _meta: { 'ai.opencode/sessionID': agent } }); return { text: result.content[0].text, error: !!result.isError } }
+const tool = async (name, args = {}, agent = 'ses_one') => { const { result } = await ask('tools/call', { name, arguments: args, _meta: { 'ai.opencode/sessionID': agent } }); return { text: result.content[0].text, error: !!result.isError, data: result.structuredContent } }
 /** Asks for the status of a script until there is an open question, as an agent would. */
 async function question(script) {
   for (let i = 0; i < 100; i++) {
@@ -116,6 +117,53 @@ try {
     const news = a.text.match(/^news: the character died at (\S+) (\S+) (\S+)$/m), { at, dead } = JSON.parse(b.text.match(/^result: (.*)$/m)?.[1] ?? '{}')
     return news && at && !dead && [at.x, at.y, at.z].every((v, i) => Math.floor(v) === +news[i + 1]) || [a, b]
   })
+  // Results as data: what Code Mode gets, and nothing else.
+  const { tools } = (await ask('tools/list')).result
+  /** What is wrong with a value by a schema. Nothing may be there that the schema does not name. */
+  const against = (schema, v, at = '') => {
+    const type = v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v
+    if (schema.type && schema.type !== type) return [`${at} is ${type}`]
+    if (schema.enum && !schema.enum.includes(v)) return [`${at} is ${v}`]
+    if (type === 'array' && schema.items) return v.flatMap((x, i) => against(schema.items, x, `${at}[${i}]`))
+    if (type !== 'object' || !schema.properties) return []
+    return [...(schema.required ?? []).filter((k) => !(k in v)).map((k) => `${at}.${k} is missing`), ...Object.entries(v).flatMap(([k, x]) => schema.properties[k] ? against(schema.properties[k], x, `${at}.${k}`) : [`${at}.${k} is not in the schema`])]
+  }
+  const fits = (name, data) => against(tools.find((t) => t.name === name).outputSchema, data)
+  await check('a script gives its result as data', async () => {
+    const { data, text } = await tool('run', { name: 'gives', code: "console.log('one')\nconsole.warn('two')\nui.status('half', 0.5)\n;({ placed: 7, rate: 1.5, none: null, at: [{ x: 1 }] })" })
+    return !fits('run', data).length && data.state === 'done' && data.progress === 0.5 && data.status === 'half' && isDeepStrictEqual(data.log, [{ level: 'info', text: 'one' }, { level: 'warning', text: 'two' }])
+      && isDeepStrictEqual(data.result, { placed: 7, rate: 1.5, none: null, at: [{ x: 1 }] }) && /^result: \{"placed":7/m.test(text) || [fits('run', data), data, text]
+  })
+  await check('one that fails says why as data, and is no error of the tool', async () => {
+    const { data, error } = await tool('run', { name: 'fails', code: "// @background\nconst nothing = 1\nawait player.goTo({ x: 200, y: 101, z: 200000 })" })
+    return !error && !fits('run', data).length && data.state === 'failed' && data.error.name === 'NoPath' && data.error.message.startsWith('there is no way') && data.error.line === 3 && !('result' in data) || [error, fits('run', data), data]
+  })
+  await check('a question is data too, and so is the status', async () => {
+    const { data } = await tool('run', { name: 'asks-data', code: "// @background\nawait agent.ask('Which?', { data: { of: ['a', 'b'] }, seconds: 20, otherwise: null })", wait: 20 }), [q] = data.questions
+    if (fits('run', data).length || q?.text !== 'Which?' || q.data.of[1] !== 'b') return [fits('run', data), data]
+    const s = (await tool('status', { script: 'asks-data' })).data, all = (await tool('status')).data, a = (await tool('answer', { question: q.id, answer: 'b', wait: 20 })).data
+    return !fits('status', s).length && !fits('status', all).length && !fits('answer', a).length && s.scripts.length === 1 && s.scripts[0].questions[0].id === q.id
+      && all.player.dimension === 'overworld' && all.saved.some((f) => f.usage.startsWith('gather(')) && a.result === 'b' || [s, all, a]
+  })
+  await check('a value that is lost in a block is told of', async () => {
+    const a = await tool('run', { name: 'lost', code: 'if (ticks() >= 0) {\n  5\n}' }), b = await tool('run', { name: 'nothing', code: 'ticks()\nundefined' })
+    return a.data.result === null && /inside a block/.test(a.data.note) && a.text.includes('inside a block') && !b.data.note || [a, b]
+  })
+  await check('what is too long is left out, and it says so', async () => {
+    const a = await tool('run', { name: 'long', code: "for (let i = 0; i < 300; i++) console.log(i + 'x'.repeat(200))\n'y'.repeat(200000)" })
+    return !fits('run', a.data).length && !('result' in a.data) && /200002 characters/.test(a.data.note) && a.data.skipped + a.data.log.length === 300 && a.data.log.at(-1).text.startsWith('299x') || [a.data.note, a.data.skipped, a.data.log.length]
+  })
+  await check('it runs a script, and again with better options, by the numbers', async () => {
+    const code = "await player.goTo({ x: 190, y: 101, z: 200 })\nconst from = ticks()\nawait player.goTo({ x: 210, y: 101, z: 200 }, { sprint: args.sprint })\n;({ ticks: ticks() - from })"
+    await tool('run', { name: 'set', code: "import { arena } from './test/check.ts'\nawait arena()", wait: 40 })
+    let best
+    for (const args of [{ sprint: false }, { sprint: true }]) {
+      const { data } = await tool('run', { name: 'walks', code, args, wait: 30 })
+      if (data.state !== 'done') return data
+      if (!best || data.result.ticks < best.ticks) best = { ...args, ticks: data.result.ticks }
+    }
+    return best.sprint || best
+  })
   // New orders for a script that runs.
   const code = (name, text, wait = 40) => tool('run', { name, code: text, wait })
   const until = async (script, seen) => {
@@ -127,7 +175,7 @@ try {
     return 'nothing'
   }
   await check('gather gets another block while it runs, stops with the first at once, and keeps out of areas', async () => {
-    const set = await code('set', "import { arena, command } from './test/check.ts'\nawait arena()\ncommand('fill 191 101 212 209 101 212 oak_log', 'fill 197 101 190 201 101 190 birch_log')\nawait until(() => world.is({ x: 201, y: 101, z: 190 }, 'birch_log') && world.is({ x: 209, y: 101, z: 212 }, 'oak_log'), 100)\nconst marked = memory.get('areas')\nmemory.set('areas', [{ name: 'garden', use: 'keep out', dimension: 'overworld', from: { x: 197, y: 100, z: 190 }, to: { x: 198, y: 104, z: 190 } }])\nmarked ?? null")
+    const set = await code('set', "import { arena, command } from './test/check.ts'\nawait arena()\ncommand('fill 191 101 212 209 101 212 oak_log', 'fill 197 101 190 201 101 190 birch_log')\nawait until(() => world.is({ x: 201, y: 101, z: 190 }, 'birch_log') && world.is({ x: 209, y: 101, z: 212 }, 'oak_log'), 100)\nconst marked = memory.get('areas')\nmemory.set('areas', [{ name: 'garden', use: 'keep out', dimension: 'overworld', from: { x: 197, y: 100, z: 190 }, to: { x: 198, y: 104, z: 190 } }])\n;({ marked: marked ?? null })")
     if (!/^Set: done/m.test(set.text)) return set
     const left = "const left = () => { let n = 0; for (let x = 191; x <= 209; x++) if (world.is({ x, y: 101, z: 212 }, 'oak_log')) n++; return n }\n"
     const number = (a) => JSON.parse(a.text.match(/^result: (.*)$/m)[1])
@@ -137,7 +185,7 @@ try {
     const sent = await tool('send', { script: 'gather', type: 'retarget', value: { block: 'birch_log', count: 5 }, wait: 60 })
     // Two of the five birch logs are in the area.
     const [after, oak, birch, kept] = number(await code('count', left + "[left(), inventory.count('oak_log'), inventory.count('birch_log'), [197, 198].every((x) => world.is({ x, y: 101, z: 190 }, 'birch_log'))]"))
-    const marked = number(set)
+    const { marked } = set.data.result
     await code('areas back', marked ? `memory.set('areas', ${JSON.stringify(marked)})` : "memory.set('areas')")
     return /^Gather: done/m.test(sent.text) && /^result: 3$/m.test(sent.text) && birch === 3 && kept && before - after <= 1 && oak === 19 - after || [before, after, oak, birch, kept, sent]
   })

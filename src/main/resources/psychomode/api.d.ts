@@ -2,6 +2,7 @@
 // the game's own controls: they look, walk, click and hold keys like a player. This file is replaced on every start.
 //
 // Top-level await works, and a script ends when its code does; `await forever()` keeps it going for its events.
+// What a script returns is its last expression at the top level; one inside a block, such as of if or for, is lost.
 // Calls marked async must be awaited, one after another or together: two actions of one script run at the same time
 // when they use different things (legs, hands), so it can walk and build. A newer action that needs the same thing
 // replaces the older, which fails with "Replaced".

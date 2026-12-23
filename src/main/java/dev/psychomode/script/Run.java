@@ -1,10 +1,13 @@
 package dev.psychomode.script;
 
 import dev.psychomode.engine.Engine;
+import dev.psychomode.engine.ScriptError;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** A script that runs, or did. */
 public final class Run {
@@ -105,6 +108,13 @@ public final class Run {
 		end = state;
 		ended = System.currentTimeMillis();
 		if (parent != null) parent.children.remove(this);
+	}
+
+	/** The error it ended with, by its name and without the places in the code. */
+	public ScriptError failure() {
+		String first = error.lines().findFirst().orElse("failed");
+		Matcher named = Pattern.compile("(\\w+): (.*)").matcher(first);
+		return named.matches() ? new ScriptError(named.group(1), named.group(2)) : new ScriptError(first);
 	}
 
 	public void log(int level, String text) {
