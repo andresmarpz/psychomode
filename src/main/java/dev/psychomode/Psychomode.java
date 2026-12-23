@@ -79,12 +79,14 @@ public final class Psychomode implements ClientModInitializer {
 		});
 		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
 			if (body != null) scripts.stopAll();
+			UiApi.flush();
 			Bridge.stop();
 		});
 		ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> starting = 20);
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(() -> {
 			starting = -1;
 			if (body != null) scripts.stopAll();
+			UiApi.flush();
 		}));
 		ClientTickEvents.START_CLIENT_TICK.register(Psychomode::beforeTick);
 		ClientTickEvents.END_CLIENT_TICK.register(Psychomode::afterTick);
@@ -129,6 +131,7 @@ public final class Psychomode implements ClientModInitializer {
 				}
 			}
 		}
+		UiApi.tick();
 		if (scripts.alive().isEmpty()) return;
 		Events.tick(mc.player);
 		Engine.pump(false, TICK_BUDGET);

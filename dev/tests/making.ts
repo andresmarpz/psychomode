@@ -3,7 +3,7 @@ import { arena, check, command, done, error } from './test/check.ts'
 import { chests, clear, dress, fetch, make, smelt, stash, survey } from './lib.ts'
 
 const near = (block: string) => world.find(block, { range: 14 })
-store.set('chests')
+for (const k in memory.get()) if (k.startsWith('chest ')) memory.set(k)
 
 await arena({ oak_log: 3, cobblestone: 8, raw_iron: 3, coal: 1 })
 await check('a pickaxe out of logs, stone and raw iron', async () => await make('iron_pickaxe') && inventory.count('iron_pickaxe') === 1)
@@ -29,6 +29,7 @@ command('setblock 204 101 204 chest', 'setblock 196 101 204 chest[type=left]', '
 await tick(5)
 await check('a double chest is one', async () => (await chests(12)).length === 3 || await chests(12))
 await check('looks into all', async () => { const s = await survey(12); return s.iron_ingot.count === 70 && s.iron_ingot.chests.length === 2 && s.dirt.count === 64 || s })
+await check('another script knows what is in them', async () => { const k = await scripts.call('test/known', { x: 204, y: 101, z: 204 }); return k?.items.iron_ingot === 40 && k.items.stick === 7 && k.used === 2 && k.size === 27 || k })
 await check('fetches out of several', async () => { const m = await fetch({ iron_ingot: 50, stick: 9 }); return inventory.count('iron_ingot') === 50 && m.stick === 2 && Object.keys(m).length === 1 || m })
 await check('stashes with their like, and keeps some', async () => {
   command('give @s dirt 20', 'give @s bread 5')
@@ -37,6 +38,7 @@ await check('stashes with their like, and keeps some', async () => {
   const s = await survey()
   return !Object.keys(left).length && inventory.count('iron_ingot') === 10 && inventory.count('dirt') === 0 && s.dirt.chests.length === 1 && s.dirt.count === 84 && s.bread.count === 5 || [left, s]
 })
+await check('and what was put in and taken out since', async () => { const all: any[] = []; for (const { x, y, z } of await chests(12)) all.push(await scripts.call('test/known', { x, y, z })); const n = (id: string) => all.reduce((n, c) => n + (c?.items[id] ?? 0), 0); return n('dirt') === 84 && n('iron_ingot') === 60 && n('bread') === 5 || all })
 
 await arena({ iron_helmet: 1, diamond_helmet: 1, leather_boots: 1 })
 await check('puts on the best armor', () => { const put = dress(); return put.join() === 'diamond_helmet,leather_boots' && inventory.items().some((i) => i.slot === 39 && i.id === 'diamond_helmet') && inventory.count('iron_helmet') === 1 || put })

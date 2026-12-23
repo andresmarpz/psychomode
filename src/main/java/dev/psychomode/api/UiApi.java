@@ -133,7 +133,7 @@ public final class UiApi {
 			Map<String, Object> m = memory();
 			if (a.has(1)) m.put(a.text(0), a.get(1));
 			else m.remove(a.text(0));
-			save(memoryFile(world()), m);
+			if (unsaved < 0) unsaved = 0;
 			return null;
 		});
 	}
@@ -250,10 +250,30 @@ public final class UiApi {
 	private static Map<String, Object> memory() {
 		String world = world();
 		if (!world.equals(remembered)) {
+			flush();
 			memory = read(memoryFile(world));
 			remembered = world;
 		}
 		return memory;
+	}
+
+	/** Ticks since something new is in the memory that is not in its file, or -1. */
+	private static int unsaved = -1;
+
+	/** Writes the memory at most once a second: jobs note many chests one after another. */
+	public static void tick() {
+		if (unsaved >= 0 && ++unsaved >= 20) flush();
+	}
+
+	/** Writes what is new in the memory now. */
+	public static void flush() {
+		if (unsaved < 0) return;
+		unsaved = -1;
+		try {
+			save(memoryFile(remembered), memory);
+		} catch (ScriptError e) {
+			Psychomode.LOG.error("the memory of {}: {}", remembered, e.getMessage());
+		}
 	}
 
 	private static Path file(Run run) {
