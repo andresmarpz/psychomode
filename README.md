@@ -45,16 +45,18 @@ These come with it:
 - **Guard** fights monsters that come close and eats, while other scripts wait.
 - **Gather** collects blocks with the best tool.
 - **Wall** builds a wall or floor from where you look.
-- **Schematic builder** builds Litematica schematics, with scaffolding that it takes away again.
+- **Schematic builder** builds Litematica schematics, with scaffolding that it takes away again. It asks before it digs
+  anything away, and takes from chests only when you set how near they must be.
 - **Librarian roller** replaces lecterns until a librarian sells the book you want.
 
 A bundled script you have edited is not touched by updates.
 
 ## AI agents
 
-Settings, Copy Agent Setup puts an MCP server entry for the agent's configuration in the clipboard. The agent
-gets six tools: `docs`, `run`, `status`, `stop`, `save` and `screenshot`. The server listens only on this computer and
-wants the token in `psychomode/agent.json`; it can be turned off in the settings.
+Settings, Copy Agent Setup puts an MCP server entry for the agent's configuration in the clipboard. It starts
+`psychomode-mcp.exe`, which comes with the mod, so nothing else needs to be installed. The agent gets six tools: `docs`,
+`run`, `status`, `stop`, `save` and `screenshot`. The server listens only on this computer and wants the token in
+`psychomode/agent.json`; it can be turned off in the settings.
 
 What an agent writes is checked for type errors first, and neither run nor saved while it has any.
 
@@ -81,6 +83,7 @@ The interfaces are in `dev.psychomode.plugin`. The mod works without Psychomode 
 
 ## Build
 
-Needs JDK 25 and Rust. `gradlew build` makes the jar in `build/libs`; `gradlew runClient` starts a game with a test world.
+Needs JDK 25 and Rust. `gradlew build` makes the jar in `build/libs`. With Node, `node dev/game.mjs up` starts a hidden
+game in a test world, and `node dev/game.mjs test` runs the live tests in it.
 
 MIT licensed; the licences of the libraries inside are in `THIRD-PARTY.md`.
