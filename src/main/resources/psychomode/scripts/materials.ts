@@ -60,6 +60,8 @@ const plan = await getter.look(args.look)
 const lines = [`Needed: ${list(needs(), 8) || 'nothing'}`, ...describe(plan)]
 lines.forEach((l) => console.log(l))
 
+/** What a script gives back is its last line, and only outside of any block. */
+let result: unknown
 let answer = args.go
 if (answer === 'ask') answer = (await ui.ask(lines.join('\n'), ['Begin', 'Not now'])) === 'Begin' ? 'yes' : 'show'
 if (answer === 'yes') {
@@ -71,7 +73,7 @@ if (answer === 'yes') {
     if (total(missing)) console.log(`Bring this for the rest: ${list(missing, 40)}`)
     job.end('done', text)
     ui.toast('Materials', text)
-    ;({ done: !total(short), needed: total(all), short, missing })
+    result = { done: !total(short), needed: total(all), short, missing }
   } catch (error) {
     job.end('failed', error.message)
     throw error
@@ -80,5 +82,6 @@ if (answer === 'yes') {
   }
 } else {
   ui.status('Plan shown')
-  ;({ needed: needs(), take: plan.take, steps: plan.steps.map((s) => `${s.do} ${s.count} ${s.id}`), missing: plan.missing, short: plan.short })
+  result = { needed: needs(), take: plan.take, steps: plan.steps.map((s) => `${s.do} ${s.count} ${s.id}`), missing: plan.missing, short: plan.short }
 }
+result

@@ -148,6 +148,8 @@ if (ahead && hands(first) >= 2) {
 lines.push(ahead ? `${ahead} items to move, opening chests ${stops} times` : 'All is where it should be')
 lines.forEach((l) => console.log(l))
 
+/** What a script gives back is its last line, and only outside of any block. */
+let result: unknown
 let answer = ahead ? args.go : 'yes'
 if (answer === 'ask') answer = (await ui.ask(lines.join('\n'), ['Begin', 'Not now'])) === 'Begin' ? 'yes' : 'show'
 if (answer === 'yes') {
@@ -194,7 +196,7 @@ if (answer === 'yes') {
     memory.set('organise before')
     job.end('done', text)
     ui.toast('Organise chests', text)
-    ;({ done: !left, gone, more, astray: w.astray, chests: Object.fromEntries(w.spots.map((s) => [s.key, list(s.items, 60)])) })
+    result = { done: !left, gone, more, astray: w.astray, chests: Object.fromEntries(w.spots.map((s) => [s.key, list(s.items, 60)])) }
   } catch (error) {
     job.end('failed', error.message)
     throw error
@@ -203,5 +205,6 @@ if (answer === 'yes') {
   }
 } else {
   ui.status('Plan shown')
-  ;({ move: ahead, stops, astray: first.astray, chests: Object.fromEntries(first.spots.map((s) => [s.key, list(first.target[s.key], 60)])) })
+  result = { move: ahead, stops, astray: first.astray, chests: Object.fromEntries(first.spots.map((s) => [s.key, list(first.target[s.key], 60)])) }
 }
+result

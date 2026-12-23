@@ -82,6 +82,8 @@ class ScriptTest {
 		for (String name : resource("scripts/index.txt").strip().split("\n")) {
 			ScriptFile f = ScriptFile.parse(name, resource("scripts/" + name));
 			assertTrue(f.library() || !f.description().isEmpty(), name);
+			// A script gives back its last line, but not one inside of a block: that value is lost.
+			assertFalse(Pattern.compile("(?m)^\\s+;\\(\\{").matcher(resource("scripts/" + name)).find(), name + " leaves its result in a block");
 		}
 	}
 

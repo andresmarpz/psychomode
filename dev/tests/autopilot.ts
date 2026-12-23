@@ -76,6 +76,7 @@ await check('sorts chests by rules and loses nothing', async () => {
   const findChestsNow = await findChests()
   return after === all && ores.includes('raw_iron') && !ores.includes('hopper') && at(410, 400)['enchanted_book mending 1'] === 2 && at(400, 404)['iron_sword "Old Tom"'] === 1 && j.note === 'All is where it should be' || [j, all, after, ores]
 })
+await check('gives its result to who called it', async () => { const r = await scripts.call('organise', { rules: 'rest: store, vault', go: 'show' }); return Object.keys(r?.chests ?? {}).length > 0 || r })
 await check('leaves no guard behind', () => !['running', 'waiting'].includes(scripts.list().find((s) => s.name === 'guard')?.state ?? ''))
 player.command('tp @s 200.5 101 200.5')
 done()
