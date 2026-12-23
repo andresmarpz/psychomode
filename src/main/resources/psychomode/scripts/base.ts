@@ -463,7 +463,7 @@ async function workbench() {
 /** Blocks that stand in a storage area only for a while. They are noted before they are put down, and until they are back. */
 type Helper = Pos & { block: string }
 const helperKey = () => `helpers ${player.state().dimension}`
-const helpers = (): Helper[] => memory.get(helperKey(), [])
+const helpers = (): Helper[] => memory.get(helperKey(), []).filter((h: Helper) => h.block)
 const keep = (all: Helper[]) => memory.set(helperKey(), all.length ? all : undefined)
 const standing = (block?: string) => helpers().filter((h) => (!block || h.block === block) && world.is(h, h.block))
 

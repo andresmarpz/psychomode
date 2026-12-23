@@ -57,7 +57,9 @@ class Solver {
   private s: Sources
   private nodes: Node[] = []
   private index = new Map<string, number>()
+  /** What one more costs: out of the stock where there is some, and when it has to be got. */
   private prices: number[] = []
+  private makes: number[] = []
   private stale = true
 
   constructor(have: Count, s: Sources) {
@@ -104,10 +106,22 @@ class Solver {
   private left(node: Node) { return node.dig ? node.dig.most - (this.state.gathered[node.id] ?? 0) : 0 }
   private offers(node: Node) { return node.offer ? node.offer.most - (this.state.bought[node.id] ?? 0) : 0 }
 
-  private least(any: number[], banned: number[]) {
+  private least(any: number[], banned: number[], prices = this.prices) {
     let least = NEVER, best = -1
-    for (const a of any) if (this.prices[a] < least && !banned.includes(a)) { least = this.prices[a]; best = a }
+    for (const a of any) if (prices[a] < least && !banned.includes(a)) { least = prices[a]; best = a }
     return { cost: least, best }
+  }
+  private sum(any: number[], banned: number[]) {
+    let n = 0
+    for (const a of any) if (!banned.includes(a)) n += this.there(this.nodes[a].id)
+    return n
+  }
+  /**
+   * What so many of any of these cost. When the stock is not enough, all of them count as made: with a part of them for
+   * nothing, ingots from nuggets from ingots would get cheaper with every round.
+   */
+  private worth(any: number[], count: number, banned: number[]) {
+    return count * this.least(any, banned, count === 1 || this.sum(any, banned) >= count ? this.prices : this.makes).cost
   }
   /** The cheapest thing to burn, and how many things one cooks. */
   private burn(banned: number[]) {
@@ -124,7 +138,7 @@ class Solver {
       if (!way.recipe && this.offers(node) <= 0) continue
       let c = way.cost
       for (const t of way.takes) {
-        c += t.count * this.least(t.any, banned).cost
+        c += this.worth(t.any, t.count, banned)
         if (c >= cost * way.count) break
       }
       if (c >= cost * way.count) continue
@@ -143,16 +157,18 @@ class Solver {
     for (let i = 0; i < n; i++) {
       const there = this.there(nodes[i].id)
       this.prices[i] = there > 0 ? 0.01 + 0.01 / (1 + there) : NEVER
-      waits[i] = there <= 0
-      if (there <= 0) queue.push(i)
+      this.makes[i] = NEVER
+      waits[i] = true
+      queue.push(i)
     }
     for (let k = 0; k < queue.length && k < n * 50; k++) {
       const i = queue[k]
       waits[i] = false
       const { cost } = this.route(i, [])
-      if (cost >= this.prices[i] - 1e-6) continue
-      this.prices[i] = cost
-      for (const u of nodes[i].users) if (!waits[u] && this.prices[u] > 0.05) { waits[u] = true; queue.push(u) }
+      if (cost >= this.makes[i] - 1e-6) continue
+      this.makes[i] = cost
+      if (this.there(nodes[i].id) <= 0) this.prices[i] = cost
+      for (const u of nodes[i].users) if (!waits[u]) { waits[u] = true; queue.push(u) }
     }
   }
 
@@ -201,7 +217,7 @@ class Solver {
     if (!way) { add(state.missing, id, n); return n }
     let sets = Math.ceil(n / way.count)
     // Only as many as what is there is enough for; the rest may be cheaper another way.
-    const enough = Math.min(...way.takes.map((t) => Math.floor(t.any.reduce((sum, a) => sum + (banned.includes(a) ? 0 : this.there(this.nodes[a].id)), 0) / t.count)))
+    const enough = Math.min(...way.takes.map((t) => Math.floor(this.sum(t.any, banned) / t.count)))
     if (enough > 0) sets = Math.min(sets, enough)
     const uses: Count = {}, inner = [...banned, i]
     if (!way.recipe) {

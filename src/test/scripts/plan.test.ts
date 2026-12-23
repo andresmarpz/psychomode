@@ -100,6 +100,13 @@ test('things that do not stack can be made, but are not used up', async () => {
   assert.deepEqual([p.short, p.missing, names(p)], [{ white_bed: 1 }, { white_wool: 2 }, ['craft 2 white_bed']])
 })
 
+test('one nugget does not make nine of them cheap', async () => {
+  const have = { iron_nugget: 1, raw_iron: 33, oak_log: 14, oak_planks: 3 }
+  const p = await plan({ hopper: 2 }, have, sources())
+  assert.deepEqual([p.missing, p.steps.find((s) => s.do === 'smelt')?.count], [{}, 10])
+  assert.equal(follow(have, p).hopper, 2)
+})
+
 test('two needs share a step', async () => {
   const have = { cobblestone: 100, coal: 20 }
   const p = await plan({ smooth_stone: 10, stone_slab: 12, stone: 5 }, have, sources())
