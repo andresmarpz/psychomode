@@ -130,6 +130,24 @@ await check('and gets to a skeleton that backs off', async () => {
   const f = await fight('skeleton 206 101 206')
   return f.won && f.took < 100 || f
 })
+await check('and gets away from a drop before anyone can throw it down', async () => {
+  scripts.stop('guard')
+  await arena({ iron_sword: 1, bread: 8 })
+  // The floor ends at x 216. With data of their own they come without a spear.
+  command('gamerule spawn_mobs false', 'difficulty normal', 'time set midnight', 'tp @s 213.5 101 200.5 90 0')
+  await settled()
+  scripts.run('guard')
+  await tick(5)
+  command('summon zombie 209 101 198 {IsBaby:0b}', 'summon zombie 209 101 203 {IsBaby:0b}')
+  const near = () => world.entities({ hostile: true, range: 40 })
+  if (!(await until(() => near().length >= 2, 100))) return 'they did not come'
+  const from = clock()
+  const inside = await until(() => player.pos().x < 212 || player.pos().x > 215, 60) && player.pos().x < 212, took = clock() - from
+  let most = 0
+  await until(() => { most = Math.max(most, player.pos().x); return !near().length || player.state().dead || player.pos().y < 100 }, 600)
+  scripts.stop('guard')
+  return inside && !near().length && player.pos().y >= 101 || [inside, took, most, near().length, player.pos(), player.state().health]
+})
 await check('a background script that has moved leaves a diver alone', async () => {
   await arena()
   scripts.run('test/borrows')

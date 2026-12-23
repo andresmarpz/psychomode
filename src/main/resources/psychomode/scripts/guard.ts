@@ -4,6 +4,7 @@
 // @param retreat number 10 Health at which it backs off and eats
 // @param creepers boolean true Shoot creepers with a bow
 // @background
+import { safer, type Column } from './footing.ts'
 
 // These are left alone: they do nothing by themselves, or are too much for a sword.
 const PEACEFUL = ['enderman', 'zombified_piglin', 'piglin', 'warden', 'wither', 'ender_dragon', 'shulker']
@@ -53,6 +54,22 @@ function thrownDown(x: number, y: number, z: number, angle: number) {
     if ([1, 2, 3, 4].every((down) => world.is(at(down), FALLS))) return true
   }
   return false
+}
+
+/** What is in the columns around, looked up once in a while, as it is asked for many of them. */
+let columns = new Map<string, Column>(), columnsAt = -100, columnsY = 0
+function column(x: number, z: number): Column {
+  const y = Math.floor(player.pos().y + 0.5)
+  if (ticks() - columnsAt > 40 || y !== columnsY) {
+    columns = new Map()
+    columnsAt = ticks()
+    columnsY = y
+  }
+  const key = `${x} ${z}`, known = columns.get(key)
+  if (known) return known
+  const is: Column = ground(x, y, z, [0, 1, -1]) !== undefined ? 'floor' : !world.is({ x, y, z }, FREE) ? 'wall' : [1, 2, 3, 4].every((down) => world.is({ x, y: y - down, z }, FALLS)) ? 'hole' : 'low'
+  columns.set(key, is)
+  return is
 }
 
 /** The keys for a step away from them without turning around, where there is ground to step on and to be thrown to. */
@@ -147,7 +164,9 @@ async function fight() {
       await run([creeper], 7, 20)
       continue
     }
-    if (me.health <= args.retreat && !all.some((e) => shoots(e))) {
+    // A hit throws it, and with a drop behind it that is the end: first of all it gets away from there.
+    const inwards = me.onGround ? safer(me, all, column) : null
+    if (me.health <= args.retreat && !inwards && !all.some((e) => shoots(e))) {
       if (me.food < 20 && ticks() >= nothing && nearest() >= QUIET) {
         await eat()
         continue
@@ -158,7 +177,7 @@ async function fight() {
         continue
       }
     }
-    if (!close.length && canShoot() && (foe.type !== 'creeper' || args.creepers)) {
+    if (!close.length && !inwards && canShoot() && (foe.type !== 'creeper' || args.creepers)) {
       if (foe.distance > 4) {
         await shoot(foe)
         continue
@@ -177,6 +196,12 @@ async function fight() {
       player.attack(foe).catch(() => { /* it moved out of reach, or another came nearer */ }).finally(() => { if (striking === id) striking = 0 })
     } else if (!striking) {
       player.look(foe).catch(() => {})
+    }
+    if (inwards) {
+      const keys = keysTo(Math.atan2(inwards.z - me.z, inwards.x - me.x), player.state().yaw)
+      player.press(keys[0] === 'forward' ? [...keys, 'sprint'] : keys, 3).catch(() => { /* the next step takes over */ })
+      await tick()
+      continue
     }
     // The arm reaches further than theirs: a step back while the weapon charges, and up to those that shoot.
     const back = close.some((e) => e.distance < (e.type === 'creeper' ? 3.4 : 2.5)) ? stepBack(close) : null
