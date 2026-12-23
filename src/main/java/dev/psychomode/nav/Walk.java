@@ -306,6 +306,8 @@ public final class Walk extends Action {
 		out.put("mined", mined);
 		out.put("built", built);
 		if (goal instanceof Goals.Spot s && s.sure() != null) out.put("aim", Args.at(s.sure().pos()));
+		// It may be only an edge of it that the hand can get at, which `world.sees` misses.
+		if (order.see && order.targets != null) order.targets.stream().filter(b -> Sight.onBlock(p, p.getEyePosition(), b, null, null) != null).findFirst().ifPresent(b -> out.put("aim", Args.at(b)));
 		value = out;
 		return true;
 	}
