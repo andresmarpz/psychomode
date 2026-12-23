@@ -13,6 +13,7 @@ landed are in `docs/handoff/`.
 | Guard, gather, wall, librarian roller | Live tests pass; gather and librarian know no owners. Guard won 18 of 18 test fights, against the mobs in the tests |
 | Internals, plugins, `scripts.call`, crafting, smelting, containers, signs, books | Live tests pass; `making` and `things` not run again since the planner and `Turns` changed |
 | Materials, organise chests, areas, find, jobs | Passed live before the newer guard, planner and `Turns`; not run again since |
+| `agent.ask` and the tool `answer` | Live tests pass, with `dev/agent.mjs` in the place of an agent; no model has answered yet |
 | Type checking of scripts, the Rust agent proxy | Live tests pass; not tried with a real agent program |
 | Wire format, planner, who holds the character | Tear properties pass; each caught a planted bug, and two real bugs were found this way |
 | Schematic builder | **Has never finished a schematic.** Best: 140 of 149 blocks, then it drowned; now 132 to 136, without a death, then stuck for water |

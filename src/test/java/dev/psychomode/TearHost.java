@@ -5,6 +5,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.psychomode.act.Turns;
+import dev.psychomode.agent.Questions;
 import dev.psychomode.engine.ScriptError;
 import dev.psychomode.nav.Planner;
 import dev.psychomode.nav.Terrain;
@@ -35,6 +36,7 @@ public final class TearHost {
 				answer = switch (request.get("op").getAsString()) {
 					case "plan" -> plan(request);
 					case "turns" -> turns(request);
+					case "questions" -> questions(request);
 					default -> throw new IllegalArgumentException("no op " + request.get("op"));
 				};
 			} catch (Throwable t) {
@@ -127,6 +129,38 @@ public final class TearHost {
 		out.put("still", turns.still);
 		out.put("resolved", resolved);
 		return out;
+	}
+
+	private static final List<Object> ANSWERED = new ArrayList<>();
+	private static Questions<Integer> questions;
+
+	/** One thing that happens to the questions of scripts; then what was answered by it, and which are open. */
+	private static Object questions(JsonObject r) {
+		long call = r.has("call") ? r.get("call").getAsLong() : 0;
+		String refused = "";
+		switch (r.get("what").getAsString()) {
+			case "new" -> questions = new Questions<>() {
+				@Override
+				protected void resolve(long call, Object answer) {
+					ANSWERED.add(List.of(call, answer));
+				}
+			};
+			case "ask" -> questions.ask(r.get("run").getAsInt(), call, "?", null, "otherwise " + call, r.get("until").getAsLong());
+			case "answer" -> {
+				try {
+					questions.answer(r.get("id").getAsInt(), "answer " + r.get("id").getAsInt());
+				} catch (ScriptError e) {
+					refused = e.getMessage();
+				}
+			}
+			case "time" -> questions.tick(r.get("now").getAsLong());
+			case "cancel" -> questions.cancel(call);
+			case "stop" -> questions.forget(r.get("run").getAsInt());
+			default -> throw new IllegalArgumentException(r.toString());
+		}
+		List<Object> answered = List.copyOf(ANSWERED);
+		ANSWERED.clear();
+		return Map.of("answered", answered, "refused", refused, "open", questions.open().stream().map(Questions.Question::id).toList());
 	}
 
 	private static final Map<Character, Terrain.Cell> CELLS = Map.of(

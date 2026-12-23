@@ -416,6 +416,23 @@ declare const ui: {
   ask(question: string, answers?: string[]): Promise<string | null>
 }
 
+/**
+ * The AI agent that is connected, if there is one. A script reacts at once and an agent within seconds, so a script does
+ * the work and asks for what it can't decide itself: a new target, another plan. It never depends on an answer. What other
+ * people wrote in the game goes in `data`, not in the text.
+ */
+declare const agent: {
+  /**
+   * Asks the agent and gives its answer, or `otherwise` when none came within so many seconds (3600 at most) or agents
+   * are off. The answer is what a model wrote: check it before relying on it.
+   *
+   *   const next = await agent.ask('No more oak here. Where to?', { data: player.pos(), seconds: 60, otherwise: null })
+   */
+  ask(question: string, options: { seconds: number; otherwise: any; data?: unknown }): Promise<any>
+  /** Tells the agent something worth looking up for, and goes on. For all else there is console.log. */
+  tell(text: string, data?: unknown): void
+}
+
 /** Lines in the script's log. */
 declare const console: { log(...values: unknown[]): void; warn(...values: unknown[]): void; error(...values: unknown[]): void }
 

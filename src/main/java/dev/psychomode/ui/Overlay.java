@@ -2,6 +2,7 @@ package dev.psychomode.ui;
 
 import dev.psychomode.Config;
 import dev.psychomode.Psychomode;
+import dev.psychomode.api.AgentApi;
 import dev.psychomode.script.Run;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
@@ -111,6 +112,7 @@ public final class Overlay {
 	/** The second line: what it does, or how it ended. */
 	private static String line(Run r) {
 		if (Psychomode.body().blocked() && Psychomode.body().holder() == r.root()) return Component.translatable("psychomode.state.blocked").getString();
+		for (var q : AgentApi.questions().open()) if (q.run() == r) return Component.translatable("psychomode.state.asks", q.text()).getString();
 		return switch (r.state()) {
 			case FAILED -> r.error == null ? "" : r.error;
 			case WAITING -> Component.translatable("psychomode.state.waiting").getString();

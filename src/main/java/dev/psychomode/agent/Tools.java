@@ -10,6 +10,7 @@ import com.google.gson.JsonSerializer;
 import com.mojang.blaze3d.platform.NativeImage;
 import dev.psychomode.Bundled;
 import dev.psychomode.Psychomode;
+import dev.psychomode.api.AgentApi;
 import dev.psychomode.engine.ScriptError;
 import dev.psychomode.script.Run;
 import dev.psychomode.script.ScriptFile;
@@ -67,6 +68,7 @@ final class Tools {
 				case "docs" -> args.has("script") ? source(args.get("script").getAsString()) : docs(args.has("search") ? args.get("search").getAsString() : null);
 				case "run" -> run(args);
 				case "status" -> status(args);
+				case "answer" -> answer(args);
 				case "stop" -> stop(args);
 				case "save" -> save(args);
 				case "screenshot" -> screenshot();
@@ -163,11 +165,16 @@ final class Tools {
 
 	private static final Map<Run, Long> SEEN = new java.util.WeakHashMap<>();
 
-	/** Waits until a script ends or the time is up, and tells what is new about it. */
+	/** Waits until a script ends, asks something or the time is up, and tells what is new about it. */
 	private static JsonObject waitFor(Run run, double seconds) throws Exception {
 		long until = System.nanoTime() + (long) (Math.clamp(seconds, 0, 300) * 1e9);
-		while (System.nanoTime() < until && game(run::alive)) Thread.sleep(50);
+		while (System.nanoTime() < until && game(() -> run.alive() && !asks(run))) Thread.sleep(50);
 		return game(() -> text(report(run), run.state() == Run.State.FAILED));
+	}
+
+	/** Whether it, or a script that it waits for, has a question open. */
+	private static boolean asks(Run run) {
+		return AgentApi.questions().open().stream().anyMatch(q -> run.waitsFor(q.run()));
 	}
 
 	private static String report(Run run) {
@@ -189,6 +196,12 @@ final class Tools {
 		}
 		synchronized (SEEN) {
 			SEEN.put(run, seen);
+		}
+		// Always told, as another agent may have read the line in the log.
+		for (var q : AgentApi.questions().open()) {
+			if (!run.waitsFor(q.run())) continue;
+			out.append("\nopen question ").append(q.id()).append(", for ").append(Math.max(0, (q.until() - System.currentTimeMillis()) / 1000)).append(" s more: ").append(q.text());
+			if (q.data() != null) out.append(' ').append(GSON.toJson(q.data()));
 		}
 		if (run.state() == Run.State.DONE && run.result != null) out.append("\nresult: ").append(GSON.toJson(run.result));
 		return out.toString();
@@ -217,6 +230,13 @@ final class Tools {
 			out.append("\n\nSaved scripts, with their args as they are when left out:\n").append(String.join("\n", files));
 			return text(out.toString(), false);
 		});
+	}
+
+	private static JsonObject answer(JsonObject args) throws Exception {
+		if (!args.has("question") || !args.has("answer")) return text("Give the id of the question, and the answer.", true);
+		Run run = game(() -> AgentApi.questions().answer(args.get("question").getAsInt(), GSON.fromJson(args.get("answer"), Object.class)));
+		// The one that agents know of, when another script waits for it.
+		return waitFor(run.root(), args.has("wait") ? args.get("wait").getAsDouble() : 0);
 	}
 
 	private static JsonObject stop(JsonObject args) throws Exception {

@@ -59,6 +59,12 @@ public final class Run {
 		return parent == null ? this : parent.root();
 	}
 
+	/** Whether this is that script, or waits for it. */
+	public boolean waitsFor(Run other) {
+		for (Run r = other; r != null; r = r.parent) if (r == this) return true;
+		return false;
+	}
+
 	public long id() {
 		return id;
 	}
