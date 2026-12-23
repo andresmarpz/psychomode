@@ -177,7 +177,7 @@ declare const player: {
     mined: number
     /** How many of the blocks to `build` it placed on the way; it does so when it also may dig or place. */
     built: number
-    /** With `build`: the block that can be placed from here. */
+    /** With `build`: the block that can be placed from here. With `see`: one that the hand can get at from here. */
     aim?: Pos
   }>
   /** Blocks that `goTo` with `place` has put down to stand on since the script started. */
