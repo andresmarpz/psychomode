@@ -47,16 +47,16 @@ await check('fetches and stashes', async () => {
 memory.set('areas', marked)
 await arena({ cobblestone: 40 })
 await check('places blocks, and as many are gone as stand there', async () => {
-  // All of it within reach, as build does not walk.
-  const want = [...Array(24)].map((_, i) => ({ x: 198 + i % 6, y: 101 + Math.floor(i / 6), z: 203, block: 'cobblestone' }))
+  // Two rows: build does not walk, and from the ground nobody sees the top of the second one, to put a third on it.
+  const want = [...Array(12)].map((_, i) => ({ x: 198 + i % 6, y: 101 + Math.floor(i / 6), z: 203, block: 'cobblestone' }))
   const r = await player.build(want, { patience: 10 })
   await settled()
   await tick(20)
   const stand = want.filter((b) => world.is(b, 'cobblestone')).length
-  return r.left === 0 && stand === 24 && inventory.count('cobblestone') === 16 || [r, stand, inventory.count('cobblestone')]
+  return r.left === 0 && stand === 12 && inventory.count('cobblestone') === 28 || [r, stand, inventory.count('cobblestone')]
 })
 await arena({ oak_log: 3, cobblestone: 8, raw_iron: 3, coal: 1 })
-await check('makes a pickaxe out of logs, stone and raw iron', async () => await make('iron_pickaxe') && inventory.count('iron_pickaxe') === 1 && inventory.count('furnace') === 1 && inventory.count('crafting_table') === 1 || inventory.items().map((i) => `${i.count} ${i.id}`))
+await check('makes a pickaxe out of logs, stone and raw iron', async () => await make('iron_pickaxe') && (await settled(), await tick(20), inventory.count('iron_pickaxe') === 1) && inventory.count('iron_ingot') === 0 && inventory.count('furnace') === 1 && inventory.count('crafting_table') === 1 || inventory.items().map((i) => `${i.count} ${i.id}`))
 await arena({ sand: 20, coal: 3 })
 command('setblock 203 101 200 furnace', 'setblock 203 101 202 furnace')
 await settled()
