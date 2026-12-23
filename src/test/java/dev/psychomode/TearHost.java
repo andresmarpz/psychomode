@@ -37,6 +37,7 @@ public final class TearHost {
 					case "plan" -> plan(request);
 					case "turns" -> turns(request);
 					case "questions" -> questions(request);
+					case "wire" -> TearWire.send(request);
 					default -> throw new IllegalArgumentException("no op " + request.get("op"));
 				};
 			} catch (Throwable t) {
