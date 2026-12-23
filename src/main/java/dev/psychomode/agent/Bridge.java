@@ -164,6 +164,14 @@ public final class Bridge {
 			}
 			case "tools/call" -> out.add("result", Tools.call(params.get("name").getAsString(),
 				params.has("arguments") && params.get("arguments").isJsonObject() ? params.getAsJsonObject("arguments") : new JsonObject(), agent(params)));
+			// For the program that agents start, which passes them on.
+			case "events/wait" -> {
+				try {
+					out.add("result", Wake.await(params));
+				} catch (InterruptedException e) {
+					throw new IllegalStateException("the game is closing", e);
+				}
+			}
 			default -> {
 				JsonObject e = new JsonObject();
 				e.addProperty("code", -32601);

@@ -2,6 +2,7 @@ package dev.psychomode.script;
 
 import dev.psychomode.Config;
 import dev.psychomode.Psychomode;
+import dev.psychomode.agent.Wake;
 import dev.psychomode.api.Api;
 import dev.psychomode.api.Internals;
 import dev.psychomode.engine.Engine;
@@ -298,6 +299,7 @@ public final class Scripts implements Engine.Host {
 			run.error = describe(value);
 			run.log(2, run.error);
 			Psychomode.LOG.warn("[{}] {}", run.name, run.error);
+			if (run.agents) Wake.tell(Wake.Kind.FAILED, run.name, run.error, run);
 			// Whoever ran code that is in no file, or called a script, gets the error themselves.
 			if (run.parent == null && find(run.script) != null) Psychomode.toast(run.name, run.error.lines().findFirst().orElse("failed"));
 		}

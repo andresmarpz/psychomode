@@ -2,6 +2,7 @@ package dev.psychomode.agent;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import dev.psychomode.Config;
 
 import java.time.Instant;
 import java.util.ArrayDeque;
@@ -35,8 +36,30 @@ public final class Wake {
 		}
 	}
 
-	/** Of this game. Nothing comes into it while the player has it turned off. */
+	/** Of this game. */
 	public static final Wake GAME = new Wake(System::currentTimeMillis);
+
+	/** Something happened in this game. While the player has it turned off nothing is even noted. */
+	public static void tell(Kind kind, String script, String text, Object of) {
+		if (Config.get().agents && Config.get().wake) GAME.happened(kind, script, text, of);
+	}
+
+	/** Waits up to so many seconds for something to tell a watch. */
+	static JsonObject await(JsonObject params) throws InterruptedException {
+		Set<Kind> kinds = java.util.EnumSet.noneOf(Kind.class);
+		if (params.get("kinds") instanceof JsonArray some) {
+			for (Kind k : Kind.values()) if (some.contains(new com.google.gson.JsonPrimitive(k.id()))) kinds.add(k);
+		} else kinds = java.util.EnumSet.allOf(Kind.class);
+		String cursor = params.get("cursor") instanceof com.google.gson.JsonPrimitive c ? c.getAsString() : null;
+		long until = System.nanoTime() + (long) (Math.clamp(params.get("wait").getAsDouble(), 0, 60) * 1e9);
+		while (true) {
+			JsonObject got = GAME.take(params.get("watch").getAsString(), kinds, cursor);
+			if (got.has("event") || System.nanoTime() >= until) return got;
+			// From now on it means the now of the first look.
+			cursor = got.get("cursor").getAsString();
+			Thread.sleep(200);
+		}
+	}
 
 	private static final long SECOND = 1000, MINUTE = 60 * SECOND, HOUR = 60 * MINUTE;
 	/** The most messages, over all watches, and how many of them only questions and deaths get. */

@@ -166,9 +166,13 @@ final class Tools {
 		String name = args.has("name") ? args.get("name").getAsString() : "agent";
 		JsonObject wrong = code ? wrong("run", name, args.get("code").getAsString(), given) : null;
 		if (wrong != null) return wrong;
-		Run run = game(() -> code
-			? Psychomode.scripts().launch(name, args.get("code").getAsString(), given)
-			: Psychomode.scripts().launch(args.get("script").getAsString(), given, null));
+		Run run = game(() -> {
+			Run r = code
+				? Psychomode.scripts().launch(name, args.get("code").getAsString(), given)
+				: Psychomode.scripts().launch(args.get("script").getAsString(), given, null);
+			r.agents = true;
+			return r;
+		});
 		if (code && args.get("code").getAsString().stripTrailing().endsWith("}")) game(() -> told.blocks.add(run));
 		return waitFor(run, args.has("wait") ? args.get("wait").getAsDouble() : 15, told);
 	}
@@ -260,7 +264,10 @@ final class Tools {
 			questions.add(question);
 		}
 		out.add("questions", questions);
-		if (!run.alive()) told.ends.add(run);
+		if (!run.alive()) {
+			told.ends.add(run);
+			Wake.GAME.known(run);
+		}
 		if (run.state() == Run.State.DONE) Report.result(out, run.result, told.blocks.contains(run));
 		if (run.state() == Run.State.FAILED) {
 			JsonObject error = new JsonObject();

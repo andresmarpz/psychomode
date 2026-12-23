@@ -24,6 +24,8 @@ public final class Run {
 	/** Whether it asks for the game's internals. */
 	public final boolean internals;
 	public final Map<String, Object> args;
+	/** An agent started it. What becomes of the others the player sees. */
+	public boolean agents;
 	public final long started = System.currentTimeMillis();
 	public long ended;
 	/** What it says it does, and how far it is from 0 to 1, or below 0 when it does not say. */
