@@ -1,5 +1,5 @@
 // High up and at the edge: jumps, currents, digging down, and the hands when a menu is open or the blocks run out.
-import { arena, check, command, done, error } from './test/check.ts'
+import { arena, check, command, done } from './test/check.ts'
 
 const at = (x: number, y: number, z: number) => ({ x, y, z })
 const hp = () => player.state().health
