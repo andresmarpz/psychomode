@@ -67,6 +67,23 @@ public final class DevPlugin implements ScriptPlugin {
 			if (c.has(0)) Cost.measure(c.text(0), (int) c.num(1));
 			return Cost.done();
 		});
+		registry.now("motion", c -> {
+			if (Boolean.TRUE.equals(c.get(0))) {
+				Motion.start(c.has(1) ? Minecraft.getInstance().gameDirectory.toPath().resolve("motion/" + c.text(1).replaceAll("[^\\w-]", "_")) : null);
+				return null;
+			}
+			String rows = Motion.stop();
+			if (c.has(1)) {
+				try {
+					var file = Minecraft.getInstance().gameDirectory.toPath().resolve("motion/" + c.text(1).replaceAll("[^\\w-]", "_") + ".csv");
+					Files.createDirectories(file.getParent());
+					Files.writeString(file, rows);
+				} catch (IOException e) {
+					throw new ScriptError("the record could not be kept: " + e.getMessage());
+				}
+			}
+			return rows;
+		});
 		registry.now("cancelled", c -> waiting != null && waiting.isCancelled());
 	}
 }

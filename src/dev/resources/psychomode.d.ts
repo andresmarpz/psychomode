@@ -17,6 +17,12 @@ declare const psychomodeDev: {
    * for each part how often it ran, and its times in microseconds.
    */
   cost(name?: string, ticks?: number): Record<string, Record<string, { n: number; mean?: number; median?: number; p99?: number; second?: number; worst?: number }>>
+  /**
+   * Records how the character moves in each frame, from true to false, which gives it as lines with commas; a name keeps it
+   * in motion/ in the game's folder too. dev/tests/scripts/motion.ts makes figures of it. With a name at the start it
+   * keeps pictures there, 30 a second, each called by its millisecond.
+   */
+  motion(on: boolean, name?: string): string
   /** Whether the last call of never was given up. */
   cancelled(): boolean
 }

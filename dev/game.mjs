@@ -238,6 +238,8 @@ function quiet() {
   let options = existsSync(file) ? readFileSync(file, 'utf8') : 'version:5141\npreferredGraphicsBackend:"opengl"\nrenderDistance:8\nmaxFps:60\nguiScale:2\npauseOnLostFocus:false\nonboardAccessibility:false\n'
   // Vulkan crashed the driver once, and the player's own game with it.
   options = options.replace(/^preferredGraphicsBackend:.*/m, 'preferredGraphicsBackend:"opengl"')
+  // Nobody touches its keys, and after a minute of that it would draw half as often.
+  options = `${options.replace(/^inactivityFpsLimit:.*\n/m, '').trimEnd()}\ninactivityFpsLimit:"minimized"\n`
   writeFileSync(file, /^soundCategory_master:/m.test(options) ? options.replace(/^soundCategory_master:.*/m, 'soundCategory_master:0.0') : `${options.trimEnd()}\nsoundCategory_master:0.0\n`)
 }
 

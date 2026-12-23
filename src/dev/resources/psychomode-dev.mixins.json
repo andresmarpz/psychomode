@@ -1,1 +1,1 @@
-{ "required": true, "package": "dev.psychomode.dev.mixin", "compatibilityLevel": "JAVA_25", "client": ["ClipboardMixin", "ClockMixin", "CostEventsMixin", "CostMixin", "CostOverlayMixin", "FrameMixin", "MouseMixin", "OpenMixin", "WindowMixin"], "injectors": { "defaultRequire": 1 } }
+{ "required": true, "package": "dev.psychomode.dev.mixin", "compatibilityLevel": "JAVA_25", "client": ["ClipboardMixin", "ClockMixin", "CostEventsMixin", "CostMixin", "CostOverlayMixin", "FrameMixin", "MotionMixin", "MouseMixin", "OpenMixin", "WindowMixin"], "injectors": { "defaultRequire": 1 } }
