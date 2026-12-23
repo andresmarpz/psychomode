@@ -108,7 +108,10 @@ The user plays Minecraft on this computer while you work, on a Realm with friend
 
 ## What the user wants from the mod
 
-- It looks like a person playing: smooth, fast, no needless turning, walking or jumping, nothing hidden.
+- **It looks as if a real player had the controls**, in every script, fights too: smooth, fast, no needless turning, walking or
+  jumping. The view never snaps, flickers between two targets or sticks to a mob like an aimbot; it speeds up, slows down
+  and comes to rest. The same for walking: no stutter, no keys that flip each tick, no stop at every block. A change that
+  is quicker or safer but looks like a machine is not done. This is for the looks: no randomness, nothing hidden from servers.
 - A goal goes in, a finished job comes out. No micromanaging, and no single-step tools for agents.
 - Nothing hardcoded: no schematic, base or coordinate. The mod is infrastructure, the jobs are scripts on top.
 - It works for people with nothing installed: no Node, Bun or `tsc`. New native parts are Rust.
