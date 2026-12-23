@@ -5,6 +5,7 @@ import dev.psychomode.act.Build;
 import dev.psychomode.act.Hands;
 import dev.psychomode.act.Items;
 import dev.psychomode.act.Placing;
+import dev.psychomode.act.Sweep;
 import dev.psychomode.engine.ScriptError;
 import dev.psychomode.nav.Walk;
 import net.minecraft.client.Minecraft;
@@ -99,6 +100,11 @@ final class PlayerApi {
 			return start(a, new Hands.Press(keys, (int) a.num(1, 1)));
 		});
 		later("player.mine", a -> {
+			if (a.get(0) instanceof List<?> && Args.point(a.get(0)) == null) {
+				Args.Options o = a.options(1, "tool", "patience");
+				if (o.get("tool") instanceof String tool) Items.hold(player(), tool);
+				return start(a, new Sweep(a.blocks(0), (int) o.num("patience", 10), !(o.get("tool") instanceof String) && o.flag("tool", true)));
+			}
 			Args.Options o = a.options(1, "tool", "drop");
 			if (o.get("tool") instanceof String tool) Items.hold(player(), tool);
 			return start(a, new Hands.Mine(a.block(0), !(o.get("tool") instanceof String) && o.flag("tool", true), o.flag("drop", false)));

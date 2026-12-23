@@ -225,6 +225,21 @@ export class Game {
   private globals(args: Record<string, any>) {
     const game = this
     const stackOut = (s: Stack | null, slot: number) => s ? [{ ...s, slot }] : []
+    const mine = (at: Pos, o: { drop?: boolean } = {}) => game.takes(10, () => {
+          const p = whole(at), state = game.at(p), id = state.split('[')[0], b = game.boxes.get(key(p)), tool = /stone|furnace|_ore$/.test(id) && game.inventory.find((s) => s?.id.endsWith('_pickaxe') && s.durability! > 2), hard = /stone|furnace|_ore$/.test(id) && !tool
+          if (!game.near(p)) throw error('Unreachable')
+          if (hard && o.drop) throw error('NoTool')
+          if (tool) tool.durability!--
+          game.set(p.x, p.y, p.z, 'air')
+          game.touched.add(key(p))
+          game.boxes.delete(key(p))
+          // What drops falls down.
+          let floor = p.y
+          while (floor > 0 && game.free({ ...p, y: floor - 1 })) floor--
+          const crop = CROPS[id], gives = crop ? Object.entries(state.includes('age=7') ? crop[1] : { [crop[0]]: 1 }).map(([id, count]) => ({ id, count })) : [hard ? null : { id: DROPS[id] ?? id, count: 1 }]
+          for (const s of [...gives, ...(b?.slots ?? [])]) if (s) game.drops.push({ ...p, y: floor, id: game.next++, item: s })
+          return id
+    })
     const place = async (at: Pos, block: string) => game.takes(4, () => {
       const id = block.split('[')[0], p = whole(at)
       if (!game.near(p)) throw error('Unreachable')
@@ -284,21 +299,16 @@ export class Game {
           game.visited.add(key(whole(at)))
           return true
         }),
-        mine: (at: Pos, o: { drop?: boolean } = {}) => game.takes(10, () => {
-          const p = whole(at), state = game.at(p), id = state.split('[')[0], b = game.boxes.get(key(p)), tool = /stone|furnace|_ore$/.test(id) && game.inventory.find((s) => s?.id.endsWith('_pickaxe') && s.durability! > 2), hard = /stone|furnace|_ore$/.test(id) && !tool
-          if (!game.near(p)) throw error('Unreachable')
-          if (hard && o.drop) throw error('NoTool')
-          if (tool) tool.durability!--
-          game.set(p.x, p.y, p.z, 'air')
-          game.touched.add(key(p))
-          game.boxes.delete(key(p))
-          // What drops falls down.
-          let floor = p.y
-          while (floor > 0 && game.free({ ...p, y: floor - 1 })) floor--
-          const crop = CROPS[id], gives = crop ? Object.entries(state.includes('age=7') ? crop[1] : { [crop[0]]: 1 }).map(([id, count]) => ({ id, count })) : [hard ? null : { id: DROPS[id] ?? id, count: 1 }]
-          for (const s of [...gives, ...(b?.slots ?? [])]) if (s) game.drops.push({ ...p, y: floor, id: game.next++, item: s })
-          return id
-        }),
+        mine: async (at: Pos | Pos[], o: any = {}): Promise<any> => {
+          if (!Array.isArray(at)) return mine(at, o)
+          const left = new Set(at)
+          let mined = 0
+          for (let idle = 0; idle < 3 && left.size; idle++) {
+            for (const c of [...left]) if (game.near(whole(c))) { await mine(c, o); left.delete(c); mined++; idle = 0 }
+            await game.takes(5, () => 0)
+          }
+          return { mined, left: left.size }
+        },
         place,
         build: async (cells: (Pos & { block: string })[]) => {
           let placed = 0

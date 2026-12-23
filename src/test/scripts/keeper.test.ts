@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { claim, parseWishes, type Asked } from '../../main/resources/psychomode/scripts/wishes.ts'
+import { lanes } from '../../main/resources/psychomode/scripts/fields.ts'
 import { Game, dice, stackSize } from './game.ts'
 
 const OPTIONS = { wishes: '', order: '', fields: true, furnaces: true, smelt: '', gather: true, look: 10, once: true, go: 'yes', guard: false }
@@ -185,4 +186,13 @@ test('picks up what was left lying in the field, and nothing else', async () => 
   await g.run('keeper.ts', { ...OPTIONS, wishes: '' })
   assert.equal(g.stored().wheat, 3, tail(g))
   assert.ok(g.drops.every((d) => d.item.id === 'emerald'), tail(g))
+})
+
+test('walks a field in rows along its longer side, and each field by itself', () => {
+  const field = (x: number, z: number, w: number, d: number) => { const out: { x: number; y: number; z: number }[] = []; for (let a = 0; a < w; a++) for (let b = 0; b < d; b++) out.push({ x: x + a, y: 1, z: z + b }); return out }
+  const cells = [...field(0, 0, 9, 4), ...field(20, 0, 2, 6)], fields = lanes(cells, 2), l = fields.flat()
+  assert.equal(fields.length, 2)
+  assert.deepEqual(l.map((a) => a.length), [18, 18, 12])
+  assert.equal(new Set(l.flat()).size, cells.length)
+  assert.ok(l[0].every((c, i) => !i || c.x >= l[0][i - 1].x) && l[2].every((c, i) => !i || c.z >= l[2][i - 1].z))
 })

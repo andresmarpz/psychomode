@@ -1,6 +1,6 @@
 // How the character moves while it works, as a watcher sees it: the view, the keys and the walk in each frame. Start the
 // game with `up fps=0`, so that it draws as the player's does, and compare only runs at the usual speed.
-// @param jobs text "walk,wall,gather,chests,zombies,skeleton" Which jobs
+// @param jobs text "walk,wall,gather,chests,harvest,zombies,skeleton" Which jobs
 // @param tries number 3 How often each
 // @param label text now What to call this run
 // @param film boolean false Keep pictures of it instead of figures, which filming would spoil
@@ -77,6 +77,22 @@ const JOBS: Record<string, { before(): Promise<unknown>; job(): Promise<unknown>
       return memory.get('job organise')?.note
     },
     async after() { memory.set('areas') },
+  },
+  // 160 ripe wheat round two holes with water, harvested and planted again.
+  harvest: {
+    async before() {
+      await arena()
+      command('gamerule random_tick_speed 0', 'fill 192 100 203 209 100 211 farmland[moisture=7]', 'fill 192 101 203 209 101 211 wheat[age=7]', ...[196, 205].flatMap((x) => [`setblock ${x} 101 207 air`, `setblock ${x} 100 207 water`]), 'setblock 200 101 197 chest[facing=south]')
+      await settled()
+      for (const k in memory.get()) if (/^(chest|job|keeper|replant|furnace)/.test(k)) memory.set(k)
+      memory.set('areas', [{ name: 'store', use: 'storage', dimension: 'overworld', from: at(199, 100, 196), to: at(201, 102, 198) }, { name: 'field', use: 'farm', dimension: 'overworld', from: at(192, 101, 203), to: at(209, 102, 211) }])
+    },
+    async job() {
+      const end = await scripts.call('keeper', { once: true, go: 'yes', guard: false }) as { trouble: string }
+      const count = (y: number, test: (s: string) => boolean) => { const r = region(at(192, y, 203), at(209, y, 211)); let n = 0; for (const i of r.data) if (test(r.palette[i])) n++; return n }
+      return `${count(101, (s) => s === 'wheat[age=0]')} of 160, farmland ${count(100, (s) => s.startsWith('farmland'))}${end.trouble && `, ${end.trouble}`}`
+    },
+    async after() { memory.set('areas'); command('gamerule random_tick_speed 3') },
   },
   // With data of their own they come without what the game gives some at random: one with a spear is another fight.
   zombies: fight('zombie 203 101 203 {IsBaby:0b}', 'zombie 197 101 204 {IsBaby:0b}'),

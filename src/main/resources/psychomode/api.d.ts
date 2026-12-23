@@ -192,6 +192,13 @@ declare const player: {
     /** Fails with NoTool when nothing in the inventory would make it drop. */
     drop?: boolean
   }): Promise<string>
+  /**
+   * Breaks many blocks in one sweep of the view, each as soon as it is within reach: also while goTo walks past them. Goes
+   * by what is nearest to where you look among the next few of the list. Ends when all are gone, or when for `patience`
+   * ticks (10) none could be broken; `left` counts those, and
+   * the blocks that need a tool which is not there: they stay, unless `tool` says what to hold.
+   */
+  mine(at: At[], options?: { tool?: boolean | string; patience?: number }): Promise<{ mined: number; left: number }>
   /** Places one block within reach. It comes out as asked, "oak_stairs[facing=east]", or fails and says why. */
   place(at: At, block: string): Promise<{ placed: number }>
   /**

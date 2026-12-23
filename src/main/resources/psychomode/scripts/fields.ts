@@ -34,7 +34,15 @@ export async function glean(show: (text: string) => void) {
 /** Where something was harvested and is not planted again yet, in case of a stop: which crop it was. */
 const replant = () => `replant ${player.state().dimension}`
 
-/** What the farm areas are like. `bare` says what should grow there: what did, or what grows nearest. */
+/** What grows in the row that a place is in: of the two lines through it, the one with more of a kind. */
+function rowOf(at: Pos, crops: Cell[]) {
+  const n: Record<string, number> = {}
+  for (const c of crops) if (c.y === at.y && (c.x === at.x) !== (c.z === at.z) && distance(c, at) <= 9) { const k = `${c.x === at.x ? 'x' : 'z'} ${c.block}`; n[k] = (n[k] ?? 0) + 1 }
+  const [most, next] = Object.entries(n).sort((a, b) => b[1] - a[1])
+  return most && most[1] > (next?.[1] ?? 0) ? most[0].slice(2) : undefined
+}
+
+/** What the farm areas are like. `bare` says what should grow there: what did, what its row has, or what grows nearest. */
 export async function lookAtFields(): Promise<Field> {
   const out: Field = { ripe: [], bare: [], growing: 0, unseen: [] }, before: Record<string, string> = memory.get(replant(), {})
   for (const a of areas('farm')) {
@@ -56,7 +64,7 @@ export async function lookAtFields(): Promise<Field> {
       const at = { x: s.x, y: s.y + 1, z: s.z }
       if (!allowed(at, 'farm') || at.y > a.to.y || !world.is(at, ['air', 'cave_air'])) continue
       const same = crops.filter((c) => (c.block === 'nether_wart') === (s.block === 'soul_sand'))
-      let block = before[key(at)], least = Infinity
+      let block = before[key(at)] ?? rowOf(at, same), least = Infinity
       if (!block) for (const c of same) { const d = distance(c, at); if (d < least) { least = d; block = c.block } }
       if (block) out.bare.push({ ...at, block })
     }
@@ -68,6 +76,87 @@ export async function lookAtFields(): Promise<Field> {
 export function plantable(f: Field, job: Job) {
   const seeds: Count = { ...job.goods() }, there = stock()
   return f.bare.filter((b) => { const { seed } = CROPS[b.block]; const n = (seeds[seed] ?? 0) + (there[seed] ?? 0); if (n > 0) seeds[seed] = (seeds[seed] ?? 0) - 1; return n > 0 })
+}
+
+/**
+ * What one walk after another can take: rows of a field along its longer side, so many beside each other, each in the
+ * order they are passed. Cells further apart than two blocks are fields of their own, with lanes of their own.
+ */
+export function lanes<T extends Pos>(cells: T[], wide: number): T[][][] {
+  const left = new Map(cells.map((c) => [key(c), c])), out: T[][][] = []
+  while (left.size) {
+    const first = left.values().next().value!, patch: T[] = [], edge = [first]
+    left.delete(key(first))
+    while (edge.length) {
+      const c = edge.pop()!
+      patch.push(c)
+      for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+        const k = key({ x: c.x + dx, y: c.y, z: c.z + dz }), n = left.get(k)
+        if (n) { left.delete(k); edge.push(n) }
+      }
+    }
+    const least = (a: 'x' | 'z') => patch.reduce((n, c) => Math.min(n, c[a]), Infinity), span = (a: 'x' | 'z') => patch.reduce((n, c) => Math.max(n, c[a]), -Infinity) - least(a)
+    const [along, across] = span('x') >= span('z') ? ['x', 'z'] as const : ['z', 'x'] as const, from = least(across), rows = new Map<number, T[]>()
+    for (const c of patch) { const n = Math.floor((c[across] - from) / wide); rows.set(n, [...rows.get(n) ?? [], c]) }
+    // To and fro across the lane, so that the view swings instead of jumping back.
+    out.push([...rows.keys()].sort((a, b) => a - b).map((n) => rows.get(n)!.sort((a, b) => a[along] - b[along] || (a[along] % 2 ? 1 : -1) * (a[across] - b[across]))))
+  }
+  return out
+}
+
+/** Walks along the lanes, field by field and from one side to the other, while the hands are at work. What they miss is left. */
+async function along<T extends Pos>(fields: T[][][], beside: boolean, hands: (lane: T[]) => Promise<unknown>) {
+  const ends = (l: T[], me: Pos) => Math.min(distance(l[0], me), distance(l[l.length - 1], me))
+  const near = (f: T[][], me: Pos) => Math.min(ends(f[0], me), ends(f[f.length - 1], me)), left = [...fields]
+  let field: T[][] = []
+  while (inventory.free() > 2) {
+    const me = player.pos()
+    if (!field.length) {
+      if (!left.length) break
+      left.sort((a, b) => near(a, me) - near(b, me))
+      field = left.shift()!
+      if (ends(field[field.length - 1], me) < ends(field[0], me)) field.reverse()
+    }
+    let lane = field.shift()!
+    if (distance(lane[lane.length - 1], me) < distance(lane[0], me)) lane = lane.reverse()
+    const a = lane[0], b = lane[lane.length - 1], x = Math.abs(b.x - a.x) >= Math.abs(b.z - a.z)
+    // Beside what is planted, as nobody looks at their own feet; where there is ground to walk on.
+    const side = (n: number) => (c: Pos) => ({ x: c.x + (x ? 0 : n), y: c.y, z: c.z + (x ? n : 0) })
+    const good = (n: number) => lane.filter((c) => { const s = side(n)(c); return world.is({ ...s, y: s.y - 1 }, 'farmland') }).length
+    const way = side(!beside ? 0 : good(1) >= good(-1) ? 1 : -1)
+    try {
+      await walk(way(a), { reach: 1.5, minutes: 1 })
+      // Not in a sprint: the hands would fall behind, and it would stand and wait for them at the end of each lane.
+      await Promise.all([walk(way(b), { reach: 1, minutes: 1, sprint: false }), hands(lane)])
+    } catch (error) {
+      if (!LOST.includes(error.name)) throw error
+    }
+  }
+}
+
+/** For fewer than so many no walk is worth it. */
+const FEW = 4
+/** In long walks, as a person would: first all that is ripe, two rows at a time, then the seeds, row by row. */
+async function inRows(job: Job, show: (text: string, left: number) => void) {
+  let harvested = 0, planted = 0
+  const before = await lookAtFields(), ripe = before.ripe.filter((c) => CROPS[c.block])
+  if (ripe.length >= FEW) {
+    // Noted before it is broken, so that the same is planted there also after a stop. The bare places too: what grows
+    // beside them says what they were, and is gone afterwards.
+    memory.set(replant(), { ...memory.get(replant(), {}), ...Object.fromEntries([...before.bare, ...ripe].map((c) => [key(c), c.block])) })
+    await along(lanes(ripe, 2), false, async (lane) => {
+      show(`harvesting ${words(lane[0].block)}, ${ripe.length - harvested} left`, ripe.length - harvested)
+      harvested += (await player.mine(lane, { patience: 15 })).mined
+    })
+  }
+  // What dropped is mostly picked up on the walks: it goes for the rest after them.
+  const have = { ...job.goods() }, bare = (await lookAtFields()).bare.filter((c) => { const { seed } = CROPS[c.block]; if (!((have[seed] ?? 0) > 0)) return false; have[seed]--; return true })
+  if (bare.length >= FEW) await along(lanes(bare, 1), true, async (lane) => {
+    show(`planting ${words(lane[0].block)}, ${bare.length - planted} left`, bare.length - planted)
+    planted += (await player.build(lane, { patience: 15 })).placed
+  })
+  if (harvested || planted) await glean((text) => show(text, 0))
+  return { harvested, planted }
 }
 
 /**
@@ -83,6 +172,15 @@ export async function harvest(job: Job, show: (text: string, left: number) => vo
   for (const b of plantable(f, job)) { const { seed } = CROPS[b.block]; lacks[seed] = (lacks[seed] ?? 0) + 1 }
   for (const s in lacks) lacks[s] -= job.goods()[s] ?? 0
   if (Object.values(lacks).some((n) => n > 0)) await take(lacks)
+  // Again for what the hands missed, and for the seeds that were still lying.
+  for (let i = 0; i < 4; i++) {
+    const rows = await inRows(job, show)
+    harvested += rows.harvested
+    planted += rows.planted
+    if (rows.harvested + rows.planted < FEW) break
+  }
+  f = await lookAtFields()
+  // What is left: single ones, fruit and canes, and what the walks missed.
   for (let idle = 0; idle < 6 && inventory.free() > 2; f = await lookAtFields()) {
     const seeds = job.goods(), bare = f.bare.filter((b) => (seeds[CROPS[b.block].seed] ?? 0) > 0)
     const todo = [...f.ripe, ...bare].filter((c) => !skip.has(key(c)))
