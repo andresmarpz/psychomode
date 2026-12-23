@@ -2,6 +2,13 @@ package dev.psychomode.script;
 
 import dev.psychomode.engine.ScriptError;
 
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -27,6 +34,21 @@ public record ScriptFile(String file, String name, String description, boolean b
 
 	private static final Pattern TAG = Pattern.compile("^\\s*(?://|\\*|/\\*\\*?)\\s*@(\\w+)\\s*(.*?)\\s*(?:\\*/)?$");
 	private static final Pattern PARAM = Pattern.compile("^(\\w+)\\s+(number|boolean|text|choice\\(([^)]*)\\))\\s*(?:\"([^\"]*)\"|(\\S+))?\\s*(.*)$");
+
+	/** The code in a file, however an editor has saved it: one that can't be read would be missing, and nobody knew why. */
+	public static String read(Path file) throws IOException {
+		byte[] bytes = Files.readAllBytes(file);
+		int first = bytes.length < 2 ? 0 : (bytes[0] & 0xFF) << 8 | bytes[1] & 0xFF;
+		if (first == 0xFFFE) return new String(bytes, 2, bytes.length - 2, StandardCharsets.UTF_16LE);
+		if (first == 0xFEFF) return new String(bytes, 2, bytes.length - 2, StandardCharsets.UTF_16BE);
+		try {
+			String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+			return text.startsWith("\uFEFF") ? text.substring(1) : text;
+		} catch (CharacterCodingException e) {
+			Charset old = Charset.forName(System.getProperty("native.encoding", "windows-1252"), StandardCharsets.UTF_8);
+			return new String(bytes, old.equals(StandardCharsets.UTF_8) ? Charset.forName("windows-1252") : old);
+		}
+	}
 
 	public static ScriptFile parse(String file, String code) {
 		String name = null, description = "";

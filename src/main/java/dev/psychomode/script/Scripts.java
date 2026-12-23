@@ -66,14 +66,14 @@ public final class Scripts implements Engine.Host {
 
 	/** The code of a script or library, or null when there is none of that name. */
 	public String code(String name) throws IOException {
-		for (ScriptFile f : read()) if (f.id().equalsIgnoreCase(ScriptFile.id(name))) return Files.readString(dir.resolve(f.file()));
+		for (ScriptFile f : read()) if (f.id().equalsIgnoreCase(ScriptFile.id(name))) return ScriptFile.read(dir.resolve(f.file()));
 		return null;
 	}
 
 	/** The code of those that are only for others to import, by file. */
 	public Map<String, String> libraries() throws IOException {
 		Map<String, String> out = new LinkedHashMap<>();
-		for (ScriptFile f : read()) if (f.library()) out.put(f.file(), Files.readString(dir.resolve(f.file())));
+		for (ScriptFile f : read()) if (f.library()) out.put(f.file(), ScriptFile.read(dir.resolve(f.file())));
 		return out;
 	}
 
@@ -84,7 +84,7 @@ public final class Scripts implements Engine.Host {
 				String name = dir.relativize(p).toString().replace('\\', '/');
 				long time = Files.getLastModifiedTime(p).toMillis();
 				Object[] cached = parsed.get(name);
-				if (cached == null || (long) cached[0] != time) parsed.put(name, cached = new Object[] {time, ScriptFile.parse(name, Files.readString(p))});
+				if (cached == null || (long) cached[0] != time) parsed.put(name, cached = new Object[] {time, ScriptFile.parse(name, ScriptFile.read(p))});
 				out.add((ScriptFile) cached[1]);
 			}
 		} catch (IOException | java.io.UncheckedIOException e) {
@@ -127,7 +127,7 @@ public final class Scripts implements Engine.Host {
 		ScriptFile f = find(name);
 		if (f == null) throw new ScriptError("NoScript", "there is no script " + name + "; there are " + String.join(", ", files().stream().map(ScriptFile::id).toList()));
 		try {
-			String code = Files.readString(dir.resolve(f.file()));
+			String code = ScriptFile.read(dir.resolve(f.file()));
 			Run run = launch(f, code, f.args(Config.get().params.get(f.id()), args), parent);
 			// Someone wrote it and wants it to run, so errors are only told. One that another script calls may be called often.
 			if (parent == null) CHECKER.execute(() -> {

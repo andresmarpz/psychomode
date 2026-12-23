@@ -2,6 +2,7 @@ package dev.psychomode;
 
 import dev.psychomode.api.Plugins;
 import dev.psychomode.engine.Natives;
+import dev.psychomode.script.ScriptFile;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -71,13 +72,13 @@ public final class Bundled {
 		String code = text("scripts/" + name), before = installed.get(name);
 		Path file = dir.resolve(name);
 		// One that was deleted stays deleted, and one that was edited stays as it is.
-		if (Files.exists(file) ? !hash(Files.readString(file)).equals(before) : before != null) return;
+		if (Files.exists(file) ? !hash(ScriptFile.read(file)).equals(before) : before != null) return;
 		write(file, code);
 		installed.put(name, hash(code));
 	}
 
 	private static void write(Path file, String text) throws IOException {
-		if (Files.exists(file) && Files.readString(file).equals(text)) return;
+		if (Files.exists(file) && Arrays.equals(Files.readAllBytes(file), text.getBytes(StandardCharsets.UTF_8))) return;
 		Files.createDirectories(file.getParent());
 		Files.writeString(file, text);
 	}
