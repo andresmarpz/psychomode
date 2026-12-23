@@ -305,7 +305,7 @@ export class Game {
         loaded: () => true,
         sees: (p: Pos) => game.exposed(whole(p)),
         find: async () => [],
-        entities: () => game.drops.filter((d) => far(d, game.me) < 32).map((d) => ({ ...d, type: 'item', uuid: `${d.id}`, distance: far(d, game.me) })).sort((a, b) => a.distance - b.distance),
+        entities: () => game.drops.filter((d) => far(d, game.me) < 32).map((d) => ({ ...d, type: 'item', uuid: `${d.id}`, motion: { x: 0, y: 0, z: 0 }, distance: far(d, game.me) })).sort((a, b) => a.distance - b.distance),
         entity: (e: { id: number }) => game.drops.find((d) => d.id === e.id) ?? null,
       },
       schematic: { files: () => [], placements: () => [] },
