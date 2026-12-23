@@ -17,6 +17,7 @@ import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 import java.util.function.Predicate;
@@ -65,6 +66,20 @@ public final class LevelTerrain implements Terrain {
 			if (state.getFluidState().isEmpty() || state.getFluidState().isSource()) known.put(state, cell);
 		}
 		return cell.dig() >= 0 && digAt != null && !digAt.contains(pos.asLong()) ? new Cell(cell.kind(), cell.top(), -1, cell.falls()) : cell;
+	}
+
+	@Override
+	public boolean edge(int x, int y, int z, int dx, int dz) {
+		BlockPos below = new BlockPos(x, y - 1, z);
+		BlockState s = level.getBlockState(below);
+		if (s.isCollisionShapeFullBlock(level, below)) return true;
+		VoxelShape shape = s.getCollisionShape(level, below);
+		if (shape.isEmpty()) return true;
+		for (AABB box : shape.toAabbs()) {
+			boolean there = dx > 0 ? box.maxX > 0.9 : dx < 0 ? box.minX < 0.1 : dz > 0 ? box.maxZ > 0.9 : box.minZ < 0.1;
+			if (there && box.maxY > 0.8) return true;
+		}
+		return false;
 	}
 
 	private boolean holds(BlockPos below) {

@@ -213,6 +213,7 @@ public final class Walk extends Action {
 			BlockPos c = cell(p);
 			for (int i = 0; i < Math.min(12, path.size()); i++) {
 				Planner.Step s = path.get(i);
+				if (unbuilt(s)) break;
 				if (s.x() == c.getX() && s.y() == c.getY() && s.z() == c.getZ()) at = i + 1;
 			}
 		}
@@ -341,6 +342,7 @@ public final class Walk extends Action {
 			double off = centre(s).subtract(p.position()).horizontalDistance();
 			boolean last = at == path.size() - 1;
 			if (!here || !rests && s.move() != Planner.Move.WALK || off > (last ? 0.45 : 0.4)) break;
+			if (unbuilt(s)) break;
 			at++;
 		}
 		if (!p.onGround()) return;
@@ -350,6 +352,11 @@ public final class Walk extends Action {
 				return;
 			}
 		}
+	}
+
+	/** A bridge without its block: a body that leans out is over there already, but the step is not done. */
+	private boolean unbuilt(Planner.Step s) {
+		return s.move() == Planner.Move.BRIDGE && !near.cell(s.x(), s.y() - 1, s.z()).solid();
 	}
 
 	private boolean straight(LocalPlayer p, int to) {

@@ -56,6 +56,14 @@ public interface Terrain {
 		return cell(x, y, z).top > 0 || cell(x, y - 1, z).solid();
 	}
 
+	/**
+	 * Whether the floor under a cell is as high as a block at that side. From a slab or the low side of a stair a body that
+	 * leans out is where the next block would go.
+	 */
+	default boolean edge(int x, int y, int z, int dx, int dz) {
+		return true;
+	}
+
 	/** The height of the floor in a cell, relative to the cell's bottom: -0.5 on a slab below it. */
 	default double floor(int x, int y, int z) {
 		Cell feet = cell(x, y, z);

@@ -64,6 +64,11 @@ public final class Planner {
 			return now != null ? now : world.cell(x, y, z);
 		}
 
+		@Override
+		public boolean edge(int x, int y, int z, int dx, int dz) {
+			return changed.containsKey(key(x, y - 1, z)) || world.edge(x, y, z, dx, dz);
+		}
+
 		void at(Node n) {
 			if (!changed.isEmpty()) changed.clear();
 			// The last change comes first, and counts.
@@ -257,7 +262,7 @@ public final class Planner {
 			} else if (free) {
 				if (side.kind() != Kind.WATER) fall(n, hx, y, hz);
 				if (grounded && !swims) leap(n, dx, dz, headroom);
-				if (grounded && n.used < blocks && side.kind() == Kind.AIR && c(hx, y - 1, hz).kind() == Kind.AIR) {
+				if (grounded && n.used < blocks && side.kind() == Kind.AIR && c(hx, y - 1, hz).kind() == Kind.AIR && t.edge(x, y, z, dx, dz)) {
 					go(n, hx, y, hz, Move.BRIDGE, 6 + taken(hx, y - 1, hz), List.of(), 1);
 				}
 			}

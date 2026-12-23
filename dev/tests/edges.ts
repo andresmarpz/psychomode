@@ -58,6 +58,22 @@ await check('does not lean out through a closed door', async () => {
   return world.is(gap[0], 'cobblestone') || [r, here()]
 })
 
+for (const [name, block, from, to] of [
+  ['bridges on from where it leans out already', 'stone', '201.2 111 200.5', at(204, 111, 200)],
+  ['bridges on from the rim of a stair', 'oak_stairs[facing=south]', '200.5 110.5 199.75', at(200, 111, 196)],
+] as [string, string, string, Pos][]) {
+  await arena({ dirt: 20 })
+  command(`setblock 200 110 200 ${block}`, `tp @s ${from}`)
+  await settled()
+  await tick(5)
+  await check(name, async () => {
+    const was = player.pos()
+    await player.goTo(to, { place: 'dirt', minutes: 0.6 })
+    const b = player.state().block
+    return was.y === Number(from.split(' ')[1]) && `${b.x} ${b.y} ${b.z}` === `${to.x} ${to.y} ${to.z}` && hp() === 20 || [was, here()]
+  })
+}
+
 await arena({ stone: 5 })
 await check('goes on to a floor it has to put up', async () => {
   command('setblock 200 104 200 stone', 'tp @s 200.5 105 200.5')
