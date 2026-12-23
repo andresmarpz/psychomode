@@ -56,7 +56,7 @@ await check('places blocks, and as many are gone as stand there', async () => {
   return r.left === 0 && stand === 12 && inventory.count('cobblestone') === 28 || [r, stand, inventory.count('cobblestone')]
 })
 await arena({ oak_log: 3, cobblestone: 8, raw_iron: 3, coal: 1 })
-await check('makes a pickaxe out of logs, stone and raw iron', async () => await make('iron_pickaxe') && (await settled(), await tick(20), inventory.count('iron_pickaxe') === 1) && inventory.count('iron_ingot') === 0 && inventory.count('furnace') === 1 && inventory.count('crafting_table') === 1 || inventory.items().map((i) => `${i.count} ${i.id}`))
+await check('makes a pickaxe out of logs, stone and raw iron', async () => await make('iron_pickaxe') && (await settled(), await tick(20), inventory.count('iron_pickaxe') === 1) && inventory.count('iron_ingot') === 0 && inventory.count('furnace') === 1 && inventory.count('crafting_table') === 1 || [inventory.items().map((i) => `${i.count} ${i.id}`), world.entities({ type: 'item', range: 30 }), [...Array(11 * 3 * 11)].map((_, i) => ({ x: 195 + i % 11, y: 101 + Math.floor(i / 121), z: 195 + Math.floor(i / 11) % 11 })).filter((p) => !world.is(p, 'air')).map((p) => `${world.block(p)} at ${p.x} ${p.y} ${p.z}`)])
 await arena({ sand: 20, coal: 3 })
 command('setblock 203 101 200 furnace', 'setblock 203 101 202 furnace')
 await settled()
