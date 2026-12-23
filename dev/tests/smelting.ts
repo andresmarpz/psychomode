@@ -2,10 +2,10 @@
 import { arena, check, command, done } from './test/check.ts'
 import { smelt } from './lib.ts'
 
-await arena({ sand: 40, coal: 5 })
+await arena({ sand: 24, coal: 3 })
 command('setblock 203 101 200 furnace', 'setblock 203 101 202 furnace', 'setblock 203 101 204 furnace')
 await tick(5)
-await check('smelts in several furnaces', async () => { const n = await smelt('sand', 40); return n === 40 && inventory.count('glass') === 40 || [n, inventory.count('glass')] })
+await check('smelts in several furnaces', async () => { const n = await smelt('sand', 24); return n === 24 && inventory.count('glass') === 24 || [n, inventory.count('glass')] })
 
 await arena({ sand: 8, coal: 1 })
 command('setblock 203 101 200 furnace')

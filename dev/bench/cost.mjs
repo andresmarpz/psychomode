@@ -1,5 +1,5 @@
 // What the mod costs the game's own thread, in the running test game: node dev/bench/cost.mjs [case ...]
-// Start that with `up -Pfps=0`, or as `installed`, so that it draws as the player's does.
+// Start that with `up fps=0`, or as `installed`, so that it draws as the player's does.
 //
 // For each case, 400 ticks long, each part the game calls: how often, and its times in microseconds. A frame at 60 fps
 // has 16667 of them. The worst one may be the computer's and not the mod's, so the second worst stands beside it.
