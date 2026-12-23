@@ -74,4 +74,42 @@ await check('follows a turn each tick', async () => {
   return Math.abs(yaw - 90) < 3 && Math.abs(pitch + 30) < 3 || [yaw, pitch]
 })
 await arena()
+// On its own block with nothing but air under it: straight down is no way then.
+for (const [name, bridge, pillar, blocks] of [
+  ['takes away the bridge it stands on the end of', '201 108 200 203 108 200', true, 6],
+  ['takes away a long bridge, back to where it stays', '201 108 200 208 108 200', false, 8],
+  ['takes away the last block, that it stands on', '201 108 200 201 108 200', false, 1],
+  ['takes away the last block, with a gap on the way back', '203 108 200 203 108 200', false, 1],
+] as [string, string, boolean, number][]) {
+  await arena({ dirt: 16, diamond_shovel: 1 })
+  command('fill 200 101 198 200 108 202 stone', `fill ${bridge} dirt`)
+  if (pillar) command('fill 195 101 195 195 103 195 dirt')
+  command(`tp @s ${bridge.split(' ')[3]}.5 109 200.5`)
+  await settled()
+  await tick(10)
+  await check(name, async () => {
+    const dirt = await world.find('dirt', { range: 20, limit: 99 })
+    const left = await clear(dirt), still = await world.find('dirt', { range: 20, limit: 99 })
+    return dirt.length === blocks && left === 0 && !still.length && player.state().health === 20 || [dirt.length, left, still.map((b) => `${b.x} ${b.y} ${b.z}`), player.state().health, player.pos()]
+  })
+}
+// Pillars on all sides of a house, no two as high: one after the other, not layer by layer round and round.
+await arena({ dirt: 16, diamond_shovel: 1 })
+command('fill 196 101 196 204 106 204 stone', ...[[198, 195, 10], [205, 198, 3], [202, 205, 8], [195, 202, 4], [202, 195, 3], [205, 202, 9], [198, 205, 5], [195, 198, 7]].map(([x, z, n]) => `fill ${x} 101 ${z} ${x} ${100 + n} ${z} dirt`), 'tp @s 193.5 101 193.5')
+await settled()
+await tick(10)
+await check('takes pillars away without running round the house', async () => {
+  const dirt = await world.find('dirt', { range: 32, limit: 99 })
+  let left = -1, far = 0, was = player.pos()
+  const from = ticks(), job = clear(dirt).then((n) => { left = n })
+  while (left < 0 && ticks() - from < 6000) {
+    await tick()
+    const now = player.pos()
+    far += Math.hypot(now.x - was.x, now.z - was.z)
+    was = now
+  }
+  if (left >= 0) await job
+  console.log(`pillars: walked ${far.toFixed(0)} blocks in ${ticks() - from} ticks`)
+  return dirt.length === 49 && left === 0 && far < 50 && hp() === 20 || [dirt.length, left, far, hp()]
+})
 done()
