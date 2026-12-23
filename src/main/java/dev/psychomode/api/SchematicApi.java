@@ -65,6 +65,9 @@ final class SchematicApi {
 	/** One block of a schematic, where it goes in the world; {@code inside} for the water in the block before it. */
 	private record Cell(BlockPos pos, BlockState state, String text, Placing.Want want, boolean inside) {}
 
+	/** A block's text with only what a builder decides, and those properties; null for what is not placed by hand. */
+	private record Chosen(String text, Set<Property<?>> strict) {}
+
 	/** {@code supports}: where the schematic has nothing, but one of its blocks would fall or break without something. */
 	private record Read(List<Cell> cells, Set<String> unknown, List<BlockPos> supports) {}
 
@@ -198,7 +201,6 @@ final class SchematicApi {
 		return List.copyOf(out);
 	}
 
-
 	private static boolean stays(Cell c, LevelReader level) {
 		try {
 			return c.state.canSurvive(level, c.pos);
@@ -229,10 +231,6 @@ final class SchematicApi {
 		return 1;
 	}
 
-	/**
-	 * What is still to do, from the bottom up: {@code missing} blocks, {@code wrong} ones to take away first, and
-	 * {@code extra} ones where the schematic has air.
-	 */
 	private static Schematic schematic(Args a) {
 		Object handle = a.get(0) instanceof Map<?, ?> m ? m.get("id") : a.get(0);
 		Schematic s = handle instanceof Number n ? OPEN.get(n.intValue()) : null;
@@ -240,6 +238,10 @@ final class SchematicApi {
 		return s;
 	}
 
+	/**
+	 * What is still to do, from the bottom up: {@code missing} blocks, {@code wrong} ones to take away first, and
+	 * {@code extra} ones where the schematic has air.
+	 */
 	private static Object todo(Args a) {
 		Schematic s = schematic(a);
 		Args.Options o = a.options(1, "limit", "minY", "maxY", "extra", "fluid", "ready", "near");
@@ -292,7 +294,7 @@ final class SchematicApi {
 	/** Whether something is there to place it against. */
 	private static boolean held(LocalPlayer p, BlockPos pos) {
 		if (!p.level().getBlockState(pos).canBeReplaced()) return true;
-		for (net.minecraft.core.Direction d : net.minecraft.core.Direction.values()) if (!p.level().getBlockState(pos.relative(d)).canBeReplaced()) return true;
+		for (Direction d : Direction.values()) if (!p.level().getBlockState(pos.relative(d)).canBeReplaced()) return true;
 		return false;
 	}
 
@@ -308,7 +310,7 @@ final class SchematicApi {
 		int version = root.getIntOr("MinecraftDataVersion", root.getIntOr("DataVersion", 0));
 		Set<String> unknown = new TreeSet<>();
 		List<Cell> out = new ArrayList<>();
-		Map<BlockState, Object[]> known = new IdentityHashMap<>();
+		Map<BlockState, Chosen> known = new IdentityHashMap<>();
 		var regions = root.getCompound("Regions");
 		if (regions.isPresent()) {
 			for (String name : regions.get().keySet()) region(regions.get().getCompoundOrEmpty(name), version, unknown, at, rotation, mirror, known, out);
@@ -356,7 +358,7 @@ final class SchematicApi {
 	}
 
 	/** A region of a .litematic: indices into its palette, packed without regard to the ends of longs. */
-	private static void region(CompoundTag r, int version, Set<String> unknown, BlockPos at, Rotation rotation, Mirror mirror, Map<BlockState, Object[]> known, List<Cell> out) {
+	private static void region(CompoundTag r, int version, Set<String> unknown, BlockPos at, Rotation rotation, Mirror mirror, Map<BlockState, Chosen> known, List<Cell> out) {
 		CompoundTag pos = r.getCompoundOrEmpty("Position"), size = r.getCompoundOrEmpty("Size");
 		int sx = size.getIntOr("x", 0), sy = size.getIntOr("y", 0), sz = size.getIntOr("z", 0);
 		// A negative size reaches back from the position.
@@ -380,7 +382,7 @@ final class SchematicApi {
 		}
 	}
 
-	private static void structure(CompoundTag root, int version, Set<String> unknown, BlockPos at, Rotation rotation, Mirror mirror, Map<BlockState, Object[]> known, List<Cell> out) {
+	private static void structure(CompoundTag root, int version, Set<String> unknown, BlockPos at, Rotation rotation, Mirror mirror, Map<BlockState, Chosen> known, List<Cell> out) {
 		List<BlockState> palette = palette(root.getListOrEmpty("palette"), version, unknown);
 		ListTag blocks = root.getListOrEmpty("blocks");
 		for (int i = 0; i < blocks.size(); i++) {
@@ -390,7 +392,7 @@ final class SchematicApi {
 		}
 	}
 
-	private static void add(BlockPos local, BlockState state, BlockPos at, Rotation rotation, Mirror mirror, Map<BlockState, Object[]> known, List<Cell> out) {
+	private static void add(BlockPos local, BlockState state, BlockPos at, Rotation rotation, Mirror mirror, Map<BlockState, Chosen> known, List<Cell> out) {
 		if (state == null || state.is(net.minecraft.world.level.block.Blocks.STRUCTURE_VOID)) return;
 		int x = local.getX(), z = local.getZ();
 		if (mirror == Mirror.LEFT_RIGHT) z = -z;
@@ -402,26 +404,20 @@ final class SchematicApi {
 			case COUNTERCLOCKWISE_90 -> new BlockPos(z, local.getY(), -x);
 		};
 		BlockState there = state.mirror(mirror).rotate(rotation);
-		Object[] parts = known.computeIfAbsent(there, SchematicApi::chosen);
+		Chosen chosen = known.computeIfAbsent(there, SchematicApi::chosen);
 		BlockPos pos = at.offset(turned);
-		out.add(new Cell(pos, there, (String) parts[0], parts[1] == null ? null : new Placing.Want(pos, there, strict(parts[1])), false));
-		if (parts[1] != null && !(there.getBlock() instanceof LiquidBlock) && there.getFluidState().isSource() && there.getFluidState().is(FluidTags.WATER)) {
+		out.add(new Cell(pos, there, chosen.text, chosen.strict == null ? null : new Placing.Want(pos, there, chosen.strict), false));
+		if (chosen.strict != null && !(there.getBlock() instanceof LiquidBlock) && there.getFluidState().isSource() && there.getFluidState().is(FluidTags.WATER)) {
 			BlockState water = net.minecraft.world.level.block.Blocks.WATER.defaultBlockState();
 			out.add(new Cell(pos, water, "water", new Placing.Want(pos, water, Set.of()), true));
 		}
 	}
 
-	@SuppressWarnings("unchecked")
-	private static Set<Property<?>> strict(Object o) {
-		return (Set<Property<?>>) o;
-	}
-
-	/** A block's text with only what a builder decides, and those properties; null for what is not placed by hand. */
-	private static Object[] chosen(BlockState s) {
+	private static Chosen chosen(BlockState s) {
 		Block b = s.getBlock();
-		if (b instanceof LiquidBlock) return new Object[] {Blocks.id(s), s.getFluidState().isSource() ? Set.of() : null};
+		if (b instanceof LiquidBlock) return new Chosen(Blocks.id(s), s.getFluidState().isSource() ? Set.of() : null);
 		boolean second = s.getValues().anyMatch(v -> v.value() == DoubleBlockHalf.UPPER || v.value() == BedPart.HEAD);
-		if (s.isAir() || second || !(b.asItem() instanceof BlockItem)) return new Object[] {Blocks.text(s), null};
+		if (s.isAir() || second || !(b.asItem() instanceof BlockItem)) return new Chosen(Blocks.text(s), null);
 		Set<Property<?>> strict = new HashSet<>();
 		StringBuilder text = new StringBuilder(Blocks.id(s));
 		char before = '[';
@@ -435,6 +431,6 @@ final class SchematicApi {
 			before = ',';
 		}
 		if (before == ',') text.append(']');
-		return new Object[] {text.toString(), strict};
+		return new Chosen(text.toString(), strict);
 	}
 }
