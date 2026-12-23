@@ -36,6 +36,7 @@ for (const [name, x, z, block] of [['a chest', 203, 202, 'chest'], ['a furnace',
     const hands = await free()
     went.push(`${took} ticks, ${error || menu}, ${opened} opened, hands ${hands}`)
   }
+  console.log(`${name}: ${went.join('; ')}`)
   await check(`opens ${name} and goes on`, () => went.every((w) => w.endsWith('hands free') && !/none|Error|NoMenu/.test(w)) || went)
 }
 
@@ -69,6 +70,7 @@ await check('one stopped while its chest is opening leaves the hands of the next
     scripts.stop('test/opens')
     went.push(`${after}: ${await free()}`)
   }
+  console.log(`stopped after: ${went.join('; ')}`)
   return went.every((w) => w.endsWith('free')) || went
 })
 await arena()

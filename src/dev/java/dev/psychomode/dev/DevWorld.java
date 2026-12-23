@@ -74,6 +74,25 @@ public final class DevWorld implements ClientModInitializer {
 				});
 				return 1;
 			})))
+			// As the player's right mouse button, for 0 ticks when it is down and up again before the next one.
+			.then(literal("use").then(argument("ticks", IntegerArgumentType.integer(0)).executes(c -> {
+				InputConstants.Key key = Minecraft.getInstance().options.keyUse.getDefaultKey();
+				int ticks = IntegerArgumentType.getInteger(c, "ticks");
+				KeyMapping.click(key);
+				if (ticks > 0) {
+					KeyMapping.set(key, true);
+					holding.put(key, ticks);
+				}
+				return 1;
+			})))
+			.then(literal("home").executes(c -> {
+				Minecraft mc = Minecraft.getInstance();
+				mc.schedule(() -> {
+					if (mc.level != null) mc.disconnectFromWorld(Component.literal("home"));
+					open(mc, System.getProperty("psychomode.world", "psychotest").split(":")[0], false);
+				});
+				return 1;
+			}))
 			.then(literal("esc").executes(c -> {
 				Screen s = Minecraft.getInstance().gui.screen();
 				if (s != null) s.onClose();

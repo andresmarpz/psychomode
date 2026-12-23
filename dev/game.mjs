@@ -188,6 +188,18 @@ async function server({ delay = 0, jitter = Math.round(delay / 10) }) {
   console.log(`on the server, ${delay} ms away and up to ${jitter} more`)
 }
 
+/** Back from the server into the test world. */
+async function home() {
+  const at = () => text('run', { name: 'dev server', code: '// @background\n`at ${world.info().server}`', wait: 5 }).catch(() => '')
+  if (/at null/.test(await at())) return
+  await text('run', { name: 'dev server', code: "// @background\nplayer.command('dev home')", wait: 2 }).catch(() => {})
+  for (let i = 0; !/at null/.test(await at()); i++) {
+    if (i === 60) throw new Error('the game does not get back into its own world')
+    await wait(1000)
+  }
+  await wait(3000)
+}
+
 /** The game runs beside whatever its developer does: no window, no pointer taken, no sound. */
 function quiet() {
   for (const file of ['MouseMixin', 'WindowMixin']) {
@@ -238,8 +250,16 @@ function startInstalled() {
 }
 
 async function up(options) {
-  await down()
-  await take('game')
+  // Who has a place keeps it, or each new build would go to the end of the line.
+  const mine = places('game').find((file) => holder(file)?.root === root)
+  if (mine) {
+    writeFileSync(mine, JSON.stringify({ root, pid: process.pid }))
+    await quit()
+    await closeServer()
+  } else {
+    await down()
+    await take('game')
+  }
   mkdirSync(run, { recursive: true })
   if (options.some((o) => o.includes('psychomode.show'))) throw new Error('the window stays hidden')
   quiet()
@@ -427,7 +447,8 @@ n`)
 
 async function test(words) {
   const far = words.find((w) => w.startsWith('delay='))
-  if (far) await server({ delay: +far.slice(6) })
+  if (far || words.some((w) => w.startsWith('server/'))) await server({ delay: +(far?.slice(6) ?? 0) })
+  else await home()
   const names = words.filter((w) => !/^(speed|delay)=/.test(w)), times = +(words.find((w) => w.startsWith('speed='))?.slice(6) ?? 1)
   const tests = join(root, 'dev', 'tests')
   // The bundled scripts as they are now, without a new start.
