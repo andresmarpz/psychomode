@@ -623,13 +623,13 @@ async function suite(words) {
   }
   const first = plays(1).then(() => true)
   // The others come and go with the room there is, and only while there is enough left to be worth a start.
-  const more = Array.from({ length: most - 1 }, async (_, i) => {
+  const others = Array.from({ length: most - 1 }, async (_, i) => {
     while (queue.length) {
       if (worth() && (ahead || !waiting('game').length)) await plays(i + 2)
       await wait(2000)
     }
   })
-  await Promise.all([first, ...more])
+  await Promise.all([first, ...others])
   writeFileSync(kept, JSON.stringify(took, null, 2))
   console.log(`${bad.length ? `${bad.length} FAILED: ${bad.join(', ')}` : 'ALL OK'} after ${Math.round(seconds(begun))} s; what each said is in run/suite/logs`)
   process.exitCode = bad.length || left ? 1 : 0
