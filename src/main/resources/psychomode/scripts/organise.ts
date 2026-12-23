@@ -38,9 +38,19 @@ async function aim(): Promise<Aim> {
 
 job.show('looking around')
 if (!areas('storage').length) throw fail('NoArea', 'mark a storage area first, with the script Areas')
-await job.revive()
-await survey(args.look, (text) => job.show(text))
-const first = await aim(), ahead = wrong(first, job)
+/** Comes back first if it has died, also when it dies while it looks. */
+async function look() {
+  for (let deaths = 0; ; deaths++) {
+    try {
+      await job.revive()
+      await survey(args.look, (text) => job.show(text))
+      return await aim()
+    } catch (error) {
+      if (!job.dead() || deaths > 3) throw error
+    }
+  }
+}
+const first = await look(), ahead = wrong(first, job)
 // What there was when it began, to compare at the end; a job that goes on has it already.
 const id = JSON.stringify([args.rules, args.one, args.from]), begun = memory.get('organise before')
 const resumed = begun?.id === id && memory.get('job organise')?.state === 'running'

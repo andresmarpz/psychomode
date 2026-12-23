@@ -58,3 +58,11 @@ test('loses nothing, however often it is stopped, and whoever dies', async () =>
     assert.match(g.memory['job organise'].note, /where it should be/, what)
   }
 })
+
+test('comes back when it dies while it looks around', async () => {
+  const g = base([{ raw_iron: 30 }, { dirt: 5 }, { coal: 9 }, {}, {}, {}, {}, {}, {}]), before = g.all()
+  g.dies = 40
+  await g.run('organise.ts', { ...OPTIONS, rules: 'ores: mine; rest: overflow' })
+  assert.deepEqual(g.all(), before, tail(g))
+  assert.deepEqual([g.count('iron_axe'), g.count('bread'), at(g, 0, 0)], [1, 12, {}], tail(g))
+})
