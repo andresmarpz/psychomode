@@ -114,14 +114,23 @@ function games(root = resolve(dirname(fileURLToPath(import.meta.url)), '..')) {
   return lines.filter((l) => l.includes('-Dpsychomode.world=') && [here, here.replaceAll('\\', '/')].some((r) => l.toLowerCase().includes(`${r}${r.includes('/') ? '/' : '\\'}`))).map((l) => parseInt(l))
 }
 
+/**
+ * Compiling takes only what the games leave: at the lowest priority, which Gradle's own processes and cargo take over from
+ * whoever starts them, and on two cores. With more, the servers of the test games stood still for up to a minute.
+ */
+const JOBS = process.env.CARGO_BUILD_JOBS ?? '2'
+// A daemon that is there already would keep the priority of whoever started it.
+const SPARING = ['--no-daemon', '--max-workers=2', '--console=plain']
+
 async function build(tasks) {
   await take('build')
   try {
     mkdirSync(join(root, 'run'), { recursive: true })
     const file = join(root, 'run', 'build.log'), out = openSync(file, 'w')
     const [program, first] = windows ? ['cmd.exe', ['/c', '.\\gradlew.bat']] : ['./gradlew', []]
-    // A daemon of its own would keep running, and with it the priority of whoever started it.
-    const child = spawn(program, [...first, ...(tasks.length ? tasks : ['build']), '--no-daemon', '--console=plain'], { cwd: root, windowsHide: true, stdio: ['ignore', out, out] })
+    // What this starts begins with its priority.
+    setPriority(constants.priority.PRIORITY_LOW)
+    const child = spawn(program, [...first, ...(tasks.length ? tasks : ['build']), ...SPARING], { cwd: root, windowsHide: true, stdio: ['ignore', out, out], env: { ...process.env, CARGO_BUILD_JOBS: JOBS } })
     const code = await new Promise((done) => child.on('exit', done))
     const said = readFileSync(file, 'utf8').split('\n')
     console.log(code ? said.filter((l) => /error|FAILED|warning:|went wrong|^\s+at .*psychomode/.test(l)).slice(0, 60).join('\n') || said.slice(-20).join('\n') : said.findLast((l) => l.startsWith('BUILD')))
@@ -276,24 +285,26 @@ async function up(options) {
     // Made by Windows itself, it outlives the shell this runs in, and its console stays hidden, as do those of its children.
     const quote = (s) => `'${s.replaceAll("'", "''")}'`
     const home = process.env.JAVA_HOME ? `set "JAVA_HOME=${process.env.JAVA_HOME}"&& ` : ''
-    const line = `cmd /c "${home}.\\gradlew.bat runClient --console=plain ${options.join(' ')} > run\\client.log 2>&1"`
+    const line = `cmd /c "${home}set "CARGO_BUILD_JOBS=${JOBS}"&& start "psychomode" /low /b /wait cmd /c .\\gradlew.bat runClient ${SPARING.join(' ')} ${options.join(' ')} > run\\client.log 2>&1"`
     const start = `$s = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }
       (Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = ${quote(line)}; CurrentDirectory = ${quote(root)}; ProcessStartupInformation = $s }).ReturnValue`
     const failed = execFileSync('powershell', ['-NoProfile', '-Command', start], { windowsHide: true }).toString().trim()
     if (failed !== '0') throw new Error(`Windows did not start it: ${failed}`)
   } else {
     const out = openSync(log, 'w')
-    spawn('./gradlew', ['runClient', '--console=plain', ...options], { cwd: root, detached: true, stdio: ['ignore', out, out] }).unref()
+    const child = spawn('./gradlew', ['runClient', ...SPARING, ...options], { cwd: root, detached: true, stdio: ['ignore', out, out], env: { ...process.env, CARGO_BUILD_JOBS: JOBS } })
+    child.unref()
   }
   const begun = Date.now()
-  let low = false
+  let raised = false
   while (Date.now() - begun < 900_000) {
     await wait(1000)
     const said = readFileSync(log, 'utf8')
-    // Windows starts it, so it does not have the priority of this program.
-    if (!low && /Using graphics backend/.test(said)) {
-      for (const pid of games()) setPriority(pid, constants.priority.PRIORITY_BELOW_NORMAL)
-      low = true
+    // What compiled it runs at the lowest priority, and it began with that. Raising it is only for Windows: others may not.
+    if (windows && !raised && /Task :runClient|Using graphics backend/.test(said)) {
+      const pids = games()
+      for (const pid of pids) setPriority(pid, constants.priority.PRIORITY_BELOW_NORMAL)
+      raised = pids.length > 0
     }
     if (/BUILD FAILED|Game crashed|has crashed|---- Minecraft Crash|Incompatible mods|Exception in thread "main"/.test(said)) {
       console.log(said.split('\n').filter((l) => /error:|\^|symbol|location|ERROR|Exception|went wrong|at .*psychomode/.test(l)).slice(0, 60).join('\n'))
@@ -445,6 +456,16 @@ n`)
   return good
 }
 
+/** How far the logs of the world and of the server have come, to tell later what they said since. */
+const logs = () => [log, join(run, 'server', 'server.log')].map((file) => [file, existsSync(file) ? statSync(file).size : 0])
+
+/** The seconds that a server stood still since then; the game tells it from 2 s on, and at most every 15 s. */
+const stalls = (since) => since.flatMap(([file, from]) => {
+  if (!existsSync(file)) return []
+  const all = readFileSync(file)
+  return [...all.subarray(all.length < from ? 0 : from).toString().matchAll(/Can't keep up!.*Running (\d+)ms/g)].map((m) => +m[1] / 1000).filter((s) => s > 2)
+})
+
 async function test(words) {
   const far = words.find((w) => w.startsWith('delay='))
   if (far || words.some((w) => w.startsWith('server/'))) await server({ delay: +(far?.slice(6) ?? 0) })
@@ -457,11 +478,11 @@ async function test(words) {
   schematics(join(run, 'schematics'))
   await library()
   const files = names.length ? names.map((n) => `${n}.ts`) : readdirSync(tests).filter((f) => f.endsWith('.ts')).sort()
-  let bad = names.length || await proxy() ? 0 : 1
+  let bad = names.length || await proxy() ? 0 : 1, unsure = 0
   for (const file of files) {
     // Each time, as a test may set the clock itself.
     await speed(times)
-    const name = `test ${file.slice(0, -3).replace('/', ' ')}`, begun = Date.now()
+    const name = `test ${file.slice(0, -3).replace('/', ' ')}`, begun = Date.now(), since = logs()
     const gone = (e) => `the game is gone: ${e.cause ?? e}`
     let now = await text('run', { code: readFileSync(join(tests, file), 'utf8'), wait: 60, name }).catch(gone), out = now
     const runs = () => /^.*: (running|waiting|paused) after/.test(now)
@@ -469,12 +490,14 @@ async function test(words) {
     while (runs() && Date.now() - begun < 900_000 / Math.min(3, Math.max(1, times))) out += `\n${now = await text('status', { script: name, wait: 60 }).catch(gone)}`
     // Or it would go on beside the next one.
     if (runs()) out += `\nstopped, as it took too long\n${await text('stop', { script: name }).catch(gone)}`
-    const good = /^ALL OK$/m.test(out)
+    const good = /^ALL OK$/m.test(out), stood = stalls(since)
     if (!good) bad++
+    if (!good && stood.length) unsure++
     console.log(good && !names.length ? `ok   ${file} (${now.match(/after ([\d.]+ s)/)?.[1]})` : out)
+    if (stood.length) console.log(`     ${file}: the server stood still for ${stood.map((s) => s.toFixed(1)).join(', ')} s${good ? '' : ', so this failure is no result: run it again'}`)
   }
   if (times !== 1) await speed(1).catch((e) => console.log(e.message))
-  if (bad) console.log(`${bad} FAILED at ${times} times the speed`)
+  if (bad) console.log(`${bad} FAILED at ${times} times the speed${unsure ? `, ${unsure} of them while the server stood still` : ''}`)
   process.exitCode = bad ? 1 : 0
 }
 
