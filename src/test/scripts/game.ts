@@ -66,6 +66,11 @@ export class Game {
   drops: (Pos & { id: number; item: Stack })[] = []
   log: string[] = []
   status = ''
+  /** How many takes out of a slot tell one less than the server moved, and how many puts into one it undoes. */
+  short = 0
+  refused = 0
+  /** What a script gave back by `result`. */
+  result: any
   /** What the player was asked, and which answer they give. */
   asked: string[] = []
   answer = 0
@@ -201,6 +206,7 @@ export class Game {
     })
     return {
       args,
+      result: (value: any) => { game.result = value },
       ticks: () => game.time,
       tick: (n = 1) => game.takes(n, () => { if (!game.dead) game.collect(); return game.time }, true),
       until: async (test: () => any, n = 200) => { for (let i = 0; ; i++) { const v = await test(); if (v) return v; if (i >= n) return null; await game.takes(1, () => 0, true) } },
@@ -265,7 +271,7 @@ export class Game {
         craft: (id: string, count = 1) => game.takes(3, () => game.craft(id, count)).then((n) => game.takes(Math.ceil(n / 64) * 4, () => n)),
       },
       container: {
-        state: () => game.open && { type: game.open.type, title: '', size: game.open.size, items: game.open.slots.flatMap(stackOut) },
+        state: () => game.open && { type: game.open.type, title: '', size: game.open.size, burning: game.open.fire > 0, items: game.open.slots.flatMap(stackOut) },
         close: () => { game.open = null },
         take: (what: string | number, n = Infinity) => {
           if (!game.open) throw error('NoMenu')
@@ -275,7 +281,7 @@ export class Game {
             if (!s) return 0
             const k = Math.min(n, s.count), got = k - game.give(s.id, k)
             if (!(s.count -= got)) b.slots[what] = null
-            return got
+            return game.short > 0 && got ? (game.short--, got - 1) : got
           })
           const id = what
           return game.takes(Math.max(1, Math.ceil(Math.min(n, 6400) / 64)), () => {
@@ -298,6 +304,7 @@ export class Game {
             const k = Math.min(n, game.count(id))
             if (k <= 0) return 0
             if (o.slot === undefined) { const left = game.into(b.slots, id, k); return game.outOf(game.inventory, id, k - left, 36) }
+            if (game.refused > 0) { game.refused--; return Math.min(k, 64) }
             const s = b.slots[o.slot], fits = !s ? stackSize(id) : s.id === id ? stackSize(id) - s.count : 0, m = Math.min(k, fits)
             if (m > 0) { if (s) s.count += m; else b.slots[o.slot] = { id, count: m } }
             return game.outOf(game.inventory, id, m, 36)

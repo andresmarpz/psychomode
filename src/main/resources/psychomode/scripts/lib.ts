@@ -397,60 +397,96 @@ export async function smelt(item: string, count: number, options: { fuel?: strin
 
 async function cook(item: string, count: number, furnaces: Pos[], options: { fuel?: string; onProgress?: (done: number) => void } = {}) {
   const fuels = FUELS.filter(([id]) => (options.fuel ? id === options.fuel : !matches(id, item)))
-  /** What is still to come out of each. */
+  // What take and put tell is what the client saw, and the server may have moved something else. So the inventory and the
+  // furnaces are looked at instead of keeping count.
+  const start: Record<string, number> = {}, burnt: Record<string, number> = {}
+  for (const i of inventory.items()) start[i.id] ??= inventory.count(i.id)
+  const change = (id: string) => inventory.count(id) + (burnt[id] ?? 0) - (start[id] ?? 0)
+  let result = ''
+  const done = () => result ? Math.max(0, change(result)) : 0
+  /** What is still to go into a furnace. */
+  const waiting = () => Math.max(0, Math.min(inventory.count(item), count + change(item)))
+  /** What each holds of it, cooked or not, as it was seen last. */
   const due = new Map<Pos, number>(furnaces.map((f) => [f, 0]))
-  let waiting = count, done = 0, burning = false
   const slot = (n: number) => container.state()?.items.find((i) => i.slot === n)
+  const held = () => (slot(0)?.id === item ? slot(0)!.count : 0) + (slot(2)?.count ?? 0)
+  const fuel = () => fuels.find(([id]) => inventory.count(id) > 0)
+  let burning = false, tried = false
   /** One turn at a furnace: takes what is ready, and gives it what it lacks. Things of others stay in it. */
   const tend = async (at: Pos) => {
     if (!container.state()) await open(at)
-    if (slot(2) && due.get(at)! > 0) {
-      const got = await container.take(2)
-      done += got
-      due.set(at, due.get(at)! - got)
-      options.onProgress?.(done)
+    // Empty: whatever went in is out again. Looked at twice, in case the server is late.
+    if (due.get(at) && !held()) {
+      await until(held, 5)
+      if (!held()) due.set(at, 0)
     }
-    const inside = slot(0)
-    if (waiting > 0 && !slot(2) && (due.get(at) ? !inside || inside.id === item : !inside)) {
+    if (slot(2) && due.get(at)! > 0) {
+      result ||= slot(2)!.id
+      await container.take(2)
+      options.onProgress?.(done())
+    }
+    const inside = slot(0), left = waiting()
+    if (left > 0 && !slot(2) && (due.get(at) ? !inside || inside.id === item : !inside)) {
       // As much as whole pieces of fuel cook, so that none burns for nothing.
-      const each = Math.max(1, fuels.find(([id]) => inventory.count(id) > 0)?.[1] ?? 1)
-      const share = Math.min(waiting, 64 - (inside?.count ?? 0), Math.ceil(count / furnaces.length / each) * each)
-      const put = await container.put(item, share, { slot: 0 })
-      waiting -= put
-      due.set(at, due.get(at)! + put)
+      const each = Math.max(1, fuel()?.[1] ?? 1)
+      const share = Math.min(left, 64 - (inside?.count ?? 0), Math.ceil(count / furnaces.length / each) * each)
+      if (share > 0) {
+        tried = true
+        if (await container.put(item, share, { slot: 0 })) due.set(at, 1)
+      }
     }
     if (!due.get(at)) return
+    due.set(at, held())
     if (!slot(0)) {
       // All is cooked; what is left of the fuel may be needed elsewhere.
-      if (!waiting && slot(1)) await container.take(1)
+      if (!waiting() && slot(1)) {
+        const { id } = slot(1)!
+        burnt[id] = (burnt[id] ?? 0) - await container.take(1)
+      }
     } else if (!slot(1) && !container.state()!.burning) {
-      const [id, each] = fuels.find(([id]) => inventory.count(id) > 0) ?? []
-      if (id && await container.put(id, Math.ceil(slot(0)!.count / each!), { slot: 1 })) await tick(3)
+      const [id, each] = fuel() ?? []
+      if (id) {
+        const n = await container.put(id, Math.ceil(slot(0)!.count / each!), { slot: 1 })
+        burnt[id] = (burnt[id] ?? 0) + n
+        if (n) await tick(3)
+      }
     }
-    burning ||= container.state()!.burning! || !slot(0)
+    burning ||= container.state()!.burning! || !!slot(1)
+  }
+  const back = async () => {
+    for (const f of furnaces) if (due.get(f)) { if (!container.state()) await open(f); if (slot(0)?.id === item) await container.take(0); container.close(); await tick(2) }
   }
   try {
-    while (waiting > 0 || [...due.values()].some((n) => n > 0)) {
-      const before = done
-      burning = false
+    let before = '', since = ticks(), cold = 0
+    while (waiting() > 0 || [...due.values()].some((n) => n > 0)) {
+      burning = tried = false
       for (const f of furnaces) {
-        if (!waiting && !due.get(f)) continue
+        if (!waiting() && !due.get(f)) continue
         await tend(f)
         if (furnaces.length > 1) { container.close(); await tick(2) }
       }
-      if (!burning && done === before) {
+      const longest = Math.max(...due.values()), now = `${done()} ${waiting()} ${[...due.values()]}`
+      if (!longest && !waiting()) break
+      if (!longest && !tried) throw failure('NoItem', `others use the furnaces here, with ${count - done()} ${item} left`)
+      if (now !== before) { before = now; since = ticks() }
+      cold = burning || fuel() ? 0 : cold + 1
+      if (cold > 1) {
         // Nothing goes on any more: back with what is not cooked.
-        for (const f of furnaces) if (due.get(f)) { if (!container.state()) await open(f); await container.take(0); container.close(); await tick(2) }
-        throw failure('NoItem', `nothing to burn for ${count - done} ${item}`)
+        await back()
+        throw failure('NoItem', `nothing to burn for ${count - done()} ${item}`)
       }
-      const longest = Math.max(...due.values())
-      if (longest) await tick(Math.min(furnaces.length > 1 ? 400 : 100, longest * 200) + 5)
+      // One piece takes 200 ticks, so by now something had to change.
+      if (ticks() - since > 1000) {
+        await back()
+        throw failure('Timeout', `the furnaces do not go on, with ${count - done()} ${item} left`)
+      }
+      await tick(longest ? Math.min(furnaces.length > 1 ? 400 : 100, longest * 200) + 5 : 20)
     }
   } finally {
     container.close()
     await tick(2)
   }
-  return done
+  return done()
 }
 
 /**

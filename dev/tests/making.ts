@@ -23,6 +23,18 @@ command('setblock 203 101 200 furnace', 'setblock 203 101 202 furnace', 'setbloc
 await tick(5)
 await check('smelts in several furnaces', async () => { const n = await smelt('sand', 40); return n === 40 && inventory.count('glass') === 40 || [n, inventory.count('glass')] })
 
+await arena({ sand: 8, coal: 1 })
+command('setblock 203 101 200 furnace')
+await until(() => world.is({ x: 203, y: 101, z: 200 }, 'furnace'), 40)
+await check('ends when some of it is gone from the furnace', async () => {
+  const began = ticks(), smelted = smelt('sand', 8).catch((e) => `${e.name}: ${e.message}`)
+  // Somebody else takes the first piece, while the script may still think it is there.
+  const there = await until(() => container.state()?.items.some((i) => i.slot === 2), 2400)
+  command('item replace block 203 101 200 container.2 with air')
+  const n = await Promise.race([smelted, tick(6000).then(() => 'does not end')])
+  return !!there && typeof n === 'number' && n >= 6 && n < 8 && n === inventory.count('glass') || [n, inventory.count('glass'), !!there, ticks() - began]
+})
+
 const marked = memory.get('areas')
 memory.set('areas')
 await arena()
