@@ -281,7 +281,14 @@ public final class UiApi {
 		player();
 		Object now = Minecraft.getInstance().getConnection();
 		if (memory != null && now == connection) return memory;
-		Memory.Where next = world();
+		Memory.Where next;
+		try {
+			next = world();
+		} catch (RuntimeException e) {
+			// As for a server that nothing is known of: the player is told that their areas are missing.
+			Psychomode.LOG.error("can't tell which world this is", e);
+			next = new Memory.Where(null, null, null, false);
+		}
 		connection = now;
 		// Servers behind one address hand the player on to each other.
 		if (memory != null && next.base() != null && next.equals(where)) return memory;

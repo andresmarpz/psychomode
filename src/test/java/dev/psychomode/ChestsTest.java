@@ -3,6 +3,7 @@ package dev.psychomode;
 import com.google.gson.Gson;
 import dev.psychomode.api.Chests;
 import dev.psychomode.api.Memory;
+import dev.psychomode.engine.ScriptError;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -108,6 +109,35 @@ class ChestsTest {
 		assertNotNull(memory.get("chest overworld 1 64 0", null));
 	}
 
+	private boolean fits(String key, Object value) {
+		try {
+			memory.set(key, value);
+			return true;
+		} catch (ScriptError full) {
+			return false;
+		}
+	}
+
+	/** Nobody asked for the note, so nobody could catch its error: the game would end. */
+	@Test
+	void aNoteThatCantBeMadeHurtsNobody() {
+		int n = 0;
+		for (int size = Memory.LIMIT; size > 0; size /= 2) if (fits("job " + n, "x".repeat(size))) n++;
+		List<Map<String, Object>> small = List.of(Map.of("id", "egg", "count", 1)), large = List.of(Map.of("id", "egg", "count", 1, "name", "x".repeat(5000)));
+		assertThrows(ScriptError.class, () -> note(null, 27, small), "it is full, or this tests nothing");
+		assertFalse(Safely.run("test", () -> note(null, 27, small)));
+		// Just enough room for the small one.
+		while (!Safely.run("test", () -> note(null, 27, small))) memory.set("job " + --n, null);
+		Object before = memory.get("chest overworld 1 64 0", null);
+		assertNotNull(before);
+		assertFalse(Safely.run("test", () -> note(null, 27, large)));
+		assertEquals(before, memory.get("chest overworld 1 64 0", null), "what was known stays");
+		for (Map<String, Object> odd : List.of(Map.<String, Object>of("id", "egg"), Map.<String, Object>of("count", 1), Map.<String, Object>of("id", "box", "count", 1, "contents", List.of("rubbish")))) {
+			assertThrows(RuntimeException.class, () -> note(null, 27, List.of(odd)), odd.toString());
+			assertFalse(Safely.run("test", () -> note(null, 27, List.of(odd))));
+			assertEquals(before, memory.get("chest overworld 1 64 0", null));
+		}
+	}
 	/** The scripts' side of it is in kinds.test.ts. */
 	@Test
 	void stacksAreCalledWhatTheScriptsCallThem() throws IOException {

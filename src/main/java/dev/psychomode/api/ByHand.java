@@ -57,14 +57,18 @@ public final class ByHand {
 	public static void tick(LocalPlayer p) {
 		if (clicked != null && ++age > LATE) clicked = null;
 		if (p.containerMenu != menu) {
-			// The menu that was left still has what the server sent last. One without a state never got anything.
-			if (chest != null && menu.getStateId() != 0) note(p);
+			// All of it is forgotten first: what goes wrong below must not come again each tick.
+			AbstractContainerMenu left = menu;
+			Chest of = chest;
+			BlockPos from = clicked;
 			menu = p.containerMenu;
 			chest = null;
 			if (menu != p.inventoryMenu) {
-				if (clicked != null && own() && !Psychomode.body().ownMenu(p)) chest = chest(p, clicked);
 				clicked = null;
+				if (from != null && own() && !Psychomode.body().ownMenu(p)) chest = chest(p, from);
 			}
+			// The menu that was left still has what the server sent last. One without a state never got anything.
+			if (of != null && left.getStateId() != 0) note(p, left, of);
 		} else if (chest != null && !own()) {
 			chest = null;
 		}
@@ -90,7 +94,7 @@ public final class ByHand {
 		return new Chest(Items.shorten(p.level().dimension().identifier()), at, other, Items.shorten(BuiltInRegistries.BLOCK.getKey(state.getBlock())), size);
 	}
 
-	private static void note(LocalPlayer p) {
+	private static void note(LocalPlayer p, AbstractContainerMenu menu, Chest chest) {
 		List<Map<String, Object>> items = new ArrayList<>();
 		for (Slot s : menu.slots) if (s.container != p.getInventory() && s.hasItem()) items.add(ItemsApi.item(s.getItem()));
 		Chests.note(UiApi.memory(), chest.dimension, place(chest.at), chest.other == null ? null : place(chest.other), chest.block, chest.size, items,

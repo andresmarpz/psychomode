@@ -5,6 +5,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 
@@ -71,7 +72,7 @@ public final class Chests {
 	/** What a stack counts as, the same as {@code kind} in {@code lib.ts}; {@code kinds.json} of the tests holds both to it. */
 	public static String kind(Map<?, ?> item) {
 		List<String> parts = new ArrayList<>();
-		parts.add((String) item.get("id"));
+		parts.add((String) Objects.requireNonNull(item.get("id"), "an item without an id"));
 		if (item.get("name") instanceof String name && !name.isEmpty()) parts.add("\"" + name + "\"");
 		if (item.get("potion") instanceof String potion && !potion.isEmpty()) parts.add(potion);
 		if (item.get("contents") instanceof List<?> l && !l.isEmpty()) {

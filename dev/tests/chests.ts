@@ -71,6 +71,18 @@ await check('nor what a script opens, which notes for itself', async () => {
   return !entry(198) || entry(198)
 })
 
+await check('a memory that is full of other things does not end the game', async () => {
+  forget()
+  let n = 0
+  for (let size = 250000; size >= 1; size = Math.floor(size / 2)) try { memory.set(`filler ${n++}`, 'x'.repeat(size)) } catch (e) { if (e.name !== 'Full') throw e }
+  const full = await error(() => memory.set('filler more', 'x'.repeat(100)))
+  await byHand(198)
+  const none = entry(198)
+  for (const k in memory.get()) if (k.startsWith('filler ')) memory.set(k)
+  await byHand(198)
+  return full.startsWith('Full') && !none && !!entry(198) || [full, none, entry(198)]
+})
+
 forget()
 memory.set('areas')
 for (const k in before) memory.set(k, before[k])

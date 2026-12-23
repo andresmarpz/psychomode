@@ -103,7 +103,7 @@ public final class Memory {
 			}
 			m.read();
 			return m;
-		} catch (IOException e) {
+		} catch (IOException | RuntimeException e) {
 			return without(Start.CLOSED);
 		}
 	}

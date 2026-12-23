@@ -2,6 +2,7 @@ package dev.psychomode.api;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.psychomode.Psychomode;
+import dev.psychomode.Safely;
 import dev.psychomode.act.Items;
 import dev.psychomode.engine.Engine;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
@@ -45,7 +46,9 @@ public final class Events {
 	static void emit(String type, Supplier<Object> value) {
 		// Most of the time nothing runs, and a farm or an explosion changes thousands of blocks.
 		if (!Engine.ready() || Psychomode.scripts().alive().isEmpty()) return;
-		if (Engine.wants(type)) Engine.event(0, type, value.get());
+		Safely.run("telling scripts of " + type, () -> {
+			if (Engine.wants(type)) Engine.event(0, type, value.get());
+		});
 	}
 
 	/** The player pressed a key, with no screen open. */

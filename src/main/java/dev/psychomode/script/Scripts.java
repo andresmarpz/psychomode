@@ -2,6 +2,7 @@ package dev.psychomode.script;
 
 import dev.psychomode.Config;
 import dev.psychomode.Psychomode;
+import dev.psychomode.Safely;
 import dev.psychomode.agent.Wake;
 import dev.psychomode.api.Api;
 import dev.psychomode.api.Internals;
@@ -184,7 +185,8 @@ public final class Scripts implements Engine.Host {
 		if (!run.alive()) return;
 		run.end(Run.State.STOPPED);
 		alive.remove(run.id);
-		Engine.stop(run.id);
+		// Whatever the engine says, the script lets go of the character.
+		Safely.run("stopping a script", () -> Engine.stop(run.id));
 		ended(run);
 	}
 
@@ -197,7 +199,7 @@ public final class Scripts implements Engine.Host {
 	}
 
 	public void stopAll() {
-		List.copyOf(alive.values()).forEach(this::stop);
+		for (Run run : List.copyOf(alive.values())) Safely.run("stopping " + run.name, () -> stop(run));
 		paused = false;
 		Psychomode.body().pause(false);
 	}

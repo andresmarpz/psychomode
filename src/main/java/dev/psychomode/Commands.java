@@ -34,7 +34,9 @@ final class Commands {
 
 	/** Only places, as areas are changed with their script. */
 	private static final SuggestionProvider<FabricClientCommandSource> PLACES = (c, b) -> {
-		for (Map<?, ?> p : UiApi.places().list()) if (p.get("use") == null && p.get("name").toString().toLowerCase().startsWith(b.getRemainingLowerCase())) b.suggest(p.get("name").toString());
+		Safely.run("suggesting places", () -> {
+			for (Map<?, ?> p : UiApi.places().list()) if (p.get("use") == null && p.get("name").toString().toLowerCase().startsWith(b.getRemainingLowerCase())) b.suggest(p.get("name").toString());
+		});
 		return b.buildFuture();
 	};
 

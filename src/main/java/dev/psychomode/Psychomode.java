@@ -88,18 +88,20 @@ public final class Psychomode implements ClientModInitializer {
 			if (Config.get().agents) Bridge.start();
 		});
 		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
-			if (body != null) scripts.stopAll();
-			UiApi.close();
-			Bridge.stop();
+			// Each for itself, or an error in one keeps the memory from being written.
+			if (body != null) Safely.run("stopping the scripts", scripts::stopAll);
+			Safely.run("writing the memory", UiApi::close);
+			Safely.run("stopping the server for agents", Bridge::stop);
 		});
 		ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
 			starting = 20;
-			UiApi.join();
+			Safely.begin();
+			Safely.run("reading the memory", UiApi::join);
 		});
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(() -> {
 			starting = -1;
-			if (body != null) scripts.stopAll();
-			UiApi.close();
+			if (body != null) Safely.run("stopping the scripts", scripts::stopAll);
+			Safely.run("writing the memory", UiApi::close);
 			ByHand.leave();
 		}));
 		ClientTickEvents.START_CLIENT_TICK.register(Psychomode::beforeTick);
@@ -125,7 +127,14 @@ public final class Psychomode implements ClientModInitializer {
 			// After a menu the game ignores a held attack button until it is let go; no finger is on it here.
 			mc.missTime = 0;
 		}
-		body.tick();
+		drive("moving the character", body::tick);
+	}
+
+	/** What scripts play with. When it goes wrong nobody knows what it left behind, so no script goes on after it. */
+	private static void drive(String what, Runnable work) {
+		if (Safely.run(what, work) || scripts.alive().isEmpty()) return;
+		Safely.run("stopping the scripts", scripts::stopAll);
+		toast("Psychomode", Component.translatable("psychomode.broken").getString());
 	}
 
 	private static void takeOver() {
@@ -138,23 +147,25 @@ public final class Psychomode implements ClientModInitializer {
 		if (still(mc)) return;
 		// Not behind "Loading terrain", where nobody reads a message and there is no ground yet.
 		if (starting >= 0 && mc.gui.screen() == null && --starting < 0) {
-			for (KeyMapping key : List.of(menuKey, handKey)) tellClash(key);
-			UiApi.tellMemory();
+			Safely.run("telling of keys", () -> List.of(menuKey, handKey).forEach(Psychomode::tellClash));
+			Safely.run("telling of the memory", UiApi::tellMemory);
 			for (String name : Config.get().autostart) {
-				try {
-					scripts.start(name, null);
-				} catch (ScriptError e) {
-					toast(name, e.getMessage());
-				}
+				Safely.run("starting " + name, () -> {
+					try {
+						scripts.start(name, null);
+					} catch (ScriptError e) {
+						toast(name, e.getMessage());
+					}
+				});
 			}
 		}
-		ByHand.tick(mc.player);
-		UiApi.tick();
+		Safely.run("noting a chest", () -> ByHand.tick(mc.player));
+		Safely.run("keeping the memory", UiApi::tick);
 		if (scripts.alive().isEmpty()) return;
-		AgentApi.questions().tick(System.currentTimeMillis());
-		Events.tick(mc.player);
-		Progress.tick();
-		Engine.pump(false, TICK_BUDGET);
+		drive("ending questions", () -> AgentApi.questions().tick(System.currentTimeMillis()));
+		Safely.run("watching the player", () -> Events.tick(mc.player));
+		Safely.run("watching for stuck scripts", Progress::tick);
+		drive("running scripts", () -> Engine.pump(false, TICK_BUDGET));
 	}
 
 	/** Says once that a key does something else too; again only when it is another key or another thing. */
@@ -175,10 +186,10 @@ public final class Psychomode implements ClientModInitializer {
 		lastFrame = now;
 		LocalPlayer p = mc.player;
 		if (still(mc)) return;
-		if (!scripts.alive().isEmpty()) Engine.pump(true, FRAME_BUDGET);
+		if (!scripts.alive().isEmpty()) drive("running scripts", () -> Engine.pump(true, FRAME_BUDGET));
 		if (mc.player != p || p == null) return;
-		body.frame(p, mc.getDeltaTracker().getGameTimeDeltaPartialTick(true), dt);
-		UiApi.draw(p);
+		drive("turning the view", () -> body.frame(p, mc.getDeltaTracker().getGameTimeDeltaPartialTick(true), dt));
+		Safely.run("drawing marks", () -> UiApi.draw(p));
 	}
 
 	/** Forgets what a script that ended has left behind. */
