@@ -24,8 +24,10 @@ nothing left) is remembered for this run only, and the next plan goes round it o
 | `lib.ts` | Areas, and single steps: open, gather, craft | yes |
 | `plan.ts` | From needs and stock to steps; order of stops | no, so it is tested by itself |
 | `layout.ts` | Groups of items, rules, what belongs in which chest, and the way to get it there | no |
+| `wishes.ts` | What there should always be, and which things in which chests that claims | no |
 | `base.ts` | The stock, trips, furnaces, crafting, the job runner | yes |
-| `areas.ts`, `materials.ts`, `organise.ts`, `find.ts` | One script for each thing the player starts | through `base.ts` |
+| `sort.ts`, `fields.ts` | Bringing things where they belong, for `organise` and `keeper`; harvesting and planting | through `base.ts` |
+| `areas.ts`, `materials.ts`, `organise.ts`, `keeper.ts`, `find.ts` | One script for each thing the player starts | through `base.ts` |
 | `jobs.ts` | Lists jobs that were not finished and goes on with them | through `base.ts` |
 
 ### Areas
@@ -35,6 +37,7 @@ Nothing is broken, placed, opened or taken outside of areas the player has marke
 - `storage`: look into chests, take from them and put into them; use the furnaces and crafting tables there, and put
   such a one down for a moment
 - `gather`: take blocks out of the ground, cut trees
+- `farm`: harvest what is ripe, and plant the same again
 - `build`: place and break blocks of a build
 - `trade`: talk to the villagers, and use their job blocks
 - `keep out`: never, also where it overlaps another area
@@ -79,7 +82,13 @@ asks (`go`: ask, show, yes). It starts the guard for fighting and eating. After 
 2. **Organise chests**: rules such as `ores: mine; 2 stacks food: 10 64 -20; blocks: near crafting_table; rest: overflow`.
    What belongs in every chest is worked out first, then the way. It works when all chests are full, with two free
    slots. A tidy base stays as it is. At the end every kind is counted, and it says what differs.
-3. **Trading hall**: stalls from parameters or a schematic, villagers, then lecterns until each book is held. Only on
+3. **Keeper**: goes on for as long as it is let. Wishes say what there should always be, such as
+   `2 stacks cooked food: pantry; 1 stack iron: 10 64 -20`; it gets what lacks as Materials does, once a quarter is gone,
+   then empties furnaces, harvests and plants the `farm` areas, cooks what `smelt` names, and puts the rest where the rules
+   of `order` say. Then it rests, and looks again after `look` minutes or when something is ripe or done. What the player
+   carries does not count for a wish. `send` with `retarget` gives it new wishes while it runs; ones that make no sense are
+   refused, and it keeps the old.
+4. **Trading hall**: stalls from parameters or a schematic, villagers, then lecterns until each book is held. Only on
    the branch `autopilot`; see `docs/handoff/autopilot.md`.
 
 ## Tests

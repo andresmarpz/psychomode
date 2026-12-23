@@ -15,7 +15,7 @@ export async function open(at: Pos) {
 
 // ---------- areas ----------
 
-export type Use = 'storage' | 'gather' | 'build' | 'trade' | 'keep out'
+export type Use = 'storage' | 'gather' | 'farm' | 'build' | 'trade' | 'keep out'
 /** A place the player has marked with the script Areas, for a use. */
 export interface Area { name: string; use: Use; dimension: string; from: Pos; to: Pos }
 

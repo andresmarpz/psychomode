@@ -1,7 +1,7 @@
 // @name Areas
 // @description Marks where jobs may work, and for what. Look at one corner and sneak, then at the opposite one and sneak.
 // @param do choice(mark|show|remove) mark
-// @param use choice(storage|gather|build|trade|keep out) storage What jobs may do there
+// @param use choice(storage|gather|farm|build|trade|keep out) storage What jobs may do there
 // @param name text "" What to call it, such as "ores"; needed to remove one
 // @param above number 4 How far it reaches above the higher corner
 // @param below number 0 How far it reaches below the lower corner
@@ -10,7 +10,7 @@
 // @background
 import { areas, inside, parsePos, type Area } from './base.ts'
 
-const COLORS: Record<string, string> = { storage: '#FFAA00', gather: '#55FF55', build: '#55FFFF', trade: '#FF55FF', 'keep out': '#FF5555' }
+const COLORS: Record<string, string> = { storage: '#FFAA00', gather: '#55FF55', farm: '#FFFF55', build: '#55FFFF', trade: '#FF55FF', 'keep out': '#FF5555' }
 const { dimension } = player.state()
 const all: Area[] = memory.get('areas', [])
 const say = (a: Area) => `${a.name}: ${a.use}, ${a.from.x} ${a.from.y} ${a.from.z} to ${a.to.x} ${a.to.y} ${a.to.z}${a.dimension === dimension ? '' : ` in ${a.dimension}`}`

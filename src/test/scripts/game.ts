@@ -33,12 +33,15 @@ export const RECIPES: Recipe[] = [
   r('glass', 1, 'smelting', ['sand', 1]), r('glass_pane', 16, 'crafting', ['glass', 6]), r('stone', 1, 'smelting', ['cobblestone', 1]), r('smooth_stone', 1, 'smelting', ['stone', 1]),
   r('stone_slab', 6, 'crafting', ['stone', 3]), r('stone_pickaxe', 1, 'crafting', ['cobblestone', 3], ['stick', 2]), r('wooden_pickaxe', 1, 'crafting', [planks, 3], ['stick', 2]),
   r('stone_shovel', 1, 'crafting', ['cobblestone', 1], ['stick', 2]), r('wooden_shovel', 1, 'crafting', [planks, 1], ['stick', 2]), r('wooden_axe', 1, 'crafting', [planks, 3], ['stick', 2]), r('stone_axe', 1, 'crafting', ['cobblestone', 3], ['stick', 2]),
+  r('cooked_beef', 1, 'smelting', ['beef', 1]), r('cooked_porkchop', 1, 'smelting', ['porkchop', 1]), r('bread', 1, 'crafting', ['wheat', 3]),
   r('white_bed', 1, 'crafting', ['white_wool', 3], [planks, 3]), r('white_wool', 1, 'crafting', ['string', 4]), r('observer', 1, 'crafting', ['cobblestone', 6], ['redstone', 2], ['quartz', 1]),
 ]
-const ITEMS = new Set(RECIPES.flatMap((x) => [x.id, ...x.ingredients.flatMap((i) => i.any)]).concat(['bread', 'dirt', 'emerald', 'iron_axe', 'iron_shovel', 'gravel', 'egg', 'diamond', 'wheat_seeds', 'rotten_flesh', 'cooked_beef']))
+const ITEMS = new Set(RECIPES.flatMap((x) => [x.id, ...x.ingredients.flatMap((i) => i.any)]).concat(['bread', 'dirt', 'emerald', 'iron_axe', 'iron_shovel', 'gravel', 'egg', 'diamond', 'wheat_seeds', 'rotten_flesh', 'cooked_beef', 'wheat', 'carrot']))
 export const stackSize = (id: string) => !ITEMS.has(id) ? 0 : /_(pickaxe|sword|axe|shovel|bed)$/.test(id) ? 1 : id === 'egg' ? 16 : 64
 const LASTS: Record<string, number> = { wooden_pickaxe: 59, stone_pickaxe: 131, iron_pickaxe: 250, wooden_shovel: 59, stone_shovel: 131, wooden_axe: 59, stone_axe: 131, iron_axe: 250 }
 const DROPS: Record<string, string> = { stone: 'cobblestone', grass_block: 'dirt', coal_ore: 'coal' }
+/** What grows, the item that plants it and what it gives when it is ripe; before that only the first. */
+const CROPS: Record<string, [string, Record<string, number>]> = { wheat: ['wheat_seeds', { wheat: 1, wheat_seeds: 2 }], carrots: ['carrot', { carrot: 3 }] }
 const FUEL: Record<string, number> = { coal: 1600, charcoal: 1600, coal_block: 16000, ...Object.fromEntries([...planks, ...logs].map((p) => [p, 300])) }
 
 const key = (p: Pos) => `${p.x} ${p.y} ${p.z}`
@@ -87,12 +90,16 @@ export class Game {
   answer = 0
   walked = 0
   opened = 0
+  /** What scripts told the agent. */
+  told: string[] = []
   /** Which menus were opened, by place. */
   visited = new Set<string>()
   /** How often a way was looked for. */
   searches = 0
   /** How often it was allowed to dig its way through the ground. */
   dug = 0
+  /** Nothing but what is remembered can be known of the world. */
+  away = false
   /** Where something was broken or put down. */
   touched = new Set<string>()
   private open: Box | null = null
@@ -153,6 +160,8 @@ export class Game {
       if (this.time >= this.cut) return this.cutOff()
     }
   }
+  /** Lets everything that was planted get ripe. */
+  grow() { for (const [k, b] of this.blocks) if (CROPS[b.split('[')[0]]) this.blocks.set(k, `${b.split('[')[0]}[age=7]`) }
   private die() {
     this.dies = Infinity
     this.dead = true
@@ -191,7 +200,7 @@ export class Game {
 
   at(p: Pos) { return this.look(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)) }
   private look(x: number, y: number, z: number) { return this.blocks.get(cell(x, y, z)) ?? (y < 0 ? 'bedrock' : 'air') }
-  private free = (p: Pos) => this.at(p) === 'air'
+  private free = (p: Pos) => this.at(p) === 'air' || this.at(p).split('[')[0] in CROPS
   private exposed(p: Pos) { return [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].some(([x, y, z]) => this.free({ x: p.x + x, y: p.y + y, z: p.z + z })) }
   private stand(to: Pos, reach: number) {
     let best: Pos | null = null, least = Infinity
@@ -219,10 +228,11 @@ export class Game {
     const place = async (at: Pos, block: string) => game.takes(4, () => {
       const id = block.split('[')[0], p = whole(at)
       if (!game.near(p)) throw error('Unreachable')
-      if (!game.free(p) || key(whole(game.me)) === key(p)) throw error('Refused')
-      if (!game.outOf(game.inventory, id, 1, 36)) throw error('NoItem')
+      const crop = CROPS[id]
+      if (game.at(p) !== 'air' || (crop ? game.at({ ...p, y: p.y - 1 }) !== 'farmland' : key(whole(game.me)) === key(p))) throw error('Refused')
+      if (!game.outOf(game.inventory, crop?.[0] ?? id, 1, 36)) throw error('NoItem')
       if (id === 'furnace' || id === 'chest') game.box(p.x, p.y, p.z, id === 'chest' ? 'chest[type=single]' : id)
-      else game.set(p.x, p.y, p.z, id)
+      else game.set(p.x, p.y, p.z, crop ? `${id}[age=0]` : id)
       game.touched.add(key(p))
       return { placed: 1 }
     })
@@ -275,7 +285,7 @@ export class Game {
           return true
         }),
         mine: (at: Pos, o: { drop?: boolean } = {}) => game.takes(10, () => {
-          const p = whole(at), id = game.at(p).split('[')[0], b = game.boxes.get(key(p)), tool = /stone|furnace|_ore$/.test(id) && game.inventory.find((s) => s?.id.endsWith('_pickaxe') && s.durability! > 2), hard = /stone|furnace|_ore$/.test(id) && !tool
+          const p = whole(at), state = game.at(p), id = state.split('[')[0], b = game.boxes.get(key(p)), tool = /stone|furnace|_ore$/.test(id) && game.inventory.find((s) => s?.id.endsWith('_pickaxe') && s.durability! > 2), hard = /stone|furnace|_ore$/.test(id) && !tool
           if (!game.near(p)) throw error('Unreachable')
           if (hard && o.drop) throw error('NoTool')
           if (tool) tool.durability!--
@@ -285,10 +295,16 @@ export class Game {
           // What drops falls down.
           let floor = p.y
           while (floor > 0 && game.free({ ...p, y: floor - 1 })) floor--
-          for (const s of [hard ? null : { id: DROPS[id] ?? id, count: 1 }, ...(b?.slots ?? [])]) if (s) game.drops.push({ ...p, y: floor, id: game.next++, item: s })
+          const crop = CROPS[id], gives = crop ? Object.entries(state.includes('age=7') ? crop[1] : { [crop[0]]: 1 }).map(([id, count]) => ({ id, count })) : [hard ? null : { id: DROPS[id] ?? id, count: 1 }]
+          for (const s of [...gives, ...(b?.slots ?? [])]) if (s) game.drops.push({ ...p, y: floor, id: game.next++, item: s })
           return id
         }),
         place,
+        build: async (cells: (Pos & { block: string })[]) => {
+          let placed = 0
+          for (const c of cells) try { placed += (await place(c, c.block)).placed } catch (e: any) { if (!['Unreachable', 'Refused', 'NoItem'].includes(e.name)) throw e }
+          return { placed, left: cells.length - placed, total: cells.length, missing: [], refused: [] }
+        },
         look: () => game.takes(3, () => true),
         eat: () => game.takes(1, () => false),
       },
@@ -297,7 +313,7 @@ export class Game {
         count: (id: string | string[]) => game.count(id),
         free: () => game.inventory.slice(0, 36).filter((s) => !s).length,
         about: (id: string) => { if (!stackSize(id)) throw error('Error', `no item ${id}`); return { id, stack: stackSize(id), durability: LASTS[id], tags: [], ...(/^(bread|cooked_beef|rotten_flesh)$/.test(id) && { food: 5 }), ...(/planks|_log|stone$|glass|dirt|gravel|stairs/.test(id) && { block: id }) } },
-        recipes: (id: string) => RECIPES.filter((x) => x.id === id),
+        recipes: (id: string) => RECIPES.filter((x) => id === '*' || x.id === id),
         craft: (id: string, count = 1) => game.takes(3, () => { if (game.late > 0) { game.late--; throw error(game.lateness) } return game.craft(id, count) }).then((n) => game.takes(Math.ceil(n / 64) * 4, () => n)),
       },
       container: {
@@ -343,9 +359,9 @@ export class Game {
       },
       world: {
         block: (p: Pos) => game.at(p).split('[')[0],
-        state: (p: Pos) => game.at(p),
+        state: (p: Pos) => { const b = game.boxes.get(key(whole(p))); return b?.type === 'furnace' ? `furnace[lit=${b.fire > 0}]` : game.at(p) },
         is: (p: Pos, names: string | string[]) => matches(names, game.at(p).split('[')[0]),
-        loaded: () => true,
+        loaded: () => !game.away,
         light: (p: Pos) => ({ block: 0, sky: game.dark(whole(p)) ? 0 : 15 }),
         sees: (p: Pos) => game.exposed(whole(p)),
         find: async (names: string | string[], o: any = {}) => {
@@ -359,6 +375,7 @@ export class Game {
         entities: () => game.drops.filter((d) => far(d, game.me) < 32).map((d) => ({ ...d, type: 'item', uuid: `${d.id}`, motion: { x: 0, y: 0, z: 0 }, distance: far(d, game.me) })).sort((a, b) => a.distance - b.distance),
         entity: (e: { id: number }) => game.drops.find((d) => d.id === e.id) ?? null,
       },
+      agent: { tell: (text: string) => { game.told.push(text) } },
       schematic: { files: () => [], placements: () => [] },
       scripts: { list: () => [], run: () => '', stop: () => true },
       ui: { status: (s: string) => { if (s !== game.status) game.log.push(`${String(game.time).padStart(6)} ${s}`); game.status = s }, toast: () => {}, message: () => {}, clear: () => {}, highlight: () => {}, ask: async (q: string, answers: string[]) => { game.asked.push(q); return answers[game.answer] } },

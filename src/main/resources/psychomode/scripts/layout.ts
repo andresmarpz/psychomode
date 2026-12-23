@@ -52,8 +52,10 @@ export function matcher(what: string, about: (id: string) => About | null) {
     const [first, ...more] = w.replace(/^building blocks$/, 'blocks').replace(/^minecraft:/, '').split(/\s+/)
     const g = [first, `${first}s`].find((n) => n in GROUPS)
     if (g && !more.length) return (kind: string) => { const id = kind.split(' ')[0]; return group(id, about(id) ?? { tags: [] }) === g }
-    // "iron ingot" is one item, "enchanted_book mending" a certain one.
-    const whole = [first, ...more].join('_'), [id, special] = more.length && about(whole) ? [whole, []] : [first, more]
+    if (/^cooked food$/.test(w)) return (kind: string) => /^(cooked_\w+|baked_potato|bread)$/.test(kind)
+    // "iron ingots" is one item, and so is "iron"; "enchanted_book mending" is a certain one.
+    const joined = [first, ...more].join('_'), whole = [joined, joined.replace(/s$/, ''), joined.replace(/es$/, ''), `${joined}_ingot`].find((n) => !n.includes('*') && about(n))
+    const [id, special] = whole ? [whole, []] : [first, more]
     if (!id.includes('*') && !about(id)) throw new Error(`"${w}" is no item and no group; groups are ${Object.keys(GROUPS).join(', ')}`)
     const like = new RegExp(`^${id.replaceAll('*', '.*')}$`)
     return (kind: string) => { const [k, ...rest] = kind.split(' '); return like.test(k) && special.every((s) => rest.includes(s)) }

@@ -13,6 +13,7 @@ landed are in `docs/handoff/`.
 | Guard, gather, wall, librarian roller | Live tests pass; librarian knows no owners. Guard won 18 of 18 test fights, against the mobs in the tests |
 | Internals, plugins, `scripts.call`, crafting, smelting, containers, signs, books | Live tests pass; `making` and `things` not run again since the planner and `Turns` changed |
 | Materials, organise chests, areas, find, jobs | Passed live before the newer guard, planner and `Turns`; not run again since |
+| Keeper | Live test passes: food, torches and iron on hand, a field, a stop on the way, new wishes. On a base of the tests, in single-player; it has not run for hours, on a real base, or beside other players |
 | `agent.ask`, `agent.tell`, the tools `answer` and `send` | Live tests pass, with `dev/agent.mjs` in the place of an agent. A real model in OpenCode, given only the tools, answered a question once, and once gave a running `gather` another block; once it did both in one job and built a wall of 24 blocks, in 111 s |
 | Events that wake an agent | `dev/wake.mjs` passes: test game, private OpenCode 2.6.7, a stand-in for the model. A question, a death, a failed, a stuck and a finished script each started one session, also with two projects open and after OpenCode or the game was closed in between. A real model made the automation from one sentence; the one that was woken met its provider's free limit, so no real model has handled an event yet |
 | Type checking of scripts, the Rust agent proxy, results as data | Live tests pass; the proxy worked in OpenCode, from Code Mode |
@@ -64,7 +65,13 @@ The jar built from `6d67817` has no classes of the test game in it.
   fill its buckets, and gives up water that keeps freezing; not tried in one since.
 - `goTo` with `place` puts dirt or cobblestone wherever the way needs it; with `dig: true` it digs through anything.
   Agents can write such scripts.
-- `organise` and `materials` use every chest in a `storage` area, whoever's it is; `materials` digs away layers in a
+- `take` and `put` count what really moved when somebody else is at the chest: with another player within 10 blocks each
+  call waits 2 to 3 s for the server, so 9 stacks may take over 20 s. The count goes by what the client shows then.
+  On a server of our own at 0, 300 and 700 ms it was right 60 of 60 times, with a second player made by the test tools and
+  one kind of item.
+- `keeper` empties every furnace in a `storage` area, whoever filled it, and stands still at each few plants of a field. What
+  it can't get it names, and tries again later.
+- `organise`, `materials` and `keeper` use every chest in a `storage` area, whoever's it is; `materials` digs away layers in a
   `gather` area and puts up furnaces and tables for a while. Mark areas tightly and use `keep out`.
 - `librarian` breaks lecterns; an untraded librarian loses its offers. With another free workplace that he can get to, as a
   barrel, he claims that while his lectern is away and comes back only after 1200 ticks, so each roll can take a minute.

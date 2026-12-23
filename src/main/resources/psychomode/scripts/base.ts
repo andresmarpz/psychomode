@@ -45,7 +45,7 @@ export function parsePos(text: string): Pos | null {
 // ---------- areas ----------
 
 /** The blocks of an area that match, by looking at a copy of it, a few layers at a time. */
-async function scan(a: { from: Pos; to: Pos }, each: (state: string, x: number, y: number, z: number, r: Region) => void, wanted: (state: string) => boolean) {
+export async function scan(a: { from: Pos; to: Pos }, each: (state: string, x: number, y: number, z: number, r: Region) => void, wanted: (state: string) => boolean) {
   const layer = (a.to.x - a.from.x + 1) * (a.to.z - a.from.z + 1), high = Math.max(1, Math.floor(60000 / layer))
   for (let y = a.from.y; y <= a.to.y; y += high) {
     const r = region({ ...a.from, y }, { ...a.to, y: Math.min(a.to.y, y + high - 1) })
@@ -58,7 +58,7 @@ async function scan(a: { from: Pos; to: Pos }, each: (state: string, x: number, 
     if (y + high <= a.to.y) await tick()
   }
 }
-const loaded = (a: Area) => [a.from, a.to, { ...a.from, z: a.to.z }, { ...a.to, z: a.from.z }].every((p) => world.loaded(p))
+export const loaded = (a: Area) => [a.from, a.to, { ...a.from, z: a.to.z }, { ...a.to, z: a.from.z }].every((p) => world.loaded(p))
 
 /** Goes somewhere. Out of a pit it dug in a gather area it makes itself steps, there and nowhere else. */
 export async function walk(to: any, options: Parameters<typeof player.goTo>[1] = {}) {
@@ -96,7 +96,8 @@ export async function findChests() {
   const out = new Map<string, Chest>(), all = memory.get(), never = keepOut(), { dimension } = player.state()
   for (const a of areas('storage')) {
     if (!loaded(a)) {
-      for (const k in all) if (k.startsWith(`chest ${a.dimension} `) && inside(a, all[k])) out.set(key(all[k]), all[k])
+      // The memory may have more than scripts opened: also what the player did, a friend's chest or a shulker box.
+      for (const k in all) if (k.startsWith(`chest ${a.dimension} `) && inside(a, all[k]) && !never(all[k]) && /^(chest|trapped_chest|barrel)$/.test(all[k].block)) out.set(key(all[k]), all[k])
       continue
     }
     await scan(a, (state, x, y, z) => {
@@ -421,13 +422,46 @@ const OVENS = ['furnace']
 const oven = (p: Pos) => `furnace ${player.state().dimension} ${key(p)}`
 /** Furnaces that cook for a job. */
 const cooking = (): Oven[] => { const all = memory.get(), { dimension } = player.state(); return Object.keys(all).filter((k) => k.startsWith(`furnace ${dimension} `)).map((k) => all[k]).filter((o) => !lost.has(key(o))) }
-const done = (o: Oven) => now() >= o.since + o.count * 10 + 1
+const lit = (p: Pos) => world.state(p).includes('lit=true')
+/** Those of the job that were seen burning, by place and when they were filled. */
+const glowed = new Set<string>()
+/** By the clock, or as it went out: the server may run faster or slower than the clock. */
+const done = (o: Oven) => {
+  const k = `${key(o)} ${o.since}`
+  if (now() >= o.since + o.count * 10 + 1) return true
+  if (!world.loaded(o)) return false
+  if (lit(o)) { glowed.add(k); return false }
+  return glowed.has(k)
+}
 const inOvens = () => { const out: Count = {}; for (const o of cooking()) add(out, o.id, o.count); return out }
 
-async function ovens() {
+async function ovens(blocks = OVENS) {
   const out: (Pos & { block: string })[] = []
-  for (const a of areas('storage')) if (loaded(a)) await scan(a, (s, x, y, z) => { if (allowed({ x, y, z }, 'storage')) out.push({ x, y, z, block: s.split('[')[0] }) }, (s) => OVENS.includes(s.split('[')[0]))
+  for (const a of areas('storage')) if (loaded(a)) await scan(a, (s, x, y, z) => { if (allowed({ x, y, z }, 'storage')) out.push({ x, y, z, block: s.split('[')[0] }) }, (s) => blocks.includes(s.split('[')[0]))
   return out.filter((o) => !lost.has(key(o)))
+}
+
+/** When each furnace was looked into, in this run, and those that burned since. */
+const lookedInto = new Map<string, number>(), burned = new Set<string>()
+/** Furnaces that others filled, or the player by hand, and that may have something ready: ones that went out, or not seen for some minutes. */
+export async function unattended(minutes: number) {
+  const mine = new Set(cooking().map(key))
+  return (await ovens(['furnace', 'blast_furnace', 'smoker'])).filter((o) => {
+    const k = key(o)
+    if (mine.has(k)) return false
+    if (lit(o)) { burned.add(k); return false }
+    return burned.has(k) || ticks() - (lookedInto.get(k) ?? -Infinity) > minutes * 1200
+  })
+}
+/** Takes out what is cooked, and leaves what is not. Returns how much it got. */
+export async function relieve(from: Pos[]) {
+  let got = 0
+  await unreached(await visit(from, async (o) => {
+    lookedInto.set(key(o), ticks())
+    burned.delete(key(o))
+    if (container.state()!.items.some((i) => i.slot === 2)) got += await container.take(2)
+  }))
+  return got
 }
 
 /** Takes out what is ready. */
@@ -591,6 +625,14 @@ const recipes = new Map<string, Recipe[]>()
 const spent = new Set<string>()
 /** How often crafting something failed since it last worked. */
 const refused = new Map<string, number>()
+/** Tries again what did not work before: for a job that goes on for hours, in which much changes. */
+export function afresh() { spent.clear(); refused.clear(); lost.clear() }
+/** What each thing becomes in a furnace. */
+let cooks: Map<string, string> | null = null
+function cooked(id: string) {
+  if (!cooks) { cooks = new Map(); for (const r of inventory.recipes('*')) if (r.at === 'furnace') for (const raw of r.ingredients[0].any) if (!cooks.has(raw)) cooks.set(raw, r.id) }
+  return cooks.get(id)
+}
 
 function sources(ways: Ways): Sources {
   return {
@@ -618,9 +660,17 @@ export class Getter {
   private needs: () => Count
   private into: string
   private ways: Required<Ways>
-  constructor(job: Job, needs: () => Count, options: Ways & { into?: string } = {}) {
+  private away?: () => Promise<unknown>
+  private spare: boolean
+  /**
+   * `away` puts away what the job carries, when that is not simply where there is room. `own: false` is for what has to be
+   * in chests: what the player has on them does not count then.
+   */
+  constructor(job: Job, needs: () => Count, options: Ways & { into?: string; away?: () => Promise<unknown>; own?: boolean } = {}) {
     this.job = job
     this.needs = needs
+    this.away = options.away
+    this.spare = options.own ?? true
     this.into = options.into ?? ''
     this.ways = { craft: options.craft ?? true, smelt: options.smelt ?? true, gather: options.gather ?? true, furnaces: options.furnaces ?? 0 }
   }
@@ -648,11 +698,12 @@ export class Getter {
   /** What is carried and may be used: of what the player had only what is needed itself, and that not to make other things. */
   private held() {
     const goods = this.job.goods(), needs = this.needs(), own = this.job.own(), out = { ...goods }
-    for (const id in own) if (needs[id]) add(out, id, Math.min(own[id], needs[id]))
+    if (this.spare) for (const id in own) if (needs[id]) add(out, id, Math.min(own[id], needs[id]))
     return out
   }
-  private have = () => plus(stock(), this.held(), inOvens())
-  plan = (): Promise<Plan> => plan(this.needs(), this.have(), sources(this.ways), () => tick())
+  have = () => plus(stock(), this.held(), inOvens())
+  /** How to get what is needed, or something else that is asked about. */
+  plan = (needs = this.needs()): Promise<Plan> => plan(needs, this.have(), sources(this.ways), () => tick())
 
   private progress(needs: Count) {
     const have = this.have()
@@ -664,6 +715,7 @@ export class Getter {
 
   /** Puts away what the job has got; what the player had stays with them. */
   private async store() {
+    if (this.away) { this.say('putting things away'); await this.away(); return }
     const goods = this.job.goods(), needs = this.needs()
     const wanted: Count = {}, other: Count = {}
     for (const id in goods) (needs[id] ? wanted : other)[id] = goods[id]
@@ -824,32 +876,66 @@ export class Getter {
     return empty(ready)
   }
 
+  /**
+   * Cooks things that nobody needs raw, when a furnace is free: eight at a time, which is what a piece of coal does.
+   * 'fuel' when there is nothing to burn.
+   */
+  async cookUp(wanted: (id: string) => boolean): Promise<'went' | 'nothing' | 'fuel'> {
+    const there = minus(plus(stock(), this.held()), this.needs())
+    const raw = Object.keys(there).filter((id) => there[id] >= 8 && wanted(id) && cooked(id)).sort((a, b) => there[b] - there[a])
+    if (!raw.length) return 'nothing'
+    const busy = new Set(cooking().map(key)), all = await ovens()
+    // One that others use is left alone for a while.
+    const free = all.filter((o) => !busy.has(key(o)) && !lit(o) && !(ticks() < (taken.get(key(o)) ?? 0)))
+    if (!free.length) return 'nothing'
+    const fuel = ['coal', 'charcoal', 'dried_kelp_block', 'blaze_rod'].find((f) => there[f] > 0)
+    if (!fuel) return 'fuel'
+    for (const id of raw) {
+      const count = Math.floor(there[id] / 8) * 8
+      this.say(`filling the furnaces with ${words(id)}`)
+      if (await cook({ do: 'smelt', id: cooked(id)!, count, uses: { [id]: count, [fuel]: Math.ceil(count / FUELS[fuel]) }, table: false }, there, free, all.length, this.job.goods())) return 'went'
+    }
+    for (const o of free) taken.set(key(o), ticks() + 6000)
+    return 'nothing'
+  }
+
+  /**
+   * Does the next thing that brings it nearer, a trip at most. 'waits' when only the furnaces are at work, and 'done' when
+   * nothing more can be done; the plan then says what is missing.
+   */
+  async step(): Promise<{ did: 'trip' | 'waits' | 'done'; plan: Plan }> {
+    const needs = this.needs(), p = await this.plan(), ready = cooking().filter(done), trip = { did: 'trip' as const, plan: p }
+    const goods = this.job.goods(), full = inventory.free() < 8 && total(goods) > 0
+    if (full) await this.store()
+    else if (ready.length && (ready.length === cooking().length || ready.length > 3)) await this.empty(ready)
+    else if (await this.craft(p, needs) || await this.smelt(p, needs) || await this.gather(p) || await this.bring(needs)) return trip
+    else if (ready.length) await this.empty(ready)
+    else if (cooking().length) return { did: 'waits', plan: p }
+    else if (helpers().length) {
+      if (standing('furnace').length && !(await this.tool('wooden_pickaxe'))) {
+        this.job.warn('the extra furnaces stay, as there is nothing to make a pickaxe of')
+        keep(helpers().filter((h) => h.block !== 'furnace'))
+      }
+      this.say('taking the furnaces down again')
+      await takeDown()
+    } else if (total(goods)) await this.store()
+    else return { did: 'done', plan: p }
+    return trip
+  }
+
   /** Gets it all. Returns what is still missing. */
   async run(): Promise<Plan> {
     for (let failures = 0, deaths = 0; ;) {
       try {
         if (await this.job.revive() && ++deaths > 3) throw fail('Died', 'died again and again; make it safer there first')
-        const needs = this.needs(), p = await this.plan(), ready = cooking().filter(done)
-        const goods = this.job.goods(), full = inventory.free() < 8 && total(goods) > 0
-        if (full) await this.store()
-        else if (ready.length && (ready.length === cooking().length || ready.length > 3)) await this.empty(ready)
-        else if (await this.craft(p, needs) || await this.smelt(p, needs) || await this.gather(p) || await this.bring(needs)) {
-          // One thing is done; the world is looked at again.
-        } else if (ready.length) await this.empty(ready)
-        else if (cooking().length) {
+        const { did, plan } = await this.step()
+        if (did === 'done') return plan
+        if (did === 'waits') {
           const [next_] = cooking().sort((a, b) => a.since + a.count * 10 - b.since - b.count * 10)
           this.say(`waiting for ${words(next_.id)} to be done`)
           await until(() => done(next_), 200)
           await tick()
-        } else if (helpers().length) {
-          if (standing('furnace').length && !(await this.tool('wooden_pickaxe'))) {
-            this.job.warn('the extra furnaces stay, as there is nothing to make a pickaxe of')
-            keep(helpers().filter((h) => h.block !== 'furnace'))
-          }
-          this.say('taking the furnaces down again')
-          await takeDown()
-        } else if (total(goods)) await this.store()
-        else return p
+        }
         failures = 0
       } catch (error) {
         if (this.job.dead()) continue
@@ -861,6 +947,10 @@ export class Getter {
     }
   }
 }
+/** Furnaces that were found in use, and until when they are left alone. */
+const taken = new Map<string, number>()
+/** Whether something this job cooks is ready. */
+export const anyReady = () => cooking().some(done)
 
 // ---------- jobs ----------
 
@@ -871,6 +961,8 @@ export interface JobRecord { script: string; args: Record<string, any>; state: '
   worn: { slot: number; kind: string; count: number }[]
   /** Where the character died, until it has been back there. */
   died?: Pos & { dimension: string }
+  /** It waits with empty hands, so all that is carried is the player's. */
+  rests?: boolean
 }
 
 /** A job that goes on where it was when it is started again with the same options. */
@@ -878,13 +970,16 @@ export class Job {
   readonly script: string
   private record: JobRecord
   private saved = 0
+  /** Whether it goes on with one that was stopped, with the same options. */
+  readonly resumed: boolean
 
   constructor(script: string) {
     this.script = script
     const before = memory.get(`job ${script}`) as JobRecord | undefined
     const same = before && before.state === 'running' && JSON.stringify(before.args) === JSON.stringify(args)
     // Stopped or failed a moment ago, it still knows what is whose. Later on, all that is carried is the player's.
-    const { own, worn, died } = before && before.state !== 'done' && now() - before.changed < 1800 ? before : { own: carried(), worn: this.wears(), died: undefined }
+    const { own, worn, died } = before && before.state !== 'done' && !before.rests && now() - before.changed < 1800 ? before : { own: carried(), worn: this.wears(), died: undefined }
+    this.resumed = !!same
     this.record = { script, args, state: 'running', note: '', progress: 0, began: same ? before.began : now(), changed: now(), own, worn, died }
     on('death', (at) => {
       this.record.died = { ...at, dimension: player.state().dimension }
@@ -928,6 +1023,12 @@ export class Job {
   }
 
   own = () => this.record.own
+  /** While it rests the player goes on, and what they pick up is theirs. */
+  rests(yes: boolean) {
+    this.record.own = carried()
+    this.record.rests = yes
+    this.save()
+  }
 
   /** Whether it died and was not back there yet. */
   dead = () => !!this.record.died || player.state().dead

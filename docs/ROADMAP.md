@@ -7,6 +7,8 @@ What comes next, in order. A finished item is deleted here; the git log has it.
 - The schematic builder finishes several different builds of 1000 blocks and more, compared block by block. It keeps one
   pillar per side instead of building a new one at each climb.
 - Movement, taking over and the jobs on a local server with added delay, then beside the user's mods, before the Realm.
+- The keeper harvests and plants in one flowing walk along the rows, instead of standing still at each few plants. It runs
+  for hours on a real base, beside friends and with a delay.
 - Tests wait for the effect of a command instead of a fixed number of ticks, so that `things` and `ways` pass every
   time; `dev/game.mjs test` stops when a `save` is refused.
 - Played on Linux and macOS: the jar works there, but so far only outside of the game.
