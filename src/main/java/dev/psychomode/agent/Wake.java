@@ -43,7 +43,11 @@ public final class Wake {
 
 	/** Something happened in this game. While the player has it turned off nothing is even noted. */
 	public static void tell(Kind kind, String script, String text, Object of) {
-		if (Config.get().agents && Config.get().wake) GAME.happened(kind, script, text, of);
+		if (on()) GAME.happened(kind, script, text, of);
+	}
+
+	private static boolean on() {
+		return Config.get().agents && Config.get().wake;
 	}
 
 	/** The character died while a script of an agent had it. When the player plays, they know. */
@@ -54,6 +58,11 @@ public final class Wake {
 
 	/** So long a script has to run for its end to be worth a turn, in milliseconds. */
 	public static long worth = 2 * 60_000;
+
+	/** A script of an agent has failed. */
+	public static void failed(Run run) {
+		if (on()) GAME.happened(Kind.FAILED, run.name, run.error, run, run.ended - run.started >= worth);
+	}
 
 	/** A script of an agent has ended well. */
 	public static void ended(Run run) {
@@ -95,6 +104,8 @@ public final class Wake {
 		final Object of;
 		int times = 1;
 		boolean done;
+		/** It has woken an agent. */
+		boolean sent;
 		/** The watch that has it, but did not say so yet. */
 		String given;
 		long givenAt;
@@ -131,12 +142,19 @@ public final class Wake {
 
 	/** @param script or null, when it is about none */
 	public synchronized void happened(Kind kind, String script, String text, Object of) {
+		happened(kind, script, text, of, false);
+	}
+
+	/** @param worth whether it counts even when the same has woken an agent before */
+	public synchronized void happened(Kind kind, String script, String text, Object of, boolean worth) {
 		long now = clock.getAsLong();
 		String cut = text.length() > TEXT ? text.substring(0, TEXT) + "…" : text;
 		if (kind == Kind.FAILED) {
-			// A script that is started again and again and fails the same way is one event, until something changes.
+			// One that still waits to go out takes the same failure in. One that has woken an agent stands for the next
+			// ones too, or an agent that only tries again would start others without end. But what an agent learned of
+			// by itself says nothing of the next time, when none may be there.
 			Event before = failures.get(script);
-			if (before != null && before.text.equals(cut) && now - before.at < HOUR) {
+			if (before != null && before.text.equals(cut) && now - before.at < HOUR && (!before.done || before.sent && !worth)) {
 				before.times++;
 				return;
 			}
@@ -178,7 +196,7 @@ public final class Wake {
 		for (Event e : events) {
 			if (e.given == null) continue;
 			if (e.given.equals(name)) {
-				if (e.number <= watch.after) e.done = true;
+				if (e.number <= watch.after) e.done = e.sent = true;
 				e.given = null;
 			} else if (now - e.givenAt > LOST) e.given = null;
 		}

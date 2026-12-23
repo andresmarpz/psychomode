@@ -78,6 +78,12 @@ try {
     await sleep(9000)
     return r.state === 'failed' && woken().length === before || [r, woken().slice(before)]
   })
+  await check('but the same later, when it does not wait, does', async () => {
+    const before = woken().length
+    await fail('told at once', 0)
+    if (!await until(() => woken().length > before, 75)) return 'nothing came'
+    return woken()[before].user.includes('told at once') || woken().slice(before)
+  })
   /** What the next event has, once everything has gone quiet. The most a minute allows are three, so it may take that long. */
   const next = async (what, folder) => {
     const before = woken().length

@@ -112,6 +112,8 @@ The jar built from `6d67817` has no classes of the test game in it.
   automations begin again after about a minute.
 - Each event goes to one watch, the one that has been there longest; another gets it only if that one does not confirm
   it. The limits, 3 messages a minute and 20 an hour with some kept for questions and deaths, are in `agent/Wake.java`.
+- After a failure has woken an agent, the same one of that script wakes none for an hour, unless the script ended well or
+  ran for 2 minutes or more in between. Else an agent that only tries again would start others without end.
 - "Stuck" is no change for 5 minutes in how far a script says it is, so one that never says it is never stuck.
 - After an update OpenCode may show an agent the tools of the version before for one session: it keeps their list.
 - `scripts.send` with `retarget` reaches every script that listens, and its options are not checked; the tool `send` does

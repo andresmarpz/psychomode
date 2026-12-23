@@ -101,8 +101,24 @@ class WakeTest {
 		wake.happened(Kind.FAILED, "gather", "no way", 101);
 		later(5);
 		assertNull(ask("a"));
+		wake.happened(Kind.FAILED, "gather", "no way", 102, true);
+		later(5);
+		assertEquals(1, ask("a").size(), "a long run is worth it");
+		later(60);
 		wake.well("gather");
 		wake.happened(Kind.FAILED, "gather", "no way", 103);
+		later(5);
+		assertEquals(1, ask("a").size());
+	}
+
+	@Test
+	void aFailureThatAnAgentKnewOfDoesNotHideTheNext() {
+		ask("a");
+		wake.happened(Kind.FAILED, "gather", "no way", 1);
+		wake.known(1);
+		later(600);
+		ask("a");
+		wake.happened(Kind.FAILED, "gather", "no way", 2);
 		later(5);
 		assertEquals(1, ask("a").size());
 	}
