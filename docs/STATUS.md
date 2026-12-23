@@ -19,6 +19,7 @@ landed are in `docs/handoff/`.
 | The memory of a world, its file | Unit tests pass, and `dev/memory.mjs` in the test game: a damaged file, another world of the same name, a file from before, and closing the game at once. Not tried: a Realm, a world in the local network, a server the game has no entry for |
 | Places with a name | Unit tests and the live test `places` pass: set, listed, found and forgotten from scripts and the chat, and walked to. Bundled scripts don't take a name yet where they take a position |
 | What was seen in chests | Unit tests and the live test `chests` pass: noted by scripts and when the player opens one by hand, and asked for with `memory.chests`. Not tried: a server's own menus, a slow server |
+| What failed where | Unit tests and the live test `places` pass: noted, counted, asked for and cleared, forgotten after a day, 500 at most. No bundled script uses it yet |
 | Wire format, planner, who holds the character | Tear properties pass; each caught a planted bug, and two real bugs were found this way |
 | Schematic builder | Finishes the hut of the tests, 174 blocks with all of it in the inventory: 4 of 4 at 1x, nothing left over. Has not finished anything bigger: best 147 of 149 of the iron farm and 1075 of 1085 of the house |
 

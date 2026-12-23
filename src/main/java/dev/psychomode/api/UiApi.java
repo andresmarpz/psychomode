@@ -151,6 +151,19 @@ public final class UiApi {
 				return full != null && what.test(new ItemStack(BuiltInRegistries.ITEM.getValue(full)));
 			});
 		});
+		now("memory.failed", a -> {
+			BlockPos at = a.block(0);
+			return Failures.note(memory(), dimension(a), at.getX(), at.getY(), at.getZ(), a.text(1), a.text(2), System.currentTimeMillis() / 1000);
+		});
+		now("memory.failure", a -> {
+			BlockPos at = a.block(0);
+			return Failures.ask(memory(), dimension(a), at.getX(), at.getY(), at.getZ(), a.text(1), System.currentTimeMillis() / 1000);
+		});
+		now("memory.worked", a -> {
+			BlockPos at = a.block(0);
+			Failures.forget(memory(), dimension(a), at.getX(), at.getY(), at.getZ(), a.text(1));
+			return null;
+		});
 		now("places.set", a -> {
 			// What places.get gives can be put under another name, also from another dimension.
 			String there = a.get(1) instanceof Map<?, ?> m && m.get("dimension") instanceof String d ? d : null;
@@ -298,6 +311,11 @@ public final class UiApi {
 		memory = Memory.open(Psychomode.dir().resolve("memory"), next);
 		connection = now;
 		return memory;
+	}
+
+	/** The one that a position names, as those of places and chests do, or else where the player is. */
+	private static String dimension(Args a) {
+		return a.get(0) instanceof Map<?, ?> m && m.get("dimension") instanceof String d ? d : Items.shorten(player().level().dimension().identifier());
 	}
 
 	public static Places places() {

@@ -464,7 +464,7 @@ declare const scripts: {
 /**
  * What all scripts together remember of this world or server, such as what is in the chests. Every world has its own.
  * What is set replaces what was there, so give each thing a key of its own. It may be out of date: look again before
- * you rely on it. It holds 250,000 letters; then the entries `chest ...` with the oldest `seen` go, and when that is
+ * you rely on it. It holds 250,000 letters; then chests and failures from longest ago go, and when that is
  * not enough, `set` throws `Full`. `get()` copies all of it: in a loop, ask for single keys.
  */
 declare const memory: {
@@ -473,12 +473,24 @@ declare const memory: {
   /** Without a value it is forgotten. */
   set(key: string, value?: any): void
   /**
-   * What was seen in chests, by scripts and by the player, those seen last first; with `item` only chests that have it. It is a hint, so look again.
-   * Knowing what is in a chest is no leave to take it: it may be anybody's. Take only from areas marked for storage.
-   * Chests in an area to keep out of are left out.
+   * What was seen in chests, by scripts and by the player, those seen last first; with `item` only chests
+   * that have it. It is a hint, so look again. Knowing what is in a chest is no leave to take it: it may be anybody's.
+   * Take only from areas marked for storage. Chests in an area to keep out of are left out.
    */
   chests(options?: { item?: Names }): SeenChest[]
+  /**
+   * Notes that something did not work at a place, for this and other scripts: `memory.failed(chest, 'open', 'no way')`.
+   * It is forgotten after a day, and there are 500 at most. Try such a place last, but do try it: things change.
+   */
+  failed(at: Pos & { dimension?: string }, what: string, why: string): Failure
+  /** What is known of it, or null. */
+  failure(at: Pos & { dimension?: string }, what: string): Failure | null
+  /** Forgets that it failed. */
+  worked(at: Pos & { dimension?: string }, what: string): void
 }
+
+/** `time` is the last time, in seconds since 1970, and `times` how often since it last worked. */
+interface Failure { why: string; time: number; times: number }
 
 interface SeenChest extends Pos {
   dimension: string

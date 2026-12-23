@@ -169,7 +169,7 @@ public final class Memory {
 		return values.getOrDefault(key, otherwise);
 	}
 
-	/** Without a value it is forgotten. When it is full, the chests that were not seen for the longest go. */
+	/** Without a value it is forgotten. When it is full, the chests and failures from longest ago go. */
 	public void set(String key, Object value) {
 		if (value == null) {
 			if (!values.containsKey(key)) return;
@@ -192,10 +192,10 @@ public final class Memory {
 	}
 
 	private void makeRoom(String key, int more) {
-		List<String> seen = new ArrayList<>(values.keySet().stream().filter(k -> k.startsWith("chest ") && !k.equals(key)).toList());
+		List<String> seen = new ArrayList<>(values.keySet().stream().filter(k -> (k.startsWith("chest ") || k.startsWith(Failures.KEY)) && !k.equals(key)).toList());
 		int most = seen.stream().mapToInt(k -> cost(k, texts.get(k))).sum();
 		if (size - most + more > LIMIT) {
-			throw new ScriptError("Full", "the memory of this world is full, and \"" + key + "\" is not in it: only chests are dropped by themselves. Forget something with memory.set(key)");
+			throw new ScriptError("Full", "the memory of this world is full, and \"" + key + "\" is not in it: only chests and failures are dropped by themselves. Forget something with memory.set(key)");
 		}
 		seen.sort(Comparator.comparingDouble(this::seen));
 		// Some more than needed, or the next one would have to look for the oldest again.
@@ -205,8 +205,9 @@ public final class Memory {
 		}
 	}
 
-	private double seen(String key) {
-		return values.get(key) instanceof Map<?, ?> m && m.get("seen") instanceof Number n ? n.doubleValue() : 0;
+	/** When a chest was seen, or something failed. */
+	double seen(String key) {
+		return values.get(key) instanceof Map<?, ?> m && m.get(key.startsWith(Failures.KEY) ? "time" : "seen") instanceof Number n ? n.doubleValue() : 0;
 	}
 
 	private static int cost(String key, String text) {

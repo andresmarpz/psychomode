@@ -28,6 +28,15 @@ await check('and keeps it', async () => (await error(() => places.set('TEST ORES
 await check('one in another dimension says so', () => { places.set('test hell', { x: 1, y: 2, z: 3, dimension: 'the_nether' }); return places.get('test hell')?.dimension === 'the_nether' })
 await check('a name that is none is null', () => places.get('test nowhere') === null && !places.forget('test nowhere'))
 
+await check('what failed at a place is known until it works', () => {
+  const at = { x: 201, y: 101, z: 201 }
+  memory.worked(at, 'test')
+  const none = memory.failure(at, 'test')
+  memory.failed(at, 'test', 'no way')
+  const { times, why } = memory.failed(at, 'test', 'still no way'), known = memory.failure(at, 'test'), there = memory.failure({ ...at, dimension: 'the_nether' }, 'test')
+  memory.worked(at, 'test')
+  return none === null && times === 2 && why === 'still no way' && known?.times === 2 && there === null && memory.failure(at, 'test') === null || [none, times, why, known, there]
+})
 for (const p of places.list()) if (p.name.startsWith('test ')) places.forget(p.name)
 memory.set('areas', marked)
 done()
