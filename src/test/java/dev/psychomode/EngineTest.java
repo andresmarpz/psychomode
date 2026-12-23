@@ -21,6 +21,8 @@ class EngineTest {
 	private static final Path RESOURCES = Path.of("src/main/resources/psychomode");
 	/** What scripts logged, and how they ended. */
 	private static final List<String> SAID = new ArrayList<>();
+	/** The last call of never. */
+	private static long asked;
 	/** Not deleted: Windows holds on to the library until the tests are over. */
 	@TempDir(cleanup = org.junit.jupiter.api.io.CleanupMode.NEVER)
 	private static Path dir;
@@ -34,7 +36,9 @@ class EngineTest {
 		Engine.load(new Engine.Host() {
 			@Override
 			public Object call(long script, int function, long call, List<Object> args) {
-				return function == 0 ? args.getFirst() : Engine.PENDING;
+				if (function == 0) return args.getFirst();
+				asked = call;
+				return Engine.PENDING;
 			}
 
 			@Override
@@ -78,6 +82,26 @@ class EngineTest {
 		assertTrue(run("await tick()\nnull.x").getLast().startsWith("failed "));
 	}
 
+	/** Or the script would wait for ever, with the character. */
+	@Test
+	void anAnswerThatCantBeSentIsAnError() {
+		SAID.clear();
+		Engine.start("test.ts", "let said = ''\ntry { await never() } catch (e) { said = e.message }\nsaid", Map.of());
+		Engine.pump(false, 4000);
+		assertEquals(List.of(), SAID);
+		try {
+			Engine.resolve(asked, List.of(new Object() {
+				@Override
+				public String toString() {
+					throw new IllegalStateException("no text");
+				}
+			}));
+		} catch (RuntimeException e) {
+			// What counts is what the script gets.
+		}
+		for (int i = 0; i < 20; i++) Engine.pump(false, 4000);
+		assertEquals(List.of("done no text"), SAID);
+	}
 	@Test
 	void whatComesWithTheModHasNoTypeErrors() throws IOException {
 		List<Path> all = new ArrayList<>(scripts(dir));

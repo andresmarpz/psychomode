@@ -190,7 +190,12 @@ public final class Engine {
 
 	/** Ends an asynchronous call with a value, or with an error when it is a {@link Throwable}. */
 	public static void resolve(long call, Object value) {
-		OUT.clear().value(value);
+		try {
+			OUT.clear().value(value);
+		} catch (RuntimeException e) {
+			// The script waits for an answer all the same.
+			OUT.clear().error(e);
+		}
 		try {
 			resolve.invokeExact(call, lend(OUT), (long) OUT.size());
 		} catch (Throwable t) {
