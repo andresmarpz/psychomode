@@ -162,7 +162,7 @@ public final class Bridge {
 				out.add("result", r);
 			}
 			case "tools/call" -> out.add("result", Tools.call(params.get("name").getAsString(),
-				params.has("arguments") && params.get("arguments").isJsonObject() ? params.getAsJsonObject("arguments") : new JsonObject()));
+				params.has("arguments") && params.get("arguments").isJsonObject() ? params.getAsJsonObject("arguments") : new JsonObject(), agent(params)));
 			default -> {
 				JsonObject e = new JsonObject();
 				e.addProperty("code", -32601);
@@ -171,6 +171,11 @@ public final class Bridge {
 			}
 		}
 		return out;
+	}
+
+	/** The session that calls, as OpenCode tells it; others share what they were told. */
+	private static String agent(JsonObject params) {
+		return params.get("_meta") instanceof JsonObject meta && meta.get("ai.opencode/sessionID") instanceof com.google.gson.JsonPrimitive id ? id.getAsString() : "";
 	}
 
 	private static void answer(HttpExchange x, int status, JsonObject body) throws IOException {

@@ -17,7 +17,8 @@ const ask = (method, params) => new Promise((done, reject) => {
   child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
   setTimeout(() => reject(new Error(`no answer to ${method}`)), 90_000).unref()
 })
-const tool = async (name, args = {}) => { const { result } = await ask('tools/call', { name, arguments: args }); return { text: result.content[0].text, error: !!result.isError } }
+/** `agent` is the session that OpenCode would name. */
+const tool = async (name, args = {}, agent = 'ses_one') => { const { result } = await ask('tools/call', { name, arguments: args, _meta: { 'ai.opencode/sessionID': agent } }); return { text: result.content[0].text, error: !!result.isError } }
 /** Asks for the status of a script until there is an open question, as an agent would. */
 async function question(script) {
   for (let i = 0; i < 100; i++) {
@@ -52,7 +53,7 @@ try {
   await check('a second answer is refused, and says why', async () => { const a = await tool('answer', { question: first.id, answer: 1 }); return a.error && a.text.includes('it was answered') || a })
   await check('run comes back as soon as there is a question', async () => {
     const at = Date.now(), { text } = await tool('run', { name: 'asker', code: walks(5), wait: 60 }), took = Date.now() - at
-    return /^open question \d+, for [2-5] s more/m.test(text) && took < 15_000 || [took, text]
+    return /^open question \d+, for [2-5] s more/m.test(text) && text.split('Nothing more here').length === 2 && took < 15_000 || [took, text]
   })
   await check('with nobody there it takes otherwise in time', async () => {
     for (let i = 0; i < 60; i++) {
@@ -77,6 +78,32 @@ try {
     await tool('run', { name: 'asker', code: "await scripts.call('test/asks-back')", wait: 0 })
     const q = await question('asker'), { text } = await tool('answer', { question: q.id, answer: 'the red one', wait: 10 })
     return /^asker: done/i.test(text) && text.includes('result: "it was the red one"') || text
+  })
+  // What wakes an agent.
+  const timed = async (...call) => { const at = Date.now(), { text } = await tool(...call); return { text, took: Date.now() - at } }
+  await check('a line in the log wakes nobody, something told does', async () => {
+    const a = await timed('run', { name: 'teller', wait: 60, code: "await tick(10)\nconsole.log('just a line')\nawait tick(50)\nagent.tell('found diamonds', { n: 3 })\nawait tick(160)\nagent.tell('found gold')\nawait tick(60)\n'the end'" })
+    return /^news: found diamonds \{"n":3\}$/m.test(a.text) && a.text.includes('just a line') && a.text.includes('running') && a.took > 2500 && a.took < 9000 || a
+  })
+  await check('the same news does not wake it again', async () => { const a = await timed('status', { script: 'teller', wait: 2 }); return !a.text.includes('diamonds') && a.took > 1900 || a })
+  await check('another agent hears it too', async () => { const a = await timed('status', { script: 'teller', wait: 30 }, 'ses_two'); return a.text.includes('news: found diamonds') && a.took < 1500 || a })
+  await check('it can wait for news of any script', async () => { const a = await timed('status', { wait: 60 }); return a.text.includes('news: found gold') && !a.text.includes('Saved scripts') && a.took < 12_000 || a })
+  await check('and hears of the end', async () => { const a = await timed('status', { wait: 60 }); return /^Teller: done/m.test(a.text) && a.text.includes('result: "the end"') && a.took < 9000 || a })
+  await check('with nothing running there is nothing to wait for', async () => { const a = await timed('status', { wait: 30 }); return !a.text.includes('Teller') && a.took < 1500 || a })
+  await check('what a script tells that another one calls comes through', async () => {
+    const saved = await tool('save', { name: 'test/tells', code: "// @description Tells something, for dev/agent.mjs\nagent.tell('halfway')\nawait tick(40)\n'back'" })
+    if (saved.error) return saved
+    const a = await timed('run', { name: 'teller', code: "await scripts.call('test/tells')", wait: 30 })
+    return a.text.includes('news: test/tells: halfway') && a.took < 1900 || a
+  })
+  await check('it hears that the player took the controls, and gave them back', async () => {
+    const a = await timed('run', { name: 'keys', wait: 30, code: "// @background\nimport { arena } from './test/check.ts'\nawait arena()\n// The keys take over only from a script that has the character.\nscripts.run('test/walk')\nawait tick(30)\nplayer.command('dev key w 6')\nawait tick(60)\nplayer.command('dev key h 1')\nawait tick(60)\nscripts.stop('test/walk')\n'over'" }), b = await timed('status', { script: 'keys', wait: 30 })
+    return a.text.includes('news: the player has taken the controls') && b.text.includes('news: the player has given the controls back') && b.text.includes('running') || [a, b]
+  })
+  await check('and of a death', async () => {
+    const a = await timed('run', { name: 'dies', wait: 40, code: "// @background\nimport { arena } from './test/check.ts'\nawait arena()\nplayer.command('kill @s')\nconst at = await next('death', 100)\nawait tick(60)\nawait arena()\n;({ at, dead: player.state().dead })" }), b = await timed('status', { script: 'dies', wait: 60 })
+    const news = a.text.match(/^news: the character died at (\S+) (\S+) (\S+)$/m), { at, dead } = JSON.parse(b.text.match(/^result: (.*)$/m)?.[1] ?? '{}')
+    return news && at && !dead && [at.x, at.y, at.z].every((v, i) => Math.floor(v) === +news[i + 1]) || [a, b]
   })
 } finally {
   child.stdin.end()

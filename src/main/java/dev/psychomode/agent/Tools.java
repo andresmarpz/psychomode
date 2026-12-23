@@ -25,8 +25,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -62,14 +66,16 @@ final class Tools {
 		return definitions().getAsJsonArray("tools");
 	}
 
-	static JsonObject call(String name, JsonObject args) {
+	/** @param agent tells agents apart, or is empty when that is not known */
+	static JsonObject call(String name, JsonObject args, String agent) {
+		Told told = told(agent);
 		try {
 			return switch (name) {
 				case "docs" -> args.has("script") ? source(args.get("script").getAsString()) : docs(args.has("search") ? args.get("search").getAsString() : null);
-				case "run" -> run(args);
-				case "status" -> status(args);
-				case "answer" -> answer(args);
-				case "stop" -> stop(args);
+				case "run" -> run(args, told);
+				case "status" -> status(args, told);
+				case "answer" -> answer(args, told);
+				case "stop" -> stop(args, told);
 				case "save" -> save(args);
 				case "screenshot" -> screenshot();
 				default -> text("There is no tool " + name + ".", true);
@@ -150,7 +156,7 @@ final class Tools {
 	}
 
 	@SuppressWarnings("unchecked")
-	private static JsonObject run(JsonObject args) throws Exception {
+	private static JsonObject run(JsonObject args, Told told) throws Exception {
 		Map<String, Object> given = args.has("args") ? GSON.fromJson(args.get("args"), Map.class) : null;
 		boolean code = args.has("code");
 		if (!code && !args.has("script")) return text("Give code to run, or the name of a script.", true);
@@ -160,24 +166,52 @@ final class Tools {
 		Run run = game(() -> code
 			? Psychomode.scripts().launch(name, args.get("code").getAsString(), given)
 			: Psychomode.scripts().launch(args.get("script").getAsString(), given, null));
-		return waitFor(run, args.has("wait") ? args.get("wait").getAsDouble() : 15);
+		return waitFor(run, args.has("wait") ? args.get("wait").getAsDouble() : 15, told);
 	}
 
-	private static final Map<Run, Long> SEEN = new java.util.WeakHashMap<>();
+	/** What an agent knows already, so that nothing wakes it twice. For the client thread only. */
+	private static final class Told {
+		/** The last line of each script. */
+		final Map<Run, Long> lines = new WeakHashMap<>();
+		final Set<Run> ends = java.util.Collections.newSetFromMap(new WeakHashMap<>());
+		final Set<Integer> questions = new HashSet<>();
+	}
 
-	/** Waits until a script ends, asks something or the time is up, and tells what is new about it. */
-	private static JsonObject waitFor(Run run, double seconds) throws Exception {
+	private static final int AGENTS = 50;
+	private static final Map<String, Told> TOLD = new LinkedHashMap<>(16, 0.75f, true) {
+		@Override
+		protected boolean removeEldestEntry(Map.Entry<String, Told> eldest) {
+			return size() > AGENTS;
+		}
+	};
+
+	private static Told told(String agent) {
+		synchronized (TOLD) {
+			return TOLD.computeIfAbsent(agent, a -> new Told());
+		}
+	}
+
+	/** Whether there is something about a script that the agent does not know and wants to know at once. */
+	private static boolean news(Run run, Told told) {
+		if (!run.alive()) return told.lines.containsKey(run) && !told.ends.contains(run);
+		return run.log(told.lines.getOrDefault(run, 0L)).stream().anyMatch(Run.Line::news)
+			|| AgentApi.questions().open().stream().anyMatch(q -> run.waitsFor(q.run()) && !told.questions.contains(q.id()));
+	}
+
+	/** Waits until something is so, asked on the client thread, or the time is up. */
+	private static void await(double seconds, Callable<Boolean> test) throws Exception {
 		long until = System.nanoTime() + (long) (Math.clamp(seconds, 0, 300) * 1e9);
-		while (System.nanoTime() < until && game(() -> run.alive() && !asks(run))) Thread.sleep(50);
-		return game(() -> text(report(run), run.state() == Run.State.FAILED));
+		while (System.nanoTime() < until && !game(test)) Thread.sleep(50);
 	}
 
-	/** Whether it, or a script that it waits for, has a question open. */
-	private static boolean asks(Run run) {
-		return AgentApi.questions().open().stream().anyMatch(q -> run.waitsFor(q.run()));
+	/** Waits until a script ends or there is news of it, and tells what is new about it. */
+	private static JsonObject waitFor(Run run, double seconds, Told told) throws Exception {
+		await(seconds, () -> !run.alive() || news(run, told));
+		return game(() -> text(report(run, told), run.state() == Run.State.FAILED));
 	}
 
-	private static String report(Run run) {
+	private static String report(Run run, Told told) {
+		var open = AgentApi.questions().open().stream().filter(q -> run.waitsFor(q.run())).toList();
 		StringBuilder out = new StringBuilder(run.name + ": " + run.state().name().toLowerCase());
 		out.append(" after ").append(((run.alive() ? System.currentTimeMillis() : run.ended) - run.started) / 100 / 10.0).append(" s");
 		if (!run.status.isEmpty()) out.append(" · ").append(run.status);
@@ -186,20 +220,18 @@ final class Tools {
 		if (!doing.isEmpty()) out.append("\nnow: ").append(doing);
 		if (run.alive() && Psychomode.body().blocked()) out.append("\nIt waits for the player to close the screen that is open: ").append(Minecraft.getInstance().gui.screen().getTitle().getString());
 		if (Psychomode.scripts().paused() && run.alive()) out.append("\nThe player has taken the controls; scripts go on when they give them back.");
-		long seen;
-		synchronized (SEEN) {
-			seen = SEEN.getOrDefault(run, 0L);
-		}
+		long seen = told.lines.getOrDefault(run, 0L);
 		for (Run.Line l : run.log(seen)) {
-			out.append('\n').append(l.level() == 2 ? "error: " : l.level() == 1 ? "warning: " : "").append(l.text());
 			seen = l.number();
+			// It comes below.
+			if (open.stream().anyMatch(q -> l.text().startsWith("asks (question " + q.id() + ")"))) continue;
+			out.append('\n').append(l.news() ? "news: " : l.level() == 2 ? "error: " : l.level() == 1 ? "warning: " : "").append(l.text());
 		}
-		synchronized (SEEN) {
-			SEEN.put(run, seen);
-		}
-		// Always told, as another agent may have read the line in the log.
-		for (var q : AgentApi.questions().open()) {
-			if (!run.waitsFor(q.run())) continue;
+		told.lines.put(run, seen);
+		if (!run.alive()) told.ends.add(run);
+		// They wake an agent once, but are told as long as they are open.
+		for (var q : open) {
+			told.questions.add(q.id());
 			out.append("\nopen question ").append(q.id()).append(", for ").append(Math.max(0, (q.until() - System.currentTimeMillis()) / 1000)).append(" s more: ").append(q.text());
 			if (q.data() != null) out.append(' ').append(GSON.toJson(q.data()));
 		}
@@ -207,13 +239,15 @@ final class Tools {
 		return out.toString();
 	}
 
-	private static JsonObject status(JsonObject args) throws Exception {
+	private static JsonObject status(JsonObject args, Told told) throws Exception {
 		if (args.has("script")) {
 			String name = args.get("script").getAsString();
 			Run run = game(() -> Psychomode.scripts().byName(name));
 			if (run == null) return text("No script " + name + " has run.", true);
-			return waitFor(run, args.has("wait") ? args.get("wait").getAsDouble() : 0);
+			return waitFor(run, args.has("wait") ? args.get("wait").getAsDouble() : 0, told);
 		}
+		boolean waits = args.has("wait") && args.get("wait").getAsDouble() > 0;
+		if (waits) await(args.get("wait").getAsDouble(), () -> Psychomode.scripts().alive().isEmpty() || Psychomode.scripts().all().stream().anyMatch(r -> r.parent == null && news(r, told)));
 		return game(() -> {
 			StringBuilder out = new StringBuilder();
 			LocalPlayer p = Minecraft.getInstance().player;
@@ -224,7 +258,8 @@ final class Tools {
 			}
 			if (Psychomode.scripts().broken() != null) out.append('\n').append(Psychomode.scripts().broken());
 			if (Psychomode.scripts().paused()) out.append("\nThe player has the controls; scripts are paused.");
-			for (Run r : Psychomode.scripts().alive()) out.append("\n\n").append(report(r));
+			for (Run r : Psychomode.scripts().all()) if (r.alive() || r.parent == null && news(r, told)) out.append("\n\n").append(report(r, told));
+			if (waits) return text(out.toString(), false);
 			List<String> files = new ArrayList<>();
 			for (ScriptFile f : Psychomode.scripts().files()) files.add(f.usage() + (f.description().isEmpty() ? "" : ": " + f.description()));
 			out.append("\n\nSaved scripts, with their args as they are when left out:\n").append(String.join("\n", files));
@@ -232,14 +267,14 @@ final class Tools {
 		});
 	}
 
-	private static JsonObject answer(JsonObject args) throws Exception {
+	private static JsonObject answer(JsonObject args, Told told) throws Exception {
 		if (!args.has("question") || !args.has("answer")) return text("Give the id of the question, and the answer.", true);
 		Run run = game(() -> AgentApi.questions().answer(args.get("question").getAsInt(), GSON.fromJson(args.get("answer"), Object.class)));
 		// The one that agents know of, when another script waits for it.
-		return waitFor(run.root(), args.has("wait") ? args.get("wait").getAsDouble() : 0);
+		return waitFor(run.root(), args.has("wait") ? args.get("wait").getAsDouble() : 0, told);
 	}
 
-	private static JsonObject stop(JsonObject args) throws Exception {
+	private static JsonObject stop(JsonObject args, Told told) throws Exception {
 		return game(() -> {
 			if (!args.has("script")) {
 				Psychomode.scripts().stopAll();
@@ -248,7 +283,7 @@ final class Tools {
 			Run run = Psychomode.scripts().byName(args.get("script").getAsString());
 			if (run == null || !run.alive()) return text("That script is not running.", true);
 			Psychomode.scripts().stop(run);
-			return text(report(run), false);
+			return text(report(run, told), false);
 		});
 	}
 

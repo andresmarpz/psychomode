@@ -14,7 +14,7 @@
     },
     {
       "name": "run",
-      "description": "Runs a script in the game: code, or a saved script by name. Returns its log and result when it ends, or what it has logged so far after `wait` seconds or once it asks you something, while it goes on. Code with type errors is not run; the answer has the errors. Starting a script that runs already starts it again. Code with `// @internals` in its first comment can also use Minecraft's own classes through `java`, if the player allows it.",
+      "description": "Runs a script in the game: code, or a saved script by name. Returns its log and result when it ends, or what it has logged so far after `wait` seconds, while it goes on. It returns early with news: a question of the script, something it tells you, a death, or the player taking or giving back the controls. Code with type errors is not run; the answer has the errors. Starting a script that runs already starts it again. Code with `// @internals` in its first comment can also use Minecraft's own classes through `java`, if the player allows it.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -28,7 +28,7 @@
     },
     {
       "name": "status",
-      "description": "Where the player is, which scripts run and which are saved. With a script: its state and what it has logged since the last time, waiting up to `wait` seconds for it to end or to ask you something.",
+      "description": "Where the player is, which scripts run and which are saved. With a script: its state and what it has logged since the last time, waiting up to `wait` seconds for it to end or for news, as run does. With `wait` alone it waits for news of any script.",
       "inputSchema": { "type": "object", "properties": { "script": { "type": "string" }, "wait": { "type": "number", "description": "At most 300" } } },
       "annotations": { "readOnlyHint": true }
     },

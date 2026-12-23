@@ -15,17 +15,16 @@ What comes next, in order. A finished item is deleted here; the git log has it.
 ## 4. Agents in the loop
 
 A script reacts within a tick, an agent within seconds. So scripts keep doing the work, and the agent decides what they
-can't: a new target, another plan, better code. A script can ask with `agent.ask`,
-and the agent hears of that at once, but of nothing else, and a running script gets new orders only when the agent runs a
-second one that calls `scripts.send`.
+can't: a new target, another plan, better code. A script can ask with `agent.ask`, and
+the agent hears of that and other news at once, but a running script gets new orders only when the agent runs a second
+one that calls `scripts.send`.
 
 In this order; the first two make the loop, the others make it better. Items 1 and 2 and the history of runs are
 written on the branch `agents-loop`, but have never run.
 
-1. **The agent hears of it at once, and can speak to a script.** `status` and `run` with `wait` also return when the
-   script asks or tells something, dies, or the player takes or gives back the controls, and say which it was. Ordinary
-   log lines do not wake it. A new tool, `send`, gives one running script an event, which it gets with `on(type, fn)`.
-   Long bundled scripts listen for `retarget`, with new values for their parameters: `gather`, `wall`, `guard`.
+1. **The agent can speak to a script.** A new tool, `send`, gives one running script an event, which it gets with
+   `on(type, fn)`. Long bundled scripts listen for `retarget`, with new values for their parameters: `gather`, `wall`,
+   `guard`.
 2. **Results as data.** Tools also return `structuredContent` with an `outputSchema`: state, status, progress, new log
    lines, open questions, result, and the error with its name and line. Then Code Mode can use `result.placed` without
    taking text apart. The text stays for agents that read only that. `psychomode-mcp.exe` passes it on, and works from

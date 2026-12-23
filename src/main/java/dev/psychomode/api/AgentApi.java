@@ -2,6 +2,8 @@ package dev.psychomode.api;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonPrimitive;
+import com.google.gson.JsonSerializer;
 import dev.psychomode.Config;
 import dev.psychomode.Psychomode;
 import dev.psychomode.agent.Questions;
@@ -16,7 +18,8 @@ import static dev.psychomode.api.Api.now;
 public final class AgentApi {
 	private AgentApi() {}
 
-	private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().serializeSpecialFloatingPointValues().create();
+	private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().serializeSpecialFloatingPointValues()
+		.registerTypeAdapter(Double.class, (JsonSerializer<Double>) (d, type, c) -> d == Math.rint(d) && Math.abs(d) < 1e15 ? new JsonPrimitive(d.longValue()) : new JsonPrimitive(d)).create();
 	private static final double LONGEST = 3600;
 	private static final Questions<Run> QUESTIONS = new Questions<>() {
 		@Override
@@ -40,16 +43,18 @@ public final class AgentApi {
 			if (!Config.get().agents) return o.get("otherwise");
 			long wait = (long) (Math.clamp(o.num("seconds", 0), 0, LONGEST) * 1000);
 			var q = QUESTIONS.ask(a.run(), a.call(), text, o.get("data"), o.get("otherwise"), System.currentTimeMillis() + wait);
-			tell(a.run(), "asks (question " + q.id() + "): " + text, q.data());
+			Psychomode.scripts().log(a.run().id(), 0, "asks (question " + q.id() + "): " + with(text, q.data()));
 			return Engine.PENDING;
 		});
 		now("agent.tell", a -> {
-			tell(a.run(), "tells: " + a.text(0), a.get(1));
+			String text = with(a.text(0), a.get(1));
+			a.run().news(text);
+			Psychomode.LOG.info("[{}] tells: {}", a.run().name, text);
 			return null;
 		});
 	}
 
-	private static void tell(Run run, String text, Object data) {
-		Psychomode.scripts().log(run.id(), 0, data == null ? text : text + " " + GSON.toJson(data));
+	private static String with(String text, Object data) {
+		return data == null ? text : text + " " + GSON.toJson(data);
 	}
 }

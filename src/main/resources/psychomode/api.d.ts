@@ -429,7 +429,7 @@ declare const agent: {
    *   const next = await agent.ask('No more oak here. Where to?', { data: player.pos(), seconds: 60, otherwise: null })
    */
   ask(question: string, options: { seconds: number; otherwise: any; data?: unknown }): Promise<any>
-  /** Tells the agent something worth looking up for, and goes on. For all else there is console.log. */
+  /** Tells the agent something and goes on. It wakes one that waits for the script, so for all else there is console.log. */
   tell(text: string, data?: unknown): void
 }
 

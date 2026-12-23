@@ -1,6 +1,7 @@
 package dev.psychomode.api;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import dev.psychomode.Psychomode;
 import dev.psychomode.act.Items;
 import dev.psychomode.engine.Engine;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
@@ -83,7 +84,11 @@ public final class Events {
 			emit("hurt", () -> map("health", now, "lost", lost));
 		}
 		health = now;
-		if (p.isDeadOrDying() && !dead) emit("death", () -> PlayerApi.pos(p.position()));
+		if (p.isDeadOrDying() && !dead) {
+			emit("death", () -> PlayerApi.pos(p.position()));
+			BlockPos at = p.blockPosition();
+			Psychomode.scripts().news("the character died at " + at.getX() + " " + at.getY() + " " + at.getZ());
+		}
 		dead = p.isDeadOrDying();
 		if (p.containerMenu != menu) {
 			menu = p.containerMenu;
