@@ -131,7 +131,7 @@ $env:JAVA_HOME='C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot'; $en
 | `node dev/game.mjs build [tasks]` | Engine, proxy, Java tests, the jar; the log is `run/build.log` |
 | `cd native; cargo test --release --locked` | Engine and type checker; the proxy's tests are in `native/mcp` |
 | `node --test src/test/scripts/*.test.ts` | Planners and whole jobs, without the game |
-| `node dev/game.mjs up`, `test [names]`, `down` | Test game from the sources, and the live suite; `test speed=4` runs it four times as fast |
+| `node dev/game.mjs up`, `test [names]`, `down` | Test game from the sources, and live tests in it; `test speed=4` runs them four times as fast. `test` without names is the whole suite, in up to three games of its own, without `up` |
 | `node dev/game.mjs build build devClasses`, then `node dev/game.mjs installed` | The real jar beside copies of the user's mods. For `test` and `down` then set `$env:PSYCHOMODE_RUN='run/installed'` |
 | `gradlew tearHost`, then in `dev/tear`: `npm.cmd ci`, `node node_modules\bun\install.js`, `node run.mjs` | Tear properties |
 
@@ -139,10 +139,13 @@ $env:JAVA_HOME='C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot'; $en
   prove the repair at 1x.
 - A fault that shows late in a long job: `node dev/game.mjs save <name>` shortly before it, then `load` for each try,
   instead of the 19 minutes that a house takes to get there.
-- **In the background**: native builds (8 to 14 minutes cold, 2 to 5 after a change), and the full live suite (25 minutes).
+- A live test failed? Its world at the first failed check is kept, with the logs, in `run/checkpoints/failed_<test>`: `up`,
+  then `load failed_<test>`.
+- **In the background**: native builds (8 to 14 minutes cold, 2 to 5 after a change), and the full live suite (29 minutes in one game).
   A command in front is cut off at 10.
 - **The computer is shared**: one build and three test games at a time, over all threads, and two while the user plays.
   `build` and `up` wait for a place and run below normal priority; never build another way beside them. `down` as soon as you stop testing.
+  `build first`, `up first` and `test first` go ahead of all who wait: only the coordinating thread uses them.
 - In a new worktree, first copy `native/target` and `native/mcp/target` from another one with `robocopy /E`: the first build
   then takes a minute. No edits to sources while a build runs.
 - Batch changes to the native interface. Each costs a rebuild and makes older libraries useless.
