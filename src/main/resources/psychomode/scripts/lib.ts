@@ -676,7 +676,9 @@ export async function clear(blocks: Pos[], reach?: (to: Pos[]) => Promise<unknow
   const before = new Set(player.scaffolding().map(place))
   const mined = new Set(FILLERS)
   reach ??= (to) => player.goTo(to, { see: true, dig: [...left.values()], place: true }).catch(failed)
-  for (let failures = 0, fewest = Infinity, idle = 0; failures < 4 && idle < 8; idle++) {
+  /** What the last walk ended in front of. */
+  let aim: Pos | undefined
+  for (let failures = 0, fewest = Infinity, idle = 0, rounds = 0; failures < 4 && idle < 8 && rounds < 60 + 4 * blocks.length; idle++, rounds++) {
     for (const [k, b] of left) if (world.is(b, FREE)) left.delete(k)
     if (left.size < fewest) idle = 0
     fewest = Math.min(fewest, left.size)
@@ -684,31 +686,108 @@ export async function clear(blocks: Pos[], reach?: (to: Pos[]) => Promise<unknow
     const { block: at } = player.state()
     const eye = eyes()
     const under = (b: Pos) => b.x === at.x && b.z === at.z && b.y < at.y
-    const near = [...left.values()].filter((b) => !under(b) && distance(middle(b), eye) < 4.7 && world.sees(b)).sort((a, b) => b.y - a.y || distance(middle(a), eye) - distance(middle(b), eye))
+    let y = at.y - 1
+    const on = left.has(place({ ...at, y }))
+    // A few at a time, so that what is beside can be reached on the way down.
+    while (on && y > at.y - 3 && left.has(place({ ...at, y: y - 1 }))) y--
+    /** On the end of a bridge there is nothing under it to come down on. */
+    const floats = on && world.is({ ...at, y: y - 1 }, FREE)
+    // Back along the bridge, with what it walks on last.
+    const back = floats ? wayBack(at, left) : []
+    const walked = new Set(back.map((c) => place({ ...c, y: c.y - 1 })))
+    const close = [...left.values()].filter((b) => !under(b) && !walked.has(place(b)) && (aim && place(b) === place(aim) || distance(middle(b), eye) < 4.7 && world.sees(b))).sort((a, b) => b.y - a.y || distance(middle(a), eye) - distance(middle(b), eye))
+    aim = undefined
+    // Not the foot of a pillar whose top is out of reach: that would be left in the air.
+    const taken = new Set<string>()
+    const near = close.filter((b) => {
+      const above = place({ ...b, y: b.y + 1 })
+      if (!failures && left.has(above) && !taken.has(above)) return false
+      return taken.add(place(b))
+    })
     if (near.length) {
       let some = false
       for (const b of near) await player.mine(b).then((id) => { some = true; mined.add(id) }, failed)
       if (!some) failures++
       continue
     }
-    if (left.has(place({ ...at, y: at.y - 1 }))) {
-      // A few at a time, so that what is beside can be reached on the way down.
-      let y = at.y - 1
-      while (y > at.y - 3 && left.has(place({ ...at, y: y - 1 }))) y--
+    if (back.length > 1) {
+      try {
+        // As far as it can still reach the block it stood on.
+        await player.goTo(back[Math.min(3, back.length - 1)])
+        continue
+      } catch (error) { failed(error) }
+    }
+    if (on && !floats) {
       try {
         await player.goTo({ x: at.x, y, z: at.z }, { dig: [...left.values()].filter(under), minutes: 0.5 })
         continue
       } catch (error) { failed(error) }
     }
-    const top = Math.max(...[...left.values()].map((b) => b.y))
-    if (!(await reach([...left.values()].filter((b) => b.y > top - 3)))) {
+    const others = [...left.values()].filter((b) => !floats || !under(b))
+    const got: any = await (others.length ? reach(failures ? tops(others, 3).flat() : nearest(tops(others, 1), eye)) : aside(at, left).catch(failed))
+    aim = got?.aim
+    if (!got) {
       failures++
       // What fell down may be what it takes to climb.
       await pickUp([...mined])
     }
-    for (const b of player.scaffolding()) if (!before.has(place(b))) left.set(place(b), b)
+    // More to take away is not a step back.
+    for (const b of player.scaffolding()) if (!before.has(place(b)) && !left.has(place(b)) && !world.is(b, FREE)) { left.set(place(b), b); fewest = left.size }
   }
   return left.size
+}
+
+/** The upper layers of each heap of them, those of the same heap together. */
+function tops(blocks: Pos[], layers: number) {
+  const open = new Map(blocks.map((b) => [place(b), b])), out: Pos[][] = []
+  for (const first of blocks) {
+    if (!open.delete(place(first))) continue
+    const heap = [first]
+    for (const b of heap) for (let i = 0; i < 27; i++) {
+      const k = place({ x: b.x + i % 3 - 1, y: b.y + Math.floor(i / 3) % 3 - 1, z: b.z + Math.floor(i / 9) - 1 }), beside = open.get(k)
+      if (beside && open.delete(k)) heap.push(beside)
+    }
+    const top = Math.max(...heap.map((b) => b.y))
+    out.push(heap.filter((b) => b.y > top - layers))
+  }
+  return out
+}
+
+/** The one that is nearest over the ground: a tall pillar here comes before a low one over there. */
+const nearest = (heaps: Pos[][], from: Pos) => {
+  const far = (heap: Pos[]) => Math.min(...heap.map((b) => Math.hypot(b.x + 0.5 - from.x, b.z + 0.5 - from.z) + Math.max(0, from.y - 1.6 - b.y)))
+  return heaps.reduce((a, b) => far(b) < far(a) ? b : a)
+}
+
+const stands = (p: Pos) => !world.is({ ...p, y: p.y - 1 }, FREE) && world.is(p, FREE) && world.is({ ...p, y: p.y + 1 }, FREE)
+
+/** The cells from here to the nearest floor that stays, over blocks that are to go; empty when none leads there. */
+function wayBack(at: Pos, going: Map<string, Pos>) {
+  const from = new Map<string, Pos | null>([[place(at), null]]), next = [at]
+  for (const c of next) {
+    if (!going.has(place({ ...c, y: c.y - 1 }))) {
+      const way: Pos[] = []
+      for (let w: Pos | null = c; w; w = from.get(place(w)) ?? null) way.unshift(w)
+      return way
+    }
+    if (next.length > 400) break
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const dy of [0, -1, 1]) {
+      const to = { x: c.x + dx, y: c.y + dy, z: c.z + dz }
+      if (from.has(place(to)) || !stands(to)) continue
+      from.set(place(to), c)
+      next.push(to)
+    }
+  }
+  return []
+}
+
+/** Off a block that is to go, onto one near it that stays. */
+async function aside(at: Pos, going: Map<string, Pos>) {
+  const to: Pos[] = []
+  for (let x = at.x - 4; x <= at.x + 4; x++) for (let y = at.y - 12; y <= at.y + 2; y++) for (let z = at.z - 4; z <= at.z + 4; z++) {
+    if ((x !== at.x || z !== at.z) && !going.has(place({ x, y: y - 1, z })) && stands({ x, y, z })) to.push({ x, y, z })
+  }
+  return to.length ? await player.goTo(to, { place: FILLERS }) : undefined
 }
 
 // ---------- everyday life ----------
