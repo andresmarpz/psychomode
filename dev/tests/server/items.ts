@@ -47,7 +47,8 @@ await check('fetches and stashes', async () => {
 memory.set('areas', marked)
 await arena({ cobblestone: 40 })
 await check('places blocks, and as many are gone as stand there', async () => {
-  const want = [...Array(24)].map((_, i) => ({ x: 196 + i % 8, y: 101 + Math.floor(i / 8), z: 205, block: 'cobblestone' }))
+  // All of it within reach, as build does not walk.
+  const want = [...Array(24)].map((_, i) => ({ x: 198 + i % 6, y: 101 + Math.floor(i / 6), z: 203, block: 'cobblestone' }))
   const r = await player.build(want, { patience: 10 })
   await settled()
   await tick(20)
