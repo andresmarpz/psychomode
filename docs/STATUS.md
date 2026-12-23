@@ -15,7 +15,7 @@ landed are in `docs/handoff/`.
 | Materials, organise chests, areas, find, jobs | Passed live before the newer guard, planner and `Turns`; not run again since |
 | Keeper | Live test passes: food, torches and iron on hand, a field, a stop on the way, new wishes. On a base of the tests, in single-player; it has not run for hours, on a real base, or beside other players |
 | `agent.ask`, `agent.tell`, the tools `answer` and `send` | Live tests pass, with `dev/agent.mjs` in the place of an agent. A real model in OpenCode, given only the tools, answered a question once, and once gave a running `gather` another block; once it did both in one job and built a wall of 24 blocks, in 111 s |
-| Events that wake an agent | `dev/wake.mjs` passes: test game, private OpenCode 2.6.7, a stand-in for the model. A question, a death, a failed, a stuck and a finished script each started one session, also with two projects open and after OpenCode or the game was closed in between. A real model made the automation from one sentence; the one that was woken met its provider's free limit, so no real model has handled an event yet |
+| Events that wake an agent | `dev/wake.mjs` passes: test game, private OpenCode 2.6.7, a stand-in for the model. A question, a death, a failed, a stuck and a finished script each started one session, also with two projects open and after OpenCode or the game was closed in between. A real model made the automation from one sentence; the one that was woken met its provider's free limit, in both tries, so no real model has handled an event yet |
 | Type checking of scripts, the Rust agent proxy, results as data | Live tests pass; the proxy worked in OpenCode, from Code Mode |
 | The memory of a world, its file | Unit tests pass, and `dev/memory.mjs` in the test game: a damaged file, another world of the same name, a file from before, and closing the game at once. Not tried: a Realm, a world in the local network, a server the game has no entry for |
 | Places with a name | Unit tests and the live test `places` pass: set, listed, found and forgotten from scripts and the chat, and walked to. Bundled scripts don't take a name yet where they take a position |
@@ -100,6 +100,8 @@ The jar built from `6d67817` has no classes of the test game in it.
 - A chest that the player opens by hand is noted when they close it, anybody's, but in areas to keep out of. It has to be
   the block they clicked, with a menu of its kind and size; a server that shows a menu of its own in just that size for a
   real chest is not told apart.
+- Scripts can be saved in any usual encoding, but a file that another one imports has to be UTF-8: the engine reads it
+  itself. The error names the file.
 - An older jar of the mod does not find a memory that this one has used, and says nothing: the marked areas are missing
   there. To bring it back, close the game and look in `psychomode/memory`: `<name>.moved` holds the name of the file
   that has it now. Rename that file to `<name>.json`. What an older jar has written there itself has to be moved away
