@@ -25,8 +25,10 @@ Edit File starts Notepad with the script where Windows has no code editor, seen 
 editor, and on other systems, it was not tried.
 
 In a clean setup, only with Fabric API and in a new world (`node dev/game.mjs installed clean`), the steps of
-[the first ten minutes](FIRST-STEPS.md) were done one by one in the game (`f998be2`, `588c3da`). Not tried: installing
-Fabric Loader, Open Folder and Copy Agent Setup.
+[the first ten minutes](FIRST-STEPS.md) were done one by one in the game (`f998be2`, `588c3da`). Open Folder names
+the right folder, and what Copy Agent Setup copies starts `psychomode-mcp.exe`, which lists the eight tools and reaches the
+game. Not tried: installing Fabric Loader, and the last step of both buttons, in Windows itself, which test games keep away
+from the computer they run on.
 
 The jar picks its native parts by system. On GitHub the engine and the program for agents passed their own tests on
 Ubuntu 22.04, Windows and macOS 15, there for processors of Apple and of Intel. One jar with the parts of all four ran a
