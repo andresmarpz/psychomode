@@ -57,8 +57,9 @@ function house() {
     for (const x of [4, 7, 12]) for (const z of [1, Z]) fill(x, floor + 1, z, x, floor + 2, z, 'glass_pane')
     for (const x of [1, X]) fill(x, floor + 1, 5, x, floor + 2, 7, 'glass')
   }
-  door(9, 1, 1, 'oak_door', 'south')
-  door(10, 1, 1, 'oak_door', 'south', 'right')
+  // Hinges at the walls: the game sets two doors side by side in no other way.
+  door(9, 1, 1, 'oak_door', 'south', 'right')
+  door(10, 1, 1, 'oak_door', 'south')
   // Stairs up along the back wall, and the hole they come out of.
   for (let i = 0; i < 4; i++) {
     set(4 + i, 1 + i, Z - 1, 'oak_stairs[facing=east,half=bottom]')
