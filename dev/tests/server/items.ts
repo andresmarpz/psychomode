@@ -61,6 +61,20 @@ await arena({ sand: 20, coal: 3 })
 command('setblock 203 101 200 furnace', 'setblock 203 101 202 furnace')
 await settled()
 await check('smelts in two furnaces', async () => { const n = await smelt('sand', 20); await settled(); return n === 20 && inventory.count('glass') === 20 && inventory.count('sand') === 0 || [n, inventory.items().map((i) => `${i.count} ${i.id}`)] })
+for (const stall of [0, 3500]) {
+  await arena({ sand: 40, coal: 5 })
+  command('setblock 203 101 200 furnace', 'setblock 203 101 202 furnace', 'setblock 203 101 204 furnace')
+  await settled()
+  await check(`smelts in three furnaces${stall ? ', with the line dead for a while in the middle' : ''}`, async () => {
+    const from = ticks()
+    if (stall) tick(700).then(() => psychomodeDev.hold(stall))
+    // 16 in the fullest take 3200 ticks.
+    const n = await Promise.race([smelt('sand', 40), tick(5000).then(() => 'hangs')])
+    await settled()
+    console.log(`${n} after ${ticks() - from} ticks`)
+    return n === 40 && inventory.count('glass') === 40 && inventory.count('sand') === 0 || [n, inventory.items().map((i) => `${i.count} ${i.id}`), container.state()]
+  })
+}
 await check('nothing lies on the ground', () => !world.entities({ type: 'item', range: 30 }).length || world.entities({ type: 'item', range: 30 }))
 await arena()
 done()

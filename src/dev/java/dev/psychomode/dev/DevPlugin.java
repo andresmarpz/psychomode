@@ -21,13 +21,14 @@ import java.util.concurrent.TimeUnit;
 public final class DevPlugin implements ScriptPlugin {
 	private CompletableFuture<Object> waiting;
 
-	/** Types into the console of the server that dev/server.mjs runs. */
-	private static void console(String command) {
+	/** Tells something to dev/server.mjs, which runs the server. */
+	private static void host(String what, Object value) {
 		try {
 			var state = JsonParser.parseString(Files.readString(Minecraft.getInstance().gameDirectory.toPath().resolve("server/state.json"))).getAsJsonObject();
 			var line = new JsonObject();
 			line.add("token", state.get("token"));
-			line.addProperty("command", command);
+			if (value instanceof Number n) line.addProperty(what, n);
+			else line.addProperty(what, value.toString());
 			try (Socket socket = new Socket("127.0.0.1", state.get("control").getAsInt())) {
 				socket.setSoTimeout(5000);
 				socket.getOutputStream().write((line + "\n").getBytes(StandardCharsets.UTF_8));
@@ -47,7 +48,11 @@ public final class DevPlugin implements ScriptPlugin {
 			return null;
 		});
 		registry.now("console", c -> {
-			console(c.text(0));
+			host("command", c.text(0));
+			return null;
+		});
+		registry.now("hold", c -> {
+			host("hold", c.num(0));
 			return null;
 		});
 		registry.now("fail", c -> {

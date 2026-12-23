@@ -4,6 +4,8 @@ declare const psychomodeDev: {
   command(command: string): void
   /** Types into the console of the test server. */
   console(command: string): void
+  /** Nothing gets from or to the test server for so many milliseconds, and then all of it at once. */
+  hold(ms: number): void
   above(at: At, by?: number): { at: Pos; all: Pos[] }
   /** Always fails, with NoLuck when it gets a text. */
   fail(text?: string): never

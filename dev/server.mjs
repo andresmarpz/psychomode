@@ -26,7 +26,7 @@ export function state(run) {
   try { return JSON.parse(readFileSync(join(run, 'server', 'state.json'), 'utf8')) } catch { return null }
 }
 
-/** Tells the server's host something: { delay, jitter }, { command } or { stop }. Gives false when nobody is there. */
+/** Tells the server's host something: { delay, jitter }, { hold }, { command } or { stop }. Gives false when nobody is there. */
 export function tell(run, what) {
   const s = state(run)
   if (!s) return Promise.resolve(false)
@@ -64,7 +64,7 @@ function relay(from, to, line) {
   let last = 0
   const send = (chunk) => {
     const now = Date.now()
-    last = Math.max(last, now + line.delay / 2 + Math.random() * line.jitter / 2)
+    last = Math.max(last, line.held, now + line.delay / 2 + Math.random() * line.jitter / 2)
     queue.push(chunk)
     const next = () => { const c = queue.shift(); if (c) { if (!to.destroyed) to.write(c) } else to.end() }
     if (last <= now && queue.length === 1) next()
@@ -83,7 +83,7 @@ async function serve(run) {
   rmSync(file, { force: true })
   if (!existsSync(jar)) await download(jar)
 
-  const line = { delay: 0, jitter: 0 }, token = randomBytes(16).toString('hex')
+  const line = { delay: 0, jitter: 0, held: 0 }, token = randomBytes(16).toString('hex')
   // The server can't be asked for a free port, so one is looked for just before.
   const probe = createServer(), port = await listen(probe)
   await new Promise((done) => probe.close(done))
@@ -121,6 +121,8 @@ async function serve(run) {
       try { what = JSON.parse(l) } catch { return socket.destroy() }
       if (what.token !== token) return socket.destroy()
       if (what.delay !== undefined) Object.assign(line, { delay: what.delay, jitter: what.jitter ?? 0 })
+      // Nothing more gets through for so many milliseconds, and then all of it at once.
+      if (what.hold) line.held = Date.now() + what.hold
       if (what.command) say(what.command)
       socket.write('ok\n')
       if (what.stop) say('stop')
