@@ -41,6 +41,20 @@ loom {
     }
 }
 
+// All that the test game needs, and how to start it, in build/launch.json: dev/game.mjs starts it without Gradle beside it.
+tasks.register('launch') {
+    def game = tasks.named('runClient')
+    dependsOn { game.get().taskDependencies.getDependencies(game.get()) }
+    def out = layout.buildDirectory.file('launch.json')
+    outputs.upToDateWhen { false }
+    doLast {
+        def t = game.get()
+        out.get().asFile.text = groovy.json.JsonOutput.toJson([java: t.javaLauncher.get().executablePath.asFile.path,
+            // Loom's own file with the class path is only written when Gradle starts the game.
+            args: t.allJvmArgs.findAll { !it.startsWith('@') } + ['-cp', t.classpath.asPath, t.mainClass.get()] + loom.runs.client.programArgs])
+    }
+}
+
 // The script engine, a Rust library, and the program that agents start, packed into the jar: built here for this system,
 // or with -Pnatives=<folder> as they are there, in a folder for each system. The mod finds its own by engine/Natives.
 def os = System.getProperty('os.name').toLowerCase(), windows = os.startsWith('windows'), mac = os.startsWith('mac')

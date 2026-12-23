@@ -19,10 +19,13 @@
 //   node dev/game.mjs status|stop [name]
 //   node dev/game.mjs shot <file.png>
 //   node dev/game.mjs proxy                       asks it through psychomode-mcp.exe, as agents do
-//   node dev/game.mjs test [speed=4 | delay=150] [name ...]   runs the scripts in dev/tests; each must end with ALL OK. What goes to
-//                                                 main passes without speed too: long searches for a way take more ticks then
+//   node dev/game.mjs test [speed=4 | delay=150] name ...   runs these scripts of dev/tests in the game that is up; each must end
+//                                                 with ALL OK. What goes to main passes without speed too: long searches for a
+//                                                 way take more ticks then
+//   node dev/game.mjs test [speed=4] [games=3]    all of them, in games of its own that it starts and stops: the first when it is
+//                                                 its turn, others where there is room and nobody waits. No `up` before it
 import { execFileSync, spawn } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { constants, setPriority, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -34,6 +37,8 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const installed = process.argv[2] === 'installed', clean = installed && process.argv[3] === 'clean'
 const run = installed ? join(root, 'run', clean ? 'clean' : 'installed') : resolve(root, process.env.PSYCHOMODE_RUN ?? 'run'), log = join(run, 'client.log')
 const windows = process.platform === 'win32'
+/** The games of a whole suite have a folder and a place each; any other is the one game of this copy. */
+const suites = join(root, 'run', 'suite'), me = run.startsWith(suites) ? run : root
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
 async function call(name, args = {}) {
@@ -82,56 +87,65 @@ function waiting(kind) {
   })
 }
 
-/** Waits for room, in the order of arrival. A place is free again when its owner gives it back, or is gone. */
-async function take(kind) {
+/**
+ * Waits for room, in the order of arrival. A place is free again when its owner gives it back, or is gone. With `now` it
+ * waits for nobody, and gives false when there is no room or others were first.
+ */
+async function take(kind, now = false) {
   const dir = join(tmpdir(), 'psychomode-slots'), ticket = `wait-${kind}-${Date.now()}-${process.pid}`
   mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, ticket), root)
+  writeFileSync(join(dir, ticket), me)
   try {
-    await turn(kind, dir, ticket)
+    return await turn(kind, dir, ticket, now)
   } finally {
     rmSync(join(dir, ticket), { force: true })
   }
 }
 
-async function turn(kind, dir, ticket) {
+async function turn(kind, dir, ticket, now) {
   for (let told = false; ; told = true) {
-    try { utimesSync(join(dir, ticket), new Date(), new Date()) } catch { writeFileSync(join(dir, ticket), root) }
+    try { utimesSync(join(dir, ticket), new Date(), new Date()) } catch { writeFileSync(join(dir, ticket), me) }
     const before = waiting(kind).indexOf(ticket)
     const free = places(kind)
     if (before <= 0 && kind === 'game' && free.length > 1 && playing()) free.pop()
     if (before <= 0) for (const file of free) {
       const by = holder(file)
-      if (by && by.root !== root && !alive(by.pid) && !(kind === 'game' && plays(by.root))) {
+      if (by && by.root !== me && !alive(by.pid) && !(kind === 'game' && plays(by.root))) {
         // Looking for its game takes a second or more, and someone else may have the place by now.
         const now = holder(file)
         if (now?.root === by.root && now.pid === by.pid) rmSync(file, { force: true })
       }
-      if (by?.root === root) rmSync(file, { force: true })
+      if (by?.root === me) rmSync(file, { force: true })
       try {
-        return writeFileSync(file, JSON.stringify({ root, pid: process.pid }), { flag: 'wx' })
+        writeFileSync(file, JSON.stringify({ root: me, pid: process.pid }), { flag: 'wx' })
+        return true
       } catch (e) {
         if (e.code !== 'EEXIST') throw e
       }
     }
+    if (now) return false
     if (!told) console.log(`waiting for room for a ${kind}, ${Math.max(0, before)} before; held by ${places(kind).map((f) => holder(f)?.root).join(', ')}`)
     await wait(5000)
   }
 }
 /** Whether a folder's game runs; also when that can't be told, or its place would go to another. */
 const plays = (root) => { try { return games(root).length > 0 } catch { return true } }
-const give = (kind) => { for (const file of places(kind)) if (holder(file)?.root === root) rmSync(file, { force: true }) }
+const give = (kind) => { for (const file of places(kind)) if (holder(file)?.root === me) rmSync(file, { force: true }) }
 
-/** The processes of a folder's game: its command line names both the folder and the test world. */
-function games(root = resolve(dirname(fileURLToPath(import.meta.url)), '..')) {
+/** The processes of a folder's game: its command line names both the folder and the test world. Those of a suite are not the copy's own. */
+function games(root = me) {
+  const others = (line) => !root.includes(join('run', 'suite')) && line.toLowerCase().replaceAll('\\', '/').includes(`${root.toLowerCase().replaceAll('\\', '/')}/run/suite/`)
+  return gamesBelow(root, others)
+}
+function gamesBelow(root, others) {
   if (!windows) {
     const lines = execFileSync('ps', ['-axww', '-o', 'pid=,command=']).toString().split('\n')
-    return lines.filter((l) => l.includes(root) && l.includes('-Dpsychomode.world=')).map((l) => parseInt(l))
+    return lines.filter((l) => l.includes(root) && l.includes('-Dpsychomode.world=') && !others(l)).map((l) => parseInt(l))
   }
   const list = "$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_Process -Filter \"Name like 'java%'\" | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"
   const lines = execFileSync('powershell', ['-NoProfile', '-Command', list], { maxBuffer: 1 << 26, windowsHide: true }).toString().split('\n')
   const here = root.toLowerCase()
-  return lines.filter((l) => l.includes('-Dpsychomode.world=') && [here, here.replaceAll('\\', '/')].some((r) => l.toLowerCase().includes(`${r}${r.includes('/') ? '/' : '\\'}`))).map((l) => parseInt(l))
+  return lines.filter((l) => l.includes('-Dpsychomode.world=') && !others(l) && [here, here.replaceAll('\\', '/')].some((r) => l.toLowerCase().includes(`${r}${r.includes('/') ? '/' : '\\'}`))).map((l) => parseInt(l))
 }
 
 /**
@@ -142,25 +156,43 @@ const JOBS = process.env.CARGO_BUILD_JOBS ?? '2'
 // A daemon that is there already would keep the priority of whoever started it.
 const SPARING = ['--no-daemon', '--max-workers=2', '--console=plain']
 
+/** Gives whether it went well, and says what did not. */
+async function gradle(tasks) {
+  mkdirSync(join(root, 'run'), { recursive: true })
+  const file = join(root, 'run', 'build.log'), out = openSync(file, 'w')
+  const [program, first] = windows ? ['cmd.exe', ['/c', '.\\gradlew.bat']] : ['./gradlew', []]
+  // What this starts begins with its priority. Raising it again is only for Windows: others may not.
+  setPriority(constants.priority.PRIORITY_LOW)
+  const child = spawn(program, [...first, ...tasks, ...SPARING], { cwd: root, windowsHide: true, stdio: ['ignore', out, out], env: { ...process.env, CARGO_BUILD_JOBS: JOBS } })
+  const code = await new Promise((done) => child.on('exit', done))
+  if (windows) setPriority(constants.priority.PRIORITY_BELOW_NORMAL)
+  const said = readFileSync(file, 'utf8').split('\n')
+  console.log(code ? said.filter((l) => /error|FAILED|warning:|went wrong|^\s+at .*psychomode/.test(l)).slice(0, 60).join('\n') || said.slice(-20).join('\n') : said.findLast((l) => l.startsWith('BUILD')))
+  return !code
+}
+
 async function build(tasks) {
   await take('build')
   try {
-    mkdirSync(join(root, 'run'), { recursive: true })
-    const file = join(root, 'run', 'build.log'), out = openSync(file, 'w')
-    const [program, first] = windows ? ['cmd.exe', ['/c', '.\\gradlew.bat']] : ['./gradlew', []]
-    // What this starts begins with its priority.
-    setPriority(constants.priority.PRIORITY_LOW)
-    const child = spawn(program, [...first, ...(tasks.length ? tasks : ['build']), ...SPARING], { cwd: root, windowsHide: true, stdio: ['ignore', out, out], env: { ...process.env, CARGO_BUILD_JOBS: JOBS } })
-    const code = await new Promise((done) => child.on('exit', done))
-    const said = readFileSync(file, 'utf8').split('\n')
-    console.log(code ? said.filter((l) => /error|FAILED|warning:|went wrong|^\s+at .*psychomode/.test(l)).slice(0, 60).join('\n') || said.slice(-20).join('\n') : said.findLast((l) => l.startsWith('BUILD')))
-    process.exitCode = code ? 1 : 0
+    process.exitCode = await gradle(tasks.length ? tasks : ['build']) ? 0 : 1
   } finally {
     give('build')
   }
 }
 
+/** This script once more, for another run folder. Gives how it ended and what it said. */
+function other(folder, ...words) {
+  return new Promise((done) => {
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...words], { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PSYCHOMODE_RUN: folder } })
+    let out = ''
+    for (const s of [child.stdout, child.stderr]) s.setEncoding('utf8').on('data', (d) => { out += d })
+    child.on('close', (code) => done({ code, out: out.trim() }))
+  })
+}
+
+/** With the games of a suite that was broken off. */
 async function down() {
+  if (me === root && existsSync(suites)) for (const d of readdirSync(suites)) if (/^\d+$/.test(d) && games(join(suites, d)).length) await other(join(suites, d), 'down')
   await quit()
   await closeServer()
   give('game')
@@ -280,16 +312,33 @@ function startInstalled() {
   spawn(join(process.env.JAVA_HOME, 'bin/java.exe'), ['-Dpsychomode.world=psychotest', '-Dpsychomode.fps=0', `@${list}`], { cwd: run, detached: true, windowsHide: true, stdio: ['ignore', out, out] }).unref()
 }
 
+/** Starts what Gradle has built. Made by Windows itself, it outlives the shell this runs in, and its console stays hidden. */
+function startBuilt() {
+  const { java, args } = JSON.parse(readFileSync(join(root, 'build', 'launch.json'), 'utf8')), list = join(run, 'java.args')
+  writeFileSync(list, args.map((a) => `"${a.replaceAll('\\', '\\\\')}"`).join('\n'))
+  // By these two the game is found again.
+  const own = ['-Dpsychomode.world=psychotest', `@${list}`]
+  if (!windows) return spawn(java, own, { cwd: run, detached: true, stdio: ['ignore', openSync(log, 'w'), openSync(log, 'a')] }).unref()
+  const quote = (s) => `'${s.replaceAll("'", "''")}'`
+  const line = `cmd /c "start "psychomode" /belownormal /b /wait "${java}" ${own.map((a) => `"${a}"`).join(' ')} > client.log 2>&1"`
+  const start = `$s = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }
+    (Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = ${quote(line)}; CurrentDirectory = ${quote(run)}; ProcessStartupInformation = $s }).ReturnValue`
+  const failed = execFileSync('powershell', ['-NoProfile', '-Command', start], { windowsHide: true }).toString().trim()
+  if (failed !== '0') throw new Error(`Windows did not start it: ${failed}`)
+}
+
+/** `built`: it is built already; `now`: only if there is room at once, or it ends with 3. Other options are Gradle's. */
 async function up(options) {
+  const built = options.includes('built')
   // Who has a place keeps it, or each new build would go to the end of the line.
-  const mine = places('game').find((file) => holder(file)?.root === root)
+  const mine = places('game').find((file) => holder(file)?.root === me)
   if (mine) {
-    writeFileSync(mine, JSON.stringify({ root, pid: process.pid }))
+    writeFileSync(mine, JSON.stringify({ root: me, pid: process.pid }))
     await quit()
     await closeServer()
   } else {
     await down()
-    await take('game')
+    if (!await take('game', options.includes('now'))) process.exit(3)
   }
   if (clean) rmSync(run, { recursive: true, force: true })
   mkdirSync(run, { recursive: true })
@@ -305,34 +354,21 @@ async function up(options) {
     writeFileSync(join(run, 'psychomode', 'scripts', 'test', 'auto.ts'), "// @description Starts by itself, for the tests\n'started'\n")
   }
   writeFileSync(log, '')
+  const asked = Date.now()
   if (installed) startInstalled()
-  else if (windows) {
-    // Made by Windows itself, it outlives the shell this runs in, and its console stays hidden, as do those of its children.
-    const quote = (s) => `'${s.replaceAll("'", "''")}'`
-    const home = process.env.JAVA_HOME ? `set "JAVA_HOME=${process.env.JAVA_HOME}"&& ` : ''
-    const line = `cmd /c "${home}set "CARGO_BUILD_JOBS=${JOBS}"&& start "psychomode" /low /b /wait cmd /c .\\gradlew.bat runClient ${SPARING.join(' ')} ${options.join(' ')} > run\\client.log 2>&1"`
-    const start = `$s = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }
-      (Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = ${quote(line)}; CurrentDirectory = ${quote(root)}; ProcessStartupInformation = $s }).ReturnValue`
-    const failed = execFileSync('powershell', ['-NoProfile', '-Command', start], { windowsHide: true }).toString().trim()
-    if (failed !== '0') throw new Error(`Windows did not start it: ${failed}`)
-  } else {
-    const out = openSync(log, 'w')
-    const child = spawn('./gradlew', ['runClient', ...SPARING, ...options], { cwd: root, detached: true, stdio: ['ignore', out, out], env: { ...process.env, CARGO_BUILD_JOBS: JOBS } })
-    child.unref()
+  else {
+    if (!built && !await gradle(['launch', ...options.filter((o) => o !== 'now')])) {
+      await down()
+      process.exit(1)
+    }
+    startBuilt()
   }
   const begun = Date.now()
-  let raised = false
-  while (Date.now() - begun < 900_000) {
+  while (Date.now() - begun < 300_000) {
     await wait(1000)
     const said = readFileSync(log, 'utf8')
-    // What compiled it runs at the lowest priority, and it began with that. Raising it is only for Windows: others may not.
-    if (windows && !raised && /Task :runClient|Using graphics backend/.test(said)) {
-      const pids = games()
-      for (const pid of pids) setPriority(pid, constants.priority.PRIORITY_BELOW_NORMAL)
-      raised = pids.length > 0
-    }
-    if (/BUILD FAILED|Game crashed|has crashed|---- Minecraft Crash|Incompatible mods|Exception in thread "main"/.test(said)) {
-      console.log(said.split('\n').filter((l) => /error:|\^|symbol|location|ERROR|Exception|went wrong|at .*psychomode/.test(l)).slice(0, 60).join('\n'))
+    if (/BUILD FAILED|Game crashed|has crashed|---- Minecraft Crash|Incompatible mods|Exception in thread "main"|^Error: /m.test(said)) {
+      console.log(said.split('\n').filter((l) => /[eE]rror:|\^|symbol|location|ERROR|Exception|went wrong|at .*psychomode/.test(l)).slice(0, 60).join('\n'))
       await down()
       process.exit(1)
     }
@@ -345,10 +381,11 @@ async function up(options) {
     const status = await text('status').catch(() => '')
     if (/ at -?\d/.test(status)) {
       await wait(2000)
-      return console.log(`up after ${Math.round((Date.now() - begun) / 1000)} s`)
+      return console.log(`up after ${Math.round((Date.now() - asked) / 1000)} s${built || installed ? '' : `, ${Math.round((begun - asked) / 1000)} of them to build`}`)
     }
   }
   console.log('not up:', readFileSync(log, 'utf8').slice(-1500))
+  await down()
   process.exit(2)
 }
 
@@ -491,7 +528,78 @@ const stalls = (since) => since.flatMap(([file, from]) => {
   return [...all.subarray(all.length < from ? 0 : from).toString().matchAll(/Can't keep up!.*Running (\d+)ms/g)].map((m) => +m[1] / 1000).filter((s) => s > 2)
 })
 
+/** All tests, shared among several games of this copy. */
+async function suite(words) {
+  const option = (name, or) => +(words.find((w) => w.startsWith(`${name}=`))?.split('=')[1] ?? or)
+  const most = option('games', 3), begun = Date.now(), seconds = (since) => (Date.now() - since) / 1000
+  await down()
+  if (!await gradle(['launch'])) { process.exitCode = 1; return }
+  // How long each took the last time; of a new one its length says a little.
+  const kept = join(suites, 'times.json'), tests = join(root, 'dev', 'tests')
+  const took = existsSync(kept) ? JSON.parse(readFileSync(kept, 'utf8')) : {}, last = { ...took }
+  const long = (f) => last[f] ?? statSync(join(tests, f)).size / 60
+  const queue = readdirSync(tests).filter((f) => f.endsWith('.ts')).sort((a, b) => long(b) - long(a))
+  const again = new Set(), bad = []
+  let left = queue.length, proxied = false
+  mkdirSync(join(suites, 'logs'), { recursive: true })
+
+  /** Runs what is left in one game, until there is nothing more or someone else needs the place. */
+  const plays = async (n) => {
+    const dir = join(suites, String(n)), world = join(root, 'run', 'saves')
+    // A new world is slow at first, as it is still being made.
+    if (!existsSync(join(dir, 'saves')) && existsSync(world)) cpSync(world, join(dir, 'saves'), { recursive: true })
+    const start = (...how) => other(dir, 'up', 'built', ...how)
+    const up = await start(...n > 1 ? ['now'] : [])
+    if (up.code === 3) return
+    if (up.code) throw new Error(`game ${n}: ${up.out}`)
+    console.log(`game ${n} ${up.out.split('\n').at(-1)}`)
+    try {
+      if (!proxied) {
+        proxied = true
+        const p = await other(dir, 'proxy')
+        console.log(p.out)
+        if (!/^ok /m.test(p.out)) bad.push('the proxy')
+      }
+      while (queue.length && !(n > 1 && waiting('game').length)) {
+        const file = queue.shift(), since = Date.now()
+        const { code, out } = await other(dir, 'test', `speed=${option('speed', 1)}`, file.slice(0, -3))
+        writeFileSync(join(suites, 'logs', `${file}.log`), out)
+        left--
+        if (!code) {
+          took[file] = Math.round(seconds(since))
+          console.log(`ok   ${file} (${took[file]} s, game ${n})`)
+        } else if (/so this failure is no result/.test(out) && !again.has(file)) {
+          again.add(file)
+          queue.push(file)
+          left++
+          console.log(`     ${file} failed while the server stood still, so it runs once more`)
+        } else {
+          bad.push(file)
+          console.log(`${out}\nFAILED ${file} (game ${n})`)
+          if (/the game is gone/.test(out)) await start()
+        }
+      }
+    } finally {
+      await other(dir, 'down')
+    }
+  }
+  const first = plays(1).then(() => true)
+  // The others come and go with the room there is, and only while there is enough left to be worth a start.
+  const more = Array.from({ length: most - 1 }, async (_, i) => {
+    while (queue.length) {
+      if (queue.reduce((sum, f) => sum + long(f), 0) > 60 * most && !waiting('game').length) await plays(i + 2)
+      await Promise.race([first, wait(10_000)])
+    }
+  })
+  await Promise.all([first, ...more])
+  writeFileSync(kept, JSON.stringify(took, null, 2))
+  console.log(`${bad.length ? `${bad.length} FAILED: ${bad.join(', ')}` : 'ALL OK'} after ${Math.round(seconds(begun))} s; what each said is in run/suite/logs`)
+  process.exitCode = bad.length || left ? 1 : 0
+}
+
 async function test(words) {
+  // In the player's own mods, and at a distance, one after the other in the game that is up.
+  if (!installed && run === join(root, 'run') && !words.some((w) => !/^(speed|games)=/.test(w))) return suite(words)
   const far = words.find((w) => w.startsWith('delay='))
   if (far || words.some((w) => w.startsWith('server/'))) await server({ delay: +(far?.slice(6) ?? 0) })
   else await home()
