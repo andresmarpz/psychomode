@@ -128,7 +128,11 @@ job.show('looking around')
 if (!areas('storage').length) throw fail('NoArea', 'mark a storage area first, with the script Areas')
 await job.revive()
 await survey(args.look, (text) => job.show(text))
-const first = await aim(), before = wrong(first)
+const first = await aim(), ahead = wrong(first)
+// What there was when it began, to compare at the end; a job that goes on has it already.
+const id = JSON.stringify([args.rules, args.one, args.from]), begun = memory.get('organise before')
+const resumed = begun?.id === id && memory.get('job organise')?.state === 'running'
+const before: number = resumed ? Math.max(begun.wrong, ahead) : ahead
 const lines: string[] = []
 for (const [i, r] of written.entries()) {
   const there = (await chestsOf(r.where, reachable())).map(key), all = plus(...there.map((k) => first.target[k] ?? {}))
@@ -137,19 +141,17 @@ for (const [i, r] of written.entries()) {
 }
 if (total(first.astray)) lines.push(`No room where they belong, so they go elsewhere: ${list(first.astray)}`)
 let stops = 0
-if (before && hands(first) >= 2) {
+if (ahead && hands(first) >= 2) {
   const way = routing(first.spots, first.target, job.goods(), hands(first), player.pos(), first.stack)
   while (!way.next().done) if (++stops % 5 === 0) await tick()
 }
-lines.push(before ? `${before} items to move, opening chests ${stops} times` : 'All is where it should be')
+lines.push(ahead ? `${ahead} items to move, opening chests ${stops} times` : 'All is where it should be')
 lines.forEach((l) => console.log(l))
 
-let answer = before ? args.go : 'yes'
+let answer = ahead ? args.go : 'yes'
 if (answer === 'ask') answer = (await ui.ask(lines.join('\n'), ['Begin', 'Not now'])) === 'Begin' ? 'yes' : 'show'
 if (answer === 'yes') {
-  // What there was when it began, to compare at the end; a job that goes on has it already.
-  const id = JSON.stringify([args.rules, args.one, args.from]), resumed = (memory.get('job organise') as any)?.state === 'running' && memory.get('organise before')?.id === id
-  if (!resumed) memory.set('organise before', { id, all: sorted(first.all) })
+  if (!resumed) memory.set('organise before', { id, all: sorted(first.all), wrong: ahead })
   job.begin()
   const rested = args.guard ? guard() : () => {}
   try {
@@ -201,5 +203,5 @@ if (answer === 'yes') {
   }
 } else {
   ui.status('Plan shown')
-  ;({ move: before, stops, astray: first.astray, chests: Object.fromEntries(first.spots.map((s) => [s.key, list(first.target[s.key], 60)])) })
+  ;({ move: ahead, stops, astray: first.astray, chests: Object.fromEntries(first.spots.map((s) => [s.key, list(first.target[s.key], 60)])) })
 }

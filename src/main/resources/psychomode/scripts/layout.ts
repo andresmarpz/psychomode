@@ -124,14 +124,17 @@ export function layout(spots: Spot[], loose: Count, rules: Placing[], sizes: Siz
   }
 
   const astray: Count = {}, ruled = new Set<string>()
+  // With one kind for each chest, those for the rest are kept for what gets none.
+  const spare = new Set(one ? rules.filter((r) => r.rest).flatMap((r) => r.spots) : [])
   for (const rule of rules) {
+    const own = rule.rest || rule.amount !== undefined ? [] : rule.spots.filter((s) => !spare.has(s)), into = own.length ? own : rule.spots
     let most = rule.amount ?? Infinity
     for (const kind of kinds) {
       if (left[kind] <= 0 || !(rule.rest || rule.test(kind))) continue
       ruled.add(kind)
       const n = Math.min(left[kind], rule.stacks ? most * stack(kind) : most)
       if (n <= 0) break
-      const put = n - settle(kind, n, rule.spots, one && !rule.rest && rule.amount === undefined, false, rule.amount === undefined)
+      const put = n - settle(kind, n, into, one && !rule.rest && rule.amount === undefined, false, rule.amount === undefined)
       most -= rule.stacks ? slots(kind, put) : put
     }
   }

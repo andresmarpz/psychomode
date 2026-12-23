@@ -109,7 +109,7 @@ export interface Chest extends Pos { block: string; size: number; used: number; 
 
 /** What a stack counts as: "enchanted_book mending 1", or just the id. */
 export function kind(i: Item) {
-  const special = [i.name && `"${i.name}"`, i.potion, i.contents && `with ${i.contents.map((c) => `${c.count} ${kind(c)}`).sort().join(', ')}`, ...Object.entries(i.enchantments ?? {}).sort().map(([e, l]) => `${e} ${l}`)].filter(Boolean)
+  const special = [i.name && `"${i.name}"`, i.potion, i.contents?.length && `with ${i.contents.map((c) => `${c.count} ${kind(c)}`).sort().join(', ')}`, ...Object.entries(i.enchantments ?? {}).sort().map(([e, l]) => `${e} ${l}`)].filter(Boolean)
   return special.length ? `${i.id} ${special.join(' ')}` : i.id
 }
 
@@ -1012,10 +1012,12 @@ export class Job {
 
 /** Fights and eats for a job, unless the player runs it already. Returns how to stop it. */
 export function guard() {
-  const there = scripts.list().find((s) => s.name === 'guard')
-  if (!there || there.state === 'running' || there.state === 'waiting') return () => {}
-  scripts.run('guard')
-  return () => { scripts.stop('guard') }
+  const there = scripts.list().find((s) => s.name === 'guard'), runs = there?.state === 'running' || there?.state === 'waiting'
+  // One that still runs from a job that was stopped is the job's, too.
+  if (!there || runs && !memory.get('guard of a job')) return () => {}
+  if (!runs) scripts.run('guard')
+  memory.set('guard of a job', true)
+  return () => { scripts.stop('guard'); memory.set('guard of a job') }
 }
 
 /** Says what a plan does, a line for each kind of step. */

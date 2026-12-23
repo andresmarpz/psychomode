@@ -22,9 +22,10 @@ nothing left) is remembered for this run only, and the next plan goes round it o
 | File | What | Uses the game |
 |---|---|---|
 | `lib.ts` | Single steps: open, gather, craft | yes |
-| `plan.ts` | From needs and stock to steps; what goes in which chest; order of stops | no, so it is tested by itself |
+| `plan.ts` | From needs and stock to steps; order of stops | no, so it is tested by itself |
+| `layout.ts` | Groups of items, rules, what belongs in which chest, and the way to get it there | no |
 | `base.ts` | Areas, the stock, trips, furnaces, crafting, the job runner | yes |
-| `areas.ts`, `materials.ts`, ... | One script for each thing the player starts | through `base.ts` |
+| `areas.ts`, `materials.ts`, `organise.ts`, `find.ts` | One script for each thing the player starts | through `base.ts` |
 | `jobs.ts` | Lists jobs that were not finished and goes on with them | through `base.ts` |
 
 ### Areas
@@ -71,11 +72,14 @@ asks (`go`: ask, show, yes). It starts the guard for fighting and eating. After 
 ## Jobs
 
 1. **Materials**: a schematic, or a list of items. Done when all of it is in the storage area chosen, or carried.
-2. **Organise chests**: rules such as `*_ore: ores; food 128: kitchen`. The whole target layout is computed first, then
-   the moves, in loads. The sum of every kind before and after must be the same, or it stops and says what differs.
+2. **Organise chests**: rules such as `ores: mine; 2 stacks food: 10 64 -20; blocks: near crafting_table; rest: overflow`.
+   What belongs in every chest is worked out first, then the way. It works when all chests are full, with two free
+   slots. A tidy base stays as it is. At the end every kind is counted, and it says what differs.
 3. **Trading hall**: stalls from parameters or a schematic, villagers, then lecterns until each book is held.
 
 ## Tests
 
-`plan.ts` has tests that run without the game (`node --test src/test/scripts`). The rest is tested live in the test
-world: a base is set up by commands, the job runs in survival, and the result is counted by commands.
+`plan.ts` and `layout.ts` have tests that run without the game (`node --test src/test/scripts/*.test.ts`). Whole jobs run
+there too, in `game.ts`, a small stand-in for the game: hundreds of random bases, stopped at random ticks and with deaths,
+and at the end everything must be there and nothing done twice. It knows nothing of ways and walls, so
+`dev/tests/autopilot.ts` runs the jobs live, on a base it sets up by commands.

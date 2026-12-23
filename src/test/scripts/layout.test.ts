@@ -44,6 +44,11 @@ test('one kind for each chest, and what is over goes to the overflow', () => {
   assert.deepEqual(tidy(target), { c0: { dirt: 500 }, c1: { stone: 300 }, c2: {}, c3: { glass: 20 } })
 })
 
+test('the overflow is not given to one kind', () => {
+  const { target } = layout([spot(0, { dirt: 64, stone: 64, coal: 5 }), spot(1)], {}, [rule('blocks', ['c0', 'c1']), rule('rest', ['c1'])], sizes, true)
+  assert.deepEqual(tidy(target), { c0: { dirt: 64 }, c1: { coal: 5, stone: 64 } })
+})
+
 test('a full chest is changed in place with two free slots', () => {
   const full = (id: string) => ({ [id]: 27 * 64 })
   const spots = [spot(0, full('dirt')), spot(1, full('coal'))]
