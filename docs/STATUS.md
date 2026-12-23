@@ -59,6 +59,8 @@ Windows x64 only: on Linux and macOS scripts can't run.
 - Only at `test speed=4`: `autopilot` hung once on a furnace menu that nothing closed. Likely `Interact`: it clicks again
   after 12 ticks without a menu, and `Body.watchMenu` knows only the first of the two that then open, so the hands wait
   for the player for ever. A server that needs over 600 ms could do the same at 1x; not shown yet.
+- At `test speed=4` the builder gets less far (102 of 174 of the hut, 170 at 1x), as the planner's time limits are in real
+  time. Compare benchmarks at 1x.
 - In a brand-new test world the first full run can fail with deaths; the second passes.
 - `edges`: the first leaps failed with `NoPath` once, right after a farm had stood in the same world.
 - `builder`, "builds a hut": stops at 170 of 174. It puts furniture down before the floor under it, has nothing to click on
@@ -97,6 +99,8 @@ Windows x64 only: on Linux and macOS scripts can't run.
 - Only the player's own start takes the controls back from them; scripts and agents never do.
 - Agents decide what scripts can't, and scripts do the work: no tools for single moves. The mod does no hill-climbing
   itself; it gives the numbers and the last runs.
+- A checkpoint (`dev/game.mjs save|load`) holds the world, the player, `store` and `memory`. Loading deletes the test
+  world of that run folder first.
 - Test games are hidden, silent and on OpenGL: Vulkan crashed the driver once, and the user's own game with it.
 - It stays on Fabric. Marrow (github.com/MarrowMC/marrow), a loader for vanilla with mods in its own language, was read
   on 2026-12-23: it bans Fabric and Mixin, lacks 26.4, and overlaps only in its bot. Look again if it gets users.

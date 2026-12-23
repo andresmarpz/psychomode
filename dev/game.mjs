@@ -5,6 +5,8 @@
 //   node dev/game.mjs up [gradle options]         builds, starts the game again and waits until it is in the test world;
 //                                                 it draws 5 pictures a second, with -Pfps=0 as many as the game does
 //   node dev/game.mjs speed <times>               runs the game's clock faster, or with 1 as usual
+//   node dev/game.mjs save|load <name>            keeps the world, the player and what scripts remember, or goes back to it
+//   node dev/game.mjs checkpoints                 whether a load brings back all of it, after a new start of the game too
 //   node dev/game.mjs installed                   the same with the jar in build/libs, outside Gradle, beside copies of the
 //                                                 player's own mods; for the other commands set PSYCHOMODE_RUN=run/installed
 //   node dev/game.mjs down                        stops it, and no other game
@@ -318,6 +320,66 @@ async function library() {
   }
 }
 
+/** Keeps all as it is now, or puts it back; much quicker than a new start. */
+async function checkpoint(what, name) {
+  if (!/^\w+$/.test(name ?? '')) throw new Error('a name of letters and digits')
+  const said = join(run, 'checkpoints', 'last.txt'), begun = Date.now()
+  rmSync(said, { force: true })
+  // The answer may get lost with the world it came from.
+  await text('run', { name: 'dev checkpoint', code: `// @background\nplayer.command('dev ${what} ${name}')`, wait: 2 }).catch(() => {})
+  while (Date.now() - begun < 90_000) {
+    await wait(150)
+    const now = existsSync(said) ? readFileSync(said, 'utf8') : ''
+    if (now.startsWith('failed')) throw new Error(now)
+    if (now) return console.log(`${now} (${((Date.now() - begun) / 1000).toFixed(1)} s)`)
+  }
+  throw new Error(`no answer to ${what} ${name}`)
+}
+
+/** Saves, changes everything, loads, and compares; then once more after a new start. */
+async function checkpoints(restart) {
+  const ask = async (code) => {
+    const out = await text('run', { name: 'checkpoint test', code: `// @background\n${code}`, wait: 60 })
+    if (!/: done after/.test(out)) throw new Error(out)
+    return out.match(/^result: (.*)$/m)?.[1]
+  }
+  const look = `const box = [...Array(9 * 6 * 9)].map((_, i) => ({ x: 196 + i % 9, y: 100 + Math.floor(i / 81), z: 196 + Math.floor(i / 9) % 9 }))
+await until(() => box.every((p) => world.loaded(p)) && player.state().onGround, 400)
+await tick(20)
+const { x, y, z, health, food, level } = player.state()
+JSON.stringify({ blocks: box.map((p) => world.block(p)), items: inventory.items(), me: [x, y, z].map((n) => Math.round(n * 10)), health, food, level, store: store.get(), memory: memory.get() })`
+  const change = (n) => `import { arena, command } from './test/check.ts'
+await arena({ stone: ${n}, iron_pickaxe: 1 })
+command('setblock 202 101 202 chest', 'item replace block 202 101 202 container.3 with diamond ${n}', 'setblock 203 101 200 ${n > 9 ? 'gold_block' : 'air'}', 'tp @s 199.5 101 ${190 + n}.5', 'xp set @s ${n} levels')
+store.set('n', { n: ${n} }); memory.set('checkpoint test', [${n}])
+await tick(10)`
+  await library()
+  await ask(change(11))
+  const before = await ask(look)
+  await checkpoint('save', 'checked')
+  let good = true
+  for (const again of restart ? [false, true] : [false]) {
+    await ask(change(7))
+    if (await ask(look) === before) throw new Error('nothing has changed, so this proves nothing')
+    if (again) { await up([]); await library() }
+    await checkpoint('load', 'checked')
+    const after = await ask(look), a = JSON.parse(JSON.parse(before)), b = JSON.parse(JSON.parse(after))
+    const wrong = Object.keys(a).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]))
+    for (const k of wrong) console.log(`${k}: ${JSON.stringify(a[k]).slice(0, 600)}\n  now ${JSON.stringify(b[k]).slice(0, 600)}`)
+    const chest = await ask(`import { arena } from './test/check.ts'
+await player.goTo({ x: 202, y: 101, z: 202 }, { see: true })
+await player.interact({ x: 202, y: 101, z: 202 }, { menu: true })
+const n = container.state()!.items.filter((i) => i.id === 'diamond').reduce((sum, i) => sum + i.count, 0)
+container.close()
+n`)
+    if (chest !== '11') wrong.push(`the chest has ${chest} diamonds`)
+    console.log(wrong.length ? `FAIL checkpoints: ${wrong.join(', ')}` : `ok   checkpoints${again ? ', after a new start' : ''}`)
+    good &&= !wrong.length
+  }
+  if (!good) process.exitCode = 1
+  return good
+}
+
 async function test(words) {
   const names = words.filter((w) => !w.startsWith('speed=')), times = +(words.find((w) => w.startsWith('speed='))?.slice(6) ?? 1)
   const tests = join(root, 'dev', 'tests')
@@ -357,6 +419,9 @@ const commands = {
   installed: () => up([]),
   down,
   speed: () => speed(+rest[0]),
+  save: () => checkpoint('save', rest[0]),
+  load: () => checkpoint('load', rest[0]),
+  checkpoints: () => checkpoints(true),
   run: async () => console.log(await text('run', { code: readFileSync(rest[0], 'utf8'), wait: +(rest[1] ?? 60), name: 'test' })),
   script: async () => console.log(await text('run', { script: rest[0], args: JSON.parse(rest[1] ?? '{}'), wait: +(rest[2] ?? 60) })),
   watch: () => watch(rest[0], +(rest[1] ?? 600)),
@@ -367,7 +432,7 @@ const commands = {
   test: () => test(rest),
 }
 if (!commands[what]) {
-  console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 18).map((l) => l.slice(3)).join('\n'))
+  console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 20).map((l) => l.slice(3)).join('\n'))
   process.exit(what ? 1 : 0)
 }
 await commands[what]()
