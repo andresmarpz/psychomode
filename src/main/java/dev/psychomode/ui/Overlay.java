@@ -27,11 +27,12 @@ public final class Overlay {
 	/** How long a script that ended is still shown. */
 	private static final long AFTER = 6000;
 
-	private static final int WHITE = 0xFFFFFFFF;
-	private static final int GREY = 0xFFAAAAAA;
-	private static final int GREEN = 0xFF55FF55;
-	private static final int YELLOW = 0xFFFFFF55;
-	private static final int RED = 0xFFFF5555;
+	static final int WHITE = 0xFFFFFFFF;
+	static final int GREY = 0xFFAAAAAA;
+	static final int GREEN = 0xFF55FF55;
+	static final int YELLOW = 0xFFFFFF55;
+	static final int ORANGE = 0xFFFFAA00;
+	static final int RED = 0xFFFF5555;
 
 	public static void register() {
 		HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, Identifier.fromNamespaceAndPath("psychomode", "tasks"), Overlay::draw);

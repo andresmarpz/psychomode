@@ -97,8 +97,8 @@ public final class ScriptsScreen extends Screen {
 	public void extractRenderState(GuiGraphicsExtractor g) {
 		super.extractRenderState(g);
 		String broken = Psychomode.scripts().broken();
-		if (broken != null) g.centeredText(font, broken, width / 2, height / 2, 0xFFFF5555);
-		else if (shown.isEmpty()) g.centeredText(font, Component.translatable("psychomode.none"), width / 2, height / 2, 0xFFAAAAAA);
+		if (broken != null) g.centeredText(font, broken, width / 2, height / 2, Overlay.RED);
+		else if (shown.isEmpty()) g.centeredText(font, Component.translatable("psychomode.none"), width / 2, height / 2, Overlay.GREY);
 	}
 
 	@Override
@@ -154,7 +154,7 @@ public final class ScriptsScreen extends Screen {
 		@Override
 		public void extractContent(GuiGraphicsExtractor g, boolean hovered) {
 			Run last = Psychomode.scripts().last(file.id());
-			int y = getContentYMiddle() - 10;
+			int middle = getContentYMiddle(), y = middle - 10;
 			more.setPosition(getContentRight() - 20, y);
 			run.setPosition(more.getX() - 54, y);
 			run.setMessage(toggleText(last));
@@ -163,12 +163,12 @@ public final class ScriptsScreen extends Screen {
 			Font font = minecraft.font;
 			int x = getContentX() + 6, room = run.getX() - x - 6;
 			String name = font.plainSubstrByWidth(file.name(), room);
-			g.text(font, name, x, getContentYMiddle() - 10, 0xFFFFFFFF);
+			g.text(font, name, x, y, Overlay.WHITE);
 			int after = font.width(name) + 6;
-			if (file.internals() && after < room) g.text(font, font.plainSubstrByWidth(Component.translatable("psychomode.internals").getString(), room - after), x + after, getContentYMiddle() - 10, 0xFFFFAA00);
-			if (last != null) g.fill(getContentX(), getContentYMiddle() - 11, getContentX() + 2, getContentYMiddle() + 10, Overlay.color(last));
+			if (file.internals() && after < room) g.text(font, font.plainSubstrByWidth(Component.translatable("psychomode.internals").getString(), room - after), x + after, y, Overlay.ORANGE);
+			if (last != null) g.fill(getContentX(), middle - 11, getContentX() + 2, middle + 10, Overlay.color(last));
 			String line = last == null ? file.description() : state(last);
-			g.text(font, Overlay.cut(font, line, room), x, getContentYMiddle() + 2, last != null && last.state() == Run.State.FAILED ? 0xFFFF5555 : 0xFFAAAAAA);
+			g.text(font, Overlay.cut(font, line, room), x, middle + 2, last != null && last.state() == Run.State.FAILED ? Overlay.RED : Overlay.GREY);
 		}
 
 		@Override

@@ -31,10 +31,9 @@ import java.util.function.Consumer;
 
 /** One script: its options and what it has logged. */
 final class ScriptScreen extends Screen {
-	private static final int GREY = 0xFFAAAAAA;
 	/** Room for what an option means; the rest is in the tooltip of its widget. */
 	private static final int LABEL = 220;
-	private static final int[] LEVELS = {0xFFDDDDDD, 0xFFFFFF55, 0xFFFF5555};
+	private static final int[] LEVELS = {0xFFDDDDDD, Overlay.YELLOW, Overlay.RED};
 
 	private final Screen parent;
 	private final ScriptFile file;
@@ -75,8 +74,8 @@ final class ScriptScreen extends Screen {
 
 	private void fill() {
 		List<Row> out = new ArrayList<>();
-		if (!file.description().isEmpty()) text(out, file.description(), GREY);
-		if (file.internals()) text(out, Component.translatable("psychomode.internals.help").getString(), 0xFFFFAA00);
+		if (!file.description().isEmpty()) text(out, file.description(), Overlay.GREY);
+		if (file.internals()) text(out, Component.translatable("psychomode.internals.help").getString(), Overlay.ORANGE);
 		Map<String, Object> saved = Config.get().params.get(file.id());
 		Map<String, Object> values = file.args(saved, null);
 		for (ScriptFile.Param p : file.params()) {
@@ -176,7 +175,7 @@ final class ScriptScreen extends Screen {
 
 		/** The state of a run, as it is at any moment. */
 		Row(Run run) {
-			this(FormattedCharSequence.EMPTY, GREY);
+			this(FormattedCharSequence.EMPTY, Overlay.GREY);
 			this.run = run;
 		}
 
@@ -189,7 +188,7 @@ final class ScriptScreen extends Screen {
 		Row(String label, AbstractWidget widget) {
 			this.text = Language.getInstance().getVisualOrder(FormattedText.of(Overlay.cut(font, label, LABEL)));
 			if (font.width(label) > LABEL) widget.setTooltip(Tooltip.create(Component.literal(label)));
-			this.color = 0xFFFFFFFF;
+			this.color = Overlay.WHITE;
 			this.widget = widget;
 		}
 
