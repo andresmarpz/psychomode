@@ -39,8 +39,8 @@ const waits = () => until(() => scripts.list().find((s) => s.name === 'test/wait
 async function holds(key: string, n: number) {
   const from = at(), seen: { y: number; sneaking: boolean }[] = []
   command(`dev key ${key} ${n}`)
-  await tick(2)
-  for (let i = 2; i < n; i++) { await tick(); const { y, sneaking } = player.state(); seen.push({ y, sneaking }) }
+  await tick()
+  for (let i = 1; i < n; i++) { await tick(); const { y, sneaking } = player.state(); seen.push({ y, sneaking }) }
   return { from, seen, last: seen[seen.length - 1] }
 }
 for (const later of [0, 40]) {
@@ -49,7 +49,8 @@ for (const later of [0, 40]) {
     command('fill 199 109 197 201 109 201 stone', 'effect give @s slow_falling 60', 'tp @s 200.5 110 198.5 0 0')
     await settled()
     await until(() => player.state().onGround, 60)
-    scripts.run('test/waits', { x: 200, y: 110, z: 200 })
+    // The last block before the edge, so that the player is over it while the last step still counts.
+    scripts.run('test/waits', { x: 200, y: 110, z: 201 })
     await waits()
     await tick(later)
     const r = await holds('w', 30)
