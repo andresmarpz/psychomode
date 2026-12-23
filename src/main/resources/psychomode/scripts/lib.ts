@@ -13,6 +13,17 @@ export async function open(at: Pos) {
   return container.state()!
 }
 
+const heights = new Map<number, { y: number; at: number }>()
+/**
+ * Whether a dropped item lies still, to be asked again each tick. It is slow at the top of its hop too, and there is no
+ * way to a place in the air: so it has to have something under it, or to be as high as a tick ago.
+ */
+export function landed(e: Entity) {
+  const before = heights.get(e.id), now = ticks()
+  if (before?.at !== now) heights.set(e.id, { y: e.y, at: now })
+  return Math.abs(e.motion.y) < 0.1 && (!world.is({ x: Math.floor(e.x), y: Math.floor(e.y - 0.3), z: Math.floor(e.z) }, ['air', 'cave_air']) || !!before && before.at < now && before.y === e.y)
+}
+
 /** Walks over what lies on the ground nearby. What was mined just now takes a moment to appear. */
 export async function pickUp(items: Names = '*', range = 8) {
   const wanted = (e: Entity) => matches(items, e.item!.id)
@@ -21,7 +32,7 @@ export async function pickUp(items: Names = '*', range = 8) {
   await until(() => around().length, 8)
   while (inventory.free() > 0) {
     // One that still falls is left until it lies.
-    const drop = await until(() => { const all = around(); return !all.length || all.find((e) => Math.abs(e.motion.y) < 0.1) }, 40)
+    const drop = await until(() => { const all = around(); return !all.length || all.filter(landed)[0] }, 40)
     if (!drop || drop === true) return
     given.add(drop.id)
     try {

@@ -1,7 +1,7 @@
 // @library
 // What the jobs share: the areas the player allows, what is in the chests, trips, furnaces, getting things, and a runner
 // that can be stopped and started again at any point. See docs/AUTOPILOT.md.
-import { chestKey, distance, FILLERS, kind, noteChest, pickUp, stackOf, type Chest } from './lib.ts'
+import { chestKey, distance, FILLERS, kind, landed, noteChest, pickUp, stackOf, type Chest } from './lib.ts'
 import { FUELS, load, plan, slots, stops, total, type Count, type Plan, type Recipe, type Sources, type Step } from './plan.ts'
 
 export { kind, stackOf, type Chest }
@@ -369,6 +369,8 @@ async function collect(id: string, range = 7) {
   await until(next, 6)
   for (let drop = next(); drop && inventory.free() > 0; drop = next()) {
     given.add(drop.id)
+    const { id: it } = drop
+    await until(() => { const e = world.entities({ type: 'item', range: range + 4 }).find((e) => e.id === it); return !e || landed(e) }, 40)
     for (const reach of [1, 0]) {
       try { await walk(drop, { reach, minutes: 0.3 }) } catch (error) { if (!LOST.includes(error.name)) throw error; break }
       if (await until(() => !world.entity(drop!), 12)) break

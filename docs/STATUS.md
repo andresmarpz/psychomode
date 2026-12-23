@@ -64,7 +64,9 @@ Windows x64 only: on Linux and macOS scripts can't run.
 - `edges`: the first leaps failed with `NoPath` once, right after a farm had stood in the same world.
 - `builder`, "builds a hut": stops at 170 of 174. It puts furniture down before the floor under it, has nothing to click on
   for a log that lies across, and fetches a door again that is there but open.
-- `bundled`, "gathers wood": gets 8 of 9 logs, in both suites run since `297b9f5` changed the aim; it passed before.
+- `bundled`, "gathers wood": 8 of 9 logs in 1 of 50 rounds at 4x. The last drop lay on the last log, and `gather` ended with
+  the character at the edge of that log, its middle over the air beside it. Likely no way is found from there.
+- `builder`, "builds a hut": once at 1x it stopped at 102 of 174, waiting for the player to close a chest.
 - Builder: in a cold biome its pool and the water it poured freeze, and it waits for water for ever.
 - Builder: `NoPath` within 2 ticks near running water, then it goes on. About 70 to 100 s per water trip, and every climb
   builds a new pillar of 25 to 30 blocks.
