@@ -309,6 +309,15 @@ async function speed(times) {
   if (!/^result: "set"$/m.test(out)) throw new Error(`the speed was not set: ${out}`)
 }
 
+/** What the tests share. */
+async function library() {
+  const dir = join(root, 'dev/tests/scripts')
+  for (const file of readdirSync(dir)) {
+    const said = await text('save', { name: `test/${file}`, code: readFileSync(join(dir, file), 'utf8') })
+    if (!said.startsWith('Saved as ')) throw new Error(`${file}: ${said}`)
+  }
+}
+
 async function test(words) {
   const names = words.filter((w) => !w.startsWith('speed=')), times = +(words.find((w) => w.startsWith('speed='))?.slice(6) ?? 1)
   const tests = join(root, 'dev', 'tests')
@@ -316,7 +325,7 @@ async function test(words) {
   const bundled = join(root, 'src/main/resources/psychomode/scripts')
   for (const file of readdirSync(bundled)) copyFileSync(join(bundled, file), join(run, 'psychomode/scripts', file))
   schematics(join(run, 'schematics'))
-  for (const file of readdirSync(join(tests, 'scripts'))) await text('save', { name: `test/${file}`, code: readFileSync(join(tests, 'scripts', file), 'utf8') })
+  await library()
   const files = names.length ? names.map((n) => `${n}.ts`) : readdirSync(tests).filter((f) => f.endsWith('.ts')).sort()
   let bad = names.length || await proxy() ? 0 : 1
   for (const file of files) {

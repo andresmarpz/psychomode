@@ -54,7 +54,6 @@ Windows x64 only: on Linux and macOS scripts can't run.
 
 ## Known failures
 
-- `things`, "sleeps through the night": fails often, on older commits too. Cause not looked into.
 - `ways`, "climbs with blocks and comes back": now and then 8 blocks stay.
 - `things`: boat, fishing and elytra fail now and then; they wait fixed ticks for the server instead of for the effect.
 - Only at `test speed=4`: `autopilot` hung once on a furnace menu that nothing closed. Likely `Interact`: it clicks again
@@ -77,7 +76,6 @@ Windows x64 only: on Linux and macOS scripts can't run.
 - `bundled`, "backs off and eats when hurt": once at 1x the character was dead before `guard` began.
 - A script in a subfolder can't import `lib.ts`: the engine looks for its imports in the scripts folder, the type check
   in the script's own.
-- `dev/game.mjs test` ignores the answer of `save`, so a test library with a type error is silently not saved.
 - A hard stop of the test game loses the world since its last autosave.
 - Configurations that still name the old `psychomode-mcp.mjs` are left as they were; whether they still work is not known.
 
