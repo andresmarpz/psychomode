@@ -75,6 +75,11 @@ public final class Keys {
 		apply();
 	}
 
+	/** Whether the player presses the use button themselves. */
+	public boolean playerUses() {
+		return VirtualKey.of(options.keyUse).psychomode$pressedByPlayer();
+	}
+
 	/** Whether the player presses a movement key: they want the controls. */
 	public boolean playerMoves() {
 		for (int i = 0; i < 6; i++) if (VirtualKey.of(all[i]).psychomode$pressedByPlayer()) return true;

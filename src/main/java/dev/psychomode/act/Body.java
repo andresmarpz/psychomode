@@ -8,6 +8,9 @@ import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen;
 import net.minecraft.client.player.LocalPlayer;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /** The character, shared by all scripts; {@link Turns} says whose it is. */
 public final class Body {
 	public final Keys keys = new Keys();
@@ -122,6 +125,7 @@ public final class Body {
 
 	/** The script ended: whatever it held is free. */
 	public void forget(Run run) {
+		for (Opening o : openings) if (o.by.run == run) o.wanted = false;
 		turns.forget(run);
 	}
 
@@ -176,21 +180,73 @@ public final class Body {
 		if (turns.holder() == null) coast(p);
 	}
 
-	/** Ticks in which a menu that opens is there because a script clicked. */
-	private int opening;
-	private int menu = -1;
+	/** A click of a script that a menu may still come of. */
+	private static final class Opening {
+		final Action by;
+		/** Whether it was made for a menu, and not to open a door or eat. */
+		final boolean menu;
+		int until;
+		/** Another click of the same action got its menu, so this one will too. */
+		boolean answered;
+		boolean wanted = true;
 
-	void opens() {
-		opening = 40;
+		Opening(Action by, boolean menu) {
+			this.by = by;
+			this.menu = menu;
+		}
 	}
 
+	/** How long the answer to a click may take, in ticks. */
+	private static final int LATEST = 200;
+	private final List<Opening> openings = new ArrayList<>();
+	/** The menu that is open, and the one of a script; -1 for none. */
+	private int open = -1;
+	private int menu = -1;
+
+	/** A menu that opens from now on may be there because this action clicked. */
+	void opens(Action by, boolean menu) {
+		Opening last = openings.isEmpty() ? null : openings.getLast();
+		// One that holds the button says so each tick.
+		if (menu || last == null || last.by != by) openings.add(last = new Opening(by, menu));
+		last.until = LATEST;
+	}
+
+	/** Nobody waits any more for what this action opened. */
+	void unwanted(Action by) {
+		for (Opening o : openings) if (o.by == by) o.wanted = false;
+	}
+
+	/**
+	 * With a slow server menus come late, and two when a click was repeated: all of them are the script's own. One that
+	 * nobody waits for any more is closed again, or it would hold up the hands of every script.
+	 */
 	private void watchMenu(LocalPlayer p) {
-		if (p == null || p.containerMenu == p.inventoryMenu) menu = -1;
-		else if (opening > 0) {
-			menu = p.containerMenu.containerId;
-			opening = 0;
+		// What opens after the player has clicked is theirs.
+		if (p == null || keys.playerUses()) openings.clear();
+		openings.removeIf(o -> --o.until < 0);
+		if (p == null || p.containerMenu == p.inventoryMenu) {
+			if (menu >= 0) for (Opening o : openings) if (o.answered) o.wanted = false;
+			open = menu = -1;
+			return;
 		}
-		if (opening > 0) opening--;
+		if (p.containerMenu.containerId == open) return;
+		open = p.containerMenu.containerId;
+		menu = -1;
+		Opening from = opened();
+		if (from == null) return;
+		openings.remove(from);
+		for (Opening o : openings) if (o.by == from.by) o.answered = true;
+		menu = open;
+		if (from.wanted) return;
+		p.closeContainer();
+		open = menu = -1;
+	}
+
+	/** The click a new menu came of. The server answers in order, but some clicks never get an answer. */
+	private Opening opened() {
+		for (Opening o : openings) if (o.menu && (o.wanted || o.answered)) return o;
+		for (Opening o : openings) if (o.menu) return o;
+		return openings.isEmpty() ? null : openings.getFirst();
 	}
 
 	/** Whether the menu that is open was opened by a script, so that it may be closed when the hands are needed. */

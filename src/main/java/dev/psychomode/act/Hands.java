@@ -163,8 +163,11 @@ public final class Hands {
 		private final Integer entity;
 		private final boolean menu;
 		private final Object item;
+		/** Ticks it waits for a menu before it clicks again: longer than a slow server takes, or two would open. */
+		private static final int AGAIN = 40;
 		private int clicked = -1;
 		private int tries;
+		private boolean got;
 
 		public Interact(BlockPos pos, Integer entity, boolean menu, Object item) {
 			this.pos = pos;
@@ -181,9 +184,9 @@ public final class Hands {
 		@Override
 		protected boolean tick(LocalPlayer p) {
 			if (clicked >= 0) {
-				if (!menu) return age > clicked + 1;
-				if (p.containerMenu != p.inventoryMenu) return ready(p) || age > clicked + 60;
-				if (age < clicked + 12) return false;
+				if (!menu) return got = age > clicked + 1;
+				if (p.containerMenu != p.inventoryMenu) return got = ready(p) || age > clicked + 60;
+				if (age < clicked + AGAIN) return false;
 				if (++tries >= 3) throw new ScriptError("NoMenu", "no menu opened");
 				clicked = -1;
 				return false;
@@ -199,12 +202,17 @@ public final class Hands {
 			}
 			if (there && !p.isUsingItem()) {
 				body.keys.clickUse();
-				body.opens();
+				body.opens(this, menu);
 				clicked = age;
 			} else if (age > AIM_TICKS * (tries + 1)) {
 				throw new ScriptError("Unreachable", "could not get the crosshair on " + (entity != null ? "that entity" : name(p, pos)));
 			}
 			return false;
+		}
+
+		@Override
+		protected void ended() {
+			if (!got) body.unwanted(this);
 		}
 
 		/** The server fills a menu just after it opens it. */
@@ -309,7 +317,7 @@ public final class Hands {
 			boolean using = p.isUsingItem();
 			if (!used && !using) {
 				// The same button opens a chest or talks to a villager: sneaking leaves the one alone, looking away the other.
-				body.opens();
+				body.opens(this, false);
 				BlockHitResult on = Sight.crosshairBlock(p);
 				if (on != null && Placing.opens(p, p.level().getBlockState(on.getBlockPos()), on.getBlockPos())) {
 					body.keys.sneak();

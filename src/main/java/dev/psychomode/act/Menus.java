@@ -302,7 +302,9 @@ public final class Menus {
 
 		@Override
 		protected void ended() {
-			if (child != null) body.camera.free(child);
+			if (child == null) return;
+			body.camera.free(child);
+			child.ended();
 		}
 	}
 }
