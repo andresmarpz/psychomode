@@ -16,7 +16,7 @@ landed are in `docs/handoff/`.
 | `agent.ask`, `agent.tell`, the tools `answer` and `send` | Live tests pass, with `dev/agent.mjs` in the place of an agent. A real model in OpenCode, given only the tools, answered a question once, and once gave a running `gather` another block; once it did both in one job and built a wall of 24 blocks, in 111 s |
 | Type checking of scripts, the Rust agent proxy, results as data | Live tests pass; the proxy worked in OpenCode, from Code Mode |
 | Wire format, planner, who holds the character | Tear properties pass; each caught a planted bug, and two real bugs were found this way |
-| Schematic builder | **Has never finished a schematic.** Best: 140 of 149 blocks, then it drowned; now 132 to 136, without a death, then stuck for water |
+| Schematic builder | Finishes the hut of the tests, 174 blocks with all of it in the inventory: 4 of 4 at 1x, nothing left over. Has not finished anything bigger: best 147 of 149 of the iron farm and 1075 of 1085 of the house |
 
 Tried on a server of our own (`test delay=150 server/<name>`): menus at 0 to 300 ms, bridging, stopping and taking over high
 up at 150 and 300 ms, once each. Not verified anywhere: a Realm, other players near, claims or anti-cheat, the jar in a
@@ -50,13 +50,14 @@ The jar built from `6d67817` has no classes of the test game in it.
   fail with `NoArea`. A script can still open any chest itself, and `smelt` uses any furnace nearby.
 - `schematic` asks before it digs, never digs what holds things, and takes from chests of `storage` areas only when
   `chests` is set (0 by default). It can still fall or drown, scoops water sources within 48 to 64 blocks (a friend's
-  pond too), and leaves its scaffolding when stopped and its supports on purpose. Nothing handles water freezing in
-  cold biomes.
+  pond too), and leaves its scaffolding when stopped and its supports on purpose. In cold biomes it melts ice to
+  fill its buckets, and gives up water that keeps freezing; not tried in one since.
 - `goTo` with `place` puts dirt or cobblestone wherever the way needs it; with `dig: true` it digs through anything.
   Agents can write such scripts.
 - `organise` and `materials` use every chest in a `storage` area, whoever's it is; `materials` digs away layers in a
   `gather` area and puts up furnaces and tables for a while. Mark areas tightly and use `keep out`.
-- `librarian` breaks lecterns; an untraded librarian loses its offers.
+- `librarian` breaks lecterns; an untraded librarian loses its offers. With another free workplace that he can get to, as a
+  barrel, he claims that while his lectern is away and comes back only after 1200 ticks, so each roll can take a minute.
 - `guard` runs in the background and attacks hostile mobs. PvP was never tested.
 - After a death the items lie where it died; jobs go back for them up to 3 times.
 
@@ -77,14 +78,13 @@ The jar built from `6d67817` has no classes of the test game in it.
 
 ## Known failures
 
+- `things`, "enchants it": once at 1x the sword came back without the enchantment. Cause not looked into.
 - `things`: boat, fishing and elytra fail now and then; they wait fixed ticks for the server instead of for the effect.
-- Only at `test speed=4`: `autopilot` hung once on a furnace menu that nothing closed. Likely `Interact`: it clicks again
-  after 12 ticks without a menu, and `Body.watchMenu` knows only the first of the two that then open, so the hands wait
-  for the player for ever. A server that needs over 600 ms could do the same at 1x; not shown yet.
-- At `test speed=4` the builder gets less far (102 of 174 of the hut, 170 at 1x), as the planner's time limits are in real
+- At `test speed=4` the builder may get less far, as the planner's time limits are in real
   time. Compare benchmarks at 1x.
-- On a server that answers later than 600 ms, a script that opens a menu opens two, and its hands wait for the player to
-  close the second one: 24 of 24 times at 700 ms (`server/menus`), never at 300. Esc frees it.
+- With a server 2500 ms away no menu opens for a script (0 of 24, `NoMenu`), at 1500 ms 23 of 24 do. Cause not known.
+- A tap of the player's use button within one tick, while a script's click is still being answered, may be missed: the menu
+  they opened is then closed as the script's. Not tried.
 - `ways`, "climbs with blocks": `goTo` with `see` counts as arrived where `world.sees` sees none of the blocks, so `clear`
   gives up without a step; 3 of 15 times at 4x.
 - `takeover`, "H gives the controls back, and it goes on", failed now and then: H worked at once, but on a busy computer the
@@ -92,12 +92,8 @@ The jar built from `6d67817` has no classes of the test game in it.
   which runs at a low priority; not measured. The test now waits up to 10 s for it to move.
 - In a brand-new test world the first full run can fail with deaths; the second passes.
 - `edges`: the first leaps failed with `NoPath` once, right after a farm had stood in the same world.
-- `builder`, "builds a hut": stops at 170 of 174. It puts furniture down before the floor under it, has nothing to click on
-  for a log that lies across, and fetches a door again that is there but open.
 - `bundled`, "gathers wood": 8 of 9 logs in 1 of 50 rounds at 4x. The last drop lay on the last log, and `gather` ended with
   the character at the edge of that log, its middle over the air beside it. Likely no way is found from there.
-- `builder`, "builds a hut": once at 1x it stopped at 102 of 174, waiting for the player to close a chest.
-- Builder: in a cold biome its pool and the water it poured freeze, and it waits for water for ever.
 - Builder: `NoPath` within 2 ticks near running water, then it goes on. About 70 to 100 s per water trip, and every climb
   builds a new pillar of 25 to 30 blocks.
 - A check given up after 10 seconds keeps a core busy until it ends by itself: tsrs looks for cancellation only between
