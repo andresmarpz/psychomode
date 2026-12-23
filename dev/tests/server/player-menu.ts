@@ -55,5 +55,45 @@ for (const held of [3, 0]) for (const wait of [2, 20]) {
   const got = await until(() => container.state()?.title === 'Barrel', 100)
   console.log(`${wait} ticks after a script's own, button down for ${held}: ${got ? JSON.stringify(await stays()) : 'the player got no menu'}`)
 }
+
+// ---------- the script has clicked on its chest, and the answer is still on its way ----------
+/**
+ * The player takes over just then and opens a barrel. Without taking over there is nothing to test: the script goes on
+ * aiming at its chest. Gives null when the chest was open before the player had the controls.
+ */
+async function races(held: number, after: number) {
+  await room()
+  // From here both can be reached.
+  command('setblock 203 101 201 air', 'setblock 197 101 201 air', 'setblock 202 101 202 chest', 'setblock 198 101 202 barrel')
+  await settled()
+  await player.look({ x: 202, y: 101, z: 202 })
+  const seen: string[] = [], from = ticks()
+  const stop = on('menu', () => { seen.push(`${ticks() - from}: ${container.state()?.title ?? 'closed'}`) })
+  scripts.run('test/opens', { x: 202, y: 101, z: 202 })
+  await tick(after)
+  command('dev key left.shift 1')
+  await until(() => player.state().paused, 5)
+  const inTime = player.state().paused && !container.state()
+  let stayed = false
+  if (inTime) {
+    command('dev look 198 101 202', `dev use ${held}`)
+    stayed = !!(await until(() => container.state()?.title === 'Barrel', 100))
+    for (let i = 0; i < 60 && stayed; i++) { await tick(); stayed = container.state()?.title === 'Barrel' }
+  }
+  stop()
+  scripts.stop('test/opens')
+  await settled()
+  return inTime ? { stayed, after, seen: seen.join(', ') } : null
+}
+// With the server next door the menu is there before anyone can click.
+const asked = ticks()
+await settled()
+if (ticks() - asked > 7) for (const held of [3, 0]) {
+  const went: NonNullable<Awaited<ReturnType<typeof races>>>[] = []
+  for (const after of [3, 4, 5, 3, 4, 5]) { const w = await races(held, after); if (w) went.push(w) }
+  const what = `the player's own stays when a script's comes in between, button down for ${held}`
+  console.log(`${what}: ${went.map((w) => `${w.stayed ? 'stays' : 'GONE'} (${w.seen})`).join(' | ')}`)
+  await check(what, () => went.length >= 3 && went.every((w) => w.stayed) || went)
+}
 await arena()
 done()

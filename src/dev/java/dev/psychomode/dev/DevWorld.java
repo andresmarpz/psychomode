@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.brigadier.arguments.FloatArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import dev.psychomode.act.Camera;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.minecraft.client.KeyMapping;
@@ -29,6 +30,7 @@ import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.minecraft.world.phys.Vec3;
 
 /** Only for development: opens a world for tests by itself, as {@code -Dpsychomode.world=name} or {@code name:flat}. */
 public final class DevWorld implements ClientModInitializer {
@@ -99,6 +101,15 @@ public final class DevWorld implements ClientModInitializer {
 				}
 				return 1;
 			})))
+			// As a quick move of the player's mouse onto the middle of a block.
+			.then(literal("look").then(argument("x", IntegerArgumentType.integer()).then(argument("y", IntegerArgumentType.integer()).then(argument("z", IntegerArgumentType.integer()).executes(c -> {
+				var p = Minecraft.getInstance().player;
+				var at = new Vec3(IntegerArgumentType.getInteger(c, "x") + 0.5, IntegerArgumentType.getInteger(c, "y") + 0.5, IntegerArgumentType.getInteger(c, "z") + 0.5);
+				float[] turn = Camera.angles(p.getEyePosition(), at);
+				p.setYRot(turn[0]);
+				p.setXRot(turn[1]);
+				return 1;
+			})))))
 			.then(literal("home").executes(c -> {
 				Minecraft mc = Minecraft.getInstance();
 				mc.schedule(() -> {
