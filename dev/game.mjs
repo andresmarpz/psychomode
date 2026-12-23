@@ -597,6 +597,22 @@ async function suite(words) {
   process.exitCode = bad.length || left ? 1 : 0
 }
 
+/** Puts the world at the first failure of a test, with what was said, where `load` finds it, whichever game it was in. */
+async function keep(name, out, begun, since) {
+  const mine = join(run, 'checkpoints', 'failed'), what = `failed_${name.replace(/\W/g, '_')}`, to = join(root, 'run', 'checkpoints', what)
+  try {
+    // One that broke off without a failed check has kept nothing yet; on the server there is no world to keep.
+    if (!existsSync(mine) || statSync(mine).mtimeMs < begun) await checkpoint('save', 'failed')
+    rmSync(to, { recursive: true, force: true })
+    cpSync(mine, to, { recursive: true })
+    writeFileSync(join(to, 'test.log'), out)
+    writeFileSync(join(to, 'client.log'), readFileSync(log).subarray(since[0][1]))
+    console.log(`     ${name}: its world at the first failure is kept: \`up\`, then \`load ${what}\`; the logs are in run/checkpoints/${what}`)
+  } catch (e) {
+    console.log(`     ${name}: its world could not be kept: ${e.message}`)
+  }
+}
+
 async function test(words) {
   // In the player's own mods, and at a distance, one after the other in the game that is up.
   if (!installed && run === join(root, 'run') && !words.some((w) => !/^(speed|games)=/.test(w))) return suite(words)
@@ -626,6 +642,7 @@ async function test(words) {
     if (runs()) out += `\nstopped, as it took too long\n${await text('stop', { script: name }).catch(gone)}`
     const good = /^ALL OK$/m.test(out), stood = code.includes('dev stall') ? [] : stalls(since)
     if (!good) bad++
+    if (!good && !far && !file.startsWith('server/')) await keep(file.slice(0, -3), out, begun, since)
     if (!good && stood.length) unsure++
     console.log(good && !names.length ? `ok   ${file} (${now.match(/after ([\d.]+ s)/)?.[1]})` : out)
     if (stood.length) console.log(`     ${file}: the server stood still for ${stood.map((s) => s.toFixed(1)).join(', ')} s${good ? '' : ', so this failure is no result: run it again'}`)
