@@ -23,6 +23,8 @@ public final class Config {
 	/** Movement keys take the controls back from scripts. */
 	public boolean takeover = true;
 	public boolean agents = true;
+	/** What happens in the game may start an agent, which costs a turn of its model each time. */
+	public boolean wake = false;
 	/** Scripts that ask for it may use everything a mod can. */
 	public boolean internals = false;
 	public int agentPort = 25599;

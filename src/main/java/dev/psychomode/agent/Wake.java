@@ -35,6 +35,9 @@ public final class Wake {
 		}
 	}
 
+	/** Of this game. Nothing comes into it while the player has it turned off. */
+	public static final Wake GAME = new Wake(System::currentTimeMillis);
+
 	private static final long SECOND = 1000, MINUTE = 60 * SECOND, HOUR = 60 * MINUTE;
 	/** The most messages, over all watches, and how many of them only questions and deaths get. */
 	static final int A_MINUTE = 3, AN_HOUR = 20, KEPT_A_MINUTE = 1, KEPT_AN_HOUR = 5;

@@ -3,6 +3,7 @@ package dev.psychomode.ui;
 import dev.psychomode.Config;
 import dev.psychomode.Psychomode;
 import dev.psychomode.agent.Bridge;
+import dev.psychomode.agent.Wake;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.components.AbstractSliderButton;
@@ -58,6 +59,10 @@ final class SettingsScreen extends Screen {
 			config.agents = on;
 			if (on) Bridge.start();
 			else Bridge.stop();
+		}));
+		rows.addChild(CycleButton.onOffBuilder(config.wake).withTooltip(on -> help("wake")).create(0, 0, W, 20, text("wake"), (b, on) -> {
+			config.wake = on;
+			if (!on) Wake.GAME.clear();
 		}));
 		rows.addChild(CycleButton.onOffBuilder(config.internals).withTooltip(on -> help("internals")).create(0, 0, W, 20, text("internals"), (b, on) -> {
 			config.internals = false;
