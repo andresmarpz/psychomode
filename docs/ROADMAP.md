@@ -9,7 +9,7 @@ What comes next, in order. A finished item is deleted here; the git log has it.
 - Movement, taking over and the jobs on a local server with added delay, then beside the user's mods, before the Realm.
 - Tests wait for the effect of a command instead of a fixed number of ticks, so that `things` and `ways` pass every
   time; `dev/game.mjs test` stops when a `save` is refused.
-- Native libraries for Linux and macOS.
+- Played on Linux and macOS: the jar works there, but so far only outside of the game.
 
 ## 4. Agents in the loop
 
@@ -62,4 +62,4 @@ script.
 
 ## 6. Polished
 
-Read everything once for simplicity; run beside other mods and in a clean setup; CI.
+Read everything once for simplicity; run beside other mods and in a clean setup.

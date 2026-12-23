@@ -24,9 +24,11 @@ real `.minecraft` with a real agent program, and antivirus reactions to the unsi
 Edit File starts Notepad with the script where Windows has no code editor, seen with a stand-in for Notepad; with a code
 editor, and on other systems, it was not tried.
 
-The jar picks its native parts by system. On GitHub's Ubuntu 22.04 and Windows the engine and the program for agents passed
-their own tests, and the jar ran a script without the game (`6febc4c`). Nobody has played with it on Linux. A jar built on
-one computer has only that system's parts. macOS: neither built nor tried.
+The jar picks its native parts by system. On GitHub the engine and the program for agents passed their own tests on
+Ubuntu 22.04, Windows and macOS 15, there for processors of Apple and of Intel. One jar with the parts of all four ran a
+script, checked types and started the program for agents on each, without the game (`a4db99c`, run 51369894651). Nobody has
+played with it on Linux or macOS. A jar built on one computer has only that system's parts; one with all comes from a run
+started by hand with macOS.
 
 The cost on the game's own thread (`dev/bench/cost.mjs`, 2026-12-23, `6d67817`, the real jar beside 15 other mods):
 idle 1.2 ms a second, walking 2.1 to 3.4, the worst single call 1.2 ms. A long path search in the plain test game: about 3 ms a
