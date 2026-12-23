@@ -144,7 +144,9 @@ public final class Walk extends Action {
 		if (reach < 0) {
 			List<BlockPos> free = targets.stream().filter(b -> t.stand(b.getX(), b.getY(), b.getZ()) || t.cell(b.getX(), b.getY(), b.getZ()).kind() == Terrain.Kind.UNKNOWN
 				// It can dig its way in.
-				|| t.cell(b.getX(), b.getY(), b.getZ()).dig() >= 0 && !t.cell(b.getX(), b.getY() - 1, b.getZ()).open()).toList();
+				|| t.cell(b.getX(), b.getY(), b.getZ()).dig() >= 0 && !t.cell(b.getX(), b.getY() - 1, b.getZ()).open()
+				// It can put up the floor for it.
+				|| order.blocks != null && t.cell(b.getX(), b.getY(), b.getZ()).open() && t.cell(b.getX(), b.getY() + 1, b.getZ()).open()).toList();
 			return free.isEmpty() ? Goals.near(targets, 1.5, slope) : Goals.near(free, 0, slope);
 		}
 		return Goals.near(targets, reach, slope);
@@ -410,7 +412,42 @@ public final class Walk extends Action {
 				body.keys.jump();
 			}
 		}
+		if (!p.onGround() && !water && !p.onClimbable() && !p.getAbilities().flying) {
+			double[] on = glide(p, s.y() + near.floor(s.x(), s.y(), s.z()));
+			if (!lands(p, s.y(), on)) {
+				// Where it would come down there is nothing to stand on: towards the middle of the block, or back.
+				dx = s.x() + 0.5 - p.getX() - on[0];
+				dz = s.z() + 0.5 - p.getZ() - on[1];
+				if (Math.hypot(dx, dz) > 0.05) body.keys.walk(p, dx, dz);
+				return;
+			}
+		}
 		steer(p, dx, dz, far, s.move() != Planner.Move.FALL && s.move() != Planner.Move.LEAP && rise < 0.6);
+	}
+
+	/** How far the body still flies, without a key held, until it is down at a height. */
+	private static double[] glide(LocalPlayer p, double floor) {
+		Vec3 v = p.getDeltaMovement();
+		double y = p.getY(), fall = v.y;
+		int n = 0;
+		while (n < 80 && (y > floor || fall > 0)) {
+			y += fall;
+			fall = (fall - 0.08) * 0.98;
+			n++;
+		}
+		double k = (1 - Math.pow(0.91, n)) / 0.09;
+		return new double[] {v.x * k, v.z * k};
+	}
+
+	private boolean lands(LocalPlayer p, int y, double[] on) {
+		double x = p.getX() + on[0], z = p.getZ() + on[1];
+		// Holding the key carries it further, so it looks a little ahead too.
+		double far = Math.max(0.01, Math.hypot(on[0], on[1])), ax = on[0] / far * 0.3, az = on[1] / far * 0.3;
+		return holds(x, y, z) && holds(x + ax, y, z + az);
+	}
+
+	private boolean holds(double x, int y, double z) {
+		return near.stand(Mth.floor(x), y, Mth.floor(z));
 	}
 
 	/** Heads for a point, looking there unless the hands need the head. */
@@ -428,7 +465,7 @@ public final class Walk extends Action {
 		body.keys.walk(p, dx, dz);
 		double left = far + (path.size() - at - 1);
 		float turn = Math.abs(Mth.wrapDegrees((float) (Math.toDegrees(Math.atan2(dz, dx)) - 90) - p.getYRot()));
-		if (order.sprint && left > 1.8 && turn < 35) body.keys.sprint();
+		if (order.sprint && left > 1.8 && turn < 35 && path.get(at).move() != Planner.Move.LEAP) body.keys.sprint();
 		if (mindEdges && p.onGround()) {
 			Vec3 v = p.getDeltaMovement();
 			int x = Mth.floor(p.getX() + v.x * 3), z = Mth.floor(p.getZ() + v.z * 3), y = cell(p).getY();

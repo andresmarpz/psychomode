@@ -70,7 +70,9 @@ function remember(blocks: Pos[]) {
 let hungry = true, lost = 0
 /** Blocks that were there before, where the schematic has none. */
 const foreign = new Set<string>()
-const standing = () => [...helpers.values()].filter((p) => world.is(p, FILLERS) && (schematic.block(plan, p) ?? 'air') === 'air')
+/** Has to stay, or a block of the schematic breaks or falls. */
+const supports = new Map(plan.supports.map((p) => [key(p), p]))
+const standing = () => [...helpers.values()].filter((p) => world.is(p, FILLERS) && !supports.has(key(p)) && (schematic.block(plan, p) ?? 'air') === 'air')
 /** Where the chests are looked for, and how far from there. */
 const middleOf = { x: (plan.from.x + plan.to.x) / 2, y: plan.from.y, z: (plan.from.z + plan.to.z) / 2 }
 const chestRange = args.chests + Math.max(plan.to.x - plan.from.x, plan.to.z - plan.from.z) / 2
@@ -128,20 +130,36 @@ async function gatherUp(items: Record<string, number>, any?: string[]) {
   const some = () => Object.keys(items).some((id) => count(id) > 0)
   const craft = async () => { if (args.craft) for (const [id, n] of lacking()) await make(id, n - count(id)).catch(() => false) }
   const { left } = schematic.todo(plan, { limit: 1, extra: false })
-  if (items.water_bucket) {
-    const buckets = ['bucket', 'water_bucket']
-    if (!inventory.count(buckets) && args.chests) await fetch({ water_bucket: items.water_bucket, bucket: 3 }, chestRange, middleOf)
-    if (!inventory.count(buckets) && args.craft) await make('bucket').catch(() => false)
+  /** Down from the scaffolding, if there is no other way to the chests. */
+  const toChests = async () => {
+    const chests = await world.find(['chest', 'barrel', 'trapped_chest'], { range: chestRange, near: middleOf, limit: 50 })
+    const outside = chests.filter((c) => !inside(c))
+    if (outside.length) await reach(outside, { see: true })
+  }
+  const buckets = ['bucket', 'water_bucket']
+  const water = async () => {
     show(left, 'fetching water')
-    if (await fillBuckets(Math.min(items.water_bucket, inventory.count(buckets)), inside)) return true
+    const fill = async () => await fillBuckets(Math.min(items.water_bucket, inventory.count(buckets)), inside) > 0
+    if (await fill()) return true
+    // Down from the scaffolding first.
+    const pools = (await world.find('water[level=0]', { range: 64, limit: 400 })).filter((w) => !inside(w))
+    return pools.length > 0 && !!(await reach(pools, { see: true })) && await fill()
+  }
+  if (items.water_bucket) {
+    if (!inventory.count(buckets) && args.chests) {
+      show(left, 'fetching buckets')
+      await toChests()
+      // Many at once, as each trip is long.
+      await fetch({ bucket: Math.min(items.water_bucket, 9) }, chestRange, middleOf)
+      if (!inventory.count(buckets)) await fetch({ water_bucket: items.water_bucket }, chestRange, middleOf)
+    }
+    if (!inventory.count(buckets) && args.craft) await make('bucket').catch(() => false)
+    if (await water()) return true
   }
   await craft()
   if (args.chests && lacking().length) {
     show(left, 'fetching materials')
-    // Down from the scaffolding first, if there is no other way to the chests.
-    const chests = await world.find(['chest', 'barrel', 'trapped_chest'], { range: chestRange, near: middleOf, limit: 50 })
-    const outside = chests.filter((c) => !inside(c))
-    if (outside.length) await reach(outside, { see: true })
+    await toChests()
     if (!any) await fetch(items, chestRange, middleOf)
     else for (const id of [...spare, ...FILLERS]) {
       const short = Math.max(...Object.values(items)) - inventory.count(any)
@@ -150,12 +168,15 @@ async function gatherUp(items: Record<string, number>, any?: string[]) {
     await craft()
   }
   if (some()) return true
-  const what = lacking().map(([id, n]) => `${n - count(id)} ${id.replaceAll('_', ' ')}`).join(', ')
+  const what = lacking().map(([id, n]) => id !== 'water_bucket' ? `${n - count(id)} ${id.replaceAll('_', ' ')}` : inventory.count(buckets) ? 'water within 48 blocks' : 'a bucket').join(', ')
   ui.toast('Schematic builder', `Needs ${what}`)
-  while (!some()) {
+  for (let seconds = 1; !some(); seconds++) {
     if (player.state().dead) throw new Error('the character died')
     show(left, `waiting for ${what}`)
     await tick(20)
+    if (seconds % 5 === 0 && items.water_bucket && inventory.count(buckets) && await water()) return true
+    // Perhaps somebody has put some into a chest.
+    if (seconds % 30 === 0 && args.chests) await fetch(items.water_bucket ? { ...items, bucket: 3 } : items, chestRange, middleOf)
   }
   return true
 }
@@ -182,7 +203,7 @@ async function hold(blocks: Block[]) {
   }
   if (!best) return false
   if (inventory.count(FILLERS) < Math.min(best.column.length, 64)) await moreBlocks()
-  if (best.stand && best.column.length > 3) return reach(best.stand)
+  if (best.stand && best.column.length > 3) return !!(await reach(best.stand)) && !world.is(best.column[0], FREE)
   // Low enough to be put up from the ground.
   const filler = spare.find((f) => inventory.count(f) >= best.column.length) ?? FILLERS.find((f) => inventory.count(f) >= best.column.length)
   if (!filler) return false
@@ -197,6 +218,14 @@ async function hold(blocks: Block[]) {
   return false
 }
 
+/** The supports still to be put up, as blocks of whatever there is most of. */
+function propped(): Block[] {
+  const [filler] = [...blocks()].sort((a, b) => inventory.count(b) - inventory.count(a))
+  return [...supports.values()].filter((p) => world.is(p, FREE)).map((p) => ({ ...p, block: filler, kind: 'missing', item: filler }))
+}
+const SIDES = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
+const touching = (p: Pos) => SIDES.some(([x, y, z]) => !world.is({ x: p.x + x, y: p.y + y, z: p.z + z }, FREE))
+
 /** Pours every second one first: water between two sources becomes one by itself. */
 const poured = (blocks: Block[]) => [...blocks].sort((a, b) => a.y - b.y || ((a.x + a.z) & 1) - ((b.x + b.z) & 1))
 
@@ -205,7 +234,7 @@ async function build(fluid: 'water' | 'lava' | null) {
   const given = new Set<string>()
   const failures = new Map<string, number>()
   /** Those given up get another chance when more stands around them. */
-  let since = 0, rounds = 0
+  let since = 0, rounds = 0, stocked = false
   while (true) {
     const { block: near, food } = player.state()
     if (food < 15 && hungry) hungry = await player.eat().then(() => true, () => false)
@@ -221,7 +250,8 @@ async function build(fluid: 'water' | 'lava' | null) {
       for (const b of wrong) if (!world.is(b, FREE)) given.add(key(b))
       continue
     }
-    const ready = schematic.todo(plan, query).blocks.filter(open)
+    const props = fluid ? [] : propped().filter(open)
+    const ready = [...props, ...schematic.todo(plan, query).blocks.filter(open)].sort((a, b) => a.y - b.y)
     if (!ready.length) {
       if (!given.size || !since || ++rounds > 3) {
         for (const k of given) console.warn(`could not place ${k}`)
@@ -232,23 +262,36 @@ async function build(fluid: 'water' | 'lava' | null) {
       failures.clear()
       continue
     }
-    if (!all.blocks.some(open)) {
+    /** What can be placed as things stand; the rest once these are there. */
+    const now = [...props.filter(touching), ...all.blocks.filter(open)]
+    /** All that is needed from here on, as much as fits. */
+    const need = () => {
+      const out: Record<string, number> = {}
+      for (const b of ready) out[b.item!] = Math.min(all.items[b.item!] ?? props.length, 640)
+      for (const id in all.items) if (!fluid && !id.endsWith('_bucket')) out[id] ??= Math.min(all.items[id], 640)
+      return out
+    }
+    if (!now.length) {
+      // Not up a pillar first and then down again for what goes there.
+      if (!stocked && ready.some((b) => !inventory.count(b.item!))) {
+        stocked = true
+        await supply(need())
+        continue
+      }
       if (!(await hold(ready))) given.add(key(ready[0]))
       continue
     }
-    const have = ready.filter((b) => inventory.count(b.item!) > 0)
-    if (!have.length) {
-      // All that is needed from here on, as much as fits.
-      const need: Record<string, number> = {}
-      for (const b of ready) need[b.item!] = Math.min(all.items[b.item!], 640)
-      for (const id in all.items) if (!fluid && !id.endsWith('_bucket')) need[id] ??= Math.min(all.items[id], 640)
-      await supply(need)
+    // What is far from all that can be placed would only lead astray.
+    const have = ready.filter((b) => inventory.count(b.item!) > 0 && now.some((n) => Math.abs(n.y - b.y) < 4 && distance(n, b) < 10))
+    if (!now.some((b) => inventory.count(b.item!) > 0)) {
+      await supply(need())
       continue
     }
     const work = fluid === 'water' ? poured(have) : have
     const there = await reach(work.slice(0, fluid ? 12 : 150), { build: true })
     const { placed } = await player.build(work, { patience: fluid ? 6 : 2, anyOrder: !fluid })
     if (placed || there && there.built) {
+      stocked = false
       since++
       lost = 0
       continue
@@ -267,7 +310,7 @@ async function answer(blocks: number) {
   return (await ui.ask(`${blocks} blocks are where the schematic has air. Should they be dug away?`, ['Dig them away', 'Leave them'])) === 'Dig them away'
 }
 
-const extra = schematic.todo(plan, { limit: 100000 }).blocks.filter((b) => b.kind === 'extra' && !helpers.has(key(b)))
+const extra = schematic.todo(plan, { limit: 100000 }).blocks.filter((b) => b.kind === 'extra' && !helpers.has(key(b)) && !supports.has(key(b)))
 if (extra.length && await answer(extra.length)) {
   show(plan.blocks, 'clearing')
   await clear(extra)
@@ -287,5 +330,7 @@ if (scaffold.length) {
 if (!standing().length) store.set(memory)
 const { left } = schematic.todo(plan, { limit: 1, extra: false })
 show(left)
-ui.toast('Schematic builder', left ? `Done but for ${left} blocks` : 'Done')
+const kept = plan.supports.filter((p) => world.is(p, FILLERS)).length
+if (kept) console.log(`left ${kept} blocks standing that the schematic does not have, as others would break without them`)
+ui.toast('Schematic builder', (left ? `Done but for ${left} blocks` : 'Done') + (kept ? `, with ${kept} supports` : ''))
 left

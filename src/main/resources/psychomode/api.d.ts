@@ -362,8 +362,11 @@ declare const world: {
 
 // ---------- schematics ----------
 
-/** `unknown` lists blocks this game does not have; they are left out. */
-interface Schematic { id: number; from: Pos; to: Pos; blocks: number; materials: Record<string, number>; unknown: string[] }
+/**
+ * `unknown` lists blocks this game does not have; they are left out. `supports` are places where it has nothing, but a
+ * block of it would fall or break without one there, such as behind a sign in the air.
+ */
+interface Schematic { id: number; from: Pos; to: Pos; blocks: number; materials: Record<string, number>; unknown: string[]; supports: Pos[] }
 
 /** Litematica's schematics and vanilla structures, from the schematics folder. */
 declare const schematic: {
@@ -378,7 +381,7 @@ declare const schematic: {
    * What is not yet as in the schematic, from the bottom up in rows there and back; up to `limit` (256) blocks.
    * "wrong" and "extra" ones have to be mined first. `item` is what makes the block, a bucket for water and lava.
    * `left` counts all, and `items` what they take. `extra: false` leaves out what is only too much, `fluid` asks for
-   * only water and lava or none, and `ready` for blocks that have something to be placed against. With `near` the
+   * only water and lava or none, and `ready` for blocks that have something to be placed against and would stay. With `near` the
    * nearest come first, a layer counting as four blocks.
    */
   todo(schematic: Schematic, options?: { limit?: number; minY?: number; maxY?: number; extra?: boolean; fluid?: boolean; ready?: boolean; near?: At }): {

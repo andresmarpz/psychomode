@@ -59,8 +59,17 @@ public final class LevelTerrain implements Terrain {
 		}
 		BlockState state = chunk.getBlockState(pos.set(x, y, z));
 		Cell cell = known.get(state);
-		if (cell == null) known.put(state, cell = sort(state));
+		if (cell == null) {
+			cell = sort(state);
+			// What running water is depends on the block below.
+			if (state.getFluidState().isEmpty() || state.getFluidState().isSource()) known.put(state, cell);
+		}
 		return cell.dig() >= 0 && digAt != null && !digAt.contains(pos.asLong()) ? new Cell(cell.kind(), cell.top(), -1, cell.falls()) : cell;
+	}
+
+	private boolean holds(BlockPos below) {
+		BlockState s = level.getBlockState(below);
+		return s.getFluidState().isSource() || !s.getCollisionShape(level, below).isEmpty();
 	}
 
 	private Cell sort(BlockState s) {
@@ -72,7 +81,8 @@ public final class LevelTerrain implements Terrain {
 		VoxelShape shape = s.getCollisionShape(level, pos);
 		double top = shape.isEmpty() ? 0 : shape.max(Direction.Axis.Y);
 		if (top <= 0.2) {
-			if (fluid.is(FluidTags.WATER)) return new Cell(Kind.WATER, 0, -1, false);
+			// Water that runs down over nothing holds nobody up, and its current carries one off.
+			if (fluid.is(FluidTags.WATER) && (fluid.isSource() || holds(pos.below()))) return new Cell(Kind.WATER, 0, -1, false);
 			return new Cell(s.canBeReplaced() && top == 0 ? Kind.AIR : Kind.OPEN, (float) top, ticks(s), false);
 		}
 		boolean stays = s.getBlock() instanceof DoorBlock || s.hasBlockEntity() || !fluid.isEmpty() || s.is(Blocks.ICE);

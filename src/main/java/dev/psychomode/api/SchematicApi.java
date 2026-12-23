@@ -9,6 +9,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -21,7 +22,9 @@ import net.minecraft.tags.FluidTags;
 import net.minecraft.util.datafix.DataFixers;
 import net.minecraft.util.datafix.fixes.References;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.LiquidBlockContainer;
 import net.minecraft.world.level.block.Mirror;
@@ -62,7 +65,8 @@ final class SchematicApi {
 	/** One block of a schematic, where it goes in the world; {@code inside} for the water in the block before it. */
 	private record Cell(BlockPos pos, BlockState state, String text, Placing.Want want, boolean inside) {}
 
-	private record Read(List<Cell> cells, Set<String> unknown) {}
+	/** {@code supports}: where the schematic has nothing, but one of its blocks would fall or break without something. */
+	private record Read(List<Cell> cells, Set<String> unknown, List<BlockPos> supports) {}
 
 	/** {@code cells} are the ones with a block to place, {@code empty} the ones without. */
 	private record Schematic(Run owner, List<Cell> cells, List<Cell> empty, it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<String> texts) {}
@@ -144,8 +148,64 @@ final class SchematicApi {
 			OPEN.put(id, new Schematic(a.run(), list.stream().filter(c -> c.want != null).toList(), list.stream().filter(c -> c.want == null && c.state.isAir()).toList(), texts));
 			BlockPos min = list.stream().map(Cell::pos).reduce((u, v) -> BlockPos.min(u, v)).orElse(at);
 			BlockPos max = list.stream().map(Cell::pos).reduce((u, v) -> BlockPos.max(u, v)).orElse(at);
-			return map("id", id, "from", Args.at(min), "to", Args.at(max), "blocks", list.stream().filter(c -> c.want != null).count(), "materials", materials(list), "unknown", ((Read) read).unknown);
+			return map("id", id, "from", Args.at(min), "to", Args.at(max), "blocks", list.stream().filter(c -> c.want != null).count(), "materials", materials(list), "unknown", ((Read) read).unknown,
+				"supports", ((Read) read).supports.stream().map(Args::at).toList());
 		});
+	}
+
+	/** Asks each block whether it would stay in a world that holds only the schematic, and if not, beside what it would. */
+	private static List<BlockPos> supports(List<Cell> cells) {
+		BlockState air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+		Map<BlockPos, BlockState> plan = new HashMap<>();
+		for (Cell c : cells) if (!c.inside) plan.put(c.pos, c.state);
+		LevelReader level = (LevelReader) java.lang.reflect.Proxy.newProxyInstance(LevelReader.class.getClassLoader(), new Class<?>[] {LevelReader.class}, (self, method, args) -> switch (method.getName()) {
+			case "getBlockState" -> plan.getOrDefault((BlockPos) args[0], air);
+			case "getFluidState" -> plan.getOrDefault((BlockPos) args[0], air).getFluidState();
+			case "getBlockEntity" -> null;
+			case "getMinY" -> -4096;
+			case "getHeight" -> args == null ? 8192 : 0;
+			case "getMaxLocalRawBrightness", "getRawBrightness", "getBrightness" -> 15;
+			case "hashCode" -> 1;
+			case "equals" -> self == args[0];
+			default -> {
+				if (method.isDefault()) yield java.lang.reflect.InvocationHandler.invokeDefault(self, method, args);
+				Class<?> type = method.getReturnType();
+				yield type == boolean.class ? (Object) false : type == int.class ? (Object) 0 : type == float.class ? (Object) 1f : null;
+			}
+		});
+		Set<BlockPos> out = new java.util.LinkedHashSet<>();
+		for (Cell c : cells) {
+			if (c.inside || c.state.isAir() || c.state.liquid()) continue;
+			if (c.state.getBlock() instanceof FallingBlock) {
+				if (FallingBlock.isFree(plan.getOrDefault(c.pos.below(), air)) && !plan.getOrDefault(c.pos.below(), air).liquid()) out.add(c.pos.below());
+				continue;
+			}
+			if (stays(c, level)) continue;
+			for (Direction d : Direction.values()) {
+				BlockPos beside = c.pos.relative(d);
+				BlockState there = plan.get(beside);
+				if (there != null && !there.isAir()) continue;
+				plan.put(beside, net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+				boolean stays = stays(c, level);
+				if (there == null) plan.remove(beside);
+				else plan.put(beside, there);
+				if (stays) {
+					out.add(beside);
+					break;
+				}
+			}
+		}
+		return List.copyOf(out);
+	}
+
+
+	private static boolean stays(Cell c, LevelReader level) {
+		try {
+			return c.state.canSurvive(level, c.pos);
+		} catch (RuntimeException e) {
+			// It asks for more of the world than a schematic has.
+			return true;
+		}
 	}
 
 	/** How many of each item it takes. */
@@ -213,7 +273,7 @@ final class SchematicApi {
 				missing.merge(item(c), amount(c.state), (u, v) -> (Integer) u + (Integer) v);
 			}
 			left++;
-			if (near == null && found.size() >= limit || ready && kind.equals("missing") && !held(p, c.pos)) continue;
+			if (near == null && found.size() >= limit || ready && kind.equals("missing") && !(held(p, c.pos) && c.state.canSurvive(p.level(), c.pos))) continue;
 			found.add(new Found(c, now, kind));
 		}
 		if (near != null) found.sort(java.util.Comparator.comparingDouble(f -> Math.hypot(f.cell.pos.getX() - near.getX(), f.cell.pos.getZ() - near.getZ()) + 4 * f.cell.pos.getY()));
@@ -264,7 +324,7 @@ final class SchematicApi {
 			if (p.getZ() != q.getZ()) return Integer.compare(p.getZ(), q.getZ());
 			return (p.getZ() & 1) == 0 ? Integer.compare(p.getX(), q.getX()) : Integer.compare(q.getX(), p.getX());
 		});
-		return new Read(out, unknown);
+		return new Read(out, unknown, supports(out));
 	}
 
 	/** The blocks of a palette, from whichever version of the game; null for one this game does not have. */

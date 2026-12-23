@@ -294,7 +294,21 @@ public final class Planner {
 	private void leap(Node n, int dx, int dz, boolean headroom) {
 		int x = n.x + dx, z = n.z + dz, tx = x + dx, tz = z + dz;
 		if (!headroom || !c(x, n.y + 2, z).open() || !dry(tx, n.y, tz) || !c(tx, n.y + 1, tz).open() || !c(tx, n.y + 2, tz).open()) return;
-		if (t.stand(tx, n.y, tz) && t.grounded(tx, n.y, tz)) go(n, tx, n.y, tz, Move.LEAP, 4, List.of(), 0);
+		if (!t.stand(tx, n.y, tz) || !t.grounded(tx, n.y, tz)) return;
+		boolean deep = deep(x, n.y, z);
+		// Rather a block across than a jump over a drop that hurts.
+		if (deep && n.used < blocks && c(x, n.y, z).kind() == Kind.AIR && c(x, n.y - 1, z).kind() == Kind.AIR) return;
+		go(n, tx, n.y, tz, Move.LEAP, deep ? 12 : 4, List.of(), 0);
+	}
+
+	/** Whether falling there would hurt. */
+	private boolean deep(int x, int y, int z) {
+		for (int d = 1; d <= SAFE_DROP + 1; d++) {
+			Cell below = c(x, y - d, z);
+			if (below.kind() == Kind.WATER) return false;
+			if (!below.open()) return below.kind() == Kind.LAVA;
+		}
+		return true;
 	}
 
 	private void tunnel(Node n, int hx, int hz, boolean free, boolean grounded, boolean climbs, Cell side) {

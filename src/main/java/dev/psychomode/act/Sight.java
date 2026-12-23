@@ -58,7 +58,7 @@ public final class Sight {
 				if (at.equals(gone)) continue;
 				BlockState s = p.level().getBlockState(at);
 				if (s.getFluidState().is(FluidTags.LAVA)) return 99;
-				if (s.getFluidState().is(FluidTags.WATER)) return 0;
+				if (still(s)) return 0;
 				if (!s.getCollisionShape(p.level(), at).isEmpty()) return feet - y;
 			}
 		}
@@ -68,15 +68,20 @@ public final class Sight {
 	/** Whether the player, sliding on without a key held, would end with nothing under any part of the body and fall deep. */
 	static boolean slidesOff(LocalPlayer p) {
 		Vec3 v = p.getDeltaMovement();
-		if (!p.onGround() || p.getAbilities().flying || v.x == 0 && v.z == 0) return false;
+		if (!p.onGround() || p.getAbilities().flying || v.x == 0 && v.z == 0 && !p.isInWater()) return false;
 		// On most blocks 0.546 of the speed is left each tick, which adds up to 2.2 times the speed.
 		AABB box = p.getBoundingBox().move(v.x * 2.3, 0, v.z * 2.3).deflate(0.02, 0, 0.02);
 		int feet = Mth.floor(p.getY() - 0.01);
 		for (BlockPos at : BlockPos.betweenClosed(Mth.floor(box.minX), feet - 3, Mth.floor(box.minZ), Mth.floor(box.maxX), feet, Mth.floor(box.maxZ))) {
 			BlockState s = p.level().getBlockState(at);
-			if (s.getFluidState().is(FluidTags.WATER) || !s.getCollisionShape(p.level(), at).isEmpty()) return false;
+			if (still(s) || !s.getCollisionShape(p.level(), at).isEmpty()) return false;
 		}
 		return true;
+	}
+
+	/** Water that catches a fall; what runs down an edge may end in the air. */
+	private static boolean still(BlockState s) {
+		return s.getFluidState().is(FluidTags.WATER) && s.getFluidState().isSource();
 	}
 
 	/** Whether a block is a fluid's source, which only a bucket can touch. */
