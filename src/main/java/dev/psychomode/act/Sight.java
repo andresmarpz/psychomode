@@ -4,6 +4,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySelector;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
@@ -18,6 +19,7 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
+import java.util.List;
 import java.util.function.Predicate;
 
 /** Where to look to have something under the crosshair. */
@@ -100,7 +102,8 @@ public final class Sight {
 
 	/**
 	 * The point of a block that can be seen and reached from {@code eye} and needs the smallest turn, or null.
-	 * {@code face} asks for one side; {@code good} may refuse a hit.
+	 * {@code face} asks for one side; {@code good} may refuse a hit. A point behind an entity is only taken when there is
+	 * no other, as the crosshair would stay on the entity.
 	 */
 	public static Vec3 onBlock(LocalPlayer p, Vec3 eye, BlockPos pos, Direction face, Predicate<BlockHitResult> good) {
 		BlockState state = p.level().getBlockState(pos);
@@ -110,6 +113,7 @@ public final class Sight {
 		double reach = p.blockInteractionRange() - 0.05;
 		Vec3 best = null;
 		double least = Double.MAX_VALUE;
+		List<Entity> near = p.level().getEntities(p, new AABB(eye, eye).inflate(reach), e -> EntitySelector.CAN_BE_PICKED.test(e) && e != p.getVehicle());
 		for (AABB part : shape.toAabbs()) {
 			AABB box = part.move(pos);
 			for (Direction side : face == null ? Direction.values() : new Direction[] {face}) {
@@ -130,6 +134,14 @@ public final class Sight {
 						BlockHitResult hit = p.level().clip(new ClipContext(eye, past, ClipContext.Block.OUTLINE, source ? ClipContext.Fluid.SOURCE_ONLY : ClipContext.Fluid.NONE, p));
 						if (hit.getType() != HitResult.Type.BLOCK || !hit.getBlockPos().equals(pos)) continue;
 						if (face != null && hit.getDirection() != face || good != null && !good.test(hit)) continue;
+						if (near.stream().anyMatch(e -> e.getBoundingBox().inflate(e.getPickRadius()).clip(eye, at).isPresent())) {
+							turn += 1000;
+							if (turn >= least) continue;
+						}
+						if (!steady(p, eye, at, pos, source)) {
+							turn += 30;
+							if (turn >= least) continue;
+						}
 						least = turn;
 						best = at;
 					}
@@ -137,6 +149,20 @@ public final class Sight {
 			}
 		}
 		return best;
+	}
+
+	/** Whether a point is also hit by a hand that is off by a hair, and not at the rim of what is in front. */
+	private static boolean steady(LocalPlayer p, Vec3 eye, Vec3 at, BlockPos pos, boolean source) {
+		Vec3 ahead = at.subtract(eye).normalize();
+		Vec3 right = new Vec3(-ahead.z, 0, ahead.x);
+		right = right.lengthSqr() < 1e-6 ? new Vec3(1, 0, 0) : right.normalize();
+		Vec3 up = right.cross(ahead);
+		for (int i = 0; i < 4; i++) {
+			Vec3 to = at.add((i < 2 ? right : up).scale(i % 2 == 0 ? 0.03 : -0.03)).add(ahead.scale(0.3));
+			BlockHitResult hit = p.level().clip(new ClipContext(eye, to, ClipContext.Block.OUTLINE, source ? ClipContext.Fluid.SOURCE_ONLY : ClipContext.Fluid.NONE, p));
+			if (hit.getType() != HitResult.Type.BLOCK || !hit.getBlockPos().equals(pos)) return false;
+		}
+		return true;
 	}
 
 	private static double lerp(double a, double b, double t) {
