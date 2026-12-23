@@ -126,7 +126,7 @@ function around() {
   return out
 }
 
-const clear = (blocks: Pos[]) => mine(blocks, (to) => reach(to, { see: true }))
+const clear = (blocks: Pos[]) => mine(blocks, (to) => reach(to, { see: true })).finally(() => remember(player.scaffolding()))
 
 // ---------- materials ----------
 
@@ -390,9 +390,7 @@ for (const b of before) if (!world.is(b, FREE)) {
 if (kept.size) console.warn(`left ${kept.size} blocks that stand where the schematic has others`)
 if (inventory.count(spare) < 128) await stock(192, spare)
 const missing = () => schematic.todo(plan, { limit: 1, extra: false }).left
-for (let fewest = Infinity, left = missing(); left < fewest || standing().length;) {
-  const stood = standing().length
-  fewest = left
+for (let fewest = Infinity, idle = 0; idle < 2;) {
   await build(null)
   await build('water')
   await build('lava')
@@ -402,14 +400,19 @@ for (let fewest = Infinity, left = missing(); left < fewest || standing().length
     await clear(scaffold)
     await pickUp(FILLERS, 20)
   }
-  // What the scaffolding was in the way of can be built now.
-  left = missing()
-  if (!left || left >= fewest && standing().length >= stood) break
+  // What the scaffolding was in the way of can be built now, and what was taken out to get at it is put back.
+  const rest = missing() + standing().length
+  if (!rest) break
+  if (rest >= fewest) idle++
+  fewest = Math.min(fewest, rest)
 }
 if (!standing().length) store.set(memory)
 const { left } = schematic.todo(plan, { limit: 1, extra: false })
 show(left)
 const held = plan.supports.filter((p) => world.is(p, FILLERS)).length
 if (held) console.log(`left ${held} blocks standing that the schematic does not have, as others would break without them`)
-ui.toast('Schematic builder', (left ? `Done but for ${left} blocks` : 'Done') + (held ? `, with ${held} supports` : ''))
-left
+const own = standing()
+if (own.length) console.warn(`could not take away ${own.length} blocks of the scaffolding: ${own.slice(0, 20).map(key).join('; ')}`)
+ui.toast('Schematic builder', (left ? `Not done: ${left} blocks are missing` : own.length ? 'Not done' : 'Done') + (own.length ? `, ${own.length} blocks of scaffolding still stand` : '') + (held ? `, with ${held} supports` : ''))
+const result = { left, scaffolding: own }
+result
