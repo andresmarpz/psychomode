@@ -82,6 +82,11 @@ public final class LevelTerrain implements Terrain {
 		return false;
 	}
 
+	@Override
+	public boolean tender(int x, int y, int z) {
+		return level.getBlockState(new BlockPos(x, y - 1, z)).is(Blocks.FARMLAND);
+	}
+
 	private boolean holds(BlockPos below) {
 		BlockState s = level.getBlockState(below);
 		return s.getFluidState().isSource() || !s.getCollisionShape(level, below).isEmpty();

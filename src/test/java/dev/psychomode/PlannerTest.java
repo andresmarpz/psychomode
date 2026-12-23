@@ -15,6 +15,13 @@ class PlannerTest {
 	/** Air over a floor at y 0, on a plate from -20 to 20; everything else is a hole. */
 	private static final class Flat implements Terrain {
 		final Map<List<Integer>, Cell> cells = new HashMap<>();
+		/** From this x on the floor is farmland. */
+		int field = Integer.MAX_VALUE;
+
+		@Override
+		public boolean tender(int x, int y, int z) {
+			return x >= field && y == 1;
+		}
 
 		static Cell cell(Kind kind) {
 			return new Cell(kind, kind == Kind.SOLID ? 1 : 0, kind == Kind.SOLID ? 10 : -1, false);
@@ -73,6 +80,20 @@ class PlannerTest {
 	void jumpsUpOneBlockButNotTwo() {
 		assertTrue(uses(find(new Flat().wall(3, 1, Terrain.Kind.SOLID), false, 0, 8, 1, 0), Move.JUMP));
 		assertNull(find(new Flat().wall(3, 2, Terrain.Kind.SOLID), false, 0, 8, 1, 0));
+	}
+
+	@Test
+	void goesRoundADitchRatherThanComeDownOnAField() {
+		Flat t = new Flat();
+		for (int z = -5; z <= 5; z++) t.set(3, 0, z, Terrain.Kind.WATER).set(3, -1, z, Terrain.Kind.SOLID);
+		assertTrue(find(t, false, 0, 8, 1, 0).steps().stream().anyMatch(s -> s.move() != Move.WALK));
+		t.field = 4;
+		Planner.Path p = find(t, false, 0, 8, 1, 0);
+		assertTrue(p.complete());
+		assertTrue(p.steps().stream().allMatch(s -> s.move() == Move.WALK));
+		// With no way round it still gets there.
+		for (int z = -20; z <= 20; z++) t.set(3, 0, z, Terrain.Kind.WATER).set(3, -1, z, Terrain.Kind.SOLID);
+		assertTrue(find(t, false, 0, 8, 1, 0).complete());
 	}
 
 	@Test

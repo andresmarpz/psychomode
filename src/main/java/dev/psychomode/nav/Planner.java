@@ -43,6 +43,8 @@ public final class Planner {
 	private static final int SAFE_DROP = 3;
 	private int deepest = SAFE_DROP;
 	private static final int SOFT_DROP = 24;
+	/** What it costs to come down on a field, which may trample it: rather a way round of so many blocks. */
+	private static final double TRAMPLE = 30;
 	private static final double TICKS_PER_BLOCK = 4;
 	/** What a stop costs by itself, and how long to look for a better place than the first one, in nanoseconds. */
 	private static final double STOP = 4;
@@ -67,6 +69,11 @@ public final class Planner {
 		@Override
 		public boolean edge(int x, int y, int z, int dx, int dz) {
 			return changed.containsKey(key(x, y - 1, z)) || world.edge(x, y, z, dx, dz);
+		}
+
+		@Override
+		public boolean tender(int x, int y, int z) {
+			return !changed.containsKey(key(x, y - 1, z)) && world.tender(x, y, z);
 		}
 
 		void at(Node n) {
@@ -215,7 +222,7 @@ public final class Planner {
 			nodes.put(k, n);
 		}
 		if (n.done) return;
-		double total = from.cost + cost + danger(x, y, z);
+		double total = from.cost + cost + danger(x, y, z) + (lands(from, move) && t.tender(x, y, z) ? TRAMPLE : 0);
 		if (total >= n.cost) return;
 		n.cost = total;
 		n.from = from;
@@ -225,6 +232,11 @@ public final class Planner {
 		n.worked = used > 0 || !dig.isEmpty() ? n : from.worked;
 		// Greedy: a way a little longer, found several times sooner. More so where every block of air may be a way.
 		open.add(new Entry(n, total, total + n.left * (blocks > 0 || this.dig ? 1.5 : 1.1)));
+	}
+
+	/** Whether a move ends with a fall of more than half a block. Who jumps out of water comes up higher than the bank. */
+	private boolean lands(Node from, Move move) {
+		return move == Move.LEAP || move == Move.FALL || move == Move.JUMP && t.cell(from.x, from.y, from.z).kind() == Kind.WATER;
 	}
 
 	private Cell c(int x, int y, int z) {

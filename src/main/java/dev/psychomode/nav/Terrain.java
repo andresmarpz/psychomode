@@ -64,6 +64,11 @@ public interface Terrain {
 		return true;
 	}
 
+	/** Whether what is under a cell breaks when a body comes down on it, as farmland does. */
+	default boolean tender(int x, int y, int z) {
+		return false;
+	}
+
 	/** The height of the floor in a cell, relative to the cell's bottom: -0.5 on a slab below it. */
 	default double floor(int x, int y, int z) {
 		Cell feet = cell(x, y, z);
