@@ -61,6 +61,7 @@ public final class Items {
 
 	/** Puts an inventory slot in the main hand, through the hotbar as a player would. */
 	public static void hold(LocalPlayer p, int slot) {
+		if (slot < 0) throw new ScriptError("NoItem", "what it needs is not in the inventory");
 		Inventory inv = p.getInventory();
 		if (Inventory.isHotbarSlot(slot)) {
 			if (inv.getSelectedSlot() != slot) inv.setSelectedSlot(slot);

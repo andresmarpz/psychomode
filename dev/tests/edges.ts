@@ -1,0 +1,58 @@
+// High up and at the edge: jumps, currents, digging down, and the hands when a menu is open or the blocks run out.
+import { arena, check, command, done, error } from './test/check.ts'
+
+const at = (x: number, y: number, z: number) => ({ x, y, z })
+const hp = () => player.state().health
+const here = () => [player.pos(), hp()]
+
+await arena()
+command('fill 200 120 204 200 120 211 stone', ...[[200, 202], [200, 200], [202, 200], [204, 200], [204, 202], [204, 204], [206, 204]].map(([x, z]) => `setblock ${x} 120 ${z} stone`), 'fill 206 120 206 206 120 210 stone', 'tp @s 200.5 121 210.5')
+await tick(10)
+await until(() => player.state().onGround && world.is(at(206, 120, 210), 'stone'), 60)
+for (const to of [at(206, 121, 210), at(200, 121, 211), at(206, 121, 210), at(200, 121, 211)]) {
+  await check(`leaps from block to block to ${to.x}`, async () => { await player.goTo(to); return player.pos().y >= 121 && hp() === 20 || here() })
+}
+
+await arena({ cobblestone: 32 })
+command('fill 198 115 200 206 115 206 stone', 'tp @s 202.5 116 205.5', 'fill 198 116 200 206 116 200 water')
+await tick(120)
+await check('a current does not take it along', () => player.pos().y > 115.9 || here())
+for (const [x, z] of [[198, 206], [206, 206], [206, 201], [202, 206]]) {
+  await check(`walks through it to ${x} ${z} and stays`, async () => { await player.goTo(at(x, 116, z)); await tick(30); return player.pos().y > 115.9 || here() })
+}
+await check('builds in it', async () => { const r = await player.build([at(202, 116, 205), at(203, 116, 206)].map((b) => ({ ...b, block: 'cobblestone' })), { patience: 6 }); await tick(20); return r.left === 0 && player.pos().y > 115.9 || [r, here()] })
+command('fill 198 116 200 206 116 206 air')
+
+await arena({ diamond_pickaxe: 1, dirt: 10 })
+command('fill 200 101 200 200 109 200 stone', 'tp @s 200.5 110 200.5')
+await tick(5)
+await check('comes down from leaning over the edge', async () => {
+  await player.goTo([{ ...at(200, 109, 201), block: 'dirt' }], { build: true })
+  await player.goTo(at(200, 101, 200), { dig: [...Array(9)].map((_, i) => at(200, 101 + i, 200)) })
+  return player.state().block.y === 101 && hp() === 20 || here()
+})
+
+await arena({ stone: 5 })
+await check('goes on to a floor it has to put up', async () => {
+  command('setblock 200 104 200 stone', 'tp @s 200.5 105 200.5')
+  await tick(5)
+  await player.goTo(at(201, 105, 201), { place: 'stone' })
+  const { x, y, z } = player.state().block
+  return `${x} ${y} ${z}` === '201 105 201' || here()
+})
+
+await arena({ cobblestone: 2, stone: 3 })
+await check('runs out of blocks while building', async () => {
+  const r = await player.build([...Array(5)].map((_, i) => ({ ...at(198 + i, 101, 202), block: 'cobblestone' })), { patience: 6 })
+  return r.placed === 2 && r.missing.join() === 'cobblestone' || r
+})
+
+await arena({ cooked_beef: 5, diamond_pickaxe: 1 })
+command('setblock 200 101 203 chest', 'setblock 202 101 203 stone', 'difficulty easy', 'effect give @s hunger 8 200')
+await until(() => player.state().food < 15, 300)
+command('effect clear @s')
+const chest = at(200, 101, 203)
+await check('eats with its own menu open', async () => { await player.interact(chest, { menu: true }); return await player.eat() && !container.state() || container.state()?.title })
+await check('mines with its own menu open', async () => { await player.interact(chest, { menu: true }); await player.mine(at(202, 101, 203)); return !container.state() || container.state()?.title })
+await arena()
+done()

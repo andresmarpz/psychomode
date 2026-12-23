@@ -110,7 +110,15 @@ public final class Build extends Action {
 			clickSince = age;
 		}
 		if (click == null) return age - lastProgress > patience && finish(p);
-		if (!click.use()) Items.hold(p, Items.find(p, s -> s.getItem() == Placing.item(click.want().state)));
+		if (!click.use()) {
+			int slot = Items.find(p, s -> s.getItem() == Placing.item(click.want().state));
+			if (slot < 0) {
+				// The last one went into the block before.
+				click = null;
+				return false;
+			}
+			Items.hold(p, slot);
+		}
 		if (click.sneak()) body.keys.sneak();
 		body.camera.aim(this, 10, click.at());
 		if (age < nextClick || click.sneak() != p.isShiftKeyDown() && (click.sneak() || click.use()) || p.isUsingItem()) return false;
