@@ -33,6 +33,8 @@ public final class Config {
 
 	/** The hash of each bundled script as it was written, to know which ones the player has changed. */
 	public Map<String, String> installed = new LinkedHashMap<>();
+	/** What the player was told that a key of the mod does too, by its name. */
+	public Map<String, String> clashes = new LinkedHashMap<>();
 
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 	private static Config current;
@@ -55,6 +57,7 @@ public final class Config {
 					if (c.autostart == null) c.autostart = new TreeSet<>();
 					if (c.params == null) c.params = new LinkedHashMap<>();
 					if (c.installed == null) c.installed = new LinkedHashMap<>();
+					if (c.clashes == null) c.clashes = new LinkedHashMap<>();
 					c.cameraSpeed = Math.clamp(c.cameraSpeed, 4, 60);
 					c.placesPerSecond = Math.clamp(c.placesPerSecond, 1, 20);
 					return c;

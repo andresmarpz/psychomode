@@ -1,7 +1,10 @@
 package dev.psychomode.ui;
 
 import dev.psychomode.Config;
+import dev.psychomode.Psychomode;
 import dev.psychomode.agent.Bridge;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
@@ -10,9 +13,13 @@ import net.minecraft.client.gui.layouts.GridLayout;
 import net.minecraft.client.gui.layouts.HeaderAndFooterLayout;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.options.controls.KeyBindsScreen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.function.IntConsumer;
 
 final class SettingsScreen extends Screen {
@@ -21,6 +28,7 @@ final class SettingsScreen extends Screen {
 	private final Screen parent;
 	private final HeaderAndFooterLayout layout = new HeaderAndFooterLayout(this);
 	private final Config config = Config.get();
+	private final Map<KeyMapping, Button> keys = new LinkedHashMap<>();
 
 	SettingsScreen(Screen parent) {
 		super(Component.translatable("psychomode.settings.title"));
@@ -63,9 +71,31 @@ final class SettingsScreen extends Screen {
 			b.setMessage(text("copied"));
 		}).width(W).tooltip(help("copy")).build();
 		rows.addChild(copy);
+		for (KeyMapping key : List.of(Psychomode.menuKey(), Psychomode.handKey())) {
+			keys.put(key, rows.addChild(Button.builder(Component.empty(), b -> minecraft.gui.setScreen(new KeyBindsScreen(this, minecraft.options))).width(W).build()));
+		}
+		showKeys();
 		layout.addToFooter(Button.builder(CommonComponents.GUI_DONE, b -> onClose()).width(200).build());
 		layout.visitWidgets(this::addRenderableWidget);
 		repositionElements();
+	}
+
+	/** Back from Minecraft's key binds they may be others. */
+	@Override
+	public void added() {
+		super.added();
+		showKeys();
+	}
+
+	/** A key that does something else too looks as it does in Minecraft's key binds. */
+	private void showKeys() {
+		keys.forEach((key, button) -> {
+			List<String> others = KeyClash.of(key);
+			Component name = key.getTranslatedKeyMessage();
+			if (!others.isEmpty()) name = Component.literal("[ ").append(name.copy().withStyle(ChatFormatting.WHITE)).append(" ]").withStyle(ChatFormatting.YELLOW);
+			button.setMessage(CommonComponents.optionNameValue(text(key == Psychomode.handKey() ? "hand" : "menu"), name));
+			button.setTooltip(others.isEmpty() ? help("keys") : Tooltip.create(Component.translatable("controls.keybinds.duplicateKeybinds", String.join("\n", others))));
+		});
 	}
 
 	@Override

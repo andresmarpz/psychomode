@@ -11,6 +11,7 @@ import dev.psychomode.engine.Engine;
 import dev.psychomode.engine.ScriptError;
 import dev.psychomode.script.Run;
 import dev.psychomode.script.Scripts;
+import dev.psychomode.ui.KeyClash;
 import dev.psychomode.ui.Overlay;
 import dev.psychomode.ui.ScriptsScreen;
 import net.fabricmc.api.ClientModInitializer;
@@ -29,6 +30,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.nio.file.Path;
+import java.util.List;
 
 /** Where the game drives the mod: once a tick, once a frame, and when worlds come and go. */
 public final class Psychomode implements ClientModInitializer {
@@ -56,6 +58,10 @@ public final class Psychomode implements ClientModInitializer {
 
 	public static Path dir() {
 		return FabricLoader.getInstance().getGameDir().resolve("psychomode");
+	}
+
+	public static KeyMapping menuKey() {
+		return menuKey;
 	}
 
 	public static KeyMapping handKey() {
@@ -124,6 +130,7 @@ public final class Psychomode implements ClientModInitializer {
 	private static void afterTick(Minecraft mc) {
 		if (still(mc)) return;
 		if (starting >= 0 && --starting < 0) {
+			for (KeyMapping key : List.of(menuKey, handKey)) tellClash(key);
 			for (String name : Config.get().autostart) {
 				try {
 					scripts.start(name, null);
@@ -137,6 +144,16 @@ public final class Psychomode implements ClientModInitializer {
 		AgentApi.questions().tick(System.currentTimeMillis());
 		Events.tick(mc.player);
 		Engine.pump(false, TICK_BUDGET);
+	}
+
+	/** Says once that a key does something else too; again only when it is another key or another thing. */
+	private static void tellClash(KeyMapping key) {
+		String others = String.join(", ", KeyClash.of(key)), now = key.saveString() + " " + others;
+		if (others.isEmpty() || now.equals(Config.get().clashes.get(key.getName()))) return;
+		Config.get().clashes.put(key.getName(), now);
+		Config.get().save();
+		toast(Component.translatable("psychomode.clash", key.getTranslatedKeyMessage()).getString(),
+			Component.translatable("psychomode.clash.text", Component.translatable(key.getName()), others).getString());
 	}
 
 	/** Once a frame, where the mouse turns the player. */
