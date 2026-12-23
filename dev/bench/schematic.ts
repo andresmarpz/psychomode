@@ -52,6 +52,8 @@ function store(id: string, count: number) {
 for (const [id, n] of Object.entries(plan.materials)) if (id !== 'water_bucket') store(id, n)
 if (plan.materials.water_bucket) store('bucket', 4)
 store('dirt', 320)
+const row = { from: { x: edge + 5, y: FLOOR, z: edge - 1 }, to: { x: edge + 7 + 2 * chests.length, y: FLOOR + 3, z: edge + 1 } }
+memory.set('areas', [...memory.get('areas', []).filter((a: any) => a.name !== 'bench'), { name: 'bench', use: 'storage', dimension: 'overworld', ...row }])
 await tick(20)
 command('kill @e[type=item]', `tp @s ${M}.5 ${FLOOR + 1} ${edge + 4}.5 0 0`, 'effect give @s instant_health 1 10', 'effect give @s saturation 1 10', 'gamemode survival')
 for (const i of ['diamond_pickaxe', 'diamond_shovel', 'diamond_axe', 'shears', 'cooked_beef 32']) command(`give @s ${i}`)

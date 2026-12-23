@@ -1,0 +1,57 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { Game } from './game.ts'
+
+const OPTIONS = { block: '*_log', item: '', count: 64, range: 48, dig: false, builds: 'ask' }
+const area = (use: string, from: number[], to: number[]) => ({ name: use, use, dimension: 'overworld', from: { x: from[0], y: from[1], z: from[2] }, to: { x: to[0], y: to[1], z: to[2] } })
+/** A hut of logs and planks beside the player, and two trees further away. */
+function land() {
+  const g = new Game()
+  g.fill({ x: -10, y: 0, z: -10 }, { x: 50, y: 0, z: 20 }, 'dirt')
+  for (const [x, z] of [[3, 3], [7, 3], [3, 7], [7, 7]]) g.fill({ x, y: 1, z }, { x, y: 3, z }, 'oak_log')
+  g.fill({ x: 3, y: 4, z: 3 }, { x: 7, y: 4, z: 7 }, 'oak_planks')
+  for (const x of [25, 30]) g.fill({ x, y: 1, z: 5 }, { x, y: 4, z: 5 }, 'oak_log')
+  g.give('iron_axe', 1)
+  return g
+}
+const logs = (g: Game, from: number, to: number) => { let n = 0; for (let x = from; x <= to; x++) for (let y = 1; y < 5; y++) for (let z = 0; z < 10; z++) if (g.at({ x, y, z }) === 'oak_log') n++; return n }
+
+test('takes the trees and asks before it takes a hut', async () => {
+  const g = land()
+  g.answer = 1
+  await g.run('gather.ts', OPTIONS)
+  assert.deepEqual([logs(g, 0, 10), logs(g, 20, 40), g.count('oak_log'), g.asked.length], [12, 0, 8, 1])
+  assert.match(g.asked[0], /12 blocks/)
+})
+
+test('does not ask while there are trees enough', async () => {
+  const g = land()
+  await g.run('gather.ts', { ...OPTIONS, count: 5 })
+  assert.deepEqual([logs(g, 0, 10), g.asked.length], [12, 0])
+  assert.ok(g.count('oak_log') >= 5)
+})
+
+test('takes the hut when the player says so, and never with "no"', async () => {
+  const yes = land(), no = land()
+  await yes.run('gather.ts', OPTIONS)
+  assert.deepEqual([logs(yes, 0, 40), yes.asked.length, yes.count('oak_log')], [0, 1, 20])
+  await no.run('gather.ts', { ...OPTIONS, builds: 'no' })
+  assert.deepEqual([logs(no, 0, 10), no.asked.length, no.count('oak_log')], [12, 0, 8])
+})
+
+test('areas decide where there are some', async () => {
+  const g = land()
+  g.memory.areas = [area('gather', [2, 0, 2], [8, 9, 8]), area('keep out', [7, 0, 7], [7, 9, 7]), area('build', [24, 0, 0], [26, 9, 9])]
+  await g.run('gather.ts', { ...OPTIONS, builds: 'yes' })
+  // The hut is there to be taken but for one post, and the first tree belongs to a build.
+  assert.deepEqual([logs(g, 0, 10), logs(g, 24, 26), logs(g, 30, 30), g.asked.length], [3, 4, 0, 0])
+})
+
+test('finds trees behind a big build', async () => {
+  const g = land()
+  g.fill({ x: -8, y: 1, z: 12 }, { x: 10, y: 6, z: 12 }, 'oak_log')
+  g.fill({ x: -8, y: 7, z: 12 }, { x: 10, y: 7, z: 12 }, 'oak_planks')
+  g.fill({ x: -8, y: 1, z: 13 }, { x: 10, y: 1, z: 13 }, 'oak_planks')
+  await g.run('gather.ts', { ...OPTIONS, builds: 'no' })
+  assert.deepEqual([logs(g, 20, 40), g.count('oak_log')], [0, 8])
+})

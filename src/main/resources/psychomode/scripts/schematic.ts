@@ -2,9 +2,9 @@
 // @description Builds a schematic block by block, with scaffolding that it takes away again.
 // @param file text "" File in the schematics folder; empty for Litematica's
 // @param clear choice(ask|yes|no) ask Dig away what is in the way
-// @param chests number 0 Take materials from every chest this near, whoever's it is; 0 for none
+// @param chests number 0 Take materials from the chests of storage areas this near; 0 for none
 // @param craft boolean true Craft what is missing
-import { FILLERS, FREE, clear as mine, distance, fetch, fillBuckets, make, pickUp } from './lib.ts'
+import { areas, chests as marked, FILLERS, FREE, clear as mine, distance, fetch, fillBuckets, make, pickUp } from './lib.ts'
 
 type Block = Pos & { block: string; kind: string; item?: string }
 const LOST = ['NoPath', 'Stuck', 'Unreachable', 'Refused', 'Timeout', 'Replaced', 'Unsafe']
@@ -21,6 +21,7 @@ async function source() {
   return chosen!
 }
 
+if (args.chests && !areas('storage').length) throw new Error('mark a storage area first, with the script Areas, or set chests to 0')
 const plan = await schematic.open(await source())
 if (plan.unknown.length) console.warn(`this game has no ${plan.unknown.join(', ')}`)
 const inside = (p: Pos) => p.x >= plan.from.x && p.x <= plan.to.x && p.y >= plan.from.y && p.y <= plan.to.y && p.z >= plan.from.z && p.z <= plan.to.z
@@ -135,8 +136,7 @@ async function gatherUp(items: Record<string, number>, any?: string[]) {
   const { left } = schematic.todo(plan, { limit: 1, extra: false })
   /** Down from the scaffolding, if there is no other way to the chests. */
   const toChests = async () => {
-    const chests = await world.find(['chest', 'barrel', 'trapped_chest'], { range: chestRange, near: middleOf, limit: 50 })
-    const outside = chests.filter((c) => !inside(c))
+    const outside = (await marked(chestRange, middleOf)).filter((c) => !inside(c))
     if (outside.length) await reach(outside, { see: true })
   }
   const buckets = ['bucket', 'water_bucket']

@@ -13,6 +13,53 @@ export async function open(at: Pos) {
   return container.state()!
 }
 
+// ---------- areas ----------
+
+export type Use = 'storage' | 'gather' | 'build' | 'trade' | 'keep out'
+/** A place the player has marked with the script Areas, for a use. */
+export interface Area { name: string; use: Use; dimension: string; from: Pos; to: Pos }
+
+export const inside = (a: { from: Pos; to: Pos }, p: Pos) => p.x >= a.from.x && p.x <= a.to.x && p.y >= a.from.y && p.y <= a.to.y && p.z >= a.from.z && p.z <= a.to.z
+let known: Area[] = [], knownAt = -100
+/** The areas of this dimension, or those for a use. */
+export function areas(use?: Use, name?: string) {
+  if (ticks() - knownAt > 10) {
+    const { dimension } = player.state()
+    known = memory.get('areas', []).filter((a: Area) => a.dimension === dimension)
+    knownAt = ticks()
+  }
+  return known.filter((a) => (!use || a.use === use) && (!name || a.name.toLowerCase() === name.toLowerCase()))
+}
+export const keepOut = () => { const out = areas('keep out'); return (p: Pos) => out.some((a) => inside(a, p)) }
+/** Whether a place is in an area for one of these uses, and in none to keep out of. */
+export const allowed = (p: Pos, ...uses: Use[]) => uses.some((u) => areas(u).some((a) => inside(a, p))) && !keepOut()(p)
+
+/**
+ * What stands only where somebody has built. Torches are left out, as caves are full of them, and so is mossy
+ * cobblestone, which lies about in forests.
+ */
+const MADE = new RegExp('^(' + [
+  '.*_(planks|stairs|slab|wall|fence|fence_gate|door|trapdoor|button|pressure_plate|sign|bed|wool|carpet|concrete|banner|shulker_box|glass|glass_pane|candle|chest|rail|bars|chain|lantern|shelf|bricks|tiles|anvil|cauldron|glazed_terracotta)',
+  '(cut|chiseled|polished|stripped|waxed|potted|smooth_(stone|sandstone|red_sandstone|quartz))(_.*)?', '(iron|gold|diamond|emerald|lapis|redstone|netherite|coal|copper|quartz)_block',
+  'cobblestone|bricks|glass|chest|barrel|ladder|lantern|rail|farmland|dirt_path|hay_block|bookshelf|crafting_table|furnace|smoker|blast_furnace|smithing_table|cartography_table|fletching_table|stonecutter|grindstone|loom|lectern|composter|cauldron|anvil|hopper|dropper|dispenser|crafter|observer|piston|sticky_piston|lever|redstone_wire|repeater|comparator|redstone_lamp|enchanting_table|brewing_stand|beacon|bell|beehive|campfire|scaffolding|flower_pot|jukebox|note_block|target|armor_stand|end_rod|sea_lantern',
+].join('|') + ')$')
+const made = (state: string) => { const [id, properties] = state.split('['); return MADE.test(id) || id.endsWith('_leaves') && !!properties?.includes('persistent=true') }
+const states = new Map<string, boolean>()
+/** Whether something that was built is this near a block, or is the block itself. What is made of plain earth and stone only is not told apart. */
+export function looksBuilt(at: Pos, near = 4) {
+  return region({ x: at.x - near, y: at.y - near, z: at.z - near }, { x: at.x + near, y: at.y + near, z: at.z + near }).palette.some((s) => {
+    let is = states.get(s)
+    if (is === undefined) states.set(s, is = made(s))
+    return is
+  })
+}
+
+/** What digging its way may go through: what lies in the ground, and leaves that grew. */
+const GROUND = ['dirt', 'grass_block', 'coarse_dirt', 'rooted_dirt', 'podzol', 'mycelium', 'mud', 'clay', 'sand', 'red_sand', 'gravel', 'stone', 'granite', 'diorite', 'andesite', 'tuff', 'calcite', 'deepslate', 'dripstone_block', 'sandstone', 'red_sandstone',
+  'terracotta', 'netherrack', 'basalt', 'smooth_basalt', 'blackstone', 'soul_sand', 'soul_soil', 'end_stone', 'snow', 'snow_block', 'moss_block', '*_ore', '*_leaves[persistent=false]']
+
+// ---------- blocks ----------
+
 const heights = new Map<number, { y: number; at: number }>()
 /**
  * Whether a dropped item lies still, to be asked again each tick. It is slow at the top of its hop too, and there is no
@@ -48,23 +95,57 @@ export async function pickUp(items: Names = '*', range = 8) {
 /**
  * Mines blocks nearby until so many of the item they give are in the inventory. Returns how many there are.
  * gather('*_log', 16)   gather('stone', 64, { item: 'cobblestone' })
+ *
+ * In areas for gathering it takes all, in others nothing. Elsewhere it leaves what looks built, unless `builds` is true
+ * or a function that says so; that one is asked once, when there is nothing else, with how many blocks it is about.
  */
-export async function gather(blocks: Names, count: number, options: { item?: Names; range?: number; dig?: boolean; onProgress?: (have: number) => void } = {}) {
+export async function gather(blocks: Names, count: number, options: { item?: Names; range?: number; dig?: boolean; builds?: boolean | ((blocks: number) => unknown); onProgress?: (have: number) => void } = {}) {
   const item = options.item ?? blocks
   const skip = new Set<string>()
   const key = (p: Pos) => `${p.x} ${p.y} ${p.z}`
+  const looks = new Map<string, boolean>()
+  let builds = options.builds === true, asked = false, spared = 0
+  /** The nearest it may take. */
+  const next = async () => {
+    const out: Pos[] = []
+    // When the nearest ones are all to be left alone, it looks further.
+    for (let limit = 64; ; limit *= 8) {
+      const all = await world.find(blocks, { range: options.range ?? 48, limit })
+      out.length = spared = 0
+      let looked = 0
+      for (const b of all) {
+        if (skip.has(key(b))) continue
+        const uses = areas().filter((a) => inside(a, b)).map((a) => a.use)
+        if (uses.includes('keep out') || uses.length && !uses.includes('gather')) continue
+        if (!uses.length && !builds) {
+          let built = looks.get(key(b))
+          if (built === undefined) {
+            looks.set(key(b), built = looksBuilt(b))
+            if (++looked % 32 === 0) await tick()
+          }
+          if (built) { spared++; continue }
+        }
+        if (out.push(b) === 64) break
+      }
+      if (out.length || all.length < limit || limit > 4000) return out
+    }
+  }
   while (inventory.count(item) < count) {
     options.onProgress?.(inventory.count(item))
-    const found = (await world.find(blocks, { range: options.range ?? 48, limit: 64 })).filter((b) => !skip.has(key(b)))
+    const found = await next()
     if (!found.length) {
       await pickUp(item, 16)
-      break
+      if (!spared || asked || typeof options.builds !== 'function' || inventory.count(item) >= count) break
+      asked = true
+      builds = !!(await options.builds(spared))
+      if (!builds) break
+      continue
     }
     try {
       // Leaves are broken only when there is no other way, such as down from a tree.
       await player.goTo(found, { see: true }).catch((error) => {
         if (error.name !== 'NoPath') throw error
-        return player.goTo(found, { see: true, dig: options.dig || '*_leaves' })
+        return player.goTo(found, { see: true, dig: options.dig ? GROUND : '*_leaves[persistent=false]' })
       })
     } catch (error) {
       if (!['NoPath', 'Stuck', 'Unsafe'].includes(error.name)) throw error
@@ -174,9 +255,10 @@ export function noteChest(at: Pos & { block?: string }): Chest | null {
 /** The ids of what was in a chest the last time, or null. */
 const held = (c: Pos) => { const known = knownChest(c); return known && Object.keys(known.items).map((k) => k.split(' ')[0]) }
 
-/** The chests nearby, nearest first; a double one once. */
+/** The chests of the storage areas nearby, nearest first; a double one once. Others are not the player's to open. */
 export async function chests(range = 24, near?: Pos) {
-  return (await world.find(CHESTS, { range, limit: 400, near })).filter((c) => !c.block.includes('type=right'))
+  if (!areas('storage').length) throw failure('NoArea', 'mark a storage area first, with the script Areas')
+  return (await world.find(CHESTS, { range, limit: 4000, near })).filter((c) => !c.block.includes('type=right') && allowed(c, 'storage'))
 }
 
 /** Opens chests one after another and runs fn with what is in each, until it gives false. Ones it can't get to are left out. */

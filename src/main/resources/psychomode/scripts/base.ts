@@ -1,10 +1,11 @@
 // @library
 // What the jobs share: the areas the player allows, what is in the chests, trips, furnaces, getting things, and a runner
 // that can be stopped and started again at any point. See docs/AUTOPILOT.md.
-import { chestKey, distance, FILLERS, kind, landed, noteChest, pickUp, stackOf, type Chest } from './lib.ts'
+import { allowed, areas, chestKey, distance, FILLERS, inside, keepOut, kind, landed, noteChest, pickUp, stackOf, type Area, type Chest } from './lib.ts'
 import { FUELS, load, plan, slots, stops, total, type Count, type Plan, type Recipe, type Sources, type Step } from './plan.ts'
 
-export { kind, stackOf, type Chest }
+export { allowed, areas, inside, kind, stackOf, type Area, type Chest }
+export type { Use } from './lib.ts'
 
 /** Errors of one step that a job goes round, instead of ending. */
 export const LOST = ['NoPath', 'Stuck', 'Unreachable', 'Refused', 'Timeout', 'Replaced', 'Unsafe', 'NoMenu', 'Gone', 'NoItem', 'Full', 'NoTable', 'NoRecipe', 'NoTool']
@@ -42,23 +43,6 @@ export function parsePos(text: string): Pos | null {
 }
 
 // ---------- areas ----------
-
-export type Use = 'storage' | 'gather' | 'build' | 'trade' | 'keep out'
-export interface Area { name: string; use: Use; dimension: string; from: Pos; to: Pos }
-
-export const inside = (a: { from: Pos; to: Pos }, p: Pos) => p.x >= a.from.x && p.x <= a.to.x && p.y >= a.from.y && p.y <= a.to.y && p.z >= a.from.z && p.z <= a.to.z
-let known: Area[] = [], knownAt = -100
-/** The areas of this dimension, or those for a use. */
-export function areas(use?: Use, name?: string) {
-  if (ticks() - knownAt > 10) {
-    const { dimension } = player.state()
-    known = memory.get('areas', []).filter((a: Area) => a.dimension === dimension)
-    knownAt = ticks()
-  }
-  return known.filter((a) => (!use || a.use === use) && (!name || a.name.toLowerCase() === name.toLowerCase()))
-}
-const keepOut = () => { const out = areas('keep out'); return (p: Pos) => out.some((a) => inside(a, p)) }
-export const allowed = (p: Pos, ...uses: Use[]) => uses.some((u) => areas(u).some((a) => inside(a, p))) && !keepOut()(p)
 
 /** The blocks of an area that match, by looking at a copy of it, a few layers at a time. */
 async function scan(a: { from: Pos; to: Pos }, each: (state: string, x: number, y: number, z: number, r: Region) => void, wanted: (state: string) => boolean) {

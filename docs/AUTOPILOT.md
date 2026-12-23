@@ -21,10 +21,10 @@ nothing left) is remembered for this run only, and the next plan goes round it o
 
 | File | What | Uses the game |
 |---|---|---|
-| `lib.ts` | Single steps: open, gather, craft | yes |
+| `lib.ts` | Areas, and single steps: open, gather, craft | yes |
 | `plan.ts` | From needs and stock to steps; order of stops | no, so it is tested by itself |
 | `layout.ts` | Groups of items, rules, what belongs in which chest, and the way to get it there | no |
-| `base.ts` | Areas, the stock, trips, furnaces, crafting, the job runner | yes |
+| `base.ts` | The stock, trips, furnaces, crafting, the job runner | yes |
 | `areas.ts`, `materials.ts`, `organise.ts`, `find.ts` | One script for each thing the player starts | through `base.ts` |
 | `jobs.ts` | Lists jobs that were not finished and goes on with them | through `base.ts` |
 

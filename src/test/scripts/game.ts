@@ -66,6 +66,9 @@ export class Game {
   drops: (Pos & { id: number; item: Stack })[] = []
   log: string[] = []
   status = ''
+  /** What the player was asked, and which answer they give. */
+  asked: string[] = []
+  answer = 0
   walked = 0
   opened = 0
   /** Where something was broken or put down. */
@@ -243,7 +246,10 @@ export class Game {
           game.set(p.x, p.y, p.z, 'air')
           game.touched.add(key(p))
           game.boxes.delete(key(p))
-          for (const s of [hard ? null : { id: DROPS[id] ?? id, count: 1 }, ...(b?.slots ?? [])]) if (s) game.drops.push({ ...p, id: game.next++, item: s })
+          // What drops falls down.
+          let floor = p.y
+          while (floor > 0 && game.free({ ...p, y: floor - 1 })) floor--
+          for (const s of [hard ? null : { id: DROPS[id] ?? id, count: 1 }, ...(b?.slots ?? [])]) if (s) game.drops.push({ ...p, y: floor, id: game.next++, item: s })
           return id
         }),
         place,
@@ -304,13 +310,20 @@ export class Game {
         is: (p: Pos, names: string | string[]) => matches(names, game.at(p).split('[')[0]),
         loaded: () => true,
         sees: (p: Pos) => game.exposed(whole(p)),
-        find: async () => [],
+        find: async (names: string | string[], o: any = {}) => {
+          const out: any[] = [], from = whole(o.near ?? game.me)
+          for (const [c, block] of game.blocks) {
+            const xz = Math.floor(c / 256), p = { x: Math.floor(xz / 1024) - 512, y: c % 256 - 64, z: xz % 1024 - 512 }
+            if (matches(names, block.split('[')[0]) && far(p, from) <= (o.range ?? 48)) out.push({ ...p, block, distance: far(p, from) })
+          }
+          return out.sort((a, b) => a.distance - b.distance).slice(0, o.limit ?? 16)
+        },
         entities: () => game.drops.filter((d) => far(d, game.me) < 32).map((d) => ({ ...d, type: 'item', uuid: `${d.id}`, motion: { x: 0, y: 0, z: 0 }, distance: far(d, game.me) })).sort((a, b) => a.distance - b.distance),
         entity: (e: { id: number }) => game.drops.find((d) => d.id === e.id) ?? null,
       },
       schematic: { files: () => [], placements: () => [] },
       scripts: { list: () => [], run: () => '', stop: () => true },
-      ui: { status: (s: string) => { if (s !== game.status) game.log.push(`${String(game.time).padStart(6)} ${s}`); game.status = s }, toast: () => {}, message: () => {}, clear: () => {}, highlight: () => {}, ask: async (_: string, answers: string[]) => answers[0] },
+      ui: { status: (s: string) => { if (s !== game.status) game.log.push(`${String(game.time).padStart(6)} ${s}`); game.status = s }, toast: () => {}, message: () => {}, clear: () => {}, highlight: () => {}, ask: async (q: string, answers: string[]) => { game.asked.push(q); return answers[game.answer] } },
     }
   }
 

@@ -45,10 +45,11 @@ await gather('*_log', args.count, { onProgress: (n) => ui.status(`${n} logs`, n 
 These come with it:
 
 - **Guard** fights monsters that come close and eats, while other scripts wait.
-- **Gather** collects blocks with the best tool.
+- **Gather** collects blocks with the best tool. It leaves what looks built alone, and asks when nothing else is left.
 - **Wall** builds a wall or floor from where you look.
 - **Schematic builder** builds Litematica schematics, with scaffolding that it takes away again. It asks before it digs
-  anything away, and takes from chests only when you set how near they must be.
+  anything away, and takes from chests only when you set how near they must be, and only in areas marked for storage.
+- **Areas** marks where jobs may take from chests, gather, build or trade, and where to keep out.
 - **Librarian roller** replaces lecterns until a librarian sells the book you want.
 
 A bundled script you have edited is not touched by updates.

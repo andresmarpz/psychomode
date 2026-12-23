@@ -1,6 +1,6 @@
 // Chests, crafting from the ground up, smelting.
 import { arena, check, command, done, error } from './test/check.ts'
-import { chests, clear, dress, fetch, make, smelt, stash, survey } from './lib.ts'
+import { areas, chests, clear, dress, fetch, make, smelt, stash, survey } from './lib.ts'
 
 const near = (block: string) => world.find(block, { range: 14 })
 for (const k in memory.get()) if (k.startsWith('chest ')) memory.set(k)
@@ -23,7 +23,15 @@ command('setblock 203 101 200 furnace', 'setblock 203 101 202 furnace', 'setbloc
 await tick(5)
 await check('smelts in several furnaces', async () => { const n = await smelt('sand', 40); return n === 40 && inventory.count('glass') === 40 || [n, inventory.count('glass')] })
 
+const marked = memory.get('areas')
+memory.set('areas')
 await arena()
+await tick(12)
+await check('opens no chest while no area is marked', async () => { const e = await error(() => chests(12)); return e.startsWith('NoArea') || e })
+memory.set('areas', [{ name: 'test', use: 'storage', dimension: 'overworld', from: { x: 190, y: 100, z: 202 }, to: { x: 210, y: 104, z: 208 } }])
+await until(() => areas('storage').length, 20)
+// The last one stands outside of the area.
+command('setblock 200 101 196 barrel', 'item replace block 200 101 196 container.0 with iron_ingot 64')
 command('setblock 204 101 204 chest', 'setblock 196 101 204 chest[type=left]', 'setblock 197 101 204 chest[type=right]', 'setblock 200 101 206 barrel',
   'item replace block 204 101 204 container.0 with iron_ingot 40', 'item replace block 204 101 204 container.5 with stick 7', 'item replace block 197 101 204 container.3 with iron_ingot 30', 'item replace block 200 101 206 container.0 with dirt 64')
 await tick(5)
@@ -39,6 +47,9 @@ await check('stashes with their like, and keeps some', async () => {
   return !Object.keys(left).length && inventory.count('iron_ingot') === 10 && inventory.count('dirt') === 0 && s.dirt.chests.length === 1 && s.dirt.count === 84 && s.bread.count === 5 || [left, s]
 })
 await check('and what was put in and taken out since', async () => { const all: any[] = []; for (const { x, y, z } of await chests(12, { x: 200, y: 101, z: 200 })) all.push(await scripts.call('test/known', { x, y, z })); const n = (id: string) => all.reduce((n, c) => n + (c?.items[id] ?? 0), 0); return n('dirt') === 84 && n('iron_ingot') === 60 && n('bread') === 5 || all })
+
+await check('and nobody touched the one outside', () => !memory.get('chest overworld 200 101 196') || memory.get('chest overworld 200 101 196'))
+memory.set('areas', marked)
 
 await arena({ iron_helmet: 1, diamond_helmet: 1, leather_boots: 1 })
 await check('puts on the best armor', () => { const put = dress(); return put.join() === 'diamond_helmet,leather_boots' && inventory.items().some((i) => i.slot === 39 && i.id === 'diamond_helmet') && inventory.count('iron_helmet') === 1 || put })

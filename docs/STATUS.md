@@ -10,7 +10,7 @@ landed are in `docs/handoff/`.
 | Part | State |
 |---|---|
 | Panel, settings, overlay, taking over, commands, walking, digging, edges | Live tests pass. A key that another mod uses too is shown, also MiniHUD's and others' of MaLiLib |
-| Guard, gather, wall, librarian roller | Live tests pass; gather and librarian know no owners. Guard won 18 of 18 test fights, against the mobs in the tests |
+| Guard, gather, wall, librarian roller | Live tests pass; librarian knows no owners. Guard won 18 of 18 test fights, against the mobs in the tests |
 | Internals, plugins, `scripts.call`, crafting, smelting, containers, signs, books | Live tests pass; `making` and `things` not run again since the planner and `Turns` changed |
 | Materials, organise chests, areas, find, jobs | Passed live before the newer guard, planner and `Turns`; not run again since |
 | `agent.ask` and the tool `answer` | Live tests pass, with `dev/agent.mjs` in the place of an agent. Once, a real model in OpenCode, given only the tools, found the question, answered it and finished the job |
@@ -34,10 +34,15 @@ The jar built from `6d67817` has no classes of the test game in it.
 
 ## With other people's builds around
 
-- `gather` breaks every matching block within 48 blocks, a log house too. It ignores areas.
-- `schematic` asks before it digs, never digs what holds things, and takes from chests only when `chests` is set (0 by
-  default). It can still fall or drown, scoops water sources within 48 to 64 blocks (a friend's pond too), and leaves its
-  scaffolding when stopped and its supports on purpose. Nothing handles water freezing in cold biomes.
+- `gather` takes all in `gather` areas and nothing in other areas. Elsewhere it leaves blocks with something built within 4
+  blocks, and asks once when there are no others. A build of plain logs, earth or stone only looks like nature to it, and a
+  village like a build. With `dig` it goes through earth and rock, also under a build or in a marked area.
+- No bundled script opens a chest outside of the `storage` areas; without one, `fetch`, `stash` and `survey` of `lib.ts`
+  fail with `NoArea`. A script can still open any chest itself, and `smelt` uses any furnace nearby.
+- `schematic` asks before it digs, never digs what holds things, and takes from chests of `storage` areas only when
+  `chests` is set (0 by default). It can still fall or drown, scoops water sources within 48 to 64 blocks (a friend's
+  pond too), and leaves its scaffolding when stopped and its supports on purpose. Nothing handles water freezing in
+  cold biomes.
 - `goTo` with `place` puts dirt or cobblestone wherever the way needs it; with `dig: true` it digs through anything.
   Agents can write such scripts.
 - `organise` and `materials` use every chest in a `storage` area, whoever's it is; `materials` digs away layers in a

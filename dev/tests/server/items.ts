@@ -18,6 +18,8 @@ const total = async (chest: Pos | null, id: string) => {
 const A = { x: 203, y: 101, z: 202 }, B = { x: 197, y: 101, z: 202 }
 await arena({ cobblestone: 64, dirt: 40 })
 command('setblock 203 101 202 chest', 'setblock 197 101 202 barrel', 'item replace block 203 101 202 container.0 with iron_ingot 64', 'item replace block 203 101 202 container.9 with iron_ingot 37')
+const marked = memory.get('areas')
+memory.set('areas', [{ name: 'test', use: 'storage', dimension: 'overworld', from: { x: 195, y: 100, z: 201 }, to: { x: 205, y: 104, z: 203 } }])
 await settled()
 await check('moves things from chest to chest, and all of it arrives', async () => {
   const went: string[] = []
@@ -42,6 +44,7 @@ await check('fetches and stashes', async () => {
   const all = await total(A, 'iron_ingot') + await total(B, 'iron_ingot') - inventory.count('iron_ingot')
   return got === 50 && inventory.count('iron_ingot') === 10 && all === 101 && !Object.keys(left).length && !Object.keys(missing).length || [missing, got, left, inventory.count('iron_ingot'), all]
 })
+memory.set('areas', marked)
 await arena({ cobblestone: 40 })
 await check('places blocks, and as many are gone as stand there', async () => {
   const want = [...Array(24)].map((_, i) => ({ x: 196 + i % 8, y: 101 + Math.floor(i / 8), z: 205, block: 'cobblestone' }))

@@ -32,9 +32,18 @@ await check('a high wall, with scaffolding that goes away', async () => {
 })
 
 await arena({ iron_axe: 1 })
-command('fill 205 101 205 205 105 205 oak_log', 'fill 195 101 208 195 104 208 oak_log', 'setblock 205 106 205 oak_leaves[persistent=true]')
+command('fill 205 101 205 205 105 205 oak_log', 'fill 195 101 208 195 104 208 oak_log', 'setblock 205 106 205 oak_leaves[distance=1]')
 await tick(5)
 await check('gathers wood', async () => { const n = await scripts.call('gather', { count: 9, range: 14 }); return n === 9 && inventory.count('oak_log') === 9 || [n, inventory.count('oak_log')] })
+
+await arena({ iron_axe: 1 })
+command('fill 203 101 203 203 103 203 oak_log', 'fill 206 101 203 206 103 203 oak_log', 'fill 203 104 203 206 104 203 oak_planks', 'fill 192 101 208 192 104 208 oak_log')
+await until(() => world.is(at(192, 104, 208), 'oak_log') && world.is(at(206, 104, 203), 'oak_planks'), 100)
+await check('leaves a hut alone, and takes the tree behind it', async () => {
+  const n = await scripts.call('gather', { count: 9, range: 14, builds: 'no' })
+  const left = await world.find('oak_log', { range: 20, limit: 20, near: at(200, 101, 203) })
+  return n === 4 && left.length === 6 && left.every((b) => b.z === 203) || [n, left.map((b) => [b.x, b.y, b.z])]
+})
 
 await arena({ iron_sword: 1, bow: 1, arrow: 16, bread: 8 })
 command('difficulty normal', 'time set midnight')
