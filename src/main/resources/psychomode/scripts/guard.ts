@@ -137,13 +137,17 @@ let kept = 0
 while (true) {
   await tick(3)
   const me = player.state()
-  if (me.dead || me.paused || container.state()) continue
+  const menu = container.state()
+  // The player's own menu is theirs.
+  if (me.dead || me.paused || menu && !menu.script) continue
   const hungry = me.food <= 14 || (me.health < 16 && me.food < 20)
   if (threats().some(matters)) {
     ui.status('Fighting')
+    // Whoever opened it goes on afterwards, or finds it closed.
+    if (menu) container.close()
     await withBody(fight, { priority: PRIORITY })
     kept++
-  } else if (hungry) {
+  } else if (hungry && !menu) {
     ui.status('Eating')
     const ate = await withBody(() => player.eat(), { priority: PRIORITY }).catch(() => false)
     if (!ate) await tick(100)

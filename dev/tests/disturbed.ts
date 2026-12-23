@@ -1,0 +1,103 @@
+// @internals
+// @background
+// A script that has a menu open is stopped, or a monster comes. Nothing gets lost, and the player's own menu stays.
+import { arena, check, command, done, settled } from './test/check.ts'
+
+const at = (x: number, y: number, z: number) => ({ x, y, z })
+const chest = at(200, 101, 203)
+const mc = java.type('net.minecraft.client.Minecraft').getInstance(), KeyMapping = java.type('net.minecraft.client.KeyMapping')
+const lying = () => world.entities({ type: 'item', range: 20 }).length
+/** The arena with a chest that has 5 diamonds, and an inventory without room for them. */
+async function set(full: boolean) {
+  scripts.stop('guard')
+  scripts.stop('test/holds')
+  await arena()
+  command('gamerule spawn_mobs false', 'difficulty normal', 'time set midnight', 'setblock 200 101 203 chest{Items:[{Slot:4b,id:"diamond",count:5}]}')
+  if (full) for (let i = 0; i < 36; i++) command(`item replace entity @s ${i < 9 ? `hotbar.${i}` : `inventory.${i - 9}`} with ${i ? 'cobblestone 64' : 'iron_sword'}`)
+  else command('give @s iron_sword')
+  await settled()
+  await until(() => world.is(chest, 'chest') && inventory.count('iron_sword') && (!full || inventory.count('cobblestone') === 35 * 64), 60)
+}
+async function holding(slot: number, wait = 400) {
+  scripts.run('test/holds', { ...chest, slot, wait })
+  if (!(await until(() => container.state(), 100))) throw new Error('the chest did not open')
+  await tick(10)
+}
+/** How many diamonds there are, in the chest and the inventory. */
+async function diamonds() {
+  await tick(10)
+  await player.interact(chest, { menu: true })
+  const n = container.state()!.items.filter((i) => i.id === 'diamond').reduce((a, i) => a + i.count, 0) + inventory.count('diamond')
+  container.close()
+  return n
+}
+const closed = async (ticks: number) => { const from = clock(); await until(() => !container.state(), ticks); return container.state() ? 'open' : clock() - from }
+const clock = () => ticks()
+
+await check('a script that is stopped closes its chest', async () => {
+  await set(false)
+  await holding(-1)
+  scripts.stop('test/holds')
+  const took = await closed(20)
+  return took !== 'open' || took
+})
+await check('one that ends leaves it for the next', async () => {
+  await set(false)
+  await holding(-1, 0)
+  const open = container.state()
+  container.close()
+  return open?.script === true || open
+})
+await check('with a full inventory nothing is lost when it is stopped', async () => {
+  await set(true)
+  await holding(4)
+  scripts.stop('test/holds')
+  await closed(20)
+  const n = await diamonds()
+  return n === 5 && !lying() || [n, lying()]
+})
+await check('nor when the guard comes, which closes the chest at once and fights', async () => {
+  await set(true)
+  await holding(4)
+  scripts.run('guard')
+  await tick(5)
+  command('summon zombie 200 101 197')
+  if (!(await until(() => world.entities({ hostile: true, range: 5 }).length, 200))) return 'the zombie did not come'
+  const took = await closed(100)
+  const won = await until(() => !world.entities({ hostile: true, range: 30 }).length, 600)
+  scripts.stop('guard')
+  const n = await diamonds(), drops = world.entities({ type: 'item', range: 20 }).filter((e) => ['diamond', 'cobblestone', 'iron_sword'].includes(e.item!.id)).length
+  return took !== 'open' && took <= 10 && won && n === 5 && !drops || [took, won, n, drops, player.state().health]
+})
+await check('the guard leaves a chest alone that the player opened', async () => {
+  await set(false)
+  scripts.run('guard')
+  await player.look({ x: 200.5, y: 101.5, z: 203.5 })
+  const key = java.get(mc.options.keyUse, 'key')
+  KeyMapping.click(key)
+  KeyMapping.set(key, true)
+  await tick(3)
+  KeyMapping.set(key, false)
+  if (!(await until(() => container.state(), 40))) return 'the player could not open it'
+  command('summon zombie 200 101 198')
+  await settled()
+  await until(() => world.entities({ hostile: true, range: 4 }).length, 100)
+  await tick(40)
+  const open = container.state()
+  command('kill @e[type=zombie]')
+  container.close()
+  return open?.script === false || open
+})
+await check('a lectern of its own is closed when the hands are needed', async () => {
+  await set(false)
+  command('setblock 200 101 203 lectern[facing=north,has_book=true]{Book:{id:"writable_book",count:1,components:{writable_book_content:{pages:["a"]}}}}', 'setblock 202 101 201 dirt')
+  await until(() => world.is(chest, 'lectern') && world.is(at(202, 101, 201), 'dirt'), 60)
+  await player.interact(chest, { menu: true })
+  const open = container.state()
+  const said = await Promise.race([player.mine(at(202, 101, 201)).then(() => 'done', (e) => e.message), tick(100).then(() => 'waits')])
+  container.close()
+  return open?.type === 'lectern' && open.script && said === 'done' || [open, said]
+})
+scripts.stop('guard')
+await arena()
+done()
