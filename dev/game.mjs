@@ -19,6 +19,7 @@ import { constants, setPriority, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import { write as schematics } from './schematics.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const installed = process.argv[2] === 'installed'
@@ -273,6 +274,7 @@ async function test(names) {
   // The bundled scripts as they are now, without a new start.
   const bundled = join(root, 'src/main/resources/psychomode/scripts')
   for (const file of readdirSync(bundled)) copyFileSync(join(bundled, file), join(run, 'psychomode/scripts', file))
+  schematics(join(run, 'schematics'))
   for (const file of readdirSync(join(tests, 'scripts'))) await text('save', { name: `test/${file}`, code: readFileSync(join(tests, 'scripts', file), 'utf8') })
   const files = names.length ? names.map((n) => `${n}.ts`) : readdirSync(tests).filter((f) => f.endsWith('.ts')).sort()
   let bad = names.length || await proxy() ? 0 : 1
