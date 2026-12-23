@@ -69,6 +69,9 @@ Windows x64 only: on Linux and macOS scripts can't run.
   builds a new pillar of 25 to 30 blocks.
 - A check given up after 10 seconds keeps a core busy until it ends by itself: tsrs looks for cancellation only between
   statements. Only absurd scripts get there.
+- `making`: now and then the server "does not craft" a furnace or sticks from what is laid out, once at 1x and once at 4x;
+  other crafting checks failed once each at 4x. Cause not looked into.
+- `bundled`, "backs off and eats when hurt": once at 1x the character was dead before `guard` began.
 - A script in a subfolder can't import `lib.ts`: the engine looks for its imports in the scripts folder, the type check
   in the script's own.
 - `dev/game.mjs test` ignores the answer of `save`, so a test library with a type error is silently not saved.
