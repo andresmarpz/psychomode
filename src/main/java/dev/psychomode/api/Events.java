@@ -43,7 +43,9 @@ public final class Events {
 	}
 
 	static void emit(String type, Supplier<Object> value) {
-		if (Engine.ready() && Engine.wants(type)) Engine.event(0, type, value.get());
+		// Most of the time nothing runs, and a farm or an explosion changes thousands of blocks.
+		if (!Engine.ready() || Psychomode.scripts().alive().isEmpty()) return;
+		if (Engine.wants(type)) Engine.event(0, type, value.get());
 	}
 
 	/** The player pressed a key, with no screen open. */
