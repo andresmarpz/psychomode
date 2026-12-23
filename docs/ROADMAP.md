@@ -56,11 +56,11 @@ themselves. While the player has the controls, an answer or an order changes wha
 
 ## 5. Verified
 
-With [Tear](https://github.com/anomalyco/tear), in `dev/tear` and `native/tests/wire.rs`: the wire format in Rust, that
-every way the planner finds can be walked, and who holds the character. Still to do: the wire format through Java and the
-engine together, and that each question of a script ends exactly once: by an answer, in time by `otherwise`, or with the
+With [Tear](https://github.com/anomalyco/tear), in `dev/tear` and `native/tests/wire.rs`: the wire format in Rust, alone
+and through Java and the engine together, that every way the planner finds can be walked, and who holds the character.
+Still to do: that each question of a script ends exactly once: by an answer, in time by `otherwise`, or with the
 script.
 
 ## 6. Polished
 
-Read everything once for simplicity; measure ticks and frames; run beside other mods and in a clean setup; CI; README.
+Read everything once for simplicity; run beside other mods and in a clean setup; CI.

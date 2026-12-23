@@ -12,6 +12,8 @@ Needs Minecraft 26.4.x on 64-bit Windows, Fabric Loader 0.20 or newer, Fabric AP
 
 Fabric mods are not allowed on every server, and automation on fewer. Ask before you use it on one that is not yours.
 
+[The first ten minutes](docs/FIRST-STEPS.md) go from here to a script of your own.
+
 ## Use
 
 | | |
@@ -21,7 +23,7 @@ Fabric mods are not allowed on every server, and automation on fewer. Ask before
 | A movement key | Takes the controls at once while a script plays |
 | `/psycho run <script>`, `stop`, `list`, `resume` | The same from the chat |
 
-Keys are changed in Minecraft's controls. The corner of the overlay, the turning speed and the rest are in the panel
+Keys are changed in Minecraft's controls; the settings show when another mod uses one too. The corner of the overlay, the turning speed and the rest are in the panel
 under Settings.
 
 ## Scripts

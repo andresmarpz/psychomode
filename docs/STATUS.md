@@ -9,7 +9,7 @@ landed are in `docs/handoff/`.
 
 | Part | State |
 |---|---|
-| Panel, overlay, taking over, commands, walking, digging, edges | Live tests pass |
+| Panel, settings, overlay, taking over, commands, walking, digging, edges | Live tests pass. A key that another mod uses too is shown, also MiniHUD's and others' of MaLiLib |
 | Guard, gather, wall, librarian roller | Live tests pass; gather and librarian know no owners. Guard won 18 of 18 test fights, against the mobs in the tests |
 | Internals, plugins, `scripts.call`, crafting, smelting, containers, signs, books | Live tests pass; `making` and `things` not run again since the planner and `Turns` changed |
 | Materials, organise chests, areas, find, jobs | Passed live before the newer guard, planner and `Turns`; not run again since |
@@ -19,10 +19,18 @@ landed are in `docs/handoff/`.
 | Schematic builder | **Has never finished a schematic.** Best: 140 of 149 blocks, then it drowned; now 132 to 136, without a death, then stuck for water |
 
 Tried on a server of our own (`test delay=150 server/<name>`): menus at 0 to 300 ms, bridging, stopping and taking over high
-up at 150 and 300 ms, once each. Not verified anywhere: a Realm, other players near, claims or anti-cheat, the jar in a real `.minecraft`
-with a real agent program, antivirus reactions to the unsigned `psychomode-mcp.exe`, the cost per tick and frame (the type
-check runs on its own thread), and that the release jar has no dev classes (checked once, early). The jar has natives for
-Windows x64 only: on Linux and macOS scripts can't run.
+up at 150 and 300 ms, once each. Not verified anywhere: a Realm, other players near, claims or anti-cheat, the jar in a
+real `.minecraft` with a real agent program, and antivirus reactions to the unsigned `psychomode-mcp.exe`. Edit File, which
+opens Notepad where Windows has no code editor, and the tooltips of long options were never looked at.
+
+The jar picks its native parts by system. On GitHub's Ubuntu 22.04 and Windows the engine and the program for agents passed
+their own tests, and the jar ran a script without the game (`6febc4c`). Nobody has played with it on Linux. A jar built on
+one computer has only that system's parts. macOS: neither built nor tried.
+
+The cost on the game's own thread (`dev/bench/cost.mjs`, 2026-12-23, `6d67817`, the real jar beside 15 other mods):
+idle 1.2 ms a second, walking 2.1 to 3.4, the worst single call 1.2 ms. A long path search in the plain test game: about 3 ms a
+second, worst 2.4 ms, as the search has a thread of its own. Once, in an earlier run, one call took 24 ms while walking.
+The jar built from `6d67817` has no classes of the test game in it.
 
 ## With other people's builds around
 
