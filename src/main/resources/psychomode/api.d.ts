@@ -1,0 +1,333 @@
+// Psychomode: everything a script can use. Scripts are TypeScript or JavaScript, run inside the game, and play through
+// the game's own controls: they look, walk, click and hold keys like a player. This file is replaced on every start.
+//
+// Top-level await works, and a script ends when its code does; `await forever()` keeps it going for its events.
+// Calls marked async must be awaited, one after another or together: two actions of one script run at the same time
+// when they use different things (legs, hands), so it can walk and build. A newer action that needs the same thing
+// replaces the older, which fails with "Replaced".
+// Errors have a name to tell them apart: Unreachable, NoPath, NoItem, NoTool, NoTable, NoRecipe, NoMenu, Full, Gone,
+// Stuck, Refused, Replaced, Timeout, NoWorld.
+//
+// The comment at the top of a script describes it to the player:
+//   // @name Tree farmer
+//   // @description Cuts trees and plants them again.
+//   // @param radius number 16 How far to look for trees
+//   // @param tool choice(axe|hand) axe What to cut with
+//   // @background     goes on while the player has the controls
+//   // @library        only for other scripts to import, as in: import { gather } from './lib.ts'
+// Types of parameters are number, boolean, text and choice(a|b|c); scripts read them from `args`.
+//
+// Names of blocks, items and entities go without "minecraft:". Where many can match, a name may have "*" ("*_log"), be
+// a tag ("#logs"), have block properties ("wheat[age=7]"), or be a list of names.
+// When the player presses a movement key they take the controls: actions wait until they give them back.
+
+/** The options of this run, by the names of the @param lines. */
+declare const args: Record<string, any>
+
+interface Pos { x: number; y: number; z: number }
+/** A name, a "*" pattern, a "#tag", or a list of them. */
+type Names = string | string[]
+/** A position, or its three numbers in a list. */
+type At = Pos | [number, number, number]
+
+// ---------- time ----------
+
+/** Waits for the next game tick, or a number of them; there are 20 in a second. */
+declare function tick(ticks?: number): Promise<number>
+/** Waits for the next frame on the screen. */
+declare function frame(): Promise<void>
+/** Waits a number of seconds. */
+declare function sleep(seconds: number): Promise<void>
+/** Never ends: keeps a script alive for its events. */
+declare function forever(): Promise<never>
+/** Ticks since the script started. */
+declare function ticks(): number
+/** Checks every tick until test gives something truthy, and returns it; null after `ticks` ticks (200 when left out). */
+declare function until<T>(test: () => T | Promise<T>, ticks?: number): Promise<T | null>
+/** Runs fn every so many ticks, never overlapping. The returned function stops it. */
+declare function every(ticks: number, fn: () => unknown): () => void
+
+// ---------- events ----------
+
+interface Events {
+  /** A line in the chat; without a sender it is from the game. */
+  chat: { text: string; sender: string | null }
+  hurt: { health: number; lost: number }
+  death: Pos
+  respawn: Pos
+  /** More of an item came into the inventory. */
+  item: { id: string; count: number; total: number }
+  /** A menu opened or closed. */
+  menu: { open: boolean }
+}
+/** Calls fn for each event of a type, one at a time. Other types are what scripts.send sends. The result stops it. */
+declare function on<K extends keyof Events>(type: K, fn: (event: Events[K]) => unknown): () => void
+declare function on(type: string, fn: (event: any) => unknown): () => void
+/** The next event of a type, or null after `ticks` ticks. */
+declare function next<K extends keyof Events>(type: K, ticks?: number): Promise<Events[K] | null>
+
+// ---------- player ----------
+
+interface Item { id: string; count: number; durability?: number; name?: string; enchantments?: Record<string, number> }
+interface Entity extends Pos {
+  /** For the calls below; changes when it is loaded again, unlike uuid. */
+  id: number
+  uuid: string
+  type: string
+  distance: number
+  height: number
+  hostile: boolean
+  name?: string
+  health?: number
+  baby?: boolean
+  held?: Item
+  /** Of pets. */
+  tame?: boolean
+  /** Of a dropped item. */
+  item?: Item
+  /** Of a creeper: about to explode. */
+  fuse?: boolean
+  /** Of a villager. */
+  profession?: string
+  level?: number
+}
+
+declare const player: {
+  state(): {
+    x: number; y: number; z: number; yaw: number; pitch: number; block: Pos; speed: number
+    health: number; maxHealth: number; food: number; air: number; armor: number; level: number
+    onGround: boolean; inWater: boolean; inLava: boolean; onFire: boolean; sneaking: boolean; sprinting: boolean
+    using: boolean; riding: boolean; dead: boolean; slot: number; held: Item | null; offhand: Item | null
+    mode: 'survival' | 'creative' | 'adventure' | 'spectator'; dimension: string; name: string
+    effects: { id: string; level: number; ticks: number }[]
+    /** How charged the weapon is, from 0 to 1. */
+    attack: number
+    /** The player has the controls. */
+    paused: boolean
+  }
+  /** Where the feet are; cheaper than state. */
+  pos(): Pos
+  /** What the crosshair is on. */
+  target(): (Pos & { block: string; face: string }) | { entity: Entity } | null
+
+  /** Turns to a block, an exact point, an entity or an angle. */
+  look(at: At | Entity | number | { yaw: number; pitch?: number }): Promise<true>
+  /**
+   * Walks there, around what is in the way: it jumps, swims, climbs, opens doors and shuts them behind it, and does not
+   * fall, burn or drown. Goes to the nearest of several positions. Without `y`, to any height there. An entity is followed
+   * until it is reached.
+   */
+  goTo(to: At | At[] | { x: number; z: number } | Entity | number, options?: {
+    /** How near is near enough, in blocks. When left out: in that block, or beside it if nobody can stand there. */
+    reach?: number
+    /** Ends where one of the blocks can be seen and touched, to mine or use it. */
+    see?: boolean
+    /** Ends where one of the blocks can be placed; the list is as for `build`. */
+    build?: boolean
+    /** Ends in the middle of the block. */
+    exact?: boolean
+    sprint?: boolean
+    /**
+     * May dig through what is in the way: true for anything, the names of the blocks, or their positions. Never true
+     * where something is built.
+     */
+    dig?: boolean | Names | At[]
+    /** May place blocks to climb or cross: true for dirt, stone and the like, or the names of the blocks. */
+    place?: boolean | Names
+    /** Gives up after so many; 10 when left out. */
+    minutes?: number
+  }): Promise<Pos & {
+    /** Blocks put down to stand on. */
+    placed: Pos[]
+    mined: number
+    /** How many of the blocks to `build` it placed on the way; it does so when it also may dig or place. */
+    built: number
+    /** With `build`: the block that can be placed from here. */
+    aim?: Pos
+  }>
+  /** Blocks that `goTo` with `place` has put down to stand on since the script started. */
+  scaffolding(): Pos[]
+  /** Holds keys for some ticks: "forward+jump"; forward, back, left, right, jump, sneak, sprint, attack, use. */
+  press(keys: string | string[], ticks?: number): Promise<true>
+
+  /** Breaks a block within reach with the best tool there is, and returns its id. */
+  mine(at: At, options?: {
+    /** False keeps what is in the hand; a name takes that. */
+    tool?: boolean | string
+    /** Fails with NoTool when nothing in the inventory would make it drop. */
+    drop?: boolean
+  }): Promise<string>
+  /** Places one block within reach. It comes out as asked, "oak_stairs[facing=east]", or fails and says why. */
+  place(at: At, block: string): Promise<{ placed: number }>
+  /**
+   * Places many blocks, several a second, each as soon as it is within reach: also while goTo walks past them. Blocks
+   * next to each other in the list should be so in the world. "water" and "lava" are poured from buckets. Ends when all
+   * are there, or when for `patience` ticks (10) none could be placed; `left` counts those, and `missing` has the items
+   * that ran out. `anyOrder` is faster: it goes by what is nearest to where you look, not by the list.
+   */
+  build(blocks: (Pos & { block: string })[], options?: { patience?: number; anyOrder?: boolean }): Promise<{ placed: number; left: number; total: number; missing: string[]; refused: string[] }>
+  /**
+   * Right-clicks a block or an entity within reach. `menu` waits until its menu is open; `item` is held for it: a
+   * "bucket" takes up a source of water or lava.
+   */
+  interact(at: At | Entity | number, options?: { menu?: boolean; item?: string }): Promise<true>
+  /** Hits an entity within reach once the weapon is charged; false when it is already dead. */
+  attack(entity: Entity | number, options?: { charge?: boolean }): Promise<boolean>
+  /** Clicks the use button, or holds it for some ticks: 20 draw a bow fully. -1 holds it until the item is used up. */
+  use(options?: { item?: string; ticks?: number }): Promise<boolean>
+  /** Eats that, or the food that wastes least; false when there is none or it is not hungry. */
+  eat(item?: string): Promise<boolean>
+  /** Takes an item into the hand, or selects a hotbar slot from 0 to 8. Fails with NoItem. */
+  hold(item: Names | number): true
+  chat(text: string): void
+  command(command: string): void
+  respawn(): void
+}
+
+/**
+ * The character belongs to one script at a time: while an action of its runs, or for as long as it takes it. A script
+ * with a higher priority interrupts one with a lower, which goes on afterwards where it was.
+ */
+declare const body: { take(priority?: number): Promise<true>; free(): void }
+/** Runs fn while this script alone has the character. */
+declare function withBody<T>(fn: () => T | Promise<T>, options?: { priority?: number }): Promise<T>
+
+// ---------- items ----------
+
+declare const inventory: {
+  /** Slots 0-8 are the hotbar, 9-35 the rest, 36-39 boots to helmet, 40 the other hand. */
+  items(): (Item & { slot: number })[]
+  /** How many there are, without armor and the other hand. */
+  count(item: Names): number
+  /** Empty slots. */
+  free(): number
+  /** Swaps a slot with a hotbar slot, or with 40, the other hand. */
+  swap(slot: number, hotbar: number): void
+  /** Throws items away; all when no count is given. Returns how many. */
+  drop(item: Names, count?: number): number
+  /** Crafts at least so many, at a crafting table within reach if it takes one. Returns how many it made. */
+  craft(item: Names, count?: number): Promise<number>
+  /** The recipes the recipe book has for an item. */
+  recipes(item: Names): { id: string; count: number; type: 'crafting' | 'smelting' | 'stonecutting' | 'other'; table: boolean; ingredients: { any: string[]; count: number }[] }[]
+}
+
+interface Trade { index: number; cost: Item; cost2: Item | null; result: Item; uses: number; maxUses: number; soldOut: boolean }
+
+/** The menu that is open: a chest, a furnace, a villager. Open one with player.interact(at, { menu: true }). */
+declare const container: {
+  /** Its own slots, without the player's. Null when none is open. */
+  state(): { type: string; title: string; size: number; items: (Item & { slot: number })[]; trades?: Trade[]; level?: number; xp?: number } | null
+  /** Moves items out of it; all when no count is given. Returns how many. */
+  take(item: Names, count?: number): Promise<number>
+  /** Moves items into it, to a certain slot if asked: a furnace has 0 for what is cooked and 1 for fuel. */
+  put(item: Names, count?: number, options?: { slot?: number }): Promise<number>
+  /** Buys from a villager, by the index of the trade. Returns how often it could. */
+  trade(index: number, times?: number): Promise<number>
+  click(slot: number, options?: { button?: number; mode?: 'pickup' | 'quick_move' | 'swap' | 'throw' | 'pickup_all' }): void
+  /** A button of the menu, such as an enchantment (0-2) or a stonecutter's recipe. */
+  button(id: number): void
+  close(): void
+}
+
+// ---------- world ----------
+
+interface Region {
+  min: Pos
+  size: Pos
+  palette: string[]
+  /** Indices into the palette; x goes first, then z, then y. */
+  data: Int32Array
+  /** The block with its properties, "oak_log[axis=y]"; null outside. */
+  at(x: number, y: number, z: number): string | null
+  id(x: number, y: number, z: number): string | null
+}
+/** Copies a box of blocks at once: far faster than asking for each. */
+declare function region(from: Pos, to: Pos): Region
+
+declare const world: {
+  /** The id of a block, such as "oak_log"; "void_air" where nothing is loaded. */
+  block(at: At): string
+  /** The block with its properties, such as "oak_log[axis=y]". */
+  state(at: At): string
+  is(at: At, block: Names): boolean
+  loaded(at: At): boolean
+  light(at: At): { block: number; sky: number }
+  biome(at: At): string
+  time(): { time: number; day: number; dark: boolean; raining: boolean; thundering: boolean }
+  /** The names of everybody online. */
+  players(): string[]
+  /** Whether nothing is between the player's eyes and a block or an entity. */
+  sees(at: At | Entity | number): boolean
+  /**
+   * Finds blocks, nearest first, without holding the game up. `visible` leaves out those out of sight. Ores are only
+   * ever found when they are in sight.
+   */
+  find(block: Names, options?: { range?: number; limit?: number; visible?: boolean; near?: At; minY?: number; maxY?: number }): Promise<(Pos & { block: string; distance: number })[]>
+  /** Entities, nearest first; `range` is 32 when left out. */
+  entities(options?: { type?: Names; range?: number; hostile?: boolean; visible?: boolean; limit?: number }): Entity[]
+  /** An entity as it is now, or null when it is gone. */
+  entity(entity: Entity | number): Entity | null
+}
+
+// ---------- schematics ----------
+
+/** `unknown` lists blocks this game does not have; they are left out. */
+interface Schematic { id: number; from: Pos; to: Pos; blocks: number; materials: Record<string, number>; unknown: string[] }
+
+/** Litematica's schematics and vanilla structures, from the schematics folder. */
+declare const schematic: {
+  files(): string[]
+  /** What is placed in the world with Litematica, if it is installed. */
+  placements(): { name: string; file: string; at: Pos; rotation: 0 | 90 | 180 | 270; mirror: 'none' | 'left_right' | 'front_back'; enabled: boolean }[]
+  /** Reads one where it goes in the world: one of placements(), or a file with a place. */
+  open(source: { file: string; at: At; rotation?: 0 | 90 | 180 | 270; mirror?: 'none' | 'left_right' | 'front_back' }): Promise<Schematic>
+  /** The block it has at a place in the world; null outside of it or where it says nothing. */
+  block(schematic: Schematic, at: At): string | null
+  /**
+   * What is not yet as in the schematic, from the bottom up in rows there and back; up to `limit` (256) blocks.
+   * "wrong" and "extra" ones have to be mined first. `item` is what makes the block, a bucket for water and lava.
+   * `left` counts all, and `items` what they take. `extra: false` leaves out what is only too much, `fluid` asks for
+   * only water and lava or none, and `ready` for blocks that have something to be placed against. With `near` the
+   * nearest come first, a layer counting as four blocks.
+   */
+  todo(schematic: Schematic, options?: { limit?: number; minY?: number; maxY?: number; extra?: boolean; fluid?: boolean; ready?: boolean; near?: At }): {
+    left: number; unloaded: number; items: Record<string, number>
+    blocks: (Pos & { block: string; kind: 'missing' | 'wrong' | 'extra'; item?: string; now?: string })[]
+  }
+}
+
+// ---------- the screen ----------
+
+declare const ui: {
+  /** What the script is doing, shown in the overlay, and how far it is from 0 to 1. */
+  status(text: string, progress?: number): void
+  toast(title: string, text?: string): void
+  /** A line in the chat only the player sees. */
+  message(text: string): void
+  /** Outlines blocks or an entity in the world. */
+  highlight(what: At | At[] | Entity, options?: { color?: string; seconds?: number; label?: string; through?: boolean }): void
+  /** Removes this script's highlights. */
+  clear(): void
+  /** Asks the player and returns their answer, or null when they close the question. */
+  ask(question: string, answers?: string[]): Promise<string | null>
+}
+
+/** Lines in the script's log. */
+declare const console: { log(...values: unknown[]): void; warn(...values: unknown[]): void; error(...values: unknown[]): void }
+
+declare const scripts: {
+  list(): { name: string; title: string; description: string; state: string | null; status: string | null }[]
+  run(name: string, args?: Record<string, any>): string
+  /** Stops a script, or this one. */
+  stop(name?: string): boolean
+  /** Sends an event to all scripts, which they get with on(type, fn). */
+  send(type: string, value?: unknown): void
+}
+
+/** What a script remembers from one run to the next. */
+declare const store: {
+  get(key: string, otherwise?: any): any
+  get(): Record<string, any>
+  /** Without a value it is forgotten. */
+  set(key: string, value?: any): void
+}

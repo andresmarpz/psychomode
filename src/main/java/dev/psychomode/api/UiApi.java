@@ -1,0 +1,197 @@
+package dev.psychomode.api;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import dev.psychomode.Psychomode;
+import dev.psychomode.engine.Engine;
+import dev.psychomode.engine.ScriptError;
+import dev.psychomode.script.Run;
+import dev.psychomode.ui.AskScreen;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gizmos.GizmoProperties;
+import net.minecraft.gizmos.GizmoStyle;
+import net.minecraft.gizmos.Gizmos;
+import net.minecraft.gizmos.TextGizmo;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+import static dev.psychomode.api.Api.later;
+import static dev.psychomode.api.Api.now;
+import static dev.psychomode.api.Args.map;
+import static dev.psychomode.api.Args.player;
+
+/** {@code ui}, {@code scripts} and {@code store}. */
+public final class UiApi {
+	private UiApi() {}
+
+	private record Mark(Run run, List<BlockPos> blocks, Integer entity, int color, String label, boolean through, long until) {}
+
+	private static final List<Mark> MARKS = new ArrayList<>();
+	private static final Map<Long, AskScreen> ASKING = new HashMap<>();
+
+	static void register() {
+		now("ui.status", a -> {
+			a.run().status = a.has(0) ? a.get(0).toString() : "";
+			a.run().progress = a.has(1) ? Math.clamp(a.num(1), 0, 1) : -1;
+			return null;
+		});
+		now("ui.toast", a -> {
+			Psychomode.toast(a.text(0), a.has(1) ? a.get(1).toString() : null);
+			return null;
+		});
+		now("ui.message", a -> {
+			player().sendSystemMessage(Component.literal(a.has(0) ? a.get(0).toString() : ""));
+			return null;
+		});
+		now("ui.highlight", a -> {
+			Args.Options o = a.options(1);
+			Integer entity = a.entity(0);
+			MARKS.add(new Mark(a.run(), entity == null ? List.copyOf(a.blocks(0)) : List.of(), entity, color(o.text("color", "#55FFFF")), o.text("label", null),
+				o.flag("through", true), System.currentTimeMillis() + (long) (o.num("seconds", 10) * 1000)));
+			return null;
+		});
+		now("ui.clear", a -> {
+			forgetMarks(a.run());
+			return null;
+		});
+		later("ui.ask", a -> {
+			List<?> choices = a.has(1) ? a.get(1) instanceof List<?> l && !l.isEmpty() ? l : null : List.of("OK");
+			if (choices == null) throw a.bad(1, "a list of answers");
+			long call = a.call();
+			AskScreen screen = new AskScreen(a.run().name, a.text(0), choices.stream().map(String::valueOf).toList(), answer -> {
+				if (ASKING.remove(call) != null) Engine.resolve(call, answer);
+			});
+			ASKING.put(call, screen);
+			Minecraft.getInstance().gui.setScreen(screen);
+			return Engine.PENDING;
+		});
+
+		now("scripts.list", a -> Psychomode.scripts().files().stream().map(f -> {
+			Run r = Psychomode.scripts().last(f.id());
+			return map("name", f.id(), "title", f.name(), "description", f.description(), "state", r == null ? null : r.state().name().toLowerCase(), "status", r == null ? null : r.status);
+		}).toList());
+		now("scripts.run", a -> {
+			Map<String, Object> args = new HashMap<>();
+			a.options(1).values().forEach((k, v) -> args.put(k.toString(), v));
+			if (Psychomode.scripts().last(a.run().script) == a.run() && a.text(0).equalsIgnoreCase(a.run().script)) throw new ScriptError("a script can't start itself again");
+			return Psychomode.scripts().start(a.text(0), args).script;
+		});
+		now("scripts.stop", a -> {
+			Run r = a.has(0) ? Psychomode.scripts().byName(a.text(0)) : a.run();
+			if (r == null || !r.alive()) return false;
+			Psychomode.scripts().stop(r);
+			return true;
+		});
+		now("scripts.send", a -> {
+			Events.send(a.text(0), a.get(1));
+			return null;
+		});
+
+		now("store.get", a -> a.has(0) ? store(a.run()).getOrDefault(a.text(0), a.get(1)) : store(a.run()));
+		now("store.set", a -> {
+			Map<String, Object> s = store(a.run());
+			if (a.has(1)) s.put(a.text(0), a.get(1));
+			else s.remove(a.text(0));
+			save(a.run(), s);
+			return null;
+		});
+	}
+
+	// ---------- marks in the world ----------
+
+	private static int color(String hex) {
+		try {
+			return 0xFF000000 | Integer.parseInt(hex.replace("#", ""), 16);
+		} catch (NumberFormatException e) {
+			throw new ScriptError("TypeError", "ui.highlight: color must be such as \"#55FF55\"");
+		}
+	}
+
+	public static void draw(LocalPlayer p) {
+		if (MARKS.isEmpty()) return;
+		long now = System.currentTimeMillis();
+		MARKS.removeIf(m -> now > m.until);
+		for (Mark m : MARKS) {
+			GizmoStyle style = GizmoStyle.strokeAndFill(m.color, 2, m.color & 0xFFFFFF | 0x30000000);
+			Vec3 top = null;
+			if (m.entity != null) {
+				Entity e = p.level().getEntity(m.entity);
+				if (e == null) continue;
+				AABB box = e.getBoundingBox();
+				show(Gizmos.cuboid(box, style), m);
+				top = new Vec3(e.getX(), box.maxY + 0.4, e.getZ());
+			}
+			for (BlockPos b : m.blocks) {
+				if (b.distToCenterSqr(p.position()) > 128 * 128) continue;
+				show(Gizmos.cuboid(b, style), m);
+				if (top == null) top = Vec3.atCenterOf(b).add(0, 0.8, 0);
+			}
+			if (m.label != null && top != null) show(Gizmos.billboardText(m.label, top, TextGizmo.Style.forColorAndCentered(0xFFFFFFFF)), m);
+		}
+	}
+
+	private static void show(GizmoProperties g, Mark m) {
+		if (m.through) g.setAlwaysOnTop();
+	}
+
+	private static void forgetMarks(Run run) {
+		MARKS.removeIf(m -> m.run == run);
+	}
+
+	public static void forget(Run run) {
+		forgetMarks(run);
+		SchematicApi.forget(run);
+		STORES.remove(run.script);
+	}
+
+	static void cancel(long call) {
+		AskScreen s = ASKING.remove(call);
+		if (s != null && Minecraft.getInstance().gui.screen() == s) Minecraft.getInstance().gui.setScreen(null);
+	}
+
+	// ---------- what scripts remember ----------
+
+	private static final Gson GSON = new GsonBuilder().serializeNulls().create();
+	private static final Map<String, Map<String, Object>> STORES = new HashMap<>();
+
+	private static Path file(Run run) {
+		return Psychomode.dir().resolve("store").resolve(run.script.replaceAll("[^\\w\\-]", "_") + ".json");
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Map<String, Object> store(Run run) {
+		return STORES.computeIfAbsent(run.script, name -> {
+			try {
+				if (Files.exists(file(run))) return new TreeMap<>((Map<String, Object>) GSON.fromJson(Files.readString(file(run)), Map.class));
+			} catch (IOException | RuntimeException e) {
+				Psychomode.LOG.warn("what {} remembered can't be read", name, e);
+			}
+			return new TreeMap<>();
+		});
+	}
+
+	private static void save(Run run, Map<String, Object> values) {
+		try {
+			Path file = file(run), part = file.resolveSibling(file.getFileName() + ".part");
+			Files.createDirectories(file.getParent());
+			Files.writeString(part, GSON.toJson(values));
+			Files.move(part, file, StandardCopyOption.REPLACE_EXISTING);
+		} catch (IOException e) {
+			throw new ScriptError("the value could not be saved: " + e.getMessage());
+		}
+	}
+}

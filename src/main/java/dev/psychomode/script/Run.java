@@ -1,0 +1,94 @@
+package dev.psychomode.script;
+
+import dev.psychomode.engine.Engine;
+
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.Map;
+
+/** A script that runs, or did. */
+public final class Run {
+	/** Blocks its walks have put down to stand on. */
+	public final java.util.Set<net.minecraft.core.BlockPos> scaffolding = new java.util.LinkedHashSet<>();
+
+	public enum State { RUNNING, PAUSED, WAITING, DONE, STOPPED, FAILED }
+
+	/** Of the engine. */
+	long id;
+	public final String script;
+	public final String name;
+	public final boolean background;
+	public final Map<String, Object> args;
+	public final long started = System.currentTimeMillis();
+	public long ended;
+	/** What it says it does, and how far it is from 0 to 1, or below 0 when it does not say. */
+	public String status = "";
+	public double progress = -1;
+	/** What it returned, or its error. */
+	public Object result;
+	public String error;
+	private State end;
+	private boolean paused;
+	private boolean held;
+
+	public record Line(long number, int level, String text) {}
+
+	private static final int LINES = 400;
+	private final Deque<Line> log = new ArrayDeque<>();
+	private long lines;
+
+	Run(String script, String name, boolean background, Map<String, Object> args) {
+		this.script = script;
+		this.name = name;
+		this.background = background;
+		this.args = args;
+	}
+
+	public long id() {
+		return id;
+	}
+
+	public State state() {
+		return end != null ? end : paused ? State.PAUSED : held ? State.WAITING : State.RUNNING;
+	}
+
+	public boolean alive() {
+		return end == null;
+	}
+
+	public boolean paused() {
+		return paused;
+	}
+
+	/** Another script with a higher priority has the character. */
+	public void hold(boolean held) {
+		this.held = held;
+		apply();
+	}
+
+	void pause(boolean paused) {
+		this.paused = paused;
+		apply();
+	}
+
+	private void apply() {
+		if (alive()) Engine.pause(id, paused || held);
+	}
+
+	void end(State state) {
+		end = state;
+		ended = System.currentTimeMillis();
+	}
+
+	public synchronized void log(int level, String text) {
+		for (String line : text.split("\n", -1)) {
+			if (log.size() == LINES) log.removeFirst();
+			log.addLast(new Line(++lines, level, line.length() > 2000 ? line.substring(0, 2000) + "…" : line));
+		}
+	}
+
+	/** The lines after one of a number. */
+	public synchronized java.util.List<Line> log(long after) {
+		return log.stream().filter(l -> l.number > after).toList();
+	}
+}

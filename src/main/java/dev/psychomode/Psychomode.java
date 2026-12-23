@@ -1,0 +1,159 @@
+package dev.psychomode;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import dev.psychomode.act.Body;
+import dev.psychomode.agent.Bridge;
+import dev.psychomode.api.Events;
+import dev.psychomode.api.UiApi;
+import dev.psychomode.engine.Engine;
+import dev.psychomode.engine.ScriptError;
+import dev.psychomode.script.Run;
+import dev.psychomode.script.Scripts;
+import dev.psychomode.ui.Overlay;
+import dev.psychomode.ui.ScriptsScreen;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.toasts.SystemToast;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.nio.file.Path;
+
+/** Where the game drives the mod: once a tick, once a frame, and when worlds come and go. */
+public final class Psychomode implements ClientModInitializer {
+	public static final Logger LOG = LoggerFactory.getLogger("Psychomode");
+
+	/** Longest work of all scripts together after a tick and in a frame, in microseconds. */
+	private static final long TICK_BUDGET = 4000;
+	private static final long FRAME_BUDGET = 1000;
+
+	private static Scripts scripts;
+	private static Body body;
+	private static KeyMapping menuKey;
+	private static KeyMapping handKey;
+	private static long lastFrame;
+	/** Ticks until the autostart scripts begin, or -1. */
+	private static int starting = -1;
+
+	public static Scripts scripts() {
+		return scripts;
+	}
+
+	public static Body body() {
+		return body;
+	}
+
+	public static Path dir() {
+		return FabricLoader.getInstance().getGameDir().resolve("psychomode");
+	}
+
+	public static KeyMapping handKey() {
+		return handKey;
+	}
+
+	@Override
+	public void onInitializeClient() {
+		KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("psychomode", "keys"));
+		menuKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.psychomode.menu", InputConstants.KEY_J, category));
+		handKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.psychomode.hand", InputConstants.KEY_H, category));
+		Overlay.register();
+		Commands.register();
+		Events.register();
+		ClientLifecycleEvents.CLIENT_STARTED.register(client -> {
+			scripts = new Scripts(dir().resolve("scripts").toAbsolutePath().normalize());
+			Bundled.install(scripts.dir());
+			scripts.load(dir().resolve("native").toAbsolutePath());
+			body = new Body();
+			if (Config.get().agents) Bridge.start();
+		});
+		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
+			if (body != null) scripts.stopAll();
+			Bridge.stop();
+		});
+		ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> starting = 20);
+		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(() -> {
+			starting = -1;
+			if (body != null) scripts.stopAll();
+		}));
+		ClientTickEvents.START_CLIENT_TICK.register(Psychomode::beforeTick);
+		ClientTickEvents.END_CLIENT_TICK.register(Psychomode::afterTick);
+	}
+
+	private static boolean still(Minecraft mc) {
+		return body == null || mc.player == null || mc.level == null || mc.isPaused();
+	}
+
+	private static void beforeTick(Minecraft mc) {
+		if (still(mc)) return;
+		while (menuKey.consumeClick()) mc.gui.setScreen(new ScriptsScreen(null));
+		while (handKey.consumeClick()) {
+			if (scripts.paused()) {
+				scripts.resume();
+			} else if (!scripts.alive().isEmpty()) {
+				takeOver();
+			}
+		}
+		if (body.holder() != null && Config.get().takeover && mc.gui.screen() == null && body.keys.playerMoves()) takeOver();
+		if (body.active() && mc.gui.screen() == null) {
+			// After a menu the game ignores a held attack button until it is let go; no finger is on it here.
+			mc.missTime = 0;
+		}
+		body.tick();
+	}
+
+	private static void takeOver() {
+		if (scripts.paused()) return;
+		scripts.takeOver();
+		Minecraft.getInstance().gui.hud.setOverlayMessage(Component.translatable("psychomode.taken", handKey.getTranslatedKeyMessage()), false);
+	}
+
+	private static void afterTick(Minecraft mc) {
+		if (still(mc)) return;
+		if (starting >= 0 && --starting < 0) {
+			for (String name : Config.get().autostart) {
+				try {
+					scripts.start(name, null);
+				} catch (ScriptError e) {
+					toast(name, e.getMessage());
+				}
+			}
+		}
+		if (scripts.alive().isEmpty()) return;
+		Events.tick(mc.player);
+		Engine.pump(false, TICK_BUDGET);
+	}
+
+	/** Once a frame, where the mouse turns the player. */
+	public static void frame() {
+		Minecraft mc = Minecraft.getInstance();
+		long now = System.nanoTime();
+		double dt = (now - lastFrame) / 1e9;
+		lastFrame = now;
+		LocalPlayer p = mc.player;
+		if (still(mc)) return;
+		if (!scripts.alive().isEmpty()) Engine.pump(true, FRAME_BUDGET);
+		if (mc.player != p || p == null) return;
+		body.frame(p, mc.getDeltaTracker().getGameTimeDeltaPartialTick(true), dt);
+		UiApi.draw(p);
+	}
+
+	/** Forgets what a script that ended has left behind. */
+	public static void forget(Run run) {
+		UiApi.forget(run);
+	}
+
+	private static final SystemToast.SystemToastId TOAST = new SystemToast.SystemToastId();
+
+	public static void toast(String title, String text) {
+		SystemToast.add(Minecraft.getInstance().gui.toastManager(), TOAST, Component.literal(title), text == null || text.isEmpty() ? null : Component.literal(text));
+	}
+}

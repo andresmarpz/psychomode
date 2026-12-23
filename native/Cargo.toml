@@ -1,0 +1,20 @@
+[package]
+name = "psychomode"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+psychoscript = { git = "https://github.com/anomalyco/psychoscript", rev = "430022e", default-features = false, features = ["compiler", "preserve-order"] }
+psychoscript-std = { git = "https://github.com/anomalyco/psychoscript", rev = "430022e", default-features = false, features = ["modules"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
+strip = "symbols"

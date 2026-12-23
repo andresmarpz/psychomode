@@ -1,0 +1,7 @@
+accessWidener	v2	official
+accessible	field	net/minecraft/world/item/StandingAndWallBlockItem	wallBlock	Lnet/minecraft/world/level/block/Block;
+accessible	field	net/minecraft/world/item/StandingAndWallBlockItem	attachmentDirection	Lnet/minecraft/core/Direction;
+accessible	field	net/minecraft/client/Minecraft	missTime	I
+accessible field net/minecraft/client/player/LocalPlayer yRotLast F
+accessible field net/minecraft/client/player/LocalPlayer xRotLast F
+accessible field net/minecraft/client/multiplayer/MultiPlayerGameMode destroyDelay I

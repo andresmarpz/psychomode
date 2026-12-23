@@ -1,0 +1,132 @@
+package dev.psychomode;
+
+import dev.psychomode.nav.Planner;
+import dev.psychomode.nav.Planner.Move;
+import dev.psychomode.nav.Terrain;
+import org.junit.jupiter.api.Test;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class PlannerTest {
+	/** Air over a floor at y 0, on a plate from -20 to 20; everything else is a hole. */
+	private static final class Flat implements Terrain {
+		final Map<List<Integer>, Cell> cells = new HashMap<>();
+
+		static Cell cell(Kind kind) {
+			return new Cell(kind, kind == Kind.SOLID ? 1 : 0, kind == Kind.SOLID ? 10 : -1, false);
+		}
+
+		Flat set(int x, int y, int z, Kind kind) {
+			cells.put(List.of(x, y, z), cell(kind));
+			return this;
+		}
+
+		Flat wall(int x, int height, Kind kind) {
+			for (int z = -20; z <= 20; z++) for (int y = 1; y <= height; y++) set(x, y, z, kind);
+			return this;
+		}
+
+		@Override
+		public Cell cell(int x, int y, int z) {
+			Cell c = cells.get(List.of(x, y, z));
+			if (c != null) return c;
+			return cell(y == 0 && Math.abs(x) <= 20 && Math.abs(z) <= 20 ? Kind.SOLID : Kind.AIR);
+		}
+	}
+
+	private static Planner.Goal at(int gx, int gy, int gz) {
+		return new Planner.Goal() {
+			@Override
+			public boolean reached(int x, int y, int z) {
+				return x == gx && y == gy && z == gz;
+			}
+
+			@Override
+			public double distance(int x, int y, int z) {
+				int dx = Math.abs(x - gx), dz = Math.abs(z - gz);
+				return Math.max(dx, dz) + 0.42 * Math.min(dx, dz);
+			}
+		};
+	}
+
+	private static Planner.Path find(Terrain t, boolean dig, int blocks, int x, int y, int z) {
+		return new Planner(t, dig, blocks, 50_000).find(0, 1, 0, at(x, y, z));
+	}
+
+	private static boolean uses(Planner.Path p, Move move) {
+		return p.steps().stream().anyMatch(s -> s.move() == move);
+	}
+
+	@Test
+	void walksStraight() {
+		Planner.Path p = find(new Flat(), false, 0, 8, 1, 0);
+		assertTrue(p.complete());
+		assertEquals(8, p.steps().size());
+		assertTrue(p.steps().stream().allMatch(s -> s.move() == Move.WALK && s.z() == 0));
+	}
+
+	@Test
+	void jumpsUpOneBlockButNotTwo() {
+		assertTrue(uses(find(new Flat().wall(3, 1, Terrain.Kind.SOLID), false, 0, 8, 1, 0), Move.JUMP));
+		assertNull(find(new Flat().wall(3, 2, Terrain.Kind.SOLID), false, 0, 8, 1, 0));
+	}
+
+	@Test
+	void doesNotJumpFences() {
+		assertNull(find(new Flat().wall(3, 1, Terrain.Kind.WALL), false, 0, 8, 1, 0));
+	}
+
+	@Test
+	void takesTheDoor() {
+		Flat t = new Flat().wall(3, 3, Terrain.Kind.SOLID).set(3, 1, 5, Terrain.Kind.DOOR).set(3, 2, 5, Terrain.Kind.DOOR);
+		Planner.Path p = find(t, false, 0, 8, 1, 0);
+		assertTrue(p.complete());
+		assertTrue(p.steps().stream().anyMatch(s -> s.x() == 3 && s.z() == 5));
+	}
+
+	@Test
+	void digsOnlyWhenAllowed() {
+		Planner.Path p = find(new Flat().wall(3, 3, Terrain.Kind.SOLID), true, 0, 8, 1, 0);
+		assertTrue(p.complete());
+		assertTrue(p.steps().stream().anyMatch(s -> !s.dig().isEmpty()));
+	}
+
+	@Test
+	void pillarsOnlyWithBlocks() {
+		Flat t = new Flat().set(2, 4, 0, Terrain.Kind.SOLID);
+		assertNull(find(t, false, 0, 2, 5, 0));
+		Planner.Path p = find(t, false, 16, 2, 5, 0);
+		assertTrue(p.complete());
+		assertTrue(uses(p, Move.PILLAR));
+	}
+
+	@Test
+	void goesAroundLavaAndNeverIntoIt() {
+		Flat t = new Flat();
+		for (int z = -20; z <= 6; z++) for (int x = 3; x <= 9; x++) t.set(x, 0, z, Terrain.Kind.LAVA);
+		Planner.Path p = find(t, false, 0, 12, 1, 0);
+		assertTrue(p.complete());
+		assertTrue(p.steps().stream().noneMatch(s -> t.cell(s.x(), s.y() - 1, s.z()).kind() == Terrain.Kind.LAVA));
+	}
+
+	@Test
+	void leapsAGap() {
+		Flat t = new Flat();
+		for (int z = -20; z <= 20; z++) for (int y = -40; y <= 0; y++) t.set(4, y, z, Terrain.Kind.AIR);
+		Planner.Path p = find(t, false, 0, 8, 1, 0);
+		assertTrue(p.complete());
+		assertTrue(uses(p, Move.LEAP));
+	}
+
+	@Test
+	void isQuick() {
+		Flat t = new Flat().wall(3, 2, Terrain.Kind.SOLID);
+		long start = System.nanoTime();
+		find(t, false, 0, 8, 1, 0);
+		assertTrue(System.nanoTime() - start < 2_000_000_000L);
+	}
+}

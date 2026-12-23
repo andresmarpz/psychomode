@@ -1,0 +1,113 @@
+package dev.psychomode.act;
+
+import dev.psychomode.engine.ScriptError;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.tags.TagKey;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.state.BlockState;
+
+import java.util.List;
+import java.util.function.Predicate;
+
+/** Finding items in the inventory and holding them. */
+public final class Items {
+	private Items() {}
+
+	public static String id(ItemStack s) {
+		return shorten(BuiltInRegistries.ITEM.getKey(s.getItem()));
+	}
+
+	/** {@code minecraft:} is left out everywhere, as in the game's own commands. */
+	public static String shorten(Identifier id) {
+		return id.getNamespace().equals("minecraft") ? id.getPath() : id.toString();
+	}
+
+	/** An item by id, {@code #tag} or {@code *} pattern; or any of a list. */
+	public static Predicate<ItemStack> matching(Object what) {
+		if (what instanceof List<?> many) {
+			List<Predicate<ItemStack>> each = many.stream().map(Items::matching).toList();
+			return s -> each.stream().anyMatch(m -> m.test(s));
+		}
+		if (!(what instanceof String name)) throw new ScriptError("TypeError", "expected an item such as \"oak_log\", \"#logs\" or \"*_sword\"");
+		if (name.startsWith("#")) {
+			var tag = TagKey.create(Registries.ITEM, Identifier.parse(name.substring(1)));
+			return s -> s.is(tag);
+		}
+		Predicate<String> text = pattern(name);
+		return s -> !s.isEmpty() && text.test(id(s));
+	}
+
+	/** Matches ids, with {@code *} for any run of characters. */
+	public static Predicate<String> pattern(String name) {
+		String plain = name.startsWith("minecraft:") ? name.substring(10) : name;
+		if (!plain.contains("*")) return plain::equals;
+		var regex = java.util.regex.Pattern.compile(java.util.Arrays.stream(plain.split("\\*", -1)).map(java.util.regex.Pattern::quote).collect(java.util.stream.Collectors.joining(".*")));
+		return s -> regex.matcher(s).matches();
+	}
+
+	public static int find(LocalPlayer p, Predicate<ItemStack> what) {
+		Inventory inv = p.getInventory();
+		if (what.test(inv.getSelectedItem())) return inv.getSelectedSlot();
+		for (int i = 0; i < Inventory.INVENTORY_SIZE; i++) if (what.test(inv.getItem(i))) return i;
+		return -1;
+	}
+
+	/** Puts an inventory slot in the main hand, through the hotbar as a player would. */
+	public static void hold(LocalPlayer p, int slot) {
+		Inventory inv = p.getInventory();
+		if (Inventory.isHotbarSlot(slot)) {
+			if (inv.getSelectedSlot() != slot) inv.setSelectedSlot(slot);
+			return;
+		}
+		if (p.containerMenu != p.inventoryMenu) throw new ScriptError("a menu is open, so nothing can move to the hotbar");
+		int to = inv.getSuitableHotbarSlot();
+		Minecraft.getInstance().gameMode.handleContainerInput(p.inventoryMenu.containerId, slot, to, ContainerInput.SWAP, p);
+		inv.setSelectedSlot(to);
+	}
+
+	public static void hold(LocalPlayer p, Object what) {
+		int slot = find(p, matching(what));
+		if (slot < 0) throw new ScriptError("NoItem", "no " + what + " in the inventory");
+		hold(p, slot);
+	}
+
+	/** The slot that breaks a block fastest, and the ticks it takes. */
+	public record Tool(int slot, double ticks) {}
+
+	public static Tool bestTool(LocalPlayer p, BlockState state, BlockPos pos, boolean mustDrop) {
+		float hardness = state.getDestroySpeed(p.level(), pos);
+		if (hardness < 0) return new Tool(-1, Double.POSITIVE_INFINITY);
+		if (hardness == 0 || p.hasInfiniteMaterials()) return new Tool(p.getInventory().getSelectedSlot(), 1);
+		Tool best = null;
+		Inventory inv = p.getInventory();
+		int selected = inv.getSelectedSlot();
+		for (int k = -1; k < Inventory.INVENTORY_SIZE; k++) {
+			int i = k < 0 ? selected : k;
+			ItemStack s = inv.getItem(i);
+			if (k >= 0 && s.isEmpty()) continue;
+			// A tool about to break is spared.
+			if (s.isDamageableItem() && s.getMaxDamage() - s.getDamageValue() <= 2) continue;
+			boolean drops = !state.requiresCorrectToolForDrops() || s.isCorrectToolForDrops(state);
+			if (mustDrop && !drops) continue;
+			double speed = s.getDestroySpeed(state);
+			if (speed > 1) speed += efficiency(s);
+			double ticks = Math.ceil(hardness * (drops ? 30 : 100) / speed);
+			if (best == null || ticks < best.ticks - 0.5) best = new Tool(i, ticks);
+		}
+		return best;
+	}
+
+	private static double efficiency(ItemStack s) {
+		for (var e : s.getEnchantments().entrySet()) {
+			if (e.getKey().is(net.minecraft.world.item.enchantment.Enchantments.EFFICIENCY)) return e.getIntValue() * e.getIntValue() + 1;
+		}
+		return 0;
+	}
+}

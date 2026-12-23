@@ -1,0 +1,188 @@
+package dev.psychomode.agent;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import dev.psychomode.Config;
+import dev.psychomode.Psychomode;
+
+import java.io.IOException;
+import java.net.BindException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.HexFormat;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * An MCP server on this computer, for AI agents to write and run scripts. It answers only to those who know the token
+ * in {@code psychomode/agent.json}, and never to web pages.
+ */
+public final class Bridge {
+	private Bridge() {}
+
+	private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create();
+	private static final int MOST = 4 << 20;
+	/** The ports tried when the first is taken, by another game for one. */
+	private static final int PORTS = 10;
+
+	private static HttpServer server;
+	private static ExecutorService threads;
+	private static String token;
+
+	private static Path file() {
+		return Psychomode.dir().resolve("agent.json");
+	}
+
+	public static synchronized void start() {
+		if (server != null) return;
+		try {
+			token = token();
+			for (int i = 0; server == null; i++) {
+				try {
+					server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), Config.get().agentPort + i), 0);
+				} catch (BindException e) {
+					if (i == PORTS - 1) throw e;
+				}
+			}
+			threads = Executors.newCachedThreadPool(r -> {
+				Thread t = new Thread(r, "Psychomode agent");
+				t.setDaemon(true);
+				return t;
+			});
+			server.setExecutor(threads);
+			server.createContext("/mcp", Bridge::handle);
+			server.start();
+			String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/mcp";
+			JsonObject o = new JsonObject();
+			o.addProperty("url", url);
+			o.addProperty("token", token);
+			Files.createDirectories(file().getParent());
+			Files.writeString(file(), GSON.toJson(o));
+			Psychomode.LOG.info("agents can connect at {}", url);
+		} catch (IOException e) {
+			server = null;
+			Psychomode.LOG.warn("agents can't connect", e);
+		}
+	}
+
+	public static synchronized void stop() {
+		if (server == null) return;
+		server.stop(0);
+		threads.shutdownNow();
+		server = null;
+	}
+
+	/** The same one each time, so agents need to be set up only once. */
+	private static String token() throws IOException {
+		if (Files.exists(file())) {
+			try {
+				JsonElement t = JsonParser.parseString(Files.readString(file())).getAsJsonObject().get("token");
+				if (t != null && t.getAsString().length() >= 32) return t.getAsString();
+			} catch (RuntimeException e) {
+				Psychomode.LOG.warn("agent.json was damaged; it gets a new token");
+			}
+		}
+		byte[] random = new byte[24];
+		new SecureRandom().nextBytes(random);
+		return HexFormat.of().formatHex(random);
+	}
+
+	/** What to put in an agent's MCP configuration. */
+	public static String setup() {
+		JsonObject command = new JsonObject();
+		command.addProperty("command", "node");
+		JsonArray args = new JsonArray();
+		args.add(Psychomode.dir().resolve("psychomode-mcp.mjs").toAbsolutePath().normalize().toString());
+		command.add("args", args);
+		JsonObject servers = new JsonObject(), root = new JsonObject();
+		servers.add("psychomode", command);
+		root.add("mcpServers", servers);
+		return GSON.toJson(root);
+	}
+
+	private static void handle(HttpExchange x) throws IOException {
+		try (x) {
+			String given = x.getRequestHeaders().getFirst("Authorization");
+			boolean known = given != null && MessageDigest.isEqual(given.getBytes(StandardCharsets.UTF_8), ("Bearer " + token).getBytes(StandardCharsets.UTF_8));
+			if (x.getRequestHeaders().containsKey("Origin") || !known) {
+				answer(x, 401, null);
+				return;
+			}
+			if (!x.getRequestMethod().equals("POST")) {
+				answer(x, 405, null);
+				return;
+			}
+			byte[] body = x.getRequestBody().readNBytes(MOST + 1);
+			if (body.length > MOST) {
+				answer(x, 413, null);
+				return;
+			}
+			JsonObject request;
+			try {
+				request = JsonParser.parseString(new String(body, StandardCharsets.UTF_8)).getAsJsonObject();
+			} catch (RuntimeException e) {
+				answer(x, 400, null);
+				return;
+			}
+			if (!request.has("id")) {
+				answer(x, 202, null);
+				return;
+			}
+			answer(x, 200, reply(request));
+		} catch (RuntimeException e) {
+			Psychomode.LOG.warn("a request of an agent failed", e);
+		}
+	}
+
+	private static JsonObject reply(JsonObject request) {
+		JsonObject out = new JsonObject();
+		out.addProperty("jsonrpc", "2.0");
+		out.add("id", request.get("id"));
+		String method = request.has("method") ? request.get("method").getAsString() : "";
+		JsonObject params = request.has("params") && request.get("params").isJsonObject() ? request.getAsJsonObject("params") : new JsonObject();
+		switch (method) {
+			case "initialize" -> {
+				JsonObject r = Tools.about();
+				if (params.has("protocolVersion")) r.add("protocolVersion", params.get("protocolVersion"));
+				out.add("result", r);
+			}
+			case "ping" -> out.add("result", new JsonObject());
+			case "tools/list" -> {
+				JsonObject r = new JsonObject();
+				r.add("tools", Tools.list());
+				out.add("result", r);
+			}
+			case "tools/call" -> out.add("result", Tools.call(params.get("name").getAsString(),
+				params.has("arguments") && params.get("arguments").isJsonObject() ? params.getAsJsonObject("arguments") : new JsonObject()));
+			default -> {
+				JsonObject e = new JsonObject();
+				e.addProperty("code", -32601);
+				e.addProperty("message", "no method " + method);
+				out.add("error", e);
+			}
+		}
+		return out;
+	}
+
+	private static void answer(HttpExchange x, int status, JsonObject body) throws IOException {
+		if (body == null) {
+			x.sendResponseHeaders(status, -1);
+			return;
+		}
+		byte[] bytes = new Gson().toJson(body).getBytes(StandardCharsets.UTF_8);
+		x.getResponseHeaders().set("Content-Type", "application/json");
+		x.sendResponseHeaders(status, bytes.length);
+		x.getResponseBody().write(bytes);
+	}
+}

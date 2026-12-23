@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "dev.psychomode.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": ["KeyMappingMixin", "MinecraftMixin", "MouseHandlerMixin", "ScreenAccess"],
+  "injectors": { "defaultRequire": 1 }
+}

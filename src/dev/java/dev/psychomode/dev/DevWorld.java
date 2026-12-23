@@ -1,0 +1,82 @@
+package dev.psychomode.dev;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.input.MouseButtonInfo;
+import java.util.HashMap;
+import java.util.Map;
+import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.argument;
+import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.LevelSettings;
+import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.levelgen.WorldOptions;
+import net.minecraft.world.level.levelgen.presets.WorldPresets;
+
+/** Only for development: opens a world for tests by itself, as {@code -Dpsychomode.world=name} or {@code name:flat}. */
+public final class DevWorld implements ClientModInitializer {
+	private final Map<InputConstants.Key, Integer> holding = new HashMap<>();
+	private boolean done;
+
+	@Override
+	public void onInitializeClient() {
+		ClientCommandRegistrationCallback.EVENT.register((dispatcher, registries) -> dispatcher.register(literal("dev")
+			.then(literal("click").then(argument("x", IntegerArgumentType.integer()).then(argument("y", IntegerArgumentType.integer()).executes(c -> {
+				Screen s = Minecraft.getInstance().gui.screen();
+				var e = new MouseButtonEvent(IntegerArgumentType.getInteger(c, "x"), IntegerArgumentType.getInteger(c, "y"), new MouseButtonInfo(InputConstants.MOUSE_BUTTON_LEFT, 0));
+				if (s != null && s.mouseClicked(e, false)) s.mouseReleased(e);
+				return 1;
+			}))))
+			.then(literal("type").then(argument("text", StringArgumentType.greedyString()).executes(c -> {
+				Screen s = Minecraft.getInstance().gui.screen();
+				if (s != null) StringArgumentType.getString(c, "text").codePoints().forEach(k -> s.charTyped(new CharacterEvent(k)));
+				return 1;
+			})))
+			.then(literal("esc").executes(c -> {
+				Screen s = Minecraft.getInstance().gui.screen();
+				if (s != null) s.onClose();
+				return 1;
+			}))
+			.then(literal("key").then(argument("key", StringArgumentType.word()).then(argument("ticks", IntegerArgumentType.integer()).executes(c -> {
+				InputConstants.Key key = InputConstants.getKey("key.keyboard." + StringArgumentType.getString(c, "key"));
+				KeyMapping.click(key);
+				KeyMapping.set(key, true);
+				holding.put(key, IntegerArgumentType.getInteger(c, "ticks"));
+				return 1;
+			}))))));
+		ClientTickEvents.END_CLIENT_TICK.register(mc -> holding.entrySet().removeIf(e -> {
+			if (e.setValue(e.getValue() - 1) > 0) return false;
+			KeyMapping.set(e.getKey(), false);
+			return true;
+		}));
+		String wish = System.getProperty("psychomode.world");
+		if (wish == null) return;
+		ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+			if (done || !(mc.gui.screen() instanceof TitleScreen) || mc.gui.overlay() != null) return;
+			done = true;
+			open(mc, wish.split(":")[0], wish.endsWith(":flat"));
+		});
+	}
+
+	private static void open(Minecraft mc, String name, boolean flat) {
+		if (mc.getLevelSource().levelExists(name)) {
+			mc.createWorldOpenFlows().openWorld(name, () -> mc.gui.setScreen(new TitleScreen()));
+			return;
+		}
+		LevelSettings settings = new LevelSettings(name, GameType.SURVIVAL, new LevelSettings.DifficultySettings(Difficulty.NORMAL, false, false), true, WorldDataConfiguration.DEFAULT);
+		mc.createWorldOpenFlows().createFreshLevel(name, settings, new WorldOptions(4242L, true, false),
+			r -> r.lookupOrThrow(Registries.WORLD_PRESET).getOrThrow(flat ? WorldPresets.FLAT : WorldPresets.NORMAL).value().createWorldDimensions(), new TitleScreen());
+	}
+}

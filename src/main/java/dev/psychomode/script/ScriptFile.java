@@ -1,0 +1,102 @@
+package dev.psychomode.script;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * What the comment at the top of a script says about it:
+ * <pre>
+ * // @name Tree farmer
+ * // @description Cuts trees and replants them.
+ * // @param radius number 16 How far it looks for trees
+ * // @param tool choice(axe|hand) axe
+ * // @background        keeps running while the player has the controls
+ * // @library           only for other scripts to import
+ * </pre>
+ */
+public record ScriptFile(String file, String name, String description, boolean background, boolean library, List<Param> params) {
+	/** @param choices the values of a choice; empty for the other types: text, number and boolean */
+	public record Param(String name, String type, List<String> choices, Object value, String help) {}
+
+	private static final Pattern TAG = Pattern.compile("^\\s*(?://|\\*|/\\*\\*?)\\s*@(\\w+)\\s*(.*?)\\s*(?:\\*/)?$");
+	private static final Pattern PARAM = Pattern.compile("^(\\w+)\\s+(number|boolean|text|choice\\(([^)]*)\\))\\s*(?:\"([^\"]*)\"|(\\S+))?\\s*(.*)$");
+
+	public static ScriptFile parse(String file, String code) {
+		String name = null, description = "";
+		boolean background = false, library = false;
+		List<Param> params = new ArrayList<>();
+		for (String line : code.lines().limit(80).toList()) {
+			String t = line.strip();
+			if (t.isEmpty() || t.equals("*/")) continue;
+			if (!t.startsWith("//") && !t.startsWith("*") && !t.startsWith("/*")) break;
+			Matcher m = TAG.matcher(line);
+			if (!m.matches()) continue;
+			String rest = m.group(2);
+			switch (m.group(1)) {
+				case "name" -> name = rest;
+				case "description" -> description = rest;
+				case "background" -> background = true;
+				case "library" -> library = true;
+				case "param" -> {
+					Matcher p = PARAM.matcher(rest);
+					if (p.matches()) params.add(param(p));
+				}
+				default -> {}
+			}
+		}
+		return new ScriptFile(file, name == null || name.isEmpty() ? title(file) : name, description, background, library, List.copyOf(params));
+	}
+
+	private static Param param(Matcher m) {
+		String type = m.group(2);
+		List<String> choices = type.startsWith("choice") ? List.of(m.group(3).split("\\|")) : List.of();
+		String text = m.group(4) != null ? m.group(4) : m.group(5) != null ? m.group(5) : "";
+		return new Param(m.group(1), choices.isEmpty() ? type : "choice", choices, value(choices.isEmpty() ? type : "choice", choices, text), m.group(6));
+	}
+
+	/** A value of a type from its text, or its closest legal one. */
+	static Object value(String type, List<String> choices, String text) {
+		return switch (type) {
+			case "number" -> {
+				try {
+					yield Double.parseDouble(text);
+				} catch (NumberFormatException e) {
+					yield 0.0;
+				}
+			}
+			case "boolean" -> text.equals("true");
+			case "choice" -> choices.contains(text) ? text : choices.getFirst();
+			default -> text;
+		};
+	}
+
+	/** {@code tree-farmer.ts} is "Tree farmer". */
+	static String title(String file) {
+		String s = id(file).replaceAll(".*/", "").replace('-', ' ').replace('_', ' ');
+		return s.isEmpty() ? file : Character.toUpperCase(s.charAt(0)) + s.substring(1);
+	}
+
+	/** What the script is called in commands and by other scripts: its file without the ending. */
+	public String id() {
+		return id(file);
+	}
+
+	static String id(String file) {
+		return file.replaceAll("\\.[tj]s$", "");
+	}
+
+	/** The options a run gets: the defaults, then what was saved, then what the caller says. */
+	public Map<String, Object> args(Map<String, Object> saved, Map<String, Object> given) {
+		Map<String, Object> out = new LinkedHashMap<>();
+		for (Param p : params) {
+			Object s = saved == null ? null : saved.get(p.name);
+			out.put(p.name, s == null ? p.value : p.type.equals("number") || p.type.equals("boolean") || p.type.equals("choice") ? value(p.type, p.choices, s.toString()) : s.toString());
+		}
+		if (given != null) out.putAll(given);
+		return out;
+	}
+}

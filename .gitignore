@@ -1,0 +1,21 @@
+# build output
+.gradle/
+build/
+bin/
+out/
+**/target/
+node_modules/
+
+# the test game: worlds, logs, tokens, other people's schematics
+run/
+
+# editors and systems
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# secrets
+.env
+agent.json

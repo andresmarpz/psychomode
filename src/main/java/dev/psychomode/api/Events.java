@@ -1,0 +1,96 @@
+package dev.psychomode.api;
+
+import dev.psychomode.act.Items;
+import dev.psychomode.engine.Engine;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.item.ItemStack;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.function.Supplier;
+
+import static dev.psychomode.api.Args.map;
+
+/** What scripts can listen to. Nothing is built for events nobody waits for. */
+public final class Events {
+	private Events() {}
+
+	private static LocalPlayer player;
+	private static float health;
+	private static boolean dead;
+	private static AbstractContainerMenu menu;
+	private static Map<String, Integer> items;
+	private static int changes;
+
+	public static void register() {
+		ClientReceiveMessageEvents.CHAT.register((message, signed, sender, type, time) -> chat(message.getString(), sender == null ? null : sender.name()));
+		ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
+			if (!overlay) chat(message.getString(), null);
+		});
+	}
+
+	private static void chat(String text, String sender) {
+		Minecraft.getInstance().execute(() -> emit("chat", () -> map("text", text, "sender", sender)));
+	}
+
+	private static void emit(String type, Supplier<Object> value) {
+		if (Engine.ready() && Engine.wants(type)) Engine.event(type, value.get());
+	}
+
+	/** An event one script sends to all. */
+	static void send(String type, Object value) {
+		Engine.event(type, value);
+	}
+
+	/** Compares the player with the tick before. */
+	public static void tick(LocalPlayer p) {
+		if (p != player) {
+			// Another body: after death, or in another dimension.
+			boolean back = player != null && dead;
+			player = p;
+			health = p.getHealth();
+			dead = p.isDeadOrDying();
+			menu = p.containerMenu;
+			items = null;
+			if (back) emit("respawn", () -> PlayerApi.pos(p.position()));
+		}
+		float now = p.getHealth();
+		if (now < health) {
+			float lost = health - now;
+			emit("hurt", () -> map("health", now, "lost", lost));
+		}
+		health = now;
+		if (p.isDeadOrDying() && !dead) emit("death", () -> PlayerApi.pos(p.position()));
+		dead = p.isDeadOrDying();
+		if (p.containerMenu != menu) {
+			menu = p.containerMenu;
+			boolean open = menu != p.inventoryMenu;
+			emit("menu", () -> map("open", open));
+		}
+		if (items == null || changes != p.getInventory().getTimesChanged()) {
+			changes = p.getInventory().getTimesChanged();
+			Map<String, Integer> have = count(p);
+			if (items != null) {
+				Map<String, Integer> before = items;
+				have.forEach((id, n) -> {
+					int more = n - before.getOrDefault(id, 0);
+					if (more > 0) emit("item", () -> map("id", id, "count", more, "total", n));
+				});
+			}
+			items = have;
+		}
+	}
+
+	private static Map<String, Integer> count(LocalPlayer p) {
+		Map<String, Integer> out = new HashMap<>();
+		for (int i = 0; i < 36; i++) {
+			ItemStack s = p.getInventory().getItem(i);
+			if (!s.isEmpty()) out.merge(Items.shorten(BuiltInRegistries.ITEM.getKey(s.getItem())), s.getCount(), Integer::sum);
+		}
+		return out;
+	}
+}

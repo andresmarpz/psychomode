@@ -1,0 +1,152 @@
+package dev.psychomode.act;
+
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.util.Mth;
+import net.minecraft.world.level.block.LiquidBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
+
+import java.util.function.Predicate;
+
+/** Where to look to have something under the crosshair. */
+public final class Sight {
+	private Sight() {}
+
+	/** What the crosshair is on, as the game will see it this tick. */
+	public static HitResult crosshair(LocalPlayer p) {
+		return p.raycastHitResult(1, p);
+	}
+
+	public static BlockHitResult crosshairBlock(LocalPlayer p) {
+		return crosshair(p) instanceof BlockHitResult b && b.getType() == HitResult.Type.BLOCK ? b : null;
+	}
+
+	public static Entity crosshairEntity(LocalPlayer p) {
+		return crosshair(p) instanceof EntityHitResult e ? e.getEntity() : null;
+	}
+
+	/** How far the player would fall if a block were gone; 0 when something else holds them. */
+	static int drop(LocalPlayer p, BlockPos gone) {
+		if (!p.onGround() || p.getAbilities().flying || gone.getY() > p.getBlockY() || gone.getY() < p.getBlockY() - 2) return 0;
+		AABB box = p.getBoundingBox();
+		int x0 = Mth.floor(box.minX + 1e-4), x1 = Mth.floor(box.maxX - 1e-4), z0 = Mth.floor(box.minZ + 1e-4), z1 = Mth.floor(box.maxZ - 1e-4);
+		if (gone.getX() < x0 || gone.getX() > x1 || gone.getZ() < z0 || gone.getZ() > z1) return 0;
+		int feet = Mth.floor(p.getY() - 0.01);
+		BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+		for (int y = feet; y > feet - 64; y--) {
+			for (int x = x0; x <= x1; x++) for (int z = z0; z <= z1; z++) {
+				at.set(x, y, z);
+				if (at.equals(gone)) continue;
+				BlockState s = p.level().getBlockState(at);
+				if (s.getFluidState().is(FluidTags.LAVA)) return 99;
+				if (s.getFluidState().is(FluidTags.WATER) || !s.getCollisionShape(p.level(), at).isEmpty()) return feet - y;
+			}
+		}
+		return 99;
+	}
+
+	/** Whether the way the player slides ends over a drop that hurts. */
+	static boolean slidesOff(LocalPlayer p) {
+		Vec3 v = p.getDeltaMovement();
+		if (!p.onGround() || p.getAbilities().flying || v.horizontalDistanceSqr() < 1e-4) return false;
+		BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+		int x = Mth.floor(p.getX() + v.x * 2.2), z = Mth.floor(p.getZ() + v.z * 2.2), feet = Mth.floor(p.getY() - 0.01);
+		for (int y = feet; y > feet - 4; y--) {
+			at.set(x, y, z);
+			BlockState s = p.level().getBlockState(at);
+			if (s.getFluidState().is(FluidTags.WATER) || !s.getCollisionShape(p.level(), at).isEmpty()) return false;
+		}
+		return true;
+	}
+
+	/** Whether a block is a fluid's source, which only a bucket can touch. */
+	static boolean source(BlockState s) {
+		return s.getBlock() instanceof LiquidBlock && s.getFluidState().isSource();
+	}
+
+	/** The fluid source or block the crosshair is on, as an empty bucket sees it. */
+	static BlockHitResult crosshairSource(LocalPlayer p) {
+		Vec3 eye = p.getEyePosition();
+		BlockHitResult hit = p.level().clip(new ClipContext(eye, eye.add(p.getLookAngle().scale(p.blockInteractionRange())), ClipContext.Block.OUTLINE, ClipContext.Fluid.SOURCE_ONLY, p));
+		return hit.getType() == HitResult.Type.BLOCK ? hit : null;
+	}
+
+	private static final double[] ACROSS = {0.5, 0.25, 0.75, 0.06, 0.94};
+
+	/**
+	 * The point of a block that can be seen and reached from {@code eye} and needs the smallest turn, or null.
+	 * {@code face} asks for one side; {@code good} may refuse a hit.
+	 */
+	public static Vec3 onBlock(LocalPlayer p, Vec3 eye, BlockPos pos, Direction face, Predicate<BlockHitResult> good) {
+		BlockState state = p.level().getBlockState(pos);
+		boolean source = source(state);
+		VoxelShape shape = source ? Shapes.box(0, 0, 0, 1, 0.88, 1) : state.getShape(p.level(), pos, CollisionContext.of(p));
+		if (shape.isEmpty()) return null;
+		double reach = p.blockInteractionRange() - 0.05;
+		Vec3 best = null;
+		double least = Double.MAX_VALUE;
+		for (AABB part : shape.toAabbs()) {
+			AABB box = part.move(pos);
+			for (Direction side : face == null ? Direction.values() : new Direction[] {face}) {
+				double plane = side.getAxisDirection() == Direction.AxisDirection.POSITIVE ? box.max(side.getAxis()) : box.min(side.getAxis());
+				double from = side.getAxis().choose(eye.x, eye.y, eye.z);
+				if ((from - plane) * side.getAxisDirection().getStep() <= 0) continue;
+				for (double u : ACROSS) {
+					for (double v : ACROSS) {
+						Vec3 at = switch (side.getAxis()) {
+							case X -> new Vec3(plane, lerp(box.minY, box.maxY, u), lerp(box.minZ, box.maxZ, v));
+							case Y -> new Vec3(lerp(box.minX, box.maxX, u), plane, lerp(box.minZ, box.maxZ, v));
+							case Z -> new Vec3(lerp(box.minX, box.maxX, u), lerp(box.minY, box.maxY, v), plane);
+						};
+						if (eye.distanceToSqr(at) > reach * reach) continue;
+						double turn = Camera.angleTo(p, at) + (u == 0.5 && v == 0.5 ? 0 : 2);
+						if (turn >= least) continue;
+						Vec3 past = at.add(at.subtract(eye).normalize().scale(0.02));
+						BlockHitResult hit = p.level().clip(new ClipContext(eye, past, ClipContext.Block.OUTLINE, source ? ClipContext.Fluid.SOURCE_ONLY : ClipContext.Fluid.NONE, p));
+						if (hit.getType() != HitResult.Type.BLOCK || !hit.getBlockPos().equals(pos)) continue;
+						if (face != null && hit.getDirection() != face || good != null && !good.test(hit)) continue;
+						least = turn;
+						best = at;
+					}
+				}
+			}
+		}
+		return best;
+	}
+
+	private static double lerp(double a, double b, double t) {
+		return a + (b - a) * t;
+	}
+
+	/** The point of an entity to look at: near its middle, nudged towards what is visible. Null when it is hidden. */
+	public static Vec3 onEntity(LocalPlayer p, Entity e) {
+		AABB box = e.getBoundingBox();
+		Vec3 eye = p.getEyePosition();
+		for (double up : new double[] {0.6, 0.85, 0.35, 0.95, 0.1}) {
+			for (double side : new double[] {0, 0.35, -0.35}) {
+				Vec3 flat = new Vec3(eye.z - e.getZ(), 0, e.getX() - eye.x);
+				Vec3 at = new Vec3(e.getX(), lerp(box.minY, box.maxY, up), e.getZ());
+				if (side != 0) at = at.add(flat.normalize().scale(side * box.getXsize()));
+				if (p.level().clip(new ClipContext(eye, at, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, p)).getType() == HitResult.Type.MISS) return at;
+			}
+		}
+		return null;
+	}
+
+	/** Whether nothing solid is between the player's eyes and an entity. */
+	public static boolean clear(LocalPlayer p, Entity e) {
+		return onEntity(p, e) != null;
+	}
+}

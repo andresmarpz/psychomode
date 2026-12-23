@@ -1,0 +1,102 @@
+package dev.psychomode.api;
+
+import dev.psychomode.engine.Engine;
+import dev.psychomode.engine.ScriptError;
+import dev.psychomode.script.Run;
+import net.minecraft.client.Minecraft;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.UnaryOperator;
+
+/** The functions of the game that scripts can call. What they do is documented in {@code psychomode/api.d.ts}. */
+public final class Api {
+	public interface Body {
+		Object run(Args a);
+	}
+
+	private record Function(String path, boolean async, Body body) {}
+
+	private static final List<Function> FUNCTIONS = new ArrayList<>();
+	private static final Set<Long> WORKING = new HashSet<>();
+	private static final ExecutorService WORKERS = Executors.newFixedThreadPool(2, r -> {
+		Thread t = new Thread(r, "Psychomode worker");
+		t.setDaemon(true);
+		t.setPriority(Thread.NORM_PRIORITY - 1);
+		return t;
+	});
+
+	static {
+		PlayerApi.register();
+		ItemsApi.register();
+		WorldApi.register();
+		SchematicApi.register();
+		UiApi.register();
+	}
+
+	private Api() {}
+
+	/** A function that answers at once. */
+	static void now(String path, Body body) {
+		FUNCTIONS.add(new Function(path, false, body));
+	}
+
+	/** A function that is awaited; its body gives the answer or {@link Engine#PENDING}. */
+	static void later(String path, Body body) {
+		FUNCTIONS.add(new Function(path, true, body));
+	}
+
+	/** The functions as the engine wants to know them. */
+	public static String table() {
+		StringBuilder s = new StringBuilder();
+		for (Function f : FUNCTIONS) s.append(f.async ? "a " : "s ").append(f.path).append('\n');
+		return s.toString();
+	}
+
+	public static List<String> paths() {
+		return FUNCTIONS.stream().map(Function::path).toList();
+	}
+
+	public static Object call(int function, Run run, long call, List<Object> args) {
+		Function f = FUNCTIONS.get(function);
+		return f.body.run(new Args(f.path, run, call, args));
+	}
+
+	/** Computes on another thread; {@code then} finishes on the client thread. */
+	static Object work(Args a, Callable<Object> job, UnaryOperator<Object> then) {
+		WORKING.add(a.call());
+		WORKERS.execute(() -> {
+			Object out;
+			try {
+				out = job.call();
+			} catch (Throwable t) {
+				out = t;
+			}
+			Object result = out;
+			Minecraft.getInstance().execute(() -> {
+				if (!WORKING.remove(a.call())) return;
+				Object value = result;
+				if (!(value instanceof Throwable)) {
+					try {
+						value = then.apply(value);
+					} catch (RuntimeException e) {
+						value = e;
+					}
+				}
+				if (value instanceof Throwable t && !(t instanceof ScriptError)) dev.psychomode.Psychomode.LOG.error("{} failed", a.function(), t);
+				Engine.resolve(a.call(), value);
+			});
+		});
+		return Engine.PENDING;
+	}
+
+	public static void cancel(long call) {
+		WORKING.remove(call);
+		UiApi.cancel(call);
+	}
+}

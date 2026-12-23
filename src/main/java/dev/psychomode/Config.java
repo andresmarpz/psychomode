@@ -1,0 +1,77 @@
+package dev.psychomode;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import net.fabricmc.loader.api.FabricLoader;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.TreeSet;
+
+/** The settings, kept in {@code config/psychomode.json}. */
+public final class Config {
+	public enum Corner { TOP_RIGHT, TOP_LEFT, BOTTOM_RIGHT, BOTTOM_LEFT }
+
+	public boolean overlay = true;
+	public Corner corner = Corner.TOP_RIGHT;
+	/** How eagerly the camera turns: about 3 divided by this is the time of a turn, in seconds. */
+	public float cameraSpeed = 24;
+	public int placesPerSecond = 8;
+	/** Movement keys take the controls back from scripts. */
+	public boolean takeover = true;
+	public boolean agents = true;
+	public int agentPort = 25599;
+	/** Scripts started when a world is entered. */
+	public TreeSet<String> autostart = new TreeSet<>();
+	/** The options chosen for each script. */
+	public Map<String, Map<String, Object>> params = new LinkedHashMap<>();
+
+	/** The hash of each bundled script as it was written, to know which ones the player has changed. */
+	public Map<String, String> installed = new LinkedHashMap<>();
+
+	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+	private static Config current;
+
+	private static Path file() {
+		return FabricLoader.getInstance().getConfigDir().resolve("psychomode.json");
+	}
+
+	public static Config get() {
+		if (current == null) current = load();
+		return current;
+	}
+
+	private static Config load() {
+		try {
+			if (Files.exists(file())) {
+				Config c = GSON.fromJson(Files.readString(file()), Config.class);
+				if (c != null) {
+					if (c.corner == null) c.corner = Corner.TOP_RIGHT;
+					if (c.autostart == null) c.autostart = new TreeSet<>();
+					if (c.params == null) c.params = new LinkedHashMap<>();
+					if (c.installed == null) c.installed = new LinkedHashMap<>();
+					c.cameraSpeed = Math.clamp(c.cameraSpeed, 4, 60);
+					c.placesPerSecond = Math.clamp(c.placesPerSecond, 1, 20);
+					return c;
+				}
+			}
+		} catch (IOException | RuntimeException e) {
+			Psychomode.LOG.warn("the settings could not be read; using the defaults", e);
+		}
+		return new Config();
+	}
+
+	public void save() {
+		try {
+			Files.createDirectories(file().getParent());
+			Path part = file().resolveSibling("psychomode.json.part");
+			Files.writeString(part, GSON.toJson(this));
+			Files.move(part, file(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+		} catch (IOException e) {
+			Psychomode.LOG.warn("the settings could not be saved", e);
+		}
+	}
+}

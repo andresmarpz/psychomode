@@ -1,0 +1,301 @@
+package dev.psychomode.act;
+
+import dev.psychomode.engine.ScriptError;
+import net.minecraft.client.gui.screens.recipebook.RecipeCollection;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.protocol.game.ServerboundSelectTradePacket;
+import net.minecraft.util.context.ContextMap;
+import net.minecraft.world.entity.player.StackedItemContents;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.CraftingMenu;
+import net.minecraft.world.inventory.MerchantMenu;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.crafting.display.RecipeDisplay;
+import net.minecraft.world.item.crafting.display.RecipeDisplayEntry;
+import net.minecraft.world.item.crafting.display.ShapedCraftingRecipeDisplay;
+import net.minecraft.world.item.crafting.display.ShapelessCraftingRecipeDisplay;
+import net.minecraft.world.item.crafting.display.SlotDisplayContext;
+import net.minecraft.world.level.block.Blocks;
+
+import java.util.function.Predicate;
+
+/** Moving items about in menus, a click or a few per tick. */
+public final class Menus {
+	private Menus() {}
+
+	private abstract static class InMenu extends Action {
+		InMenu() {
+			super(HANDS);
+		}
+
+		static void click(LocalPlayer p, int slot, int button, ContainerInput how) {
+			MC.gameMode.handleContainerInput(p.containerMenu.containerId, slot, button, how, p);
+		}
+
+		static boolean own(LocalPlayer p, Slot s) {
+			return s.container == p.getInventory();
+		}
+
+		static int count(LocalPlayer p, Predicate<ItemStack> what) {
+			int n = 0;
+			for (int i = 0; i < 36; i++) {
+				ItemStack s = p.getInventory().getItem(i);
+				if (what.test(s)) n += s.getCount();
+			}
+			return n;
+		}
+
+		/** An own slot with room for a stack: a started one first. */
+		static int room(LocalPlayer p, ItemStack s) {
+			int empty = -1;
+			for (Slot slot : p.containerMenu.slots) {
+				if (!own(p, slot) || !slot.mayPlace(s)) continue;
+				ItemStack there = slot.getItem();
+				if (there.isEmpty()) {
+					if (empty < 0) empty = slot.index;
+				} else if (ItemStack.isSameItemSameComponents(there, s) && there.getCount() + s.getCount() <= there.getMaxStackSize()) {
+					return slot.index;
+				}
+			}
+			return empty;
+		}
+	}
+
+	/** Moves items between the open container and the inventory. */
+	public static final class Transfer extends InMenu {
+		private final Predicate<ItemStack> what;
+		private final boolean take;
+		private final int into;
+		private int left;
+		private int moved;
+
+		public Transfer(Predicate<ItemStack> what, int count, boolean take, int into) {
+			this.what = what;
+			this.left = count;
+			this.take = take;
+			this.into = into;
+		}
+
+		@Override
+		protected boolean tick(LocalPlayer p) {
+			AbstractContainerMenu menu = p.containerMenu;
+			value = moved;
+			if (menu == p.inventoryMenu) {
+				if (age == 0) throw new ScriptError("NoMenu", "no container is open");
+				return true;
+			}
+			if (left <= 0 || !menu.getCarried().isEmpty()) return true;
+			for (Slot slot : menu.slots) {
+				if (own(p, slot) == take || !slot.hasItem() || !slot.mayPickup(p) || !what.test(slot.getItem()) || slot.index == into) continue;
+				int had = slot.getItem().getCount();
+				int went = had <= left && into < 0 ? whole(p, slot, had) : part(p, slot, had);
+				if (went <= 0) continue;
+				moved += went;
+				left -= went;
+				return false;
+			}
+			return true;
+		}
+
+		private int whole(LocalPlayer p, Slot slot, int had) {
+			click(p, slot.index, 0, ContainerInput.QUICK_MOVE);
+			return had - (what.test(slot.getItem()) ? slot.getItem().getCount() : 0);
+		}
+
+		/** Picks the stack up, puts some down one by one, and the rest back. */
+		private int part(LocalPlayer p, Slot from, int had) {
+			ItemStack stack = from.getItem().copy();
+			Slot to = null;
+			for (Slot s : p.containerMenu.slots) {
+				if (into >= 0 ? s.index != into : own(p, s) != take || !s.mayPlace(stack)) continue;
+				ItemStack there = s.getItem();
+				if (there.isEmpty() || ItemStack.isSameItemSameComponents(there, stack) && there.getCount() < Math.min(there.getMaxStackSize(), s.getMaxStackSize(there))) {
+					if (to == null || !there.isEmpty()) to = s;
+					if (!there.isEmpty()) break;
+				}
+			}
+			if (to == null) return 0;
+			int before = to.getItem().getCount();
+			click(p, from.index, 0, ContainerInput.PICKUP);
+			if (had <= left) click(p, to.index, 0, ContainerInput.PICKUP);
+			else for (int i = 0; i < left && !p.containerMenu.getCarried().isEmpty(); i++) click(p, to.index, 1, ContainerInput.PICKUP);
+			if (!p.containerMenu.getCarried().isEmpty()) click(p, from.index, 0, ContainerInput.PICKUP);
+			return to.getItem().getCount() - before;
+		}
+	}
+
+	/** Buys from the trader whose menu is open. */
+	public static final class Trade extends InMenu {
+		private final int index;
+		private final int times;
+		private int done;
+		private int asked = -1;
+
+		public Trade(int index, int times) {
+			this.index = index;
+			this.times = times;
+		}
+
+		@Override
+		protected boolean tick(LocalPlayer p) {
+			value = done;
+			if (!(p.containerMenu instanceof MerchantMenu menu)) {
+				if (age == 0) throw new ScriptError("NoMenu", "no trader's menu is open");
+				return true;
+			}
+			if (index < 0 || index >= menu.getOffers().size()) throw new ScriptError("there is no trade " + index);
+			if (done >= times || menu.getOffers().get(index).isOutOfStock()) return true;
+			if (asked < 0) {
+				menu.setSelectionHint(index);
+				menu.tryMoveItems(index);
+				p.connection.send(new ServerboundSelectTradePacket(index));
+				asked = age;
+				return false;
+			}
+			ItemStack result = menu.getSlot(2).getItem();
+			if (result.isEmpty() || !ItemStack.isSameItem(result, menu.getOffers().get(index).getResult())) {
+				if (age < asked + 12) return false;
+				if (done == 0) throw new ScriptError("NoItem", "not enough to pay for that trade");
+				return true;
+			}
+			if (age < asked + 2) return false;
+			// Paying often empties a slot, so room is looked for only now.
+			int to = room(p, result);
+			if (to < 0) throw new ScriptError("Full", "no room in the inventory");
+			click(p, 2, 0, ContainerInput.PICKUP);
+			click(p, to, 0, ContainerInput.PICKUP);
+			done++;
+			asked = -1;
+			return false;
+		}
+	}
+
+	/** Crafts with a recipe of the recipe book, at a crafting table within reach when it needs one. */
+	public static final class Craft extends InMenu {
+		private final Predicate<ItemStack> what;
+		private final String name;
+		private final int count;
+		private RecipeDisplayEntry recipe;
+		private int per;
+		private int before = -1;
+		private Action child;
+		private boolean opened;
+		private int asked = -1;
+		private int taken = -1;
+
+		public Craft(Object name, int count) {
+			this.what = Items.matching(name);
+			this.name = name.toString();
+			this.count = count;
+		}
+
+		/** The grid cells it needs: up to 4 fit in the inventory, 9 on a table. */
+		private static int size(RecipeDisplay d) {
+			return switch (d) {
+				case ShapedCraftingRecipeDisplay s -> Math.max(s.width(), s.height()) > 2 ? 9 : 4;
+				case ShapelessCraftingRecipeDisplay s -> s.ingredients().size();
+				default -> 99;
+			};
+		}
+
+		private void choose(LocalPlayer p) {
+			ContextMap context = SlotDisplayContext.fromLevel(p.level());
+			StackedItemContents have = new StackedItemContents();
+			p.getInventory().fillStackedContents(have);
+			boolean known = false;
+			recipe = null;
+			for (RecipeCollection c : p.getRecipeBook().getCollections()) {
+				for (RecipeDisplayEntry e : c.getRecipes()) {
+					if (size(e.display()) > 9) continue;
+					ItemStack result = e.display().result().resolveForFirstStack(context);
+					if (!what.test(result)) continue;
+					known = true;
+					if (!e.canCraft(have) || recipe != null && size(recipe.display()) <= size(e.display())) continue;
+					recipe = e;
+					per = result.getCount();
+				}
+			}
+			if (recipe == null) {
+				throw known ? new ScriptError("NoItem", "not enough to craft " + name)
+					: new ScriptError("NoRecipe", "the recipe book has no recipe for " + name + " yet; holding an ingredient teaches it");
+			}
+		}
+
+		@Override
+		protected boolean tick(LocalPlayer p) {
+			if (before < 0) {
+				before = count(p, what);
+				choose(p);
+			}
+			if (child != null) {
+				if (!runChild(child, p)) return false;
+				child = null;
+				opened = true;
+			}
+			int made = count(p, what) - before;
+			if (made >= count) return finish(p, made);
+			boolean big = size(recipe.display()) > 4;
+			boolean table = p.containerMenu instanceof CraftingMenu;
+			if (!table && (big || p.containerMenu != p.inventoryMenu)) {
+				if (p.containerMenu != p.inventoryMenu) p.closeContainer();
+				if (big) openTable(p);
+				return false;
+			}
+			if (asked < 0) {
+				// Leftovers of the last round are back by now, and may need another recipe.
+				try {
+					choose(p);
+				} catch (ScriptError e) {
+					if (made == 0) throw e;
+					return finish(p, made);
+				}
+				if (size(recipe.display()) > 4 && !table) return false;
+				// One request per set: several sets in the grid are crafted with one click.
+				int sets = Math.min(16, (count - made + per - 1) / per);
+				for (int i = 0; i < sets; i++) MC.gameMode.handlePlaceRecipe(p.containerMenu.containerId, recipe.id(), false);
+				asked = age;
+				taken = -1;
+				return false;
+			}
+			boolean ready = what.test(p.containerMenu.getSlot(0).getItem());
+			if (taken < 0) {
+				if (ready && age >= asked + 3) {
+					click(p, 0, 0, ContainerInput.QUICK_MOVE);
+					taken = age;
+				} else if (age > asked + 40) {
+					throw new ScriptError("Refused", "the server did not lay out the recipe for " + name);
+				}
+				return false;
+			}
+			if (age >= taken + 3 && !ready || age > taken + 20) asked = -1;
+			return false;
+		}
+
+		private void openTable(LocalPlayer p) {
+			if (opened) throw new ScriptError("NoTable", "the crafting table was closed");
+			BlockPos at = null;
+			BlockPos feet = p.blockPosition();
+			for (BlockPos b : BlockPos.betweenClosed(feet.offset(-5, -5, -5), feet.offset(5, 6, 5))) {
+				if (!p.level().getBlockState(b).is(Blocks.CRAFTING_TABLE) || at != null && b.distSqr(feet) >= at.distSqr(feet)) continue;
+				if (Sight.onBlock(p, p.getEyePosition(), b, null, null) != null) at = b.immutable();
+			}
+			if (at == null) throw new ScriptError("NoTable", "crafting " + name + " needs a crafting table within reach");
+			child = new Hands.Interact(at, null, true, null);
+			adopt(child);
+		}
+
+		private boolean finish(LocalPlayer p, int made) {
+			value = made;
+			if (opened && p.containerMenu != p.inventoryMenu) p.closeContainer();
+			return true;
+		}
+
+		@Override
+		protected void ended() {
+			if (child != null) body.camera.free(child);
+		}
+	}
+}
