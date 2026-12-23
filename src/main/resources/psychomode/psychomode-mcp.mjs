@@ -31,13 +31,12 @@ async function answer(request) {
   if (method === 'ping') return send(id, { result: {} })
   if (method === 'tools/list') return send(id, { result: { tools: known.tools } })
   if (method !== 'tools/call') return send(id, { error: { code: -32601, message: `no method ${method}` } })
-  if (params?.name === 'docs' && !params.arguments?.search) {
-    return send(id, { result: { content: [{ type: 'text', text: readFileSync(join(here, 'scripts', 'api.d.ts'), 'utf8') }] } })
-  }
   try {
     const { result, error } = await ask(request)
     send(id, error ? { error } : { result })
   } catch (error) {
+    // What scripts can do may also be read while the game is not running.
+    if (params?.name === 'docs') return send(id, { result: { content: [{ type: 'text', text: readFileSync(join(here, 'scripts', 'api.d.ts'), 'utf8') }] } })
     const why = error.cause?.code === 'ECONNREFUSED' || error.code === 'ENOENT' ? 'Minecraft with Psychomode is not running.' : `The game can't be reached: ${error.message}`
     send(id, { result: { isError: true, content: [{ type: 'text', text: why }] } })
   }

@@ -1,5 +1,5 @@
 // @name Guard
-// @description Fights monsters that come close, shoots creepers, and eats. Other scripts wait meanwhile.
+// @description Fights monsters that come close or shoot, keeps away from creepers, and eats. Other scripts wait meanwhile.
 // @param range number 5 How near a monster may come
 // @param retreat number 10 Health at which it backs off and eats
 // @param creepers boolean true Shoot creepers with a bow
@@ -7,34 +7,63 @@
 
 // These are left alone: they do nothing by themselves, or are too much for a sword.
 const PEACEFUL = ['enderman', 'zombified_piglin', 'piglin', 'warden', 'wither', 'ender_dragon', 'shulker']
+/** Hurt from afar. The second kind can't be walked up to. */
+const SHOOTERS = ['skeleton', 'stray', 'bogged', 'parched', 'pillager', 'witch'], FLYERS = ['blaze', 'ghast', 'breeze', 'phantom', 'vex']
 const PRIORITY = 10
 const FREE = ['air', 'short_grass', 'tall_grass', 'fern', 'snow', '*_flower', 'dandelion', 'poppy', 'torch', '*_carpet']
 const FALLS = [...FREE, 'water', 'lava', 'fire', 'magma_block', 'cactus', 'void_air', 'cave_air', 'powder_snow']
 
-const eyes = (e: Entity) => ({ x: e.x, y: e.y + e.height * 0.85, z: e.z })
-
 function threats() {
   return world.entities({ hostile: true, range: 16, visible: true }).filter((e) => !PEACEFUL.includes(e.type) && !e.tame)
 }
+const shoots = (e: Entity) => SHOOTERS.includes(e.type) || FLYERS.includes(e.type)
+/** Whether it is worth stopping other work for. */
+const matters = (e: Entity) => e.distance < (e.type === 'creeper' ? 7 : shoots(e) ? 14 : args.range)
+const canShoot = () => inventory.count('bow') > 0 && inventory.count('arrow') > 0
 
-/** Backs away from something, looking at it, to where there is firm ground. */
-async function backOff(from: Entity, ticks: number) {
+/** The height of firm ground near a height, or undefined. */
+function ground(x: number, y: number, z: number, steps: number[]) {
+  return steps.map((d) => Math.floor(y + 0.5) + d).find((h) => !world.is({ x, y: h - 1, z }, FALLS) && world.is({ x, y: h, z }, FREE) && world.is({ x, y: h + 1, z }, FREE))
+}
+
+/** The direction away from all of them, the near ones most, as an angle in the plane. */
+function awayFrom(all: Entity[]) {
   const me = player.pos()
-  const away = Math.atan2(me.z - from.z, me.x - from.x)
+  let x = 0, z = 0
+  for (const e of all) {
+    const d = Math.max(0.5, e.distance) ** 3
+    x += (me.x - e.x) / d
+    z += (me.z - e.z) / d
+  }
+  return Math.atan2(z, x)
+}
+
+/** The keys for a step away from them without turning around, where there is ground to step on. */
+function stepBack(all: Entity[]) {
+  const { x, y, z, yaw } = player.state()
+  const away = awayFrom(all)
+  for (const turn of [0, 0.6, -0.6, 1.2, -1.2, 1.7, -1.7]) {
+    const a = away + turn
+    if (![0.8, 1.6].every((d) => ground(Math.floor(x + Math.cos(a) * d), y, Math.floor(z + Math.sin(a) * d), [0, -1]) !== undefined)) continue
+    const side = Math.round(((((a * 180) / Math.PI - 90 - yaw) % 360) + 360) / 45) % 8
+    return [['forward'], ['forward', 'right'], ['right'], ['back', 'right'], ['back'], ['back', 'left'], ['left'], ['forward', 'left']][side]
+  }
+  return null
+}
+
+/** Runs off from them, until they are far enough or so many ticks have passed. */
+async function run(all: Entity[], far: number, ticks: number) {
+  const me = player.pos(), away = awayFrom(all)
   for (const turn of [0, 0.7, -0.7, 1.4, -1.4, 2.1, -2.1]) {
-    const x = Math.floor(me.x + Math.cos(away + turn) * 5), z = Math.floor(me.z + Math.sin(away + turn) * 5)
-    const y = [0, 1, -1, -2].map((d) => Math.floor(me.y + 0.5) + d).find((y) => !world.is({ x, y: y - 1, z }, FALLS) && world.is({ x, y, z }, FREE) && world.is({ x, y: y + 1, z }, FREE))
+    const x = Math.floor(me.x + Math.cos(away + turn) * 7), z = Math.floor(me.z + Math.sin(away + turn) * 7)
+    const y = ground(x, me.y, z, [0, 1, -1, -2])
     if (y === undefined) continue
-    let there = false
-    const walk = player.goTo({ x, y, z }, { minutes: 0.1 }).then(() => { there = true }, () => { there = true })
-    for (let i = 0; i < ticks && !there; i++) {
-      const e = world.entity(from)
-      if (e) player.look(e).catch(() => {})
-      await tick()
-    }
+    await Promise.race([
+      player.goTo({ x, y, z }, { minutes: 0.1 }).catch(() => {}),
+      until(() => all.every((e) => (world.entity(e)?.distance ?? 99) > far), ticks),
+    ])
     return
   }
-  await player.look(from)
 }
 
 async function shoot(target: Entity) {
@@ -52,38 +81,52 @@ async function shoot(target: Entity) {
 
 async function fight() {
   const weapon = inventory.count('*_sword') ? '*_sword' : inventory.count('*_axe') ? '*_axe' : null
+  let striking = false
   // It stops when nothing is near any more, and never follows far.
   for (let calm = 0; calm < 10;) {
     const me = player.state()
     if (me.dead) return
-    const all = threats()
-    const creeper = all.find((e) => e.type === 'creeper' && e.distance < 7)
-    if (creeper) {
-      calm = 0
-      if (args.creepers && creeper.distance > 4 && inventory.count('bow') && inventory.count('arrow')) await shoot(creeper)
-      else await backOff(creeper, 12)
-      continue
-    }
-    const foe = all.find((e) => e.type !== 'creeper' && e.distance < args.range)
+    const all = threats().filter(matters)
+    const [foe] = all
     if (!foe) {
       calm++
       await tick()
       continue
     }
     calm = 0
-    if (me.health <= args.retreat && foe.distance < 4) {
-      await backOff(foe, 10)
-      if (me.food < 20) await player.eat()
-      if (player.state().health <= args.retreat / 2) continue
-    }
-    if (weapon) player.hold(weapon)
-    if (foe.distance > 3) {
-      await Promise.all([player.look(eyes(foe)), tick(2)])
+    const close = all.filter((e) => e.distance < 5 && !(SHOOTERS.includes(e.type) && e.distance > 2))
+    const creeper = all.find((e) => e.type === 'creeper')
+    if (creeper?.fuse && creeper.distance < 6) {
+      await run([creeper], 7, 20)
       continue
     }
-    try {
-      await player.attack(foe)
-    } catch { /* it moved out of reach */ }
+    if (me.health <= args.retreat && me.food < 20 && !all.some((e) => shoots(e))) {
+      if (close.length) await run(all, 7, 40)
+      else await player.eat()
+      continue
+    }
+    if (!close.length && canShoot() && (foe.type !== 'creeper' || args.creepers)) {
+      if (foe.distance > 4) {
+        await shoot(foe)
+        continue
+      }
+    }
+    if (FLYERS.includes(foe.type) && foe.distance > 4) {
+      await run([foe], 16, 40)
+      continue
+    }
+    if (weapon) player.hold(weapon)
+    if (foe.distance < 4 && !striking) {
+      striking = true
+      player.attack(foe).catch(() => { /* it moved out of reach */ }).finally(() => { striking = false })
+    } else if (!striking) {
+      player.look(foe).catch(() => {})
+    }
+    // The arm reaches further than theirs: a step back while the weapon charges, and up to those that shoot.
+    const back = close.some((e) => e.distance < (e.type === 'creeper' ? 3.4 : 2.5)) ? stepBack(close) : null
+    if (back) await player.press(back, 2)
+    else if (SHOOTERS.includes(foe.type) && foe.distance > 2.5) await player.goTo(foe, { reach: 2, minutes: 0.02 }).catch(() => {})
+    else await tick()
   }
 }
 
@@ -92,9 +135,8 @@ while (true) {
   await tick(3)
   const me = player.state()
   if (me.dead || me.paused || container.state()) continue
-  const near = threats().some((e) => e.distance < (e.type === 'creeper' ? 7 : args.range))
   const hungry = me.food <= 14 || (me.health < 16 && me.food < 20)
-  if (near) {
+  if (threats().some(matters)) {
     ui.status('Fighting')
     await withBody(fight, { priority: PRIORITY })
     kept++

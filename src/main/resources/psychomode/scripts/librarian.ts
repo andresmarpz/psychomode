@@ -22,12 +22,16 @@ if (!stations.length) throw new Error('No villager without a job, and no librari
 
 const job = (s: Station) => world.entity(s.villager)?.profession
 const wanted = (t: Trade) => (t.result.enchantments?.[args.book] ?? 0) >= args.level && t.cost.count <= args.price
-let rolls = 0
+const spot = player.state().block
+let rolls = 0, lately = ticks()
 
 async function takeLectern(s: Station) {
   await player.mine(s.lectern)
   s.since = ticks()
-  if (!(await until(() => inventory.count('lectern') > 0, 15))) await pickUp('lectern', 5)
+  if (await until(() => inventory.count('lectern') > 0, 15)) return
+  await pickUp('lectern', 5)
+  // Back out of the lectern's place, before the villager leaves through it.
+  await player.goTo(spot)
 }
 
 /** Does the next thing at a station, if there is one to do. Returns the trade once it is kept. */
@@ -47,6 +51,7 @@ async function step(s: Station): Promise<Trade | null> {
   const { trades = [], xp = 0 } = container.state() ?? {}
   if (!trades.length) return null
   rolls++
+  lately = ticks()
   const hit = trades.find(wanted)
   if (hit || xp > 0) {
     if (hit && !xp) {
@@ -62,7 +67,8 @@ async function step(s: Station): Promise<Trade | null> {
   }
   container.close()
   await tick(2)
-  await takeLectern(s)
+  // The last one keeps his job.
+  if (rolls < args.rolls) await takeLectern(s)
   return null
 }
 
@@ -80,6 +86,8 @@ while (!found && stations.length && rolls < args.rolls) {
     }
     if (found) break
   }
+  // A villager without a bed or a way to the lectern, or one that got away, never takes the job.
+  if (ticks() - lately > 1800) throw new Error('For a minute and a half no villager has become a librarian')
   await tick()
 }
 if (found) ui.toast('Librarian roller', `${args.book} ${found.result.enchantments![args.book]} for ${found.cost.count} emeralds after ${rolls} rolls`)

@@ -8,10 +8,12 @@
 //   node dev/game.mjs watch <name> [seconds]      follows a script until it ends or stands still for a minute
 //   node dev/game.mjs status|stop [name]
 //   node dev/game.mjs shot <file.png>
+//   node dev/game.mjs proxy                       asks it through psychomode-mcp.mjs, as agents do
 //   node dev/game.mjs test [name ...]             runs the scripts in dev/tests; each must end with ALL OK
 import { execFileSync, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -71,7 +73,9 @@ async function up(options) {
   for (const old of ['psychomode/scripts', 'config/psychomode.json', 'client.log']) rmSync(join(run, old), { recursive: true, force: true })
   // Script internals are on, as nobody is there to allow them.
   mkdirSync(join(run, 'config'), { recursive: true })
-  writeFileSync(join(run, 'config', 'psychomode.json'), '{ "internals": true }')
+  writeFileSync(join(run, 'config', 'psychomode.json'), '{ "internals": true, "autostart": ["test/auto"] }')
+  mkdirSync(join(run, 'psychomode', 'scripts', 'test'), { recursive: true })
+  writeFileSync(join(run, 'psychomode', 'scripts', 'test', 'auto.ts'), "// @description Starts by itself, for the tests\n'started'\n")
   writeFileSync(log, '')
   if (windows) {
     // Made by Windows itself, it outlives the shell this runs in, and its console stays hidden, as do those of its children.
@@ -124,13 +128,48 @@ async function watch(name, seconds) {
   }
 }
 
+/** Talks to the game as an agent does, through the program that stands in between. */
+async function proxy() {
+  const child = spawn(process.execPath, [join(run, 'psychomode', 'psychomode-mcp.mjs')], { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true })
+  const answers = new Map()
+  createInterface({ input: child.stdout }).on('line', (l) => { const a = JSON.parse(l); answers.get(a.id)?.(a) })
+  let id = 0
+  const ask = (method, params) => new Promise((resolve, reject) => {
+    answers.set(++id, resolve)
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
+    setTimeout(() => reject(new Error(`no answer to ${method}`)), 20_000).unref()
+  })
+  const tool = async (name, args) => (await ask('tools/call', { name, arguments: args })).result.content[0]
+  try {
+    const checks = {
+      initialize: async () => (await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } })).result.serverInfo.name,
+      'tools/list': async () => ['status', 'run', 'docs', 'save', 'stop', 'screenshot'].every((n) => tools.includes(n)),
+      docs: async () => (await tool('docs', {})).text.includes('declare const player'),
+      'docs with a search': async () => (await tool('docs', { search: 'smelt' })).text.includes('smelt('),
+      'docs of the library': async () => (await tool('docs', {})).text.includes("from './lib.ts'"),
+      run: async () => /^result: 42$/m.test((await tool('run', { code: '6 * 7', wait: 10 })).text),
+      'an error with its line': async () => /line 2/.test((await tool('run', { code: 'const a = 1\nnull.b', wait: 10 })).text),
+      screenshot: async () => (await tool('screenshot', {})).data.length > 1000,
+      'no such method': async () => (await ask('nothing')).error.code === -32601,
+    }
+    const tools = (await ask('tools/list')).result.tools.map((t) => t.name)
+    const failed = []
+    for (const [name, fn] of Object.entries(checks)) if (!(await fn().catch((e) => { console.log(e.message) }))) failed.push(name)
+    console.log(failed.length ? `FAIL proxy: ${failed.join(', ')}` : 'ok   the proxy for agents')
+    return !failed.length
+  } finally {
+    child.kill()
+  }
+}
+
 async function test(names) {
   const tests = join(root, 'dev', 'tests')
-  // The library as it is now, without a new start.
-  copyFileSync(join(root, 'src/main/resources/psychomode/scripts/lib.ts'), join(run, 'psychomode/scripts/lib.ts'))
+  // The bundled scripts as they are now, without a new start.
+  const bundled = join(root, 'src/main/resources/psychomode/scripts')
+  for (const file of readdirSync(bundled)) copyFileSync(join(bundled, file), join(run, 'psychomode/scripts', file))
   for (const file of readdirSync(join(tests, 'scripts'))) await text('save', { name: `test/${file}`, code: readFileSync(join(tests, 'scripts', file), 'utf8') })
   const files = names.length ? names.map((n) => `${n}.ts`) : readdirSync(tests).filter((f) => f.endsWith('.ts')).sort()
-  let bad = 0
+  let bad = names.length || await proxy() ? 0 : 1
   for (const file of files) {
     const out = await text('run', { code: readFileSync(join(tests, file), 'utf8'), wait: 300, name: `test ${file.slice(0, -3)}` })
     const good = /^ALL OK$/m.test(out)
@@ -151,10 +190,11 @@ const commands = {
   status: async () => console.log(await text('status', rest[0] ? { script: rest[0] } : {})),
   stop: async () => console.log(await text('stop', rest[0] ? { script: rest[0] } : {})),
   shot: async () => writeFileSync(rest[0], Buffer.from((await call('screenshot')).data, 'base64')),
+  proxy,
   test: () => test(rest),
 }
 if (!commands[what]) {
-  console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 12).map((l) => l.slice(3)).join('\n'))
+  console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 13).map((l) => l.slice(3)).join('\n'))
   process.exit(what ? 1 : 0)
 }
 await commands[what]()

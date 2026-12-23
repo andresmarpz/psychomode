@@ -4,6 +4,7 @@
 // @param shape choice(wall|floor) wall
 // @param length number 12 How long
 // @param height number 3 How high, or how deep a floor is
+import { FILLERS, FREE, clear } from './lib.ts'
 
 const from = player.target()
 if (!from || 'entity' in from) throw new Error('Look at the block where it should begin')
@@ -19,23 +20,29 @@ for (let h = 0; h < args.height; h++) {
     // Every other row runs back, so nobody walks a row for nothing.
     const l = h % 2 ? args.length - 1 - i : i
     const at = args.shape === 'floor' ? { x: from.x + rx * l + fx * h, y: from.y, z: from.z + rz * l + fz * h } : { x: from.x + rx * l, y: from.y + 1 + h, z: from.z + rz * l }
-    if (!world.is(at, args.block)) blocks.push({ ...at, block: args.block })
+    // What is there already stays, such as the ground a floor begins at.
+    if (world.is(at, FREE)) blocks.push({ ...at, block: args.block })
   }
 }
 const need = blocks.length
 if (inventory.count(args.block) < need) ui.toast('Wall', `${need} ${args.block} are needed, ${inventory.count(args.block)} are there`)
 
-let running = true
-const building = player.build(blocks, { patience: 60 }).finally(() => { running = false })
-while (running) {
-  const rest = blocks.filter((b) => !world.is(b, args.block))
-  ui.status(`${need - rest.length} of ${need}`, 1 - rest.length / need)
-  const me = player.pos()
-  // It builds what is near; the walk leads to the next one that is not.
-  const next = rest.find((b) => Math.hypot(b.x + 0.5 - me.x, b.y - me.y - 1, b.z + 0.5 - me.z) > 3.5) ?? rest[0]
-  if (next) await player.goTo([next], { build: true }).catch(() => player.goTo(next, { reach: 3 })).catch(() => {})
-  await tick(4)
+const rest = () => blocks.filter((b) => !world.is(b, args.block))
+/** To where most of it can be placed, on scaffolding when it is too high. */
+const go = () => player.goTo(rest(), { build: true }).catch(() => player.goTo(rest(), { build: true, place: FILLERS })).then(() => true, () => false)
+
+let out: string[] = []
+for (let idle = 0; rest().length && idle < 3;) {
+  const before = rest().length
+  ui.status(`${need - before} of ${need}`, 1 - before / need)
+  if (await go()) {
+    out = (await player.build(rest(), { patience: 4, anyOrder: true })).missing
+    if (out.length) break
+  }
+  idle = rest().length < before ? 0 : idle + 1
+  if (idle) await tick(10)
 }
-const { placed, left, missing } = await building
-if (left) ui.toast('Wall', missing.length ? `Out of ${missing.join(', ')}` : `${left} blocks could not be placed`)
-placed
+await clear(player.scaffolding().filter((b) => !blocks.some((o) => o.x === b.x && o.y === b.y && o.z === b.z)))
+const left = rest().length
+if (left) ui.toast('Wall', out.length ? `Out of ${out.join(', ')}` : `${left} blocks could not be placed`)
+need - left

@@ -5,6 +5,8 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
+import com.google.gson.JsonSerializer;
 import com.mojang.blaze3d.platform.NativeImage;
 import dev.psychomode.Bundled;
 import dev.psychomode.Psychomode;
@@ -34,7 +36,9 @@ import java.util.concurrent.TimeoutException;
 final class Tools {
 	private Tools() {}
 
-	private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().serializeSpecialFloatingPointValues().create();
+	/** A script's numbers are all doubles; whole ones are written as such. */
+	private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().serializeSpecialFloatingPointValues()
+		.registerTypeAdapter(Double.class, (JsonSerializer<Double>) (d, type, c) -> d == Math.rint(d) && Math.abs(d) < 1e15 ? new JsonPrimitive(d.longValue()) : new JsonPrimitive(d)).create();
 	private static final int LONGEST = 24_000;
 
 	private static String resource(String name) {

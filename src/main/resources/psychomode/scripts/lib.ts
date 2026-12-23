@@ -17,11 +17,12 @@ export async function open(at: Pos) {
 export async function pickUp(items: Names = '*', range = 8) {
   const wanted = (e: Entity) => matches(items, e.item!.id)
   const given = new Set<number>()
-  const next = () => world.entities({ type: 'item', range }).find((e) => !given.has(e.id) && wanted(e))
-  await until(next, 8)
+  const around = () => world.entities({ type: 'item', range }).filter((e) => !given.has(e.id) && wanted(e))
+  await until(() => around().length, 8)
   while (inventory.free() > 0) {
-    const drop = next()
-    if (!drop) return
+    // One that still falls is left until it lies.
+    const drop = await until(() => { const all = around(); return !all.length || all.find((e) => Math.abs(e.motion.y) < 0.1) }, 40)
+    if (!drop || drop === true) return
     given.add(drop.id)
     try {
       // It may have rolled on while it was too new to be picked up: then right onto it.
@@ -44,7 +45,10 @@ export async function gather(blocks: Names, count: number, options: { item?: Nam
   while (inventory.count(item) < count) {
     options.onProgress?.(inventory.count(item))
     const found = (await world.find(blocks, { range: options.range ?? 48, limit: 64 })).filter((b) => !skip.has(key(b)))
-    if (!found.length) break
+    if (!found.length) {
+      await pickUp(item, 16)
+      break
+    }
     try {
       // Leaves are broken only when there is no other way, such as down from a tree.
       await player.goTo(found, { see: true }).catch((error) => {
