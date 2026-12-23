@@ -16,6 +16,7 @@ landed are in `docs/handoff/`.
 | `agent.ask`, `agent.tell`, the tools `answer` and `send` | Live tests pass, with `dev/agent.mjs` in the place of an agent. A real model in OpenCode, given only the tools, answered a question once, and once gave a running `gather` another block; once it did both in one job and built a wall of 24 blocks, in 111 s |
 | Events that wake an agent | `dev/wake.mjs` passes: test game, private OpenCode 2.6.7, a stand-in for the model. A question, a death, a failed, a stuck and a finished script each started one session, also with two projects open and after OpenCode or the game was closed in between. A real model made the automation from one sentence; the one that was woken met its provider's free limit, so no real model has handled an event yet |
 | Type checking of scripts, the Rust agent proxy, results as data | Live tests pass; the proxy worked in OpenCode, from Code Mode |
+| The memory of a world, its file | Unit tests pass, and `dev/memory.mjs` in the test game: a damaged file, another world of the same name, a file from before, and closing the game at once. Not tried: a Realm, a world in the local network, a server the game has no entry for |
 | Wire format, planner, who holds the character | Tear properties pass; each caught a planted bug, and two real bugs were found this way |
 | Schematic builder | Finishes the hut of the tests, 174 blocks with all of it in the inventory: 4 of 4 at 1x, nothing left over. Has not finished anything bigger: best 147 of 149 of the iron farm and 1075 of 1085 of the house |
 
@@ -74,6 +75,18 @@ The jar built from `6d67817` has no classes of the test game in it.
   Unit tests pass; not verified on a server. Scripts with internals can go around it.
 - Agents are on by default: the server listens on 127.0.0.1 from port 25599 and wants the token in `agent.json`. Any
   program that can read that file can play the character.
+- What is known of a world, with the marked areas, is kept by its folder and seed, by the Realm's id and which of its
+  worlds is open, or by the server's address. Worlds behind one address share it, unless their dimensions have other
+  names: the server sends a hash of the seed, but nothing keeps it from changing that, so it is not used. A world made
+  anew with the same folder and seed also gets what was there before.
+- Its file holds 250,000 letters, about 900 chests. When it is full, writing it costs the game's thread 0.4 ms, at worst
+  2.6; with a million letters, and before it had a thread of its own, that was 15 and 39. `memory.get()` for all of it
+  takes 9 ms, at worst 30, so it can still be seen as a hitch (`dev/bench/memory.ts`, 60 times each). For the next
+  change of the native interface: hand it over as one text, not value by value. Until then a script asks for single keys
+  in a loop.
+- An older jar of the mod does not find a memory that this one has used, and says nothing: the marked areas are missing
+  there. To bring it back, close the game and look in `psychomode/memory`: `<name>.moved` holds the name of the file
+  that has it now. Rename that file to `<name>.json`. What an older jar has written there itself has to be moved away first.
 - Text from other players (chat, signs, item names, books) reaches agents. That it stays data and never becomes an order
   is a convention for scripts and models, not something the mod enforces.
 - Scripts press the game's own inputs, but turn, click and place steadily (`placesPerSecond`, 8 by default, up to 20) and
@@ -112,8 +125,8 @@ The jar built from `6d67817` has no classes of the test game in it.
   automations begin again after about a minute.
 - Each event goes to one watch, the one that has been there longest; another gets it only if that one does not confirm
   it. The limits, 3 messages a minute and 20 an hour with some kept for questions and deaths, are in `agent/Wake.java`.
-- After a failure has woken an agent, the same one of that script wakes none for an hour, unless the script ended well or
-  ran for 2 minutes or more in between. Else an agent that only tries again would start others without end.
+- After a failure has woken an agent, the same one of that script wakes none for an hour, unless the script ended well
+  or ran for 2 minutes or more in between. Else an agent that only tries again would start others without end.
 - "Stuck" is no change for 5 minutes in how far a script says it is, so one that never says it is never stuck.
 - After an update OpenCode may show an agent the tools of the version before for one session: it keeps their list.
 - `scripts.send` with `retarget` reaches every script that listens, and its options are not checked; the tool `send` does

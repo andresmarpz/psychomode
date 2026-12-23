@@ -44,8 +44,9 @@ a job says which one it lacks and goes on with the rest. Blocks are only looked 
 sight, as everywhere in Psychomode.
 
 Areas are kept for each single-player world, server and Realm. Worlds of one server behind the same address, such as a
-lobby and a survival world, share them unless the server gives their dimensions other names: mark tightly there, and look
-with `do=show` before a job. When the mod can't find what was marked here before, it says so in the chat on joining.
+lobby and a survival world, share them unless the server gives their dimensions other names: mark tightly there, and
+look with `do=show` before a job. When the mod can't find what was marked here before, it says so in the chat
+on joining.
 ### Stock
 
 What is in each chest of the storage areas, remembered per world with the time it was seen, for all jobs together. A chest
