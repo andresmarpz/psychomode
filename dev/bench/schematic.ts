@@ -71,6 +71,8 @@ function look() {
 const job = () => scripts.list().find((s) => s.name === 'schematic')
 const tell = (why: string, every: number) => {
   console.log(`--- ${why}`)
+  console.log(`has ${inventory.items().map((i) => `${i.slot}: ${i.count} ${i.id}`).join(', ')}`)
+  console.log(`on the ground ${world.entities({ type: 'item', range: 32 }).map((e) => `${e.item!.count} ${e.item!.id} at ${e.x.toFixed(1)} ${e.y.toFixed(1)} ${e.z.toFixed(1)}`).join(', ')}`)
   for (const [i, l] of record.entries()) if (i % every === record.length % every) console.log(l)
 }
 on('death', () => { deaths++; tell('died', 5) })
