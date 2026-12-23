@@ -24,11 +24,11 @@ await tick(5)
 await check('smelts in several furnaces', async () => { const n = await smelt('sand', 40); return n === 40 && inventory.count('glass') === 40 || [n, inventory.count('glass')] })
 
 await arena()
-command('setblock 204 101 204 chest', 'setblock 196 101 204 chest[type=right]', 'setblock 197 101 204 chest[type=left]', 'setblock 200 101 206 barrel',
+command('setblock 204 101 204 chest', 'setblock 196 101 204 chest[type=left]', 'setblock 197 101 204 chest[type=right]', 'setblock 200 101 206 barrel',
   'item replace block 204 101 204 container.0 with iron_ingot 40', 'item replace block 204 101 204 container.5 with stick 7', 'item replace block 197 101 204 container.3 with iron_ingot 30', 'item replace block 200 101 206 container.0 with dirt 64')
 await tick(5)
-await check('a double chest is one', async () => (await chests()).length === 3 || (await chests()).map((c) => c.block))
-await check('looks into all', async () => { const s = await survey(); return s.iron_ingot.count === 70 && s.iron_ingot.chests.length === 2 && s.dirt.count === 64 || s })
+await check('a double chest is one', async () => (await chests(12)).length === 3 || await chests(12))
+await check('looks into all', async () => { const s = await survey(12); return s.iron_ingot.count === 70 && s.iron_ingot.chests.length === 2 && s.dirt.count === 64 || s })
 await check('fetches out of several', async () => { const m = await fetch({ iron_ingot: 50, stick: 9 }); return inventory.count('iron_ingot') === 50 && m.stick === 2 && Object.keys(m).length === 1 || m })
 await check('stashes with their like, and keeps some', async () => {
   command('give @s dirt 20', 'give @s bread 5')
@@ -44,6 +44,11 @@ await check('puts on the best armor', () => { const put = dress(); return put.jo
 await arena({ iron_pickaxe: 1 })
 command('fill 203 101 203 203 108 203 cobblestone', 'fill 204 108 203 207 108 203 cobblestone')
 await tick(5)
-await check('takes down a tower with an arm', async () => { const all = await world.find('cobblestone', { range: 14, limit: 99 }); return all.length === 12 && await clear(all, (to) => player.goTo(to, { see: true, dig: all, place: 'cobblestone' }).catch(() => false)) === 0 })
+await check('takes down a tower with an arm', async () => {
+  const tower = () => world.find('cobblestone', { range: 9, limit: 99, near: { x: 204, y: 104, z: 203 } })
+  const all = await tower()
+  const left = await clear(all)
+  return all.length === 12 && left === 0 && !(await tower()).length || [all.length, left, player.state().block, await tower()]
+})
 await arena()
 done()

@@ -13,12 +13,14 @@ export async function open(at: Pos) {
   return container.state()!
 }
 
-/** Walks over what lies on the ground nearby. */
+/** Walks over what lies on the ground nearby. What was mined just now takes a moment to appear. */
 export async function pickUp(items: Names = '*', range = 8) {
   const wanted = (e: Entity) => matches(items, e.item!.id)
   const given = new Set<number>()
+  const next = () => world.entities({ type: 'item', range }).find((e) => !given.has(e.id) && wanted(e))
+  await until(next, 8)
   while (inventory.free() > 0) {
-    const drop = world.entities({ type: 'item', range }).find((e) => !given.has(e.id) && wanted(e))
+    const drop = next()
     if (!drop) return
     given.add(drop.id)
     try {
@@ -221,8 +223,9 @@ export async function station(block: string, range = 16): Promise<{ at: Pos; don
     return {
       at,
       done: async () => {
-        await player.mine(at)
-        await pickUp(block, 4)
+        // Without a pickaxe nothing of a furnace would be left, so it stays.
+        await player.goTo(at, { see: true })
+        await player.mine(at, { drop: true }).then(() => pickUp(block, 4), (error) => { if (error.name !== 'NoTool') throw error })
       },
     }
   }
@@ -237,62 +240,71 @@ const FUELS: [string, number][] = [['coal', 8], ['charcoal', 8], ['coal_block', 
  * smelt('raw_iron', 32)   smelt('sand', 64, { fuel: 'charcoal' })
  */
 export async function smelt(item: string, count: number, options: { fuel?: string; range?: number; onProgress?: (done: number) => void } = {}) {
-  const fuels = FUELS.filter(([id]) => (options.fuel ? id === options.fuel : !matches(id, item)))
   const left = Math.min(count, inventory.count(item))
   if (!left) throw failure('NoItem', `no ${item} to cook`)
-  const range = options.range ?? 16
-  let own: (() => Promise<void>) | null = null
-  let furnaces: Pos[] = (await world.find('furnace', { range, limit: 8 })).slice(0, Math.ceil(left / 16))
-  if (!furnaces.length) {
-    const made = await station('furnace', range)
-    furnaces = [made.at]
-    own = made.done
+  const near = (await world.find('furnace', { range: options.range ?? 16, limit: 8 })).slice(0, Math.ceil(left / 16))
+  const own = near.length ? null : await station('furnace', options.range)
+  try {
+    return await cook(item, left, own ? [own.at] : near, options)
+  } finally {
+    await own?.done()
   }
-  /** One turn at a furnace: takes what is ready, and gives it what it lacks. */
-  const out = new Map<Pos, number>(furnaces.map((f) => [f, 0]))
-  let waiting = left, done = 0
+}
+
+async function cook(item: string, count: number, furnaces: Pos[], options: { fuel?: string; onProgress?: (done: number) => void } = {}) {
+  const fuels = FUELS.filter(([id]) => (options.fuel ? id === options.fuel : !matches(id, item)))
+  /** What is still to come out of each. */
+  const due = new Map<Pos, number>(furnaces.map((f) => [f, 0]))
+  let waiting = count, done = 0, burning = false
   const slot = (n: number) => container.state()?.items.find((i) => i.slot === n)
+  /** One turn at a furnace: takes what is ready, and gives it what it lacks. Things of others stay in it. */
   const tend = async (at: Pos) => {
     if (!container.state()) await open(at)
-    const ready = slot(2)
-    if (ready && out.get(at)! > 0) {
+    if (slot(2) && due.get(at)! > 0) {
       const got = await container.take(2)
       done += got
-      out.set(at, out.get(at)! - got)
+      due.set(at, due.get(at)! - got)
       options.onProgress?.(done)
     }
-    const cooking = slot(0)
-    if (waiting > 0 && !slot(2) && (!cooking && !out.get(at) || cooking?.id === item && out.get(at)! > 0)) {
-      const share = Math.min(waiting, 64 - (cooking?.count ?? 0), Math.ceil(left / furnaces.length))
-      const put = share > 0 ? await container.put(item, share, { slot: 0 }) : 0
+    const inside = slot(0)
+    if (waiting > 0 && !slot(2) && (due.get(at) ? !inside || inside.id === item : !inside)) {
+      // As much as whole pieces of fuel cook, so that none burns for nothing.
+      const each = Math.max(1, fuels.find(([id]) => inventory.count(id) > 0)?.[1] ?? 1)
+      const share = Math.min(waiting, 64 - (inside?.count ?? 0), Math.ceil(count / furnaces.length / each) * each)
+      const put = await container.put(item, share, { slot: 0 })
       waiting -= put
-      out.set(at, out.get(at)! + put)
+      due.set(at, due.get(at)! + put)
     }
-    if (!out.get(at) || slot(1) || container.state()!.burning && slot(0)!?.count <= 1) return
-    const fuel = fuels.find(([id]) => inventory.count(id) > 0)
-    if (!fuel) {
-      if (container.state()!.burning) return
-      throw failure('NoItem', 'nothing to burn in the furnace')
+    if (!due.get(at)) return
+    if (!slot(0)) {
+      // All is cooked; what is left of the fuel may be needed elsewhere.
+      if (!waiting && slot(1)) await container.take(1)
+    } else if (!slot(1) && !container.state()!.burning) {
+      const [id, each] = fuels.find(([id]) => inventory.count(id) > 0) ?? []
+      if (id && await container.put(id, Math.ceil(slot(0)!.count / each!), { slot: 1 })) await tick(3)
     }
-    await container.put(fuel[0], Math.ceil((slot(0)?.count ?? 1) / fuel[1]), { slot: 1 })
+    burning ||= container.state()!.burning! || !slot(0)
   }
   try {
-    for (let idle = 0; idle < 3;) {
-      const before = done + left - waiting
+    while (waiting > 0 || [...due.values()].some((n) => n > 0)) {
+      const before = done
+      burning = false
       for (const f of furnaces) {
+        if (!waiting && !due.get(f)) continue
         await tend(f)
         if (furnaces.length > 1) { container.close(); await tick(2) }
       }
-      const cooking = Math.max(...out.values())
-      if (!cooking && !waiting) break
-      if (!cooking && done + left - waiting === before) break
-      idle = done + left - waiting > before ? 0 : idle + 1
-      await tick(Math.min(furnaces.length > 1 ? 400 : 100, cooking * 200) + 10)
+      if (!burning && done === before) {
+        // Nothing goes on any more: back with what is not cooked.
+        for (const f of furnaces) if (due.get(f)) { if (!container.state()) await open(f); await container.take(0); container.close(); await tick(2) }
+        throw failure('NoItem', `nothing to burn for ${count - done} ${item}`)
+      }
+      const longest = Math.max(...due.values())
+      if (longest) await tick(Math.min(furnaces.length > 1 ? 400 : 100, longest * 200) + 5)
     }
   } finally {
     container.close()
     await tick(2)
-    await own?.()
   }
   return done
 }
@@ -301,9 +313,16 @@ export async function smelt(item: string, count: number, options: { fuel?: strin
  * Makes so many more of an item, and first what it is made of, at tables and furnaces nearby or own ones. False when
  * something is missing: inventory.plan({ [item]: count }).missing says what.
  */
-export async function make(item: string, count = 1, options: { range?: number } = {}) {
+export async function make(item: string, count = 1, options: { range?: number } = {}): Promise<boolean> {
   const goal = inventory.count(item) + count
-  let table: { at: Pos; done: () => Promise<void> } | null = null
+  const own = new Map<string, { at: Pos; done: () => Promise<void> }>()
+  /** Has a block to work at, or gives false when there is none and it can't be made. */
+  const at = async (block: string) => {
+    if (own.has(block)) return true
+    if (!inventory.count(block) && !(await world.find(block, { range: options.range ?? 16, limit: 1 })).length && !(await make(block, 1, options))) return false
+    own.set(block, await station(block, options.range))
+    return true
+  }
   try {
     for (let i = 0; i < 200; i++) {
       const left = goal - inventory.count(item)
@@ -313,19 +332,21 @@ export async function make(item: string, count = 1, options: { range?: number } 
       // Planned again after each step, as a table or furnace on the way takes something too.
       const { steps: [step], missing } = inventory.plan({ [item]: left }, { have })
       if (Object.keys(missing).length || !step) return false
-      if (step.at === 'furnace') {
+      if (step.at && !own.has(step.at)) {
+        if (!(await at(step.at))) return false
+      } else if (step.at === 'furnace') {
         const [input] = Object.keys(step.uses)
-        if (!(await smelt(input, step.uses[input], options))) return false
-      } else if (step.at && !table) {
-        if (!inventory.count(step.at) && !(await world.find(step.at, { range: options.range ?? 16, limit: 1 })).length && !(await make(step.at))) return false
-        table = await station(step.at, options.range)
+        const furnace = own.get('furnace')!.at
+        const more = (await world.find('furnace', { range: options.range ?? 16, limit: 8 })).filter((f) => place(f) !== place(furnace))
+        await cook(input, step.uses[input], [furnace, ...more].slice(0, Math.ceil(step.uses[input] / 16)))
       } else {
+        if (step.at) await player.goTo(own.get(step.at)!.at, { see: true })
         await inventory.craft(step.id, step.count)
       }
     }
     return false
   } finally {
-    await table?.done()
+    for (const s of own.values()) await s.done()
   }
 }
 
@@ -337,12 +358,16 @@ export const middle = (p: Pos) => ({ x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 })
 export const eyes = () => { const { x, y, z } = player.pos(); return { x, y: y + 1.62, z } }
 
 /**
- * Mines blocks from the top down, such as scaffolding, and with them the pillar it stands on. `reach` goes to one of
- * some blocks and gives false when it can't. Returns how many it could not get at.
+ * Mines blocks from the top down, such as scaffolding, and with them the pillar it stands on. What it puts down to climb
+ * it takes away too. `reach` goes to one of some blocks and gives false when it can't. Returns how many it could not get
+ * at.
  */
-export async function clear(blocks: Pos[], reach: (to: Pos[]) => Promise<unknown> = (to) => player.goTo(to, { see: true, dig: blocks }).catch(() => false)) {
+export async function clear(blocks: Pos[], reach?: (to: Pos[]) => Promise<unknown>) {
   const failed = (error: any) => { if (![...ELSEWHERE, 'Refused', 'Replaced'].includes(error.name)) throw error }
   const left = new Map(blocks.map((b) => [place(b), b]))
+  const before = new Set(player.scaffolding().map(place))
+  const mined = new Set(FILLERS)
+  reach ??= (to) => player.goTo(to, { see: true, dig: [...left.values()], place: true }).catch(failed)
   for (let failures = 0, fewest = Infinity, idle = 0; failures < 4 && idle < 8; idle++) {
     for (const [k, b] of left) if (world.is(b, FREE)) left.delete(k)
     if (left.size < fewest) idle = 0
@@ -353,9 +378,9 @@ export async function clear(blocks: Pos[], reach: (to: Pos[]) => Promise<unknown
     const under = (b: Pos) => b.x === at.x && b.z === at.z && b.y < at.y
     const near = [...left.values()].filter((b) => !under(b) && distance(middle(b), eye) < 4.7 && world.sees(b)).sort((a, b) => b.y - a.y || distance(middle(a), eye) - distance(middle(b), eye))
     if (near.length) {
-      let mined = 0
-      for (const b of near) await player.mine(b).then(() => { mined++ }, failed)
-      if (!mined) failures++
+      let some = false
+      for (const b of near) await player.mine(b).then((id) => { some = true; mined.add(id) }, failed)
+      if (!some) failures++
       continue
     }
     if (left.has(place({ ...at, y: at.y - 1 }))) {
@@ -368,7 +393,12 @@ export async function clear(blocks: Pos[], reach: (to: Pos[]) => Promise<unknown
       } catch (error) { failed(error) }
     }
     const top = Math.max(...[...left.values()].map((b) => b.y))
-    if (!(await reach([...left.values()].filter((b) => b.y > top - 3)))) failures++
+    if (!(await reach([...left.values()].filter((b) => b.y > top - 3)))) {
+      failures++
+      // What fell down may be what it takes to climb.
+      await pickUp([...mined])
+    }
+    for (const b of player.scaffolding()) if (!before.has(place(b))) left.set(place(b), b)
   }
   return left.size
 }

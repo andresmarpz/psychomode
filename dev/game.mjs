@@ -10,7 +10,7 @@
 //   node dev/game.mjs shot <file.png>
 //   node dev/game.mjs test [name ...]             runs the scripts in dev/tests; each must end with ALL OK
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -44,12 +44,12 @@ function games() {
 }
 
 async function down() {
-  for (const pid of games()) {
-    // Closing its window saves the world; one that hangs is killed.
-    if (windows) execFileSync('powershell', ['-NoProfile', '-Command', `$p = Get-Process -Id ${pid}; [void]$p.CloseMainWindow(); if (-not $p.WaitForExit(20000)) { Stop-Process -Id ${pid} -Force }`], { windowsHide: true })
-    else process.kill(pid)
-  }
-  for (let i = 0; i < 40 && games().length; i++) await wait(500)
+  if (!games().length) return
+  // It saves the world when it quits by itself; one that hangs is killed.
+  await call('run', { name: 'quit', code: "player.command('dev quit')", wait: 0 }).catch(() => {})
+  for (let i = 0; i < 20 && games().length; i++) await wait(1000)
+  for (const pid of games()) process.kill(pid, 'SIGKILL')
+  for (let i = 0; i < 20 && games().length; i++) await wait(500)
 }
 
 /** The game runs beside whatever its developer does: no window, no pointer taken, no sound. */
@@ -72,9 +72,20 @@ async function up(options) {
   // Script internals are on, as nobody is there to allow them.
   mkdirSync(join(run, 'config'), { recursive: true })
   writeFileSync(join(run, 'config', 'psychomode.json'), '{ "internals": true }')
-  const out = openSync(log, 'w')
-  const gradle = windows ? ['cmd', ['/c', '.\\gradlew.bat']] : ['./gradlew', []]
-  spawn(gradle[0], [...gradle[1], 'runClient', '--console=plain', ...options], { cwd: root, detached: !windows, stdio: ['ignore', out, out], windowsHide: true }).unref()
+  writeFileSync(log, '')
+  if (windows) {
+    // Made by Windows itself, it outlives the shell this runs in, and its console stays hidden, as do those of its children.
+    const quote = (s) => `'${s.replaceAll("'", "''")}'`
+    const home = process.env.JAVA_HOME ? `set "JAVA_HOME=${process.env.JAVA_HOME}"&& ` : ''
+    const line = `cmd /c "${home}.\\gradlew.bat runClient --console=plain ${options.join(' ')} > run\\client.log 2>&1"`
+    const start = `$s = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }
+      (Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = ${quote(line)}; CurrentDirectory = ${quote(root)}; ProcessStartupInformation = $s }).ReturnValue`
+    const failed = execFileSync('powershell', ['-NoProfile', '-Command', start], { windowsHide: true }).toString().trim()
+    if (failed !== '0') throw new Error(`Windows did not start it: ${failed}`)
+  } else {
+    const out = openSync(log, 'w')
+    spawn('./gradlew', ['runClient', '--console=plain', ...options], { cwd: root, detached: true, stdio: ['ignore', out, out] }).unref()
+  }
   const begun = Date.now()
   while (Date.now() - begun < 900_000) {
     await wait(1000)
@@ -115,6 +126,8 @@ async function watch(name, seconds) {
 
 async function test(names) {
   const tests = join(root, 'dev', 'tests')
+  // The library as it is now, without a new start.
+  copyFileSync(join(root, 'src/main/resources/psychomode/scripts/lib.ts'), join(run, 'psychomode/scripts/lib.ts'))
   for (const file of readdirSync(join(tests, 'scripts'))) await text('save', { name: `test/${file}`, code: readFileSync(join(tests, 'scripts', file), 'utf8') })
   const files = names.length ? names.map((n) => `${n}.ts`) : readdirSync(tests).filter((f) => f.endsWith('.ts')).sort()
   let bad = 0

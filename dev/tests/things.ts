@@ -61,7 +61,7 @@ await check('writes a book and reads it', async () => {
   const b = inventory.read(item('written_book')!.slot)
   return b?.title === 'Tales' && b.pages.join() === 'one,two' || b
 })
-await check('a line of sight', () => { const r = world.ray({ x: 202.5, y: 103, z: 200.5 }, { x: 202.5, y: 99, z: 200.5 }); return r?.block.startsWith('anvil') && r.face === 'up' && world.ray({ x: 200, y: 110, z: 200 }, { x: 201, y: 110, z: 200 }) === null || r })
+await check('a line of sight', () => { const r = world.ray({ x: 202.5, y: 103, z: 200.5 }, { x: 202.5, y: 99, z: 200.5 }); return /anvil/.test(r?.block ?? '') && r!.face === 'up' && world.ray({ x: 200, y: 110, z: 200 }, { x: 201, y: 110, z: 200 }) === null || r })
 await check('heights and the world', () => world.height(210, 210) === 101 && world.info().server === null && world.info().minY === -64 || [world.height(210, 210), world.info()])
 await check('what the server shows', async () => {
   command('bossbar add test "Big One"', 'bossbar set test players @s', 'bossbar set test value 50', 'scoreboard objectives add t dummy "Points"', 'scoreboard objectives setdisplay sidebar t', 'scoreboard players set Bob t 7', 'title @s title "Hey"')
@@ -107,6 +107,6 @@ await arena()
 command('setblock 203 101 203 red_bed[part=foot,facing=south]', 'setblock 203 101 204 red_bed[part=head,facing=south]')
 await tick(5)
 await check('nobody sleeps by day', async () => await rest() === false)
-await check('sleeps through the night', async () => { command('time set 14000'); await tick(25); const slept = await rest(); return slept && !world.time().dark || [slept, world.time()] })
+await check('sleeps through the night', async () => { command('gamerule advance_time true', 'time set 14000'); await tick(25); const slept = await rest(); await tick(25); command('gamerule advance_time false'); return slept && !world.time().dark || [slept, world.time()] })
 await arena()
 done()

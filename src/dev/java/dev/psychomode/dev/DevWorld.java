@@ -44,6 +44,10 @@ public final class DevWorld implements ClientModInitializer {
 				if (s != null) StringArgumentType.getString(c, "text").codePoints().forEach(k -> s.charTyped(new CharacterEvent(k)));
 				return 1;
 			})))
+			.then(literal("quit").executes(c -> {
+				Minecraft.getInstance().schedule(Minecraft.getInstance()::stop);
+				return 1;
+			}))
 			.then(literal("esc").executes(c -> {
 				Screen s = Minecraft.getInstance().gui.screen();
 				if (s != null) s.onClose();
