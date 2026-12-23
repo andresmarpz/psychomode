@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // The debug game of this folder, and the scripts that test the mod in it.
 //
+//   node dev/game.mjs build [gradle tasks]       builds, one copy of this repository at a time; the log is run/build.log
 //   node dev/game.mjs up [gradle options]         builds, starts the game again and waits until it is in the test world
 //   node dev/game.mjs installed                   the same with the jar in build/libs, outside Gradle, beside copies of the
 //                                                 player's own mods; for the other commands set PSYCHOMODE_RUN=run/installed
@@ -14,6 +15,7 @@
 //   node dev/game.mjs test [name ...]             runs the scripts in dev/tests; each must end with ALL OK
 import { execFileSync, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { constants, setPriority, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
@@ -36,8 +38,34 @@ async function call(name, args = {}) {
 }
 const text = async (name, args) => (await call(name, args)).text
 
-/** The processes of this folder's game: its command line names both the folder and the test world. */
-function games() {
+/** Beside the player's own game this computer has room for so many test games and builds, of all copies together. */
+const ROOM = { game: +(process.env.PSYCHOMODE_GAMES ?? 2), build: 1 }
+const alive = (pid) => { try { return process.kill(pid, 0) } catch { return false } }
+const places = (kind) => Array.from({ length: ROOM[kind] }, (_, i) => join(tmpdir(), 'psychomode-slots', `${kind}-${i}.json`))
+const holder = (file) => { try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return null } }
+
+/** Waits for room. A place is free again when its owner gives it back, or is gone. */
+async function take(kind) {
+  mkdirSync(join(tmpdir(), 'psychomode-slots'), { recursive: true })
+  for (let told = false; ; told = true) {
+    for (const file of places(kind)) {
+      const by = holder(file)
+      if (by && by.root !== root && !alive(by.pid) && !(kind === 'game' && games(by.root).length)) rmSync(file, { force: true })
+      if (by?.root === root) rmSync(file, { force: true })
+      try {
+        return writeFileSync(file, JSON.stringify({ root, pid: process.pid }), { flag: 'wx' })
+      } catch (e) {
+        if (e.code !== 'EEXIST') throw e
+      }
+    }
+    if (!told) console.log(`waiting for room for a ${kind}; held by ${places(kind).map((f) => holder(f)?.root).join(', ')}`)
+    await wait(5000)
+  }
+}
+const give = (kind) => { for (const file of places(kind)) if (holder(file)?.root === root) rmSync(file, { force: true }) }
+
+/** The processes of a folder's game: its command line names both the folder and the test world. */
+function games(root = resolve(dirname(fileURLToPath(import.meta.url)), '..')) {
   if (!windows) {
     const lines = execFileSync('ps', ['-axww', '-o', 'pid=,command=']).toString().split('\n')
     return lines.filter((l) => l.includes(root) && l.includes('-Dpsychomode.world=')).map((l) => parseInt(l))
@@ -48,7 +76,29 @@ function games() {
   return lines.filter((l) => l.includes('-Dpsychomode.world=') && [here, here.replaceAll('\\', '/')].some((r) => l.toLowerCase().includes(`${r}${r.includes('/') ? '/' : '\\'}`))).map((l) => parseInt(l))
 }
 
+async function build(tasks) {
+  await take('build')
+  try {
+    mkdirSync(join(root, 'run'), { recursive: true })
+    const file = join(root, 'run', 'build.log'), out = openSync(file, 'w')
+    const [program, first] = windows ? ['cmd.exe', ['/c', '.\\gradlew.bat']] : ['./gradlew', []]
+    // A daemon of its own would keep running, and with it the priority of whoever started it.
+    const child = spawn(program, [...first, ...(tasks.length ? tasks : ['build']), '--no-daemon', '--console=plain'], { cwd: root, windowsHide: true, stdio: ['ignore', out, out] })
+    const code = await new Promise((done) => child.on('exit', done))
+    const said = readFileSync(file, 'utf8').split('\n')
+    console.log(code ? said.filter((l) => /error|FAILED|warning:|went wrong|^\s+at .*psychomode/.test(l)).slice(0, 60).join('\n') || said.slice(-20).join('\n') : said.findLast((l) => l.startsWith('BUILD')))
+    process.exitCode = code ? 1 : 0
+  } finally {
+    give('build')
+  }
+}
+
 async function down() {
+  await quit()
+  give('game')
+}
+
+async function quit() {
   if (!games().length) return
   // It saves the world when it quits by itself; one that hangs is killed.
   await call('run', { name: 'quit', code: "player.command('dev quit')", wait: 0 }).catch(() => {})
@@ -108,6 +158,7 @@ function startInstalled() {
 
 async function up(options) {
   await down()
+  await take('game')
   mkdirSync(run, { recursive: true })
   if (options.some((o) => o.includes('psychomode.show'))) throw new Error('the window stays hidden')
   quiet()
@@ -134,11 +185,18 @@ async function up(options) {
     spawn('./gradlew', ['runClient', '--console=plain', ...options], { cwd: root, detached: true, stdio: ['ignore', out, out] }).unref()
   }
   const begun = Date.now()
+  let low = false
   while (Date.now() - begun < 900_000) {
     await wait(1000)
     const said = readFileSync(log, 'utf8')
+    // Windows starts it, so it does not have the priority of this program.
+    if (!low && /Using graphics backend/.test(said)) {
+      for (const pid of games()) setPriority(pid, constants.priority.PRIORITY_BELOW_NORMAL)
+      low = true
+    }
     if (/BUILD FAILED|Game crashed|has crashed|---- Minecraft Crash|Incompatible mods|Exception in thread "main"/.test(said)) {
       console.log(said.split('\n').filter((l) => /error:|\^|symbol|location|ERROR|Exception|went wrong|at .*psychomode/.test(l)).slice(0, 60).join('\n'))
+      await down()
       process.exit(1)
     }
     if (/Using graphics backend (?!OpenGL)/.test(said)) {
@@ -228,8 +286,11 @@ async function test(names) {
   process.exitCode = bad ? 1 : 0
 }
 
+// The player's own game comes first.
+setPriority(constants.priority.PRIORITY_BELOW_NORMAL)
 const [what, ...rest] = process.argv.slice(2)
 const commands = {
+  build: () => build(rest),
   up: () => up(rest),
   installed: () => up([]),
   down,
@@ -243,7 +304,7 @@ const commands = {
   test: () => test(rest),
 }
 if (!commands[what]) {
-  console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 15).map((l) => l.slice(3)).join('\n'))
+  console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 16).map((l) => l.slice(3)).join('\n'))
   process.exit(what ? 1 : 0)
 }
 await commands[what]()

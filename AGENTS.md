@@ -32,6 +32,8 @@ The user plays Minecraft on this computer while you work, on a Realm with friend
 - Shared code (`act/`, `nav/`, `lib.ts`, `base.ts`, `guard.ts`) needs the full live suite before it is handed over.
   Say which shared files you change, so nobody else edits them meanwhile.
 - `git add` files by name. Commit what works at once. Say a push is out only after it is.
+- A thread tells the coordinating one when a slice is ready: branch, commit, suites passed on that commit, what is not
+  verified, shared files changed. Then it goes on with the next slice.
 - When you stop, write `docs/handoff/<branch>.md`: what is verified and how, what is not, what is broken, what is next.
   No paths of this computer in it. When the branch lands, move what still holds into `docs/STATUS.md` and delete it.
 
@@ -88,6 +90,8 @@ The user plays Minecraft on this computer while you work, on a Realm with friend
 - Read the game's own sources before you design around it: villagers walk to a lectern by themselves, and a rail router
   was written and tested before anyone looked.
 - What a job has to build, build once by the job's own means. `/setblock` hid a stall that can't be built in survival.
+- Measure a job before and after a change with its benchmark in `dev/bench`, change one thing at a time, and add the row to
+  `docs/BENCHMARKS.md`. Never tune to one schematic, seed or layout.
 - After a change to movement or the builder, run one whole real job. Most of their bugs showed only there.
 - Write the whole test output to a file and filter what you show. A filter once hid the names of 13 failed checks.
 - When a kind of block changes meaning, list every rule that used the old one.
@@ -120,17 +124,20 @@ $env:JAVA_HOME='C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot'; $en
 
 | | |
 |---|---|
-| `cmd /c ".\gradlew.bat build --console=plain > run\build.log 2>&1"` | Engine, proxy, Java tests, the jar |
+| `node dev/game.mjs build [tasks]` | Engine, proxy, Java tests, the jar; the log is `run/build.log` |
 | `cd native; cargo test --release --locked` | Engine and type checker; the proxy's tests are in `native/mcp` |
 | `node --test src/test/scripts/*.test.ts` | Planners and whole jobs, without the game |
 | `node dev/game.mjs up`, `test [names]`, `down` | Test game from the sources, and the live suite |
-| `gradlew build devClasses`, then `node dev/game.mjs installed` | The real jar beside copies of the user's mods. For `test` and `down` then set `$env:PSYCHOMODE_RUN='run/installed'` |
+| `node dev/game.mjs build build devClasses`, then `node dev/game.mjs installed` | The real jar beside copies of the user's mods. For `test` and `down` then set `$env:PSYCHOMODE_RUN='run/installed'` |
 | `gradlew tearHost`, then in `dev/tear`: `npm.cmd ci`, `node node_modules\bun\install.js`, `node run.mjs` | Tear properties |
 
 - Order: type check and unit tests, then one live test, then the full suite once before a commit to shared code.
 - **In the background**: native builds (8 to 14 minutes cold, 2 to 5 after a change), and the full live suite (11 minutes).
-  A command in front is cut off at 10. Set `(Get-Process -Id $PID).PriorityClass='BelowNormal'` first: the user is playing.
-- Not several cold Rust builds at the same time, and no edits to sources while a build runs.
+  A command in front is cut off at 10.
+- **The computer is shared**: one build and two test games at a time, over all threads. `build` and `up` wait for a place
+  and run below normal priority; never build another way beside them. `down` as soon as you stop testing.
+- In a new worktree, first copy `native/target` and `native/mcp/target` from another one with `robocopy /E`: the first build
+  then takes a minute. No edits to sources while a build runs.
 - Batch changes to the native interface. Each costs a rebuild and makes older libraries useless.
 - Stop at the first step that fails. A failed restart followed by tests against the old game cost more than once.
 
