@@ -38,6 +38,9 @@ public final class Menus {
 	}
 
 	private abstract static class InMenu extends Action {
+		/** Ticks after which a server that does not answer is given up. */
+		static final int LATE = 1200;
+
 		InMenu() {
 			super(HANDS);
 		}
@@ -75,19 +78,35 @@ public final class Menus {
 		}
 	}
 
-	/** Moves items between the open container and the inventory. */
+	/**
+	 * Moves items between the open container and the inventory. What the client shows after a click is its own guess. When
+	 * somebody else changes the container meanwhile, the server sends what it had before the click, and the stack seems to
+	 * be back. So with others about it waits for the server at the end, and goes by what the inventory gained or lost.
+	 */
 	public static final class Transfer extends InMenu {
+		/** Two players at one chest are at most so far apart. */
+		private static final double NEAR = 10;
 		private final Predicate<ItemStack> what;
 		private final int from;
 		private final boolean take;
 		private final int into;
+		private final int goal;
 		private int left;
 		private int moved;
+		/** What the inventory had at first, and what it should have after the last click. */
+		private int first = -1;
+		private int expected;
+		private boolean unsure;
+		/** Since when it waits for the server, or -1. */
+		private int waits = -1;
+		private int since;
+		private boolean clicked;
 
 		/** @param from only out of this slot of the menu, or -1 */
 		public Transfer(Predicate<ItemStack> what, int from, int count, boolean take, int into) {
 			this.what = what;
 			this.from = from;
+			this.goal = count;
 			this.left = count;
 			this.take = take;
 			this.into = into;
@@ -101,7 +120,21 @@ public final class Menus {
 				if (age == 0) throw new ScriptError("NoMenu", "no container is open");
 				return true;
 			}
-			if (left <= 0 || !menu.getCarried().isEmpty()) return true;
+			int has = count(p, what);
+			if (first < 0) first = expected = has;
+			if (waits >= 0) {
+				if (!Server.answered(since) && age < waits + LATE) return false;
+				waits = -1;
+				unsure = false;
+				expected = has;
+				// What was picked up from the ground meanwhile does not count.
+				moved = Math.max(0, Math.min(moved, take ? has - first : first - has));
+				left = goal - moved;
+				value = moved;
+			}
+			if (has != expected) unsure = true;
+			if (unsure) return settle();
+			if (left <= 0 || !menu.getCarried().isEmpty()) return finish(p);
 			for (Slot slot : menu.slots) {
 				if (own(p, slot) == take || !slot.hasItem() || !slot.mayPickup(p) || !what.test(slot.getItem()) || slot.index == into || from >= 0 && slot.index != from) continue;
 				int had = slot.getItem().getCount();
@@ -109,9 +142,24 @@ public final class Menus {
 				if (went <= 0) continue;
 				moved += went;
 				left -= went;
+				since = Server.now();
+				clicked = true;
+				expected = count(p, what);
 				return false;
 			}
-			return true;
+			return finish(p);
+		}
+
+		private boolean settle() {
+			waits = age;
+			return false;
+		}
+
+		/** With somebody near who may have it open too, only once the server has told of the last clicks. */
+		private boolean finish(LocalPlayer p) {
+			if (!clicked || p.level().players().stream().noneMatch(o -> o != p && !o.isSpectator() && o.distanceToSqr(p) < NEAR * NEAR)) return true;
+			clicked = false;
+			return settle();
 		}
 
 		private int whole(LocalPlayer p, Slot slot, int had) {
@@ -189,8 +237,6 @@ public final class Menus {
 
 	/** Crafts, at a crafting table within reach when the recipe needs one. */
 	public static final class Craft extends InMenu {
-		/** Ticks after which a server that does not answer is given up. */
-		private static final int LATE = 1200;
 		private final Predicate<ItemStack> what;
 		private final String name;
 		private final int count;
