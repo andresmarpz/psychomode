@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // The debug game of this folder, and the scripts that test the mod in it.
 //
-//   node dev/game.mjs build [gradle tasks]       builds, one copy of this repository at a time; the log is run/build.log
+//   node dev/game.mjs build [gradle tasks]       builds, one copy of this repository at a time; the log is run/build.log.
+//                                                 `build first`, `up first` and `test first` go ahead of all who wait: only
+//                                                 for what lands on main or goes to the player
 //   node dev/game.mjs up [gradle options]         builds, starts the game again and waits until it is in the test world;
 //                                                 it draws 5 pictures a second, with fps=0 as many as the game does
 //   node dev/game.mjs speed <times>               runs the game's clock faster, or with 1 as usual
@@ -23,7 +25,8 @@
 //                                                 with ALL OK. What goes to main passes without speed too: long searches for a
 //                                                 way take more ticks then
 //   node dev/game.mjs test [speed=4] [games=3]    all of them, in games of its own that it starts and stops: the first when it is
-//                                                 its turn, others where there is room and nobody waits. No `up` before it
+//                                                 its turn, others where there is room and nobody waits. No `up` before it.
+//                                                 `test first` waits for each of its places, and keeps them to the end
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
@@ -39,7 +42,7 @@ const installed = process.argv[2] === 'installed', clean = installed && process.
 const run = installed ? join(root, 'run', clean ? 'clean' : 'installed') : resolve(root, process.env.PSYCHOMODE_RUN ?? 'run'), log = join(run, 'client.log')
 const windows = process.platform === 'win32'
 /** The games of a whole suite have a folder and a place each; any other is the one game of this copy. */
-const suites = join(root, 'run', 'suite'), me = run.startsWith(suites) ? run : root
+const suites = join(root, 'run', 'suite'), more = join(suites, 'more'), me = run.startsWith(suites) ? run : root
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
 async function call(name, args = {}) {
@@ -90,21 +93,23 @@ function waiting(kind) {
 
 /**
  * Waits for room, in the order of arrival. A place is free again when its owner gives it back, or is gone. With `now` it
- * waits for nobody, and gives false when there is no room or others were first.
+ * waits for nobody, and gives false when there is no room or others were first. With `first` it goes ahead of all others.
  */
-async function take(kind, now = false) {
-  const dir = join(tmpdir(), 'psychomode-slots'), ticket = `wait-${kind}-${Date.now()}-${process.pid}`
+async function take(kind, { now = false, first = false } = {}) {
+  // The line goes by these names, so a 0 for the time is before everyone, also for copies that don't know `first`.
+  const dir = join(tmpdir(), 'psychomode-slots'), ticket = `wait-${kind}-${first ? 0 : Date.now()}-${process.pid}`
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, ticket), me)
   try {
-    return await turn(kind, dir, ticket, now)
+    return await turn(kind, dir, ticket, now, first)
   } finally {
     rmSync(join(dir, ticket), { force: true })
   }
 }
 
-async function turn(kind, dir, ticket, now) {
+async function turn(kind, dir, ticket, now, first) {
   for (let told = false; ; told = true) {
+    if (first && me !== root && !wanted()) return false
     try { utimesSync(join(dir, ticket), new Date(), new Date()) } catch { writeFileSync(join(dir, ticket), me) }
     const before = waiting(kind).indexOf(ticket)
     const free = places(kind)
@@ -129,6 +134,8 @@ async function turn(kind, dir, ticket, now) {
     await wait(5000)
   }
 }
+/** Whether a suite still has enough to do for one more game, and goes on at all: it writes its number there. */
+const wanted = () => { try { return alive(+readFileSync(more, 'utf8')) } catch { return false } }
 /** Whether a folder's game runs; also when that can't be told, or its place would go to another. */
 const plays = (root) => { try { return games(root).length > 0 } catch { return true } }
 const give = (kind) => { for (const file of places(kind)) if (holder(file)?.root === me) rmSync(file, { force: true }) }
@@ -196,8 +203,9 @@ async function gradle(tasks) {
   return !code
 }
 
-async function build(tasks) {
-  await take('build')
+async function build(words) {
+  const tasks = words.filter((w) => w !== 'first')
+  await take('build', { first: words.includes('first') })
   try {
     process.exitCode = await gradle(tasks.length ? tasks : ['build']) ? 0 : 1
   } finally {
@@ -353,7 +361,7 @@ function startBuilt(fps) {
   if (failed !== '0') throw new Error(`Windows did not start it: ${failed}`)
 }
 
-/** `built`: it is built already; `now`: only if there is room at once, or it ends with 3. Other options are Gradle's. */
+/** `built`: it is built already; `now`: only if there is room at once, or it ends with 3; `first`: ahead of all who wait. Other options are Gradle's. */
 async function up(options) {
   const built = options.includes('built')
   // Who has a place keeps it, or each new build would go to the end of the line.
@@ -364,7 +372,7 @@ async function up(options) {
     await closeServer()
   } else {
     await down()
-    if (!await take('game', options.includes('now'))) process.exit(3)
+    if (!await take('game', { now: options.includes('now'), first: options.includes('first') })) process.exit(3)
   }
   if (clean) rmSync(run, { recursive: true, force: true })
   mkdirSync(run, { recursive: true })
@@ -383,7 +391,7 @@ async function up(options) {
   const asked = Date.now()
   if (installed) startInstalled()
   else {
-    if (!built && !await ready(options.filter((o) => o !== 'now' && !o.startsWith('fps=')))) {
+    if (!built && !await ready(options.filter((o) => o !== 'now' && o !== 'first' && !o.startsWith('fps=')))) {
       await down()
       process.exit(1)
     }
@@ -557,7 +565,7 @@ const stalls = (since) => since.flatMap(([file, from]) => {
 /** All tests, shared among several games of this copy. */
 async function suite(words) {
   const option = (name, or) => +(words.find((w) => w.startsWith(`${name}=`))?.split('=')[1] ?? or)
-  const most = option('games', 3), begun = Date.now(), seconds = (since) => (Date.now() - since) / 1000
+  const ahead = words.includes('first'), most = option('games', 3), begun = Date.now(), seconds = (since) => (Date.now() - since) / 1000
   await down()
   if (!await ready()) { process.exitCode = 1; return }
   // How long each took the last time; of a new one its length says a little.
@@ -568,6 +576,9 @@ async function suite(words) {
   const again = new Set(), bad = []
   let left = queue.length, proxied = false
   mkdirSync(join(suites, 'logs'), { recursive: true })
+  /** Whether what is left is worth the start of one more game. */
+  const worth = () => queue.reduce((sum, f) => sum + long(f), 0) > 60 * most
+  writeFileSync(more, String(process.pid))
 
   /** Runs what is left in one game, until there is nothing more or someone else needs the place. */
   const plays = async (n) => {
@@ -575,7 +586,7 @@ async function suite(words) {
     // A new world is slow at first, as it is still being made.
     if (!existsSync(join(dir, 'saves')) && existsSync(world)) cpSync(world, join(dir, 'saves'), { recursive: true })
     const start = (...how) => other(dir, 'up', 'built', ...how)
-    const up = await start(...n > 1 ? ['now'] : [])
+    const up = await start(...ahead ? ['first'] : n > 1 ? ['now'] : [])
     if (up.code === 3) return
     if (up.code) throw new Error(`game ${n}: ${up.out}`)
     console.log(`game ${n} ${up.out.split('\n').at(-1)}`)
@@ -586,8 +597,9 @@ async function suite(words) {
         console.log(p.out)
         if (!/^ok /m.test(p.out)) bad.push('the proxy')
       }
-      while (queue.length && !(n > 1 && waiting('game').length)) {
+      while (queue.length && !(n > 1 && !ahead && waiting('game').length)) {
         const file = queue.shift(), since = Date.now()
+        if (!worth()) rmSync(more, { force: true })
         const { code, out } = await other(dir, 'test', `speed=${option('speed', 1)}`, file.slice(0, -3))
         writeFileSync(join(suites, 'logs', `${file}.log`), out)
         left--
@@ -613,8 +625,8 @@ async function suite(words) {
   // The others come and go with the room there is, and only while there is enough left to be worth a start.
   const more = Array.from({ length: most - 1 }, async (_, i) => {
     while (queue.length) {
-      if (queue.reduce((sum, f) => sum + long(f), 0) > 60 * most && !waiting('game').length) await plays(i + 2)
-      await Promise.race([first, wait(10_000)])
+      if (worth() && (ahead || !waiting('game').length)) await plays(i + 2)
+      await wait(2000)
     }
   })
   await Promise.all([first, ...more])
@@ -641,11 +653,11 @@ async function keep(name, out, begun, since) {
 
 async function test(words) {
   // In the player's own mods, and at a distance, one after the other in the game that is up.
-  if (!installed && run === join(root, 'run') && !words.some((w) => !/^(speed|games)=/.test(w))) return suite(words)
+  if (!installed && run === join(root, 'run') && !words.some((w) => !/^((speed|games)=|first$)/.test(w))) return suite(words)
   const far = words.find((w) => w.startsWith('delay='))
   if (far || words.some((w) => w.startsWith('server/'))) await server({ delay: +(far?.slice(6) ?? 0) })
   else await home()
-  const names = words.filter((w) => !/^(speed|delay)=/.test(w)), times = +(words.find((w) => w.startsWith('speed='))?.slice(6) ?? 1)
+  const names = words.filter((w) => !/^((speed|delay)=|first$)/.test(w)), times = +(words.find((w) => w.startsWith('speed='))?.slice(6) ?? 1)
   const tests = join(root, 'dev', 'tests')
   // The bundled scripts as they are now, without a new start.
   const bundled = join(root, 'src/main/resources/psychomode/scripts')
@@ -701,7 +713,7 @@ const commands = {
   test: () => test(rest),
 }
 if (!commands[what]) {
-  console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 21).map((l) => l.slice(3)).join('\n'))
+  console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 29).map((l) => l.slice(3)).join('\n'))
   process.exit(what ? 1 : 0)
 }
 await commands[what]()
