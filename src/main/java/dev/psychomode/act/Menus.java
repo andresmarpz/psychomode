@@ -189,6 +189,8 @@ public final class Menus {
 		private final java.util.ArrayDeque<Integer> cells = new java.util.ArrayDeque<>();
 		private List<Item> laid = List.of();
 		private int sets;
+		/** How many there are once the server has done what it was asked for. */
+		private int expected;
 
 		public Craft(Object name, int count) {
 			this.what = Items.matching(name);
@@ -237,6 +239,7 @@ public final class Menus {
 				// Several sets in the grid are crafted with one click.
 				sets = Math.min(Math.min(16, recipe.result().getMaxStackSize() / per), (count - made + per - 1) / per);
 				while (Recipes.assign(p, recipe, sets) == null) sets--;
+				expected = made + sets * per;
 				if (recipe.known() != null) {
 					for (int i = 0; i < sets; i++) MC.gameMode.handlePlaceRecipe(p.containerMenu.containerId, recipe.known().id(), false);
 				} else {
@@ -268,7 +271,8 @@ public final class Menus {
 				}
 				return false;
 			}
-			if (age >= taken + 3 && !ready || age > taken + 20 && Server.answered(since) || age > taken + LATE) asked = -1;
+			// The client guesses the first set only. To ask for more before the server has told of the others lays in too much.
+			if (made >= expected || age > taken + 20 && Server.answered(since) || age > taken + LATE) asked = -1;
 			return false;
 		}
 
