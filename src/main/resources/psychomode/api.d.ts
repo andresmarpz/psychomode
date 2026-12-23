@@ -430,7 +430,18 @@ declare const scripts: {
   send(type: string, value?: unknown): void
 }
 
-/** What a script remembers from one run to the next. */
+/**
+ * What all scripts together remember of this world or server, such as what is in the chests. Every world has its own.
+ * What is set replaces what was there, so give each thing a key of its own.
+ */
+declare const memory: {
+  get(key: string, otherwise?: any): any
+  get(): Record<string, any>
+  /** Without a value it is forgotten. */
+  set(key: string, value?: any): void
+}
+
+/** What a script remembers from one run to the next, in any world. */
 declare const store: {
   get(key: string, otherwise?: any): any
   get(): Record<string, any>

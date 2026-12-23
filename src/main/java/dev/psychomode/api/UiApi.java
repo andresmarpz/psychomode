@@ -17,6 +17,7 @@ import net.minecraft.gizmos.Gizmos;
 import net.minecraft.gizmos.TextGizmo;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.scores.DisplaySlot;
@@ -33,6 +34,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
@@ -43,7 +45,7 @@ import static dev.psychomode.api.Api.now;
 import static dev.psychomode.api.Args.map;
 import static dev.psychomode.api.Args.player;
 
-/** {@code ui}, {@code scripts} and {@code store}. */
+/** {@code ui}, {@code scripts}, {@code store} and {@code memory}. */
 public final class UiApi {
 	private UiApi() {}
 
@@ -123,7 +125,15 @@ public final class UiApi {
 			Map<String, Object> s = store(a.run());
 			if (a.has(1)) s.put(a.text(0), a.get(1));
 			else s.remove(a.text(0));
-			save(a.run(), s);
+			save(file(a.run()), s);
+			return null;
+		});
+		now("memory.get", a -> a.has(0) ? memory().getOrDefault(a.text(0), a.get(1)) : memory());
+		now("memory.set", a -> {
+			Map<String, Object> m = memory();
+			if (a.has(1)) m.put(a.text(0), a.get(1));
+			else m.remove(a.text(0));
+			save(memoryFile(world()), m);
 			return null;
 		});
 	}
@@ -217,25 +227,54 @@ public final class UiApi {
 	private static final Gson GSON = new GsonBuilder().serializeNulls().create();
 	private static final Map<String, Map<String, Object>> STORES = new HashMap<>();
 
+	/** The memory of the world that is open, for all scripts together. */
+	private static String remembered;
+	private static Map<String, Object> memory = new TreeMap<>();
+
+	/** A name for the world, or for the server: other worlds have others. */
+	private static String world() {
+		player();
+		Minecraft mc = Minecraft.getInstance();
+		var own = mc.getSingleplayerServer();
+		if (own != null) return "world " + own.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize().getFileName();
+		var server = mc.getCurrentServer();
+		return "server " + (server == null ? "" : server.ip.toLowerCase(Locale.ROOT));
+	}
+
+	private static Path memoryFile(String world) {
+		return Psychomode.dir().resolve("memory").resolve(world.replaceAll("[^\\w\\-]", "_") + "_" + Integer.toHexString(world.hashCode()) + ".json");
+	}
+
+	private static Map<String, Object> memory() {
+		String world = world();
+		if (!world.equals(remembered)) {
+			memory = read(memoryFile(world));
+			remembered = world;
+		}
+		return memory;
+	}
+
 	private static Path file(Run run) {
 		return Psychomode.dir().resolve("store").resolve(run.script.replaceAll("[^\\w\\-]", "_") + ".json");
 	}
 
-	@SuppressWarnings("unchecked")
 	private static Map<String, Object> store(Run run) {
-		return STORES.computeIfAbsent(run.script, name -> {
-			try {
-				if (Files.exists(file(run))) return new TreeMap<>((Map<String, Object>) GSON.fromJson(Files.readString(file(run)), Map.class));
-			} catch (IOException | RuntimeException e) {
-				Psychomode.LOG.warn("what {} remembered can't be read", name, e);
-			}
-			return new TreeMap<>();
-		});
+		return STORES.computeIfAbsent(run.script, name -> read(file(run)));
 	}
 
-	private static void save(Run run, Map<String, Object> values) {
+	@SuppressWarnings("unchecked")
+	private static Map<String, Object> read(Path file) {
 		try {
-			Path file = file(run), part = file.resolveSibling(file.getFileName() + ".part");
+			if (Files.exists(file)) return new TreeMap<>((Map<String, Object>) GSON.fromJson(Files.readString(file), Map.class));
+		} catch (IOException | RuntimeException e) {
+			Psychomode.LOG.warn("{} can't be read", file.getFileName(), e);
+		}
+		return new TreeMap<>();
+	}
+
+	private static void save(Path file, Map<String, Object> values) {
+		try {
+			Path part = file.resolveSibling(file.getFileName() + ".part");
 			Files.createDirectories(file.getParent());
 			Files.writeString(part, GSON.toJson(values));
 			Files.move(part, file, StandardCopyOption.REPLACE_EXISTING);
