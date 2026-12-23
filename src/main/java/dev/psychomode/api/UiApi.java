@@ -19,8 +19,11 @@ import net.minecraft.gizmos.GizmoProperties;
 import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
 import net.minecraft.gizmos.TextGizmo;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -41,6 +44,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.Predicate;
 
 import static dev.psychomode.api.Api.later;
 import static dev.psychomode.api.Api.now;
@@ -137,6 +141,15 @@ public final class UiApi {
 		now("memory.set", a -> {
 			memory().set(a.text(0), a.get(1));
 			return null;
+		});
+		now("memory.chests", a -> {
+			Object item = a.options(0, "item").get("item");
+			if (item == null) return Chests.seen(memory(), null);
+			Predicate<ItemStack> what = Items.matching(item);
+			return Chests.seen(memory(), id -> {
+				Identifier full = Identifier.tryParse(id);
+				return full != null && what.test(new ItemStack(BuiltInRegistries.ITEM.getValue(full)));
+			});
 		});
 		now("places.set", a -> {
 			// What places.get gives can be put under another name, also from another dimension.

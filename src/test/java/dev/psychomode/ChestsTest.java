@@ -1,0 +1,88 @@
+package dev.psychomode;
+
+import dev.psychomode.api.Chests;
+import dev.psychomode.api.Memory;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class ChestsTest {
+	private static final Memory.Where WORLD = new Memory.Where("world", null, null, false);
+
+	@TempDir
+	Path dir;
+	private Memory memory;
+
+	@BeforeEach
+	void begin() {
+		memory = Memory.open(dir, WORLD);
+	}
+
+	private void chest(String dimension, int x, int size, int seen, Map<String, Object> items) {
+		memory.set("chest " + dimension + " " + x + " 64 0", Map.of("x", x, "y", 64, "z", 0, "block", "chest", "size", size, "used", items.size(), "items", items, "seen", seen));
+	}
+
+	private void area(String use, String dimension, int from, int to) {
+		memory.set("areas", List.of(Map.of("name", "a", "use", use, "dimension", dimension, "from", Map.of("x", from, "y", 60, "z", -1), "to", Map.of("x", to, "y", 70, "z", 1))));
+	}
+
+	private List<Object> places() {
+		return Chests.seen(memory, null).stream().map(c -> c.get("x")).toList();
+	}
+
+	@Test
+	void theLastSeenComesFirstWithItsDimension() {
+		chest("overworld", 1, 27, 100, Map.of("dirt", 3));
+		chest("the_nether", 2, 27, 200, Map.of("dirt", 4));
+		assertEquals(List.of(2, 1), places());
+		assertEquals("the_nether", Chests.seen(memory, null).getFirst().get("dimension"));
+		assertEquals(Map.of("dirt", 4), Chests.seen(memory, null).getFirst().get("items"));
+	}
+
+	@Test
+	void byAnItemWhateverIsOnIt() {
+		chest("overworld", 1, 27, 100, Map.of("enchanted_book mending 1", 1, "dirt", 2));
+		chest("overworld", 2, 27, 100, Map.of("book", 1));
+		assertEquals(List.of(1), Chests.seen(memory, "enchanted_book"::equals).stream().map(c -> c.get("x")).toList());
+		assertEquals(2, Chests.seen(memory, "enchanted_book"::equals).getFirst().get("items") instanceof Map<?, ?> m ? m.size() : 0, "with all that is in it");
+		assertTrue(Chests.seen(memory, "mending"::equals).isEmpty());
+	}
+
+	@Test
+	void whatIsInAnAreaToKeepOutOfIsNotTold() {
+		chest("overworld", 5, 27, 100, Map.of("dirt", 3));
+		assertEquals(List.of(5), places());
+		area("keep out", "overworld", 5, 9);
+		assertEquals(List.of(), places(), "also when it was noted before");
+		area("keep out", "the_nether", 5, 9);
+		assertEquals(List.of(5), places());
+		area("storage", "overworld", 5, 9);
+		assertEquals(List.of(5), places());
+		area("keep out", "overworld", 6, 9);
+		assertEquals(List.of(5), places());
+	}
+
+	@Test
+	void norIsADoubleChestThatMayReachIntoOne() {
+		chest("overworld", 5, 54, 100, Map.of("dirt", 3));
+		area("keep out", "overworld", 6, 9);
+		assertEquals(List.of(), places());
+		area("keep out", "overworld", 7, 9);
+		assertEquals(List.of(5), places());
+	}
+
+	@Test
+	void whatIsNotSureIsLeftOut() {
+		chest("overworld", 1, 27, 0, Map.of("dirt", 3));
+		memory.set("chest overworld 2 64 0", "rubbish");
+		memory.set("chest", Map.of("x", 1, "y", 1, "z", 1, "items", Map.of(), "seen", 5));
+		memory.set("areas", "rubbish");
+		assertEquals(List.of(), places());
+	}
+}

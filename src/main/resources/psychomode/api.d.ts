@@ -472,6 +472,24 @@ declare const memory: {
   get(): Record<string, any>
   /** Without a value it is forgotten. */
   set(key: string, value?: any): void
+  /**
+   * What was seen in chests, those seen last first; with `item` only chests that have it. It is a hint, so look again.
+   * Knowing what is in a chest is no leave to take it: it may be anybody's. Take only from areas marked for storage.
+   * Chests in an area to keep out of are left out.
+   */
+  chests(options?: { item?: Names }): SeenChest[]
+}
+
+interface SeenChest extends Pos {
+  dimension: string
+  block: string
+  /** Slots, and how many of them are taken. */
+  size: number
+  used: number
+  /** How many of each; the name begins with the id: "enchanted_book mending 1". */
+  items: Record<string, number>
+  /** When, in seconds since 1970. */
+  seen: number
 }
 
 interface Place extends Pos {
