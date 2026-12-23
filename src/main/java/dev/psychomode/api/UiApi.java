@@ -238,7 +238,9 @@ public final class UiApi {
 		var own = mc.getSingleplayerServer();
 		if (own != null) return "world " + own.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize().getFileName();
 		var server = mc.getCurrentServer();
-		return "server " + (server == null ? "" : server.ip.toLowerCase(Locale.ROOT));
+		if (server == null) return "server ";
+		// A Realm may be at another address each time it is joined.
+		return server.isRealm() ? "realm " + server.name : "server " + server.ip.toLowerCase(Locale.ROOT);
 	}
 
 	private static Path memoryFile(String world) {
