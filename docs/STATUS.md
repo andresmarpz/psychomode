@@ -20,8 +20,9 @@ landed are in `docs/handoff/`.
 
 Tried on a server of our own (`test delay=150 server/<name>`): menus at 0 to 300 ms, bridging, stopping and taking over high
 up at 150 and 300 ms, once each. Not verified anywhere: a Realm, other players near, claims or anti-cheat, the jar in a
-real `.minecraft` with a real agent program, and antivirus reactions to the unsigned `psychomode-mcp.exe`. Edit File, which
-opens Notepad where Windows has no code editor, and the tooltips of long options were never looked at.
+real `.minecraft` with a real agent program, and antivirus reactions to the unsigned `psychomode-mcp.exe`.
+Edit File starts Notepad with the script where Windows has no code editor, seen with a stand-in for Notepad; with a code
+editor, and on other systems, it was not tried.
 
 The jar picks its native parts by system. On GitHub's Ubuntu 22.04 and Windows the engine and the program for agents passed
 their own tests, and the jar ran a script without the game (`6febc4c`). Nobody has played with it on Linux. A jar built on
