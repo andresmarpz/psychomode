@@ -1,6 +1,5 @@
 package dev.psychomode.ui;
 
-import com.mojang.blaze3d.Blaze3D;
 import dev.psychomode.Config;
 import dev.psychomode.Psychomode;
 import dev.psychomode.script.Run;
@@ -12,6 +11,7 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.ContainerObjectSelectionList;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.layouts.HeaderAndFooterLayout;
 import net.minecraft.client.gui.layouts.LinearLayout;
@@ -32,6 +32,8 @@ import java.util.function.Consumer;
 /** One script: its options and what it has logged. */
 final class ScriptScreen extends Screen {
 	private static final int GREY = 0xFFAAAAAA;
+	/** Room for what an option means; the rest is in the tooltip of its widget. */
+	private static final int LABEL = 220;
 	private static final int[] LEVELS = {0xFFDDDDDD, 0xFFFFFF55, 0xFFFF5555};
 
 	private final Screen parent;
@@ -54,7 +56,7 @@ final class ScriptScreen extends Screen {
 		rows = layout.addToContents(new Rows());
 		LinearLayout footer = layout.addToFooter(LinearLayout.horizontal().spacing(6));
 		run = footer.addChild(Button.builder(ScriptsScreen.toggleText(last()), b -> ScriptsScreen.toggle(file)).width(100).build());
-		footer.addChild(Button.builder(Component.translatable("psychomode.edit"), b -> Blaze3D.openPath(Psychomode.scripts().dir().resolve(file.file()))).width(100).build());
+		footer.addChild(Button.builder(Component.translatable("psychomode.edit"), b -> Editor.open(Psychomode.scripts().dir().resolve(file.file()))).width(100).build());
 		footer.addChild(Button.builder(CommonComponents.GUI_BACK, b -> onClose()).width(100).build());
 		layout.visitWidgets(this::addRenderableWidget);
 		repositionElements();
@@ -185,7 +187,9 @@ final class ScriptScreen extends Screen {
 		}
 
 		Row(String label, AbstractWidget widget) {
-			this.text = Language.getInstance().getVisualOrder(FormattedText.of(font.plainSubstrByWidth(label, 220)));
+			boolean fits = font.width(label) <= LABEL;
+			this.text = Language.getInstance().getVisualOrder(FormattedText.of(fits ? label : font.plainSubstrByWidth(label, LABEL - font.width("…")) + "…"));
+			if (!fits) widget.setTooltip(Tooltip.create(Component.literal(label)));
 			this.color = 0xFFFFFFFF;
 			this.widget = widget;
 		}

@@ -18,6 +18,7 @@ import net.minecraft.client.gui.layouts.HeaderAndFooterLayout;
 import net.minecraft.client.gui.layouts.LinearLayout;
 import net.minecraft.client.gui.narration.NarratableEntry;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 
@@ -62,6 +63,14 @@ public final class ScriptsScreen extends Screen {
 	@Override
 	protected void setInitialFocus() {
 		// Not the search box, so the key that opened this also closes it.
+	}
+
+	@Override
+	public boolean keyPressed(KeyEvent event) {
+		if (super.keyPressed(event)) return true;
+		if (search.isFocused() || !Psychomode.menuKey().matches(event)) return false;
+		onClose();
+		return true;
 	}
 
 	@Override
