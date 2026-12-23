@@ -54,7 +54,7 @@ The user plays Minecraft on this computer while you work, on a Realm with friend
 
 | | |
 |---|---|
-| `src/main/java/dev/psychomode` | The mod: `act/` (body, hands, sight, menus), `nav/` (planner, walking), `api/` (what scripts call, one `*Api` class per global), `engine/` (the native engine), `jvm/` (internals), `script/`, `agent/` (MCP over HTTP), `ui/`, `mixin/`, `plugin/` (for other mods) |
+| `src/main/java/dev/psychomode` | The mod: `act/` (body, hands, sight, menus), `nav/` (planner, walking), `api/` (what scripts call), `engine/` (the native engine), `jvm/` (internals), `script/`, `agent/` (MCP over HTTP), `ui/`, `mixin/`, `plugin/` (for other mods) |
 | `src/main/resources/psychomode` | `api.d.ts`, the bundled scripts and `scripts/index.txt`, which lists them, `agent-tools.json` |
 | `src/dev` | Only in test games: hidden window, the test world, a test plugin. Never in the jar |
 | `native/` | Rust engine and checker (`ps_*` C ABI); `native/mcp` the agent proxy, its own crate |
