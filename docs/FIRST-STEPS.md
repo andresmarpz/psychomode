@@ -15,7 +15,7 @@ step 5.
 
 ## 2. Let it cut wood
 
-1. Stand near some trees, away from houses made of logs: Gather takes every log it can reach, those of a house too.
+1. Stand near some trees. Gather leaves logs that look like a part of a building, and asks before it takes those.
 2. Press `J`. The panel lists the scripts.
 3. Press Run beside **Gather**, then close the panel with `J` or Escape: a script waits while a screen is open.
 
@@ -28,8 +28,9 @@ on where it was. To end it, press Stop in the panel or type `/psycho stop`.
 
 ## 4. Change what it does
 
-The `…` button beside a script opens its options and its log. For Gather, set the block to `cobblestone` or `*_ore`, or
-another number. If a script fails, the reason is in the log, in red.
+The `…` button beside a script opens its options and its log. For Gather, set the block to `sand` or
+`birch_log`, or another number. It is best at what lies open; stone under the earth it may look for in vain. If a script
+fails, the reason is in the log, in red.
 
 Good ones to try next:
 

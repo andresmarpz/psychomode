@@ -24,6 +24,10 @@ real `.minecraft` with a real agent program, and antivirus reactions to the unsi
 Edit File starts Notepad with the script where Windows has no code editor, seen with a stand-in for Notepad; with a code
 editor, and on other systems, it was not tried.
 
+In a clean setup, only with Fabric API and in a new world (`node dev/game.mjs installed clean`), the steps of
+[the first ten minutes](FIRST-STEPS.md) were done one by one in the game (`f998be2`, `588c3da`). Not tried: installing
+Fabric Loader, Open Folder and Copy Agent Setup.
+
 The jar picks its native parts by system. On GitHub the engine and the program for agents passed their own tests on
 Ubuntu 22.04, Windows and macOS 15, there for processors of Apple and of Intel. One jar with the parts of all four ran a
 script, checked types and started the program for agents on each, without the game (`a4db99c`, run 51369894651). Nobody has

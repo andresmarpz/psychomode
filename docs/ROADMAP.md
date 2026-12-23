@@ -53,4 +53,4 @@ script.
 
 ## 6. Polished
 
-Read everything once for simplicity; run beside other mods and in a clean setup.
+Read once for simplicity what `agent/`, `script/`, `engine/`, `native/`, `act/` and `nav/` hold; the rest is read.
