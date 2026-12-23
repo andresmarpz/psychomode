@@ -2,7 +2,7 @@
 
 A Fabric client mod for Minecraft 26.4.1: Java 25 for the game, a Rust engine (`native/`) that runs TypeScript scripts,
 and the scripts themselves (`src/main/resources/psychomode/scripts`). `README.md` says what it does, `docs/STATUS.md`
-what works today, `docs/ROADMAP.md` what comes next, `docs/handoff/` what the first threads left behind.
+what works, what fails and why, `docs/ROADMAP.md` what comes next, `docs/handoff/` what each unmerged branch holds.
 
 Each rule here comes from something that went wrong. Add one when something new does; delete one that no longer holds.
 
@@ -31,8 +31,50 @@ The user plays Minecraft on this computer while you work, on a Realm with friend
   scripts, none of it run, is how `agents-loop` ended up unusable.
 - Shared code (`act/`, `nav/`, `lib.ts`, `base.ts`, `guard.ts`) needs the full live suite before it is handed over.
   Say which shared files you change, so nobody else edits them meanwhile.
-- `git add` files by name. Commit what works at once; unfinished work gets `WIP:` and what is missing.
+- `git add` files by name. Commit what works at once. Say a push is out only after it is.
 - When you stop, write `docs/handoff/<branch>.md`: what is verified and how, what is not, what is broken, what is next.
+  No paths of this computer in it. When the branch lands, move what still holds into `docs/STATUS.md` and delete it.
+
+## Commits and branches
+
+- [Conventional Commits](https://www.conventionalcommits.org): `type(scope): subject`, the subject imperative, lower
+  case, no full stop, at most 72 characters, saying what changes for the player or the next developer.
+- Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build`, `chore`. Scopes: `act`, `nav`, `api`, `engine`,
+  `check`, `agent`, `internals`, `plugin`, `ui`, `scripts` (bundled scripts), `builder`, `autopilot`, `hall`, `dev`
+  (test game and live tests), `readme`, `roadmap`; none when it is everywhere.
+- A body, wrapped at 120, when the why is not obvious, when a commit changes shared code or the native ABI, or for what
+  was not verified. Unfinished work keeps its type and starts its body with `WIP:` and what is missing; it never goes to
+  `main`.
+- Branches: one short lower-case word or two with a hyphen, for the goal (`safety`, `agents-loop`). `main` stays linear:
+  rebase, no merge commits.
+- Never commit `run/`, `build/`, `target/`, `node_modules/`, `agent.json`, `opencode.json`, logs, worlds or schematics
+  of other people. `THIRD-PARTY.md` lists the licence of every crate and library in the jar: update it with them.
+
+## Layout
+
+| | |
+|---|---|
+| `src/main/java/dev/psychomode` | The mod: `act/` (body, hands, sight, menus), `nav/` (planner, walking), `api/` (what scripts call, one `*Api` class per global), `engine/` (the native engine), `jvm/` (internals), `script/`, `agent/` (MCP over HTTP), `ui/`, `mixin/`, `plugin/` (for other mods) |
+| `src/main/resources/psychomode` | `api.d.ts`, the bundled scripts and `scripts/index.txt`, which lists them, `agent-tools.json` |
+| `src/dev` | Only in test games: hidden window, the test world, a test plugin. Never in the jar |
+| `native/` | Rust engine and checker (`ps_*` C ABI); `native/mcp` the agent proxy, its own crate |
+| `src/test/java`, `native/tests`, `native/mcp/tests` | Unit tests; `TearHost` and `native/tests/wire.rs` serve Tear |
+| `src/test/scripts` | Node tests of the scripts that know nothing of the game, and `game.ts`, a stand-in game for whole jobs |
+| `dev/tests` | Live tests, `<name>.ts`, each ending in `ALL OK`; their helpers in `dev/tests/scripts` |
+| `dev/tear` | Tear properties of the planner and `Turns` |
+
+## Code
+
+- Java: tabs; `final` classes, static holders with a private constructor; plain names of what a thing is (`Body`,
+  `Walk`, `Hands`), no `Manager` or `Util`. A `/** */` line on classes and on what is not obvious.
+- Rust: four spaces; `//!` on library modules; tests named as sentences (`any_value_comes_back_as_it_was`). Crates that
+  the engine's results depend on are pinned with `=`. Code is not run through `cargo fmt`, which would rewrap all of
+  `native/`: don't reformat whole files in any language.
+- Docs and comments wrap at 120 characters.
+- TypeScript: two spaces, single quotes, no semicolons, imports with `.ts`. Scripts begin with `// @name`,
+  `// @description` and `// @param <name> <type> <default> <text>`; shared code goes in `lib.ts` or `base.ts`, not copied.
+- Comments say why, in short plain sentences. Tests go beside their kind above; what the API does is documented only in
+  `api.d.ts`, the rest in `docs/`.
 
 ## Stuck?
 
@@ -46,6 +88,9 @@ The user plays Minecraft on this computer while you work, on a Realm with friend
 - Read the game's own sources before you design around it: villagers walk to a lectern by themselves, and a rail router
   was written and tested before anyone looked.
 - What a job has to build, build once by the job's own means. `/setblock` hid a stall that can't be built in survival.
+- After a change to movement or the builder, run one whole real job. Most of their bugs showed only there.
+- Write the whole test output to a file and filter what you show. A filter once hid the names of 13 failed checks.
+- When a kind of block changes meaning, list every rule that used the old one.
 
 ## Saying what is true
 
@@ -80,6 +125,7 @@ $env:JAVA_HOME='C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot'; $en
 | `node --test src/test/scripts/*.test.ts` | Planners and whole jobs, without the game |
 | `node dev/game.mjs up`, `test [names]`, `down` | Test game from the sources, and the live suite |
 | `gradlew build devClasses`, then `node dev/game.mjs installed` | The real jar beside copies of the user's mods. For `test` and `down` then set `$env:PSYCHOMODE_RUN='run/installed'` |
+| `gradlew tearHost`, then in `dev/tear`: `npm.cmd ci`, `node node_modules\bun\install.js`, `node run.mjs` | Tear properties |
 
 - Order: type check and unit tests, then one live test, then the full suite once before a commit to shared code.
 - **In the background**: native builds (8 to 14 minutes cold, 2 to 5 after a change), and the full live suite (11 minutes).
