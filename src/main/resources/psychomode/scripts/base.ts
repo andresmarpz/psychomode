@@ -193,7 +193,7 @@ async function unreached(places: Pos[]) {
 /** Looks into the chests that are not known, or were seen longer ago than some minutes. */
 export async function survey(minutes = 30, show: (text: string) => void = () => {}) {
   await findChests()
-  const old = reachable().filter((c) => c.seen < now() - minutes * 60)
+  const old = reachable().filter((c) => c.seen <= now() - minutes * 60)
   let n = 0
   const step = () => show(`looking into chest ${++n} of ${old.length}`)
   await unreached(await visit(old, (c) => { step(); note(c) }))
