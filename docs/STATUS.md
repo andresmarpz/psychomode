@@ -56,6 +56,9 @@ Windows x64 only: on Linux and macOS scripts can't run.
 - `things`, "sleeps through the night": fails often, on older commits too. Cause not looked into.
 - `ways`, "climbs with blocks and comes back": now and then 8 blocks stay.
 - `things`: boat, fishing and elytra fail now and then; they wait fixed ticks for the server instead of for the effect.
+- Only at `test speed=4`: `autopilot` hung once on a furnace menu that nothing closed. Likely `Interact`: it clicks again
+  after 12 ticks without a menu, and `Body.watchMenu` knows only the first of the two that then open, so the hands wait
+  for the player for ever. A server that needs over 600 ms could do the same at 1x; not shown yet.
 - In a brand-new test world the first full run can fail with deaths; the second passes.
 - `edges`: the first leaps failed with `NoPath` once, right after a farm had stood in the same world.
 - `builder`, "builds a hut": stops at 170 of 174. It puts furniture down before the floor under it, has nothing to click on
