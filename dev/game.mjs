@@ -504,13 +504,14 @@ async function test(words) {
     await speed(times)
     const name = `test ${file.slice(0, -3).replace('/', ' ')}`, begun = Date.now(), since = logs()
     const gone = (e) => `the game is gone: ${e.cause ?? e}`
-    let now = await text('run', { code: readFileSync(join(tests, file), 'utf8'), wait: 60, name }).catch(gone), out = now
+    const code = readFileSync(join(tests, file), 'utf8')
+    let now = await text('run', { code, wait: 60, name }).catch(gone), out = now
     const runs = () => goesOn(now)
     // Each answer has only the lines that are new.
     while (runs() && Date.now() - begun < 900_000 / Math.min(3, Math.max(1, times))) out += `\n${now = await text('status', { script: name, wait: 60 }).catch(gone)}`
     // Or it would go on beside the next one.
     if (runs()) out += `\nstopped, as it took too long\n${await text('stop', { script: name }).catch(gone)}`
-    const good = /^ALL OK$/m.test(out), stood = stalls(since)
+    const good = /^ALL OK$/m.test(out), stood = code.includes('dev stall') ? [] : stalls(since)
     if (!good) bad++
     if (!good && stood.length) unsure++
     console.log(good && !names.length ? `ok   ${file} (${now.match(/after ([\d.]+ s)/)?.[1]})` : out)
