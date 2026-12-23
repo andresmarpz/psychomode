@@ -18,7 +18,8 @@ landed are in `docs/handoff/`.
 | Wire format, planner, who holds the character | Tear properties pass; each caught a planted bug, and two real bugs were found this way |
 | Schematic builder | **Has never finished a schematic.** Best: 140 of 149 blocks, then it drowned; now 132 to 136, without a death, then stuck for water |
 
-Not verified anywhere: a server, a Realm, lag, other players near, claims or anti-cheat, the jar in a real `.minecraft`
+Tried on a server of our own (`test delay=150 server/<name>`): menus at 0 to 300 ms, bridging, stopping and taking over high
+up at 150 and 300 ms, once each. Not verified anywhere: a Realm, other players near, claims or anti-cheat, the jar in a real `.minecraft`
 with a real agent program, antivirus reactions to the unsigned `psychomode-mcp.exe`, the cost per tick and frame (the type
 check runs on its own thread), and that the release jar has no dev classes (checked once, early). The jar has natives for
 Windows x64 only: on Linux and macOS scripts can't run.
@@ -54,13 +55,16 @@ Windows x64 only: on Linux and macOS scripts can't run.
 
 ## Known failures
 
-- `ways`, "climbs with blocks and comes back": now and then 8 blocks stay.
 - `things`: boat, fishing and elytra fail now and then; they wait fixed ticks for the server instead of for the effect.
 - Only at `test speed=4`: `autopilot` hung once on a furnace menu that nothing closed. Likely `Interact`: it clicks again
   after 12 ticks without a menu, and `Body.watchMenu` knows only the first of the two that then open, so the hands wait
   for the player for ever. A server that needs over 600 ms could do the same at 1x; not shown yet.
 - At `test speed=4` the builder gets less far (102 of 174 of the hut, 170 at 1x), as the planner's time limits are in real
   time. Compare benchmarks at 1x.
+- On a server that answers later than 600 ms, a script that opens a menu opens two, and its hands wait for the player to
+  close the second one: 24 of 24 times at 700 ms (`server/menus`), never at 300. Esc frees it.
+- `ways`, "climbs with blocks": `goTo` with `see` counts as arrived where `world.sees` sees none of the blocks, so `clear`
+  gives up without a step; 3 of 15 times at 4x.
 - In a brand-new test world the first full run can fail with deaths; the second passes.
 - `edges`: the first leaps failed with `NoPath` once, right after a farm had stood in the same world.
 - `builder`, "builds a hut": stops at 170 of 174. It puts furniture down before the floor under it, has nothing to click on
