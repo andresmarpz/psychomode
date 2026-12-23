@@ -1,6 +1,7 @@
 package dev.psychomode.dev;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.brigadier.arguments.FloatArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.fabricmc.api.ClientModInitializer;
@@ -48,6 +49,18 @@ public final class DevWorld implements ClientModInitializer {
 				Minecraft.getInstance().schedule(Minecraft.getInstance()::stop);
 				return 1;
 			}))
+			.then(literal("speed").then(argument("times", FloatArgumentType.floatArg(0.1f, 50)).executes(c -> {
+				Pace.set(FloatArgumentType.getFloat(c, "times"));
+				return 1;
+			})))
+			.then(literal("save").then(argument("name", StringArgumentType.word()).executes(c -> {
+				Checkpoints.save(StringArgumentType.getString(c, "name"));
+				return 1;
+			})))
+			.then(literal("load").then(argument("name", StringArgumentType.word()).executes(c -> {
+				Checkpoints.load(StringArgumentType.getString(c, "name"), System.getProperty("psychomode.world", "psychotest").split(":")[0]);
+				return 1;
+			})))
 			.then(literal("esc").executes(c -> {
 				Screen s = Minecraft.getInstance().gui.screen();
 				if (s != null) s.onClose();
@@ -65,6 +78,7 @@ public final class DevWorld implements ClientModInitializer {
 			KeyMapping.set(e.getKey(), false);
 			return true;
 		}));
+		ClientTickEvents.END_CLIENT_TICK.register(Checkpoints::tick);
 		String wish = System.getProperty("psychomode.world");
 		if (wish == null) return;
 		ClientTickEvents.END_CLIENT_TICK.register(mc -> {
@@ -74,7 +88,7 @@ public final class DevWorld implements ClientModInitializer {
 		});
 	}
 
-	private static void open(Minecraft mc, String name, boolean flat) {
+	static void open(Minecraft mc, String name, boolean flat) {
 		if (mc.getLevelSource().levelExists(name)) {
 			mc.createWorldOpenFlows().openWorld(name, () -> mc.gui.setScreen(new TitleScreen()));
 			return;

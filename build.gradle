@@ -45,8 +45,23 @@ loom {
 def cargo = tasks.register('cargoBuild', Exec) {
     workingDir 'native'
     commandLine 'cargo', 'build', '--release', '--locked'
-    inputs.files fileTree('native/src'), 'native/Cargo.toml', 'native/Cargo.lock'
+    inputs.files(fileTree('native/src'), 'native/Cargo.toml', 'native/Cargo.lock').withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.property 'rust', providers.exec { commandLine 'rustc', '--version', '--verbose' }.standardOutput.asText
     outputs.file 'native/target/release/psychomode.dll'
+    // Copies of this repository on one machine share what is built from the same source.
+    outputs.cacheIf { true }
+}
+
+// For dev/game.mjs, which starts the test game without Gradle.
+tasks.register('launchFile') {
+    def game = tasks.named('runClient', JavaExec).get()
+    dependsOn game.dependsOn, game.classpath
+    doLast {
+        def quote = { '"' + it.toString().replace('\\', '\\\\').replace('"', '\\"') + '"' }
+        file('run').mkdirs()
+        file('run/launch.args').text = (game.allJvmArgs.findAll { !it.startsWith('@') } + ['-cp', game.classpath.asPath, game.mainClass.get()] + (game.args ?: ['--username', 'Tester'])).collect(quote).join('\n')
+        file('run/launch.java').text = game.javaLauncher.get().executablePath.asFile.path
+    }
 }
 
 processResources {
