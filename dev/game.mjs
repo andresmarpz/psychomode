@@ -3,7 +3,7 @@
 //
 //   node dev/game.mjs build [gradle tasks]       builds, one copy of this repository at a time; the log is run/build.log
 //   node dev/game.mjs up [gradle options]         builds, starts the game again and waits until it is in the test world;
-//                                                 it draws 5 pictures a second, with -Pfps=0 as many as the game does
+//                                                 it draws 5 pictures a second, with fps=0 as many as the game does
 //   node dev/game.mjs speed <times>               runs the game's clock faster, or with 1 as usual
 //   node dev/game.mjs save|load <name>            keeps the world, the player and what scripts remember, or goes back to it
 //   node dev/game.mjs checkpoints                 whether a load brings back all of it, after a new start of the game too
@@ -338,9 +338,10 @@ function startInstalled() {
 }
 
 /** Starts what Gradle has built. Made by Windows itself, it outlives the shell this runs in, and its console stays hidden. */
-function startBuilt() {
+function startBuilt(fps) {
   const { java, args } = JSON.parse(readFileSync(join(root, 'build', 'launch.json'), 'utf8')), list = join(run, 'java.args')
-  writeFileSync(list, args.map((a) => `"${a.replaceAll('\\', '\\\\')}"`).join('\n'))
+  const now = args.map((a) => fps !== undefined && a.startsWith('-Dpsychomode.fps=') ? `-Dpsychomode.fps=${fps}` : a)
+  writeFileSync(list, now.map((a) => `"${a.replaceAll('\\', '\\\\')}"`).join('\n'))
   // By these two the game is found again.
   const own = ['-Dpsychomode.world=psychotest', `@${list}`]
   if (!windows) return spawn(java, own, { cwd: run, detached: true, stdio: ['ignore', openSync(log, 'w'), openSync(log, 'a')] }).unref()
@@ -382,11 +383,11 @@ async function up(options) {
   const asked = Date.now()
   if (installed) startInstalled()
   else {
-    if (!built && !await ready(options.filter((o) => o !== 'now'))) {
+    if (!built && !await ready(options.filter((o) => o !== 'now' && !o.startsWith('fps=')))) {
       await down()
       process.exit(1)
     }
-    startBuilt()
+    startBuilt(options.find((o) => /^fps=\d+$/.test(o))?.slice(4))
   }
   const begun = Date.now()
   while (Date.now() - begun < 300_000) {
