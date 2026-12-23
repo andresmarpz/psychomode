@@ -463,7 +463,9 @@ declare const scripts: {
 
 /**
  * What all scripts together remember of this world or server, such as what is in the chests. Every world has its own.
- * What is set replaces what was there, so give each thing a key of its own.
+ * What is set replaces what was there, so give each thing a key of its own. It may be out of date: look again before
+ * you rely on it. It holds 250,000 letters; then the entries `chest ...` with the oldest `seen` go, and when that is
+ * not enough, `set` throws `Full`. `get()` copies all of it, so don't call it in a loop.
  */
 declare const memory: {
   get(key: string, otherwise?: any): any

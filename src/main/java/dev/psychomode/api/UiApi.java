@@ -1,5 +1,6 @@
 package dev.psychomode.api;
 
+import com.google.common.hash.Hashing;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import dev.psychomode.Psychomode;
@@ -7,8 +8,10 @@ import dev.psychomode.engine.Engine;
 import dev.psychomode.engine.ScriptError;
 import dev.psychomode.script.Run;
 import dev.psychomode.ui.AskScreen;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Hud;
+import net.minecraft.client.multiplayer.chat.report.ReportEnvironment;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gizmos.GizmoProperties;
@@ -129,12 +132,9 @@ public final class UiApi {
 			save(file(a.run()), s);
 			return null;
 		});
-		now("memory.get", a -> a.has(0) ? memory().getOrDefault(a.text(0), a.get(1)) : memory());
+		now("memory.get", a -> a.has(0) ? memory().get(a.text(0), a.get(1)) : memory().all());
 		now("memory.set", a -> {
-			Map<String, Object> m = memory();
-			if (a.has(1)) m.put(a.text(0), a.get(1));
-			else m.remove(a.text(0));
-			if (unsaved < 0) unsaved = 0;
+			memory().set(a.text(0), a.get(1));
 			return null;
 		});
 	}
@@ -227,55 +227,89 @@ public final class UiApi {
 	private static final Gson GSON = new GsonBuilder().serializeNulls().create();
 	private static final Map<String, Map<String, Object>> STORES = new HashMap<>();
 
-	/** The memory of the world that is open, for all scripts together. */
-	private static String remembered;
-	private static Map<String, Object> memory = new TreeMap<>();
+	/** The memory of the world that is open, which one that is, and the connection it was found out for. */
+	private static Memory memory;
+	private static Memory.Where where;
+	private static Object connection;
+	private static boolean told;
+	/** The player was told that the memory can't be written. */
+	private static boolean unsaved;
 
-	/** A name for the world, or for the server: other worlds have others. */
-	private static String world() {
-		player();
+	/** What the world, or the server, is known by. */
+	private static Memory.Where world() {
 		Minecraft mc = Minecraft.getInstance();
 		var own = mc.getSingleplayerServer();
-		if (own != null) return "world " + own.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize().getFileName();
-		var server = mc.getCurrentServer();
-		if (server == null) return "server ";
-		// A Realm may be at another address each time it is joined.
-		return server.isRealm() ? "realm " + server.name : "server " + server.ip.toLowerCase(Locale.ROOT);
-	}
-
-	private static Path memoryFile(String world) {
-		return Psychomode.dir().resolve("memory").resolve(world.replaceAll("[^\\w\\-]", "_") + "_" + Integer.toHexString(world.hashCode()) + ".json");
-	}
-
-	private static Map<String, Object> memory() {
-		String world = world();
-		if (!world.equals(remembered)) {
-			flush();
-			memory = read(memoryFile(world));
-			remembered = world;
+		if (own != null) {
+			// Another world may be made in the folder of one that was deleted. The seed itself is nowhere to be read, as it
+			// shows where ores are, and these few letters of its hash fit too many seeds to find it by trying.
+			String name = Memory.fileName("world " + own.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize().getFileName());
+			return new Memory.Where(name, Hashing.sha256().hashLong(own.overworld().getSeed()).toString().substring(0, 8), name, false);
 		}
+		var server = mc.getCurrentServer();
+		if (server == null) return new Memory.Where(null, null, null, false);
+		if (!server.isRealm()) return new Memory.Where(Memory.fileName("server " + server.ip.toLowerCase(Locale.ROOT)), null, null, server.isLan());
+		// A Realm may be at another address each time it is joined, and another one may have its name. The game notes for
+		// reports of players which one it is, and which of its worlds.
+		String name = Memory.fileName("realm " + server.name);
+		return mc.getReportingContext().environment.server() instanceof ReportEnvironment.Server.Realm r
+			? new Memory.Where("realm_" + r.realmId(), String.valueOf(r.slotId()), name, false) : new Memory.Where(name, null, null, false);
+	}
+
+	private static Memory memory() {
+		player();
+		Object now = Minecraft.getInstance().getConnection();
+		if (memory != null && now == connection) return memory;
+		Memory.Where next = world();
+		connection = now;
+		// Servers behind one address hand the player on to each other.
+		if (memory != null && next.base() != null && next.equals(where)) return memory;
+		close();
+		where = next;
+		told = false;
+		memory = Memory.open(Psychomode.dir().resolve("memory"), next);
+		connection = now;
 		return memory;
 	}
 
-	/** Ticks since something new is in the memory that is not in its file, or -1. */
-	private static int unsaved = -1;
+	/** Reads the memory while the world is still loading, where it holds up nothing. */
+	public static void join() {
+		if (Minecraft.getInstance().player != null) memory();
+	}
 
-	/** Writes the memory at most once a second: jobs note many chests one after another. */
+	/** Tells the player when what they marked is not known here, as jobs then keep out of nothing. */
+	public static void tellMemory() {
+		Memory m = memory();
+		if (told || m.start() == Memory.Start.KNOWN) return;
+		told = true;
+		Psychomode.LOG.warn("the memory of this world began as {}", m.start());
+		tell("psychomode.memory." + m.start().name().toLowerCase(Locale.ROOT), m.aside());
+	}
+
+	private static void tell(String key, Object more) {
+		player().sendSystemMessage(Component.translatable(key, more == null ? "" : more).withStyle(ChatFormatting.YELLOW));
+	}
+
 	public static void tick() {
-		if (unsaved >= 0 && ++unsaved >= 20) flush();
+		if (memory == null) return;
+		memory.tick();
+		if (memory.failures() == 5 && !unsaved) tell("psychomode.memory.unsaved", null);
+		unsaved = memory.failures() >= 5;
 	}
 
-	/** Writes what is new in the memory now. */
+	/** Writes what is new in the memory, and waits for it. */
 	public static void flush() {
-		if (unsaved < 0) return;
-		unsaved = -1;
-		try {
-			save(memoryFile(remembered), memory);
-		} catch (ScriptError e) {
-			Psychomode.LOG.error("the memory of {}: {}", remembered, e.getMessage());
-		}
+		String why = memory == null ? null : memory.flush();
+		if (why == null) return;
+		Psychomode.LOG.error("the memory of this world could not be written: {}", why);
+		Psychomode.toast("Psychomode", Component.translatable("psychomode.memory.unsaved").getString());
 	}
 
+	/** Writes the memory and lets go of it, when the world is left. */
+	public static void close() {
+		flush();
+		memory = null;
+		connection = null;
+	}
 	private static Path file(Run run) {
 		return Psychomode.dir().resolve("store").resolve(run.script.replaceAll("[^\\w\\-]", "_") + ".json");
 	}

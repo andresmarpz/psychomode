@@ -32,9 +32,7 @@ final class Checkpoints {
 		var stores = UiApi.class.getDeclaredField("STORES");
 		stores.setAccessible(true);
 		((Map<?, ?>) stores.get(null)).clear();
-		var world = UiApi.class.getDeclaredField("remembered");
-		world.setAccessible(true);
-		world.set(null, null);
+
 	}
 
 	/** Tells the launcher how it went. */
@@ -54,7 +52,8 @@ final class Checkpoints {
 		Path to = dir().resolve(name);
 		try {
 			delete(to);
-			// Scripts write these on this thread, and the server the world on its own: nothing changes while it is copied.
+			UiApi.flush();
+			// Scripts write these on this thread, the memory is all in its file now, and the server the world on its own: nothing changes while it is copied.
 			for (String kept : KEPT) if (Files.isDirectory(Psychomode.dir().resolve(kept))) copy(Psychomode.dir().resolve(kept), to.resolve(kept));
 		} catch (IOException e) {
 			Psychomode.LOG.error("checkpoint", e);
@@ -85,6 +84,7 @@ final class Checkpoints {
 			try {
 				Psychomode.scripts().stopAll();
 				mc.disconnectFromWorld(Component.literal("checkpoint"));
+				UiApi.close();
 				Path to = mc.getLevelSource().getBaseDir().resolve(world);
 				delete(to);
 				copy(from.resolve("world"), to);

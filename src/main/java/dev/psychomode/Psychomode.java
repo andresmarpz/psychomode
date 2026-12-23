@@ -87,14 +87,17 @@ public final class Psychomode implements ClientModInitializer {
 		});
 		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
 			if (body != null) scripts.stopAll();
-			UiApi.flush();
+			UiApi.close();
 			Bridge.stop();
 		});
-		ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> starting = 20);
+		ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
+			starting = 20;
+			UiApi.join();
+		});
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(() -> {
 			starting = -1;
 			if (body != null) scripts.stopAll();
-			UiApi.flush();
+			UiApi.close();
 		}));
 		ClientTickEvents.START_CLIENT_TICK.register(Psychomode::beforeTick);
 		ClientTickEvents.END_CLIENT_TICK.register(Psychomode::afterTick);
@@ -133,6 +136,7 @@ public final class Psychomode implements ClientModInitializer {
 		// Not behind "Loading terrain", where nobody reads a message and there is no ground yet.
 		if (starting >= 0 && mc.gui.screen() == null && --starting < 0) {
 			for (KeyMapping key : List.of(menuKey, handKey)) tellClash(key);
+			UiApi.tellMemory();
 			for (String name : Config.get().autostart) {
 				try {
 					scripts.start(name, null);

@@ -14,3 +14,4 @@ accessible	field	net/minecraft/client/gui/Hud	overlayMessageString	Lnet/minecraf
 accessible	field	net/minecraft/client/gui/Hud	overlayMessageTime	I
 accessible	field	net/minecraft/client/gui/components/BossHealthOverlay	events	Ljava/util/Map;
 accessible	field	net/minecraft/client/gui/components/toasts/ToastManager	occupiedSlots	Ljava/util/BitSet;
+accessible	field	net/minecraft/client/multiplayer/chat/report/ReportingContext	environment	Lnet/minecraft/client/multiplayer/chat/report/ReportEnvironment;
