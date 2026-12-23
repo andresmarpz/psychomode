@@ -6,8 +6,13 @@ import { click, key, open, press, shown } from './test/screen.ts'
 
 const mc = java.type('net.minecraft.client.Minecraft').getInstance()
 const mod = java.type('dev.psychomode.Psychomode'), Keys = java.type('net.minecraft.client.KeyMapping')
-const J = java.type('com.mojang.blaze3d.platform.InputConstants').KEY_J as number
+const Codes = java.type('com.mojang.blaze3d.platform.InputConstants'), J = Codes.KEY_J as number
 const is = (name: string) => !!open() && open().getClass().getSimpleName() === name
+
+// A key that nothing else uses: beside other mods the usual one may do two things already, H with MiniHUD.
+const hand = mod.handKey(), usual = java.get(hand, 'key')
+hand.setKey(java.type('com.mojang.blaze3d.platform.InputConstants$Type').KEYBOARD.getOrCreate(Codes.KEY_F13))
+Keys.resetMapping()
 
 if (open()) open().onClose()
 await arena()
@@ -30,7 +35,7 @@ await check('a key that does two things is shown', async () => {
   const other = mc.options.keyAdvancements, before = java.get(other, 'key')
   const text = () => shown().find((t) => t.startsWith('Take Controls')) ?? ''
   const alone = text()
-  other.setKey(java.get(mod.handKey(), 'key'))
+  other.setKey(java.get(hand, 'key'))
   Keys.resetMapping()
   await press('Done')
   await press('Settings')
@@ -48,4 +53,7 @@ await check('it leads to the key binds and back', () => {
 })
 command('dev esc', 'dev esc')
 await tick(3)
+hand.setKey(usual)
+Keys.resetMapping()
+mc.options.save()
 done()
