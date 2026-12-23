@@ -9,3 +9,9 @@ the same job and clock speed. Rows marked "before" were measured by the first th
 | 2026-12-23 | `7040e6b` | Iron farm, 149 blocks, from nothing | 140 of 149 | | 1 | 1x | before; started twice, drowned |
 | 2026-12-23 | | Materials, a mixed list | all | 272 | 0 | 1x | before |
 | 2026-12-23 | | Organise chests, 694 items | all | 28 | 0 | 1x | before |
+| 2026-12-23 | `071ae20` | Iron farm, 149 blocks, from nothing | 43 of 149 | 341 | 0 | 1x | cold biome; stuck in a hopper |
+| 2026-12-23 | `530b993` on `071ae20` | Iron farm, 149 blocks, from nothing | 136 of 149 | 650 | 0 | 1x | cold biome, aim before `297b9f5`; stuck, its water froze |
+| 2026-12-23 | `530b993` on `071ae20` and the open door | Iron farm, 149 blocks, from nothing | 132 of 149 | 707 | 0 | 1x | the same |
+| 2026-12-23 | `071ae20` | Hut, 174 blocks, from nothing | 62 of 174 | 279 | 0 | 1x | stuck at a door a step up |
+| 2026-12-23 | `530b993` on `071ae20` | Hut, 174 blocks, from nothing | 170 of 174 | 355 | 0 | 1x | stuck at an open door |
+| 2026-12-23 | `530b993` on `071ae20` and the open door | Hut, 174 blocks, from nothing | 170 of 174 | 319 | 0 | 1x | stuck: fetches a door that is there |

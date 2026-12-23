@@ -15,7 +15,7 @@ landed are in `docs/handoff/`.
 | Materials, organise chests, areas, find, jobs | Passed live before the newer guard, planner and `Turns`; not run again since |
 | Type checking of scripts, the Rust agent proxy | Live tests pass; not tried with a real agent program |
 | Wire format, planner, who holds the character | Tear properties pass; each caught a planted bug, and two real bugs were found this way |
-| Schematic builder | **Has never finished a schematic.** Best: 140 of 149 blocks, then it drowned |
+| Schematic builder | **Has never finished a schematic.** Best: 140 of 149 blocks, then it drowned; now 132 to 136, without a death, then stuck for water |
 
 Not verified anywhere: a server, a Realm, lag, other players near, claims or anti-cheat, the jar in a real `.minecraft`
 with a real agent program, antivirus reactions to the unsigned `psychomode-mcp.exe`, the cost per tick and frame (the type
@@ -58,6 +58,10 @@ Windows x64 only: on Linux and macOS scripts can't run.
 - `things`: boat, fishing and elytra fail now and then; they wait fixed ticks for the server instead of for the effect.
 - In a brand-new test world the first full run can fail with deaths; the second passes.
 - `edges`: the first leaps failed with `NoPath` once, right after a farm had stood in the same world.
+- `builder`, "builds a hut": stops at 170 of 174. It puts furniture down before the floor under it, has nothing to click on
+  for a log that lies across, and fetches a door again that is there but open.
+- `bundled`, "gathers wood": gets 8 of 9 logs, in both suites run since `297b9f5` changed the aim; it passed before.
+- Builder: in a cold biome its pool and the water it poured freeze, and it waits for water for ever.
 - Builder: `NoPath` within 2 ticks near running water, then it goes on. About 70 to 100 s per water trip, and every climb
   builds a new pillar of 25 to 30 blocks.
 - A check given up after 10 seconds keeps a core busy until it ends by itself: tsrs looks for cancellation only between
