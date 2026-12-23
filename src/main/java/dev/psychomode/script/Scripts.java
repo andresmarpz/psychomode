@@ -250,7 +250,7 @@ public final class Scripts implements Engine.Host {
 
 	/** Something that whoever waits for any of the scripts wants to know. */
 	public void news(String text) {
-		for (Run r : alive.values()) if (r.parent == null) r.news(text);
+		for (Run r : alive.values()) if (r.parent == null) r.news(Run.News.URGENT, text);
 	}
 
 	/** Sends an event to one script. New options are checked as they are at its start. */

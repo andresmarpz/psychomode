@@ -176,7 +176,12 @@ final class Tools {
 		final Map<Run, Long> lines = new WeakHashMap<>();
 		final Set<Run> ends = java.util.Collections.newSetFromMap(new WeakHashMap<>());
 		final Set<Integer> questions = new HashSet<>();
+		/** When it last got something that a script told. */
+		final Map<Run, Long> heard = new WeakHashMap<>();
 	}
+
+	/** Each time an agent wakes costs a turn of its model, so what a script tells in a loop comes together, in milliseconds. */
+	private static final long QUIET = 10_000;
 
 	private static final int AGENTS = 50;
 	private static final Map<String, Told> TOLD = new LinkedHashMap<>(16, 0.75f, true) {
@@ -195,7 +200,8 @@ final class Tools {
 	/** Whether there is something about a script that the agent does not know and wants to know at once. */
 	private static boolean news(Run run, Told told) {
 		if (!run.alive()) return told.lines.containsKey(run) && !told.ends.contains(run);
-		return run.log(told.lines.getOrDefault(run, 0L)).stream().anyMatch(Run.Line::news)
+		boolean quiet = System.currentTimeMillis() - told.heard.getOrDefault(run, 0L) < QUIET;
+		return run.log(told.lines.getOrDefault(run, 0L)).stream().anyMatch(l -> l.news() == Run.News.URGENT || l.news() == Run.News.TOLD && !quiet)
 			|| AgentApi.questions().open().stream().anyMatch(q -> run.waitsFor(q.run()) && !told.questions.contains(q.id()));
 	}
 
@@ -224,9 +230,10 @@ final class Tools {
 		long seen = told.lines.getOrDefault(run, 0L);
 		for (Run.Line l : run.log(seen)) {
 			seen = l.number();
+			if (l.news() == Run.News.TOLD) told.heard.put(run, System.currentTimeMillis());
 			// It comes below.
 			if (open.stream().anyMatch(q -> l.text().startsWith("asks (question " + q.id() + ")"))) continue;
-			out.append('\n').append(l.news() ? "news: " : l.level() == 2 ? "error: " : l.level() == 1 ? "warning: " : "").append(l.text());
+			out.append('\n').append(l.news() != Run.News.NO ? "news: " : l.level() == 2 ? "error: " : l.level() == 1 ? "warning: " : "").append(l.text());
 		}
 		told.lines.put(run, seen);
 		if (!run.alive()) told.ends.add(run);

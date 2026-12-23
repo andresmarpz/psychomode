@@ -38,8 +38,10 @@ public final class Run {
 	private boolean paused;
 	private boolean held;
 
-	/** @param news whether an agent that waits for the script wants to know it at once */
-	public record Line(long number, int level, String text, boolean news) {}
+	/** Whether a line wakes an agent that waits for the script: not at all, now and then, or at once. */
+	public enum News { NO, TOLD, URGENT }
+
+	public record Line(long number, int level, String text, News news) {}
 
 	private static final int LINES = 400;
 	private final Deque<Line> log = new ArrayDeque<>();
@@ -106,16 +108,16 @@ public final class Run {
 	}
 
 	public void log(int level, String text) {
-		add(level, text, false);
+		add(level, text, News.NO);
 	}
 
 	/** Something that wakes an agent; also told to the scripts that wait for this one, as agents may know only of those. */
-	public void news(String text) {
-		add(0, text, true);
-		for (Run r = parent; r != null; r = r.parent) r.add(0, script + ": " + text, true);
+	public void news(News news, String text) {
+		add(0, text, news);
+		for (Run r = parent; r != null; r = r.parent) r.add(0, script + ": " + text, news);
 	}
 
-	private synchronized void add(int level, String text, boolean news) {
+	private synchronized void add(int level, String text, News news) {
 		for (String line : text.split("\n", -1)) {
 			if (log.size() == LINES) log.removeFirst();
 			log.addLast(new Line(++lines, level, line.length() > 2000 ? line.substring(0, 2000) + "…" : line, news));

@@ -82,7 +82,7 @@ try {
   // What wakes an agent.
   const timed = async (...call) => { const at = Date.now(), { text } = await tool(...call); return { text, took: Date.now() - at } }
   await check('a line in the log wakes nobody, something told does', async () => {
-    const a = await timed('run', { name: 'teller', wait: 60, code: "await tick(10)\nconsole.log('just a line')\nawait tick(50)\nagent.tell('found diamonds', { n: 3 })\nawait tick(160)\nagent.tell('found gold')\nawait tick(60)\n'the end'" })
+    const a = await timed('run', { name: 'teller', wait: 60, code: "await tick(10)\nconsole.log('just a line')\nawait tick(50)\nagent.tell('found diamonds', { n: 3 })\nawait tick(160)\nagent.tell('found gold')\nawait tick(120)\n'the end'" })
     return /^news: found diamonds \{"n":3\}$/m.test(a.text) && a.text.includes('just a line') && a.text.includes('running') && a.took > 2500 && a.took < 9000 || a
   })
   await check('the same news does not wake it again', async () => { const a = await timed('status', { script: 'teller', wait: 2 }); return !a.text.includes('diamonds') && a.took > 1900 || a })
@@ -95,6 +95,17 @@ try {
     if (saved.error) return saved
     const a = await timed('run', { name: 'teller', code: "await scripts.call('test/tells')", wait: 30 })
     return a.text.includes('news: test/tells: halfway') && a.took < 1900 || a
+  })
+  await check('what is told in a loop comes together', async () => {
+    const all = [await tool('run', { name: 'chatter', wait: 60, code: "for (let i = 0; i < 50; i++) { agent.tell(`step ${i};`); await tick(5) }" })]
+    while (all.at(-1).text.startsWith('Chatter: running') && all.length < 60) all.push(await tool('status', { script: 'chatter', wait: 60 }))
+    const text = all.map((a) => a.text).join('\n'), calls = all.length
+    return calls <= 3 && Array.from({ length: 50 }, (_, i) => text.split(`step ${i};`).length === 2).every(Boolean) || [calls, text]
+  })
+  await check('a question does not wait for that', async () => {
+    const a = await timed('run', { name: 'chatter', wait: 60, code: "agent.tell('first')\nawait tick(20)\nagent.tell('second')\nawait tick(20)\nawait agent.ask('And now?', { seconds: 20, otherwise: 0 })" }), b = await timed('status', { script: 'chatter', wait: 60 })
+    await tool('stop', { script: 'chatter' })
+    return a.text.includes('news: first') && b.text.includes('news: second') && b.text.includes('open question') && b.took < 4000 || [a, b]
   })
   await check('it hears that the player took the controls, and gave them back', async () => {
     const a = await timed('run', { name: 'keys', wait: 30, code: "// @background\nimport { arena } from './test/check.ts'\nawait arena()\n// The keys take over only from a script that has the character.\nscripts.run('test/walk')\nawait tick(30)\nplayer.command('dev key w 6')\nawait tick(60)\nplayer.command('dev key h 1')\nawait tick(60)\nscripts.stop('test/walk')\n'over'" }), b = await timed('status', { script: 'keys', wait: 30 })

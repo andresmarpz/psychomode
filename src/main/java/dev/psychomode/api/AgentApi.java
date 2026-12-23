@@ -48,7 +48,7 @@ public final class AgentApi {
 		});
 		now("agent.tell", a -> {
 			String text = with(a.text(0), a.get(1));
-			a.run().news(text);
+			a.run().news(Run.News.TOLD, text);
 			Psychomode.LOG.info("[{}] tells: {}", a.run().name, text);
 			return null;
 		});
