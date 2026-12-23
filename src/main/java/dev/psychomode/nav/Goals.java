@@ -6,6 +6,7 @@ import net.minecraft.client.player.LocalPlayer;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
@@ -220,7 +221,7 @@ public final class Goals {
 			if (!terrain.grounded(x, y, z)) return false;
 			for (Direction d : Direction.Plane.HORIZONTAL) {
 				int nx = x + d.getStepX(), nz = z + d.getStepZ();
-				if (terrain.stand(nx, y, nz) || !terrain.cell(nx, y, nz).open() || !terrain.cell(nx, y + 1, nz).open()) continue;
+				if (terrain.stand(nx, y, nz) || !terrain.cell(nx, y, nz).open() || !terrain.cell(nx, y + 1, nz).open() || !room(x, floor, z, d)) continue;
 				Vec3 eye = new Vec3(x + 0.5 + d.getStepX() * LEAN, floor + 1.27, z + 0.5 + d.getStepZ() * LEAN);
 				if (possible(eye, feet, feet.relative(d))) {
 					lean = d;
@@ -229,6 +230,13 @@ public final class Goals {
 				}
 			}
 			return false;
+		}
+
+		/** Whether a sneaking body can lean out that far: a closed door in the cell itself may stand in between. */
+		private boolean room(int x, double floor, int z, Direction d) {
+			double half = p.getBbWidth() / 2, out = LEAN - 0.06;
+			AABB body = new AABB(x + 0.5 - half, floor + 0.2, z + 0.5 - half, x + 0.5 + half, floor + 1.5, z + 0.5 + half);
+			return p.level().noBlockCollision(p, body.expandTowards(d.getStepX() * out, 0, d.getStepZ() * out).deflate(1e-3));
 		}
 
 		@Override

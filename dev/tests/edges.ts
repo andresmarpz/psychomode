@@ -45,6 +45,19 @@ await check('comes down from leaning over the edge', async () => {
   return player.state().block.y === 101 && hp() === 20 || here()
 })
 
+// A doorway with the door shut, and a gap in the floor under the wall beside it, which can be reached from outside only.
+await arena({ cobblestone: 4 })
+command('fill 198 101 200 204 101 204 cobblestone', 'fill 198 102 200 204 103 200 oak_planks', 'setblock 202 101 200 air', 'setblock 200 102 200 oak_door[half=lower,facing=south]', 'setblock 200 103 200 oak_door[half=upper,facing=south]', 'tp @s 200.5 102 200.5')
+await settled()
+await until(() => world.is(at(200, 103, 200), 'oak_door') && world.is(at(202, 101, 200), 'air'), 60)
+await tick(5)
+await check('does not lean out through a closed door', async () => {
+  const gap = [{ ...at(202, 101, 200), block: 'cobblestone' }]
+  await player.goTo(gap, { build: true })
+  const r = await player.build(gap, { patience: 6 })
+  return world.is(gap[0], 'cobblestone') || [r, here()]
+})
+
 await arena({ stone: 5 })
 await check('goes on to a floor it has to put up', async () => {
   command('setblock 200 104 200 stone', 'tp @s 200.5 105 200.5')
