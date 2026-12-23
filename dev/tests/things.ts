@@ -140,6 +140,17 @@ await arena()
 command('setblock 203 101 203 red_bed[part=foot,facing=south]', 'setblock 203 101 204 red_bed[part=head,facing=south]')
 await tick(5)
 await check('nobody sleeps by day', async () => await rest() === false)
-await check('sleeps through the night', async () => { command('gamerule advance_time true', 'time set 14000'); await tick(25); const slept = await rest(); await tick(25); command('gamerule advance_time false'); return slept && !world.time().dark || [slept, world.time()] })
+// It sees the bed from there, but nobody can sleep in one that far away.
+await check('sleeps through the night', async () => {
+  let said = ''
+  const stop = on('actionbar', (e) => { said = e.text })
+  command('gamerule advance_time true', 'time set 14000', 'tp @s 199.8 101 200.5')
+  await until(() => world.time().dark && player.pos().x < 200, 60)
+  const slept = await rest()
+  await until(() => !world.time().dark, 60)
+  command('gamerule advance_time false')
+  stop()
+  return slept && !world.time().dark || [slept, said, world.time(), player.pos()]
+})
 await arena()
 done()

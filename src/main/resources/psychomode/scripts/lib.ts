@@ -488,6 +488,8 @@ export function dress() {
 export async function rest(range = 32) {
   const [bed] = await world.find('*_bed', { range, limit: 1 })
   if (!bed) return false
+  // Nobody can sleep in a bed that is more than 3 blocks away, though it can be seen and touched from there.
+  await player.goTo(bed, { reach: 2 })
   await player.goTo(bed, { see: true })
   await player.interact(bed)
   if (!(await until(() => player.state().sleeping, 20))) return false
