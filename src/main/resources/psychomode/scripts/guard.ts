@@ -66,6 +66,24 @@ async function run(all: Entity[], far: number, ticks: number) {
   }
 }
 
+/** How far off the nearest is. Arrows reach further, so those that shoot count as nearer. */
+const nearest = () => Math.min(99, ...threats().map((e) => shoots(e) ? e.distance - 7 : e.distance))
+/** Eating takes 32 ticks, in which a zombie comes 4 blocks nearer, and then the weapon has to charge again. */
+const QUIET = 7, CLOSE = 4.5
+/** Until then there is no use in trying to eat. */
+let nothing = 0
+
+/** Eats, and breaks it off when something comes too near. */
+async function eat() {
+  const from = ticks()
+  let done = false, ate = false
+  player.eat().then((x) => { ate = !!x }, () => {}).finally(() => { done = true })
+  await until(() => done || nearest() < (ticks() - from < 24 ? CLOSE : 3), 250)
+  if (done && !ate) nothing = ticks() + 100
+  // Whatever needs the hands ends it; this has nothing to do.
+  if (!done) await Promise.race([player.goTo(player.pos(), { reach: 2, dig: 'bedrock' }).catch(() => {}), tick(3)])
+}
+
 async function shoot(target: Entity) {
   let drawing = true
   const drawn = player.use({ item: 'bow', ticks: 22 }).finally(() => { drawing = false })
@@ -85,7 +103,8 @@ async function fight() {
   // It stops when nothing is near any more, and never follows far.
   for (let calm = 0; calm < 10;) {
     const me = player.state()
-    if (me.dead) return
+    const menu = container.state()
+    if (me.dead || menu && !menu.script) return
     const all = threats().filter(matters)
     const [foe] = all
     if (!foe) {
@@ -100,10 +119,16 @@ async function fight() {
       await run([creeper], 7, 20)
       continue
     }
-    if (me.health <= args.retreat && me.food < 20 && !all.some((e) => shoots(e))) {
-      if (close.length) await run(all, 7, 40)
-      else await player.eat()
-      continue
+    if (me.health <= args.retreat && !all.some((e) => shoots(e))) {
+      if (me.food < 20 && ticks() >= nothing && nearest() >= QUIET) {
+        await eat()
+        continue
+      }
+      // One or two are better struck, which throws them back: whoever runs is caught again while eating.
+      if (close.length > (weapon ? 2 : 0)) {
+        await run(all, 10, 60)
+        continue
+      }
     }
     if (!close.length && canShoot() && (foe.type !== 'creeper' || args.creepers)) {
       if (foe.distance > 4) {
@@ -133,6 +158,8 @@ async function fight() {
 // It looks at its options each time, so there is nothing to break off.
 on('retarget', (to) => { Object.assign(args, to) })
 
+/** For how many rounds something has stood near without coming, such as behind a fence. */
+let waited = 0
 let kept = 0
 while (true) {
   await tick(3)
@@ -147,10 +174,10 @@ while (true) {
     if (menu) container.close()
     await withBody(fight, { priority: PRIORITY })
     kept++
-  } else if (hungry && !menu) {
+  } else if (hungry && !menu && ticks() >= nothing && (nearest() >= QUIET || ++waited > 30)) {
+    waited = 0
     ui.status('Eating')
-    const ate = await withBody(() => player.eat(), { priority: PRIORITY }).catch(() => false)
-    if (!ate) await tick(100)
+    await withBody(eat, { priority: PRIORITY }).catch(() => {})
   }
   ui.status(kept ? `Watching · ${kept} fights` : 'Watching')
 }
