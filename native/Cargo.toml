@@ -11,6 +11,11 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 psychoscript = { git = "https://github.com/anomalyco/psychoscript", rev = "430022e", default-features = false, features = ["compiler", "preserve-order"] }
 psychoscript-std = { git = "https://github.com/anomalyco/psychoscript", rev = "430022e", default-features = false, features = ["modules"] }
+tsrs_compiler = "=7.1.0"
+tsrs_core = "=7.1.0"
+tsrs_scanner = "=7.1.0"
+tsrs_tsoptions = "=7.1.0"
+tsrs_vfs = "=7.1.0"
 
 [profile.release]
 opt-level = 3

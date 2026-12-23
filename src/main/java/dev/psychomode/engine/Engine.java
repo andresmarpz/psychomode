@@ -25,9 +25,9 @@ import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 import static java.lang.foreign.ValueLayout.JAVA_LONG;
 
-/** The native script engine ({@code native/src/lib.rs}). Everything here is for the client thread only. */
+/** The native script engine ({@code native/src/lib.rs}). Everything here but {@link #check} is for the client thread only. */
 public final class Engine {
-	private static final int ABI = 2;
+	private static final int ABI = 3;
 
 	/** What the engine calls back. */
 	public interface Host {
@@ -60,6 +60,8 @@ public final class Engine {
 	private static MethodHandle resolve;
 	private static MethodHandle wants;
 	private static MethodHandle event;
+	private static MethodHandle check;
+	private static MethodHandle drop;
 
 	private Engine() {}
 
@@ -82,6 +84,8 @@ public final class Engine {
 		pump = down(linker, library, "ps_pump", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_LONG));
 		resolve = down(linker, library, "ps_resolve", FunctionDescriptor.ofVoid(JAVA_LONG, ADDRESS, JAVA_LONG));
 		wants = down(linker, library, "ps_wants", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG));
+		check = down(linker, library, "ps_check", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
+		drop = down(linker, library, "ps_drop", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG));
 		event = down(linker, library, "ps_event", FunctionDescriptor.ofVoid(JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
 
 		MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -221,6 +225,30 @@ public final class Engine {
 			MemorySegment n = bytes(arena, type);
 			OUT.clear().value(value);
 			event.invokeExact(script, n, n.byteSize(), lend(OUT), (long) OUT.size());
+		} catch (Throwable t) {
+			throw broken(t);
+		}
+	}
+
+	/**
+	 * The type errors of a TypeScript script in a folder, one after another as {@code line:column message}; empty when
+	 * there are none, and null when it could not be checked. {@code args} is the type of its options, or empty when it is
+	 * not known. For any thread but the client's, as it takes longer than a frame has.
+	 */
+	public static String check(Path dir, String name, String code, String args) {
+		if (check == null) return null;
+		try (Arena arena = Arena.ofConfined()) {
+			MemorySegment d = bytes(arena, dir.toAbsolutePath().toString());
+			MemorySegment n = bytes(arena, name);
+			MemorySegment c = bytes(arena, code);
+			MemorySegment a = bytes(arena, args);
+			MemorySegment size = arena.allocate(JAVA_LONG);
+			MemorySegment errors = (MemorySegment) check.invokeExact(d, d.byteSize(), n, n.byteSize(), c, c.byteSize(), a, a.byteSize(), size);
+			if (errors.address() == 0) return null;
+			long length = size.get(JAVA_LONG, 0);
+			String text = new String(errors.reinterpret(length).toArray(JAVA_BYTE), StandardCharsets.UTF_8);
+			drop.invokeExact(errors, length);
+			return text;
 		} catch (Throwable t) {
 			throw broken(t);
 		}

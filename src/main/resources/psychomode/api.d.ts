@@ -5,8 +5,8 @@
 // Calls marked async must be awaited, one after another or together: two actions of one script run at the same time
 // when they use different things (legs, hands), so it can walk and build. A newer action that needs the same thing
 // replaces the older, which fails with "Replaced".
-// Errors have a name to tell them apart: Unreachable, NoPath, NoItem, NoTool, NoTable, NoRecipe, NoMenu, Full, Gone,
-// Stuck, Refused, Replaced, Timeout, NoWorld, NotAllowed.
+// Errors have a name to tell them apart: Unreachable, NoPath, NoItem, NoTool, NoTable, NoRecipe, NoMenu, NoScript,
+// NoFile, NoClass, NoWorld, Full, Gone, Stuck, Unsafe, Refused, Replaced, Stopped, Died, Timeout, TooMany, NotAllowed.
 //
 // The comment at the top of a script describes it to the player:
 //   // @name Tree farmer
@@ -149,7 +149,7 @@ declare const player: {
    * fall, burn or drown. Goes to the nearest of several positions. Without `y`, to any height there. An entity is followed
    * until it is reached.
    */
-  goTo(to: At | At[] | { x: number; z: number } | Entity | number, options?: {
+  goTo(to: At | At[] | (Pos & { block: string })[] | { x: number; z: number } | Entity | number, options?: {
     /** How near is near enough, in blocks. When left out: in that block, or beside it if nobody can stand there. */
     reach?: number
     /** Ends where one of the blocks can be seen and touched, to mine or use it. */
@@ -449,6 +449,14 @@ declare const store: {
   set(key: string, value?: any): void
 }
 
+// ---------- beside the language ----------
+
+// All of JavaScript is there, and these; but no timers (use sleep and every), files or network.
+declare function structuredClone<T>(value: T): T
+declare function atob(text: string): string
+declare function btoa(text: string): string
+declare const crypto: { randomUUID(): string; getRandomValues<T>(array: T): T }
+declare const URL: any, URLSearchParams: any, Headers: any, TextEncoder: any, TextDecoder: any, Buffer: any
 // ---------- the game's internals ----------
 
 /**
@@ -462,7 +470,7 @@ declare const store: {
  * To Java, a number becomes the type that is wanted, a text also an enum constant, Identifier or Component, a
  * { x, y, z } a BlockPos or Vec3, a list an array or List, and a function any interface with a single method.
  */
-interface JavaObject { [member: string]: any; [Symbol.iterator](): Iterator<any> }
+interface JavaObject { [member: string]: any; [Symbol.iterator](): Iterator<any>; toString(...args: any[]): string }
 /** A class: its static members, its nested classes, and `new` for its constructors: `BlockPos.new(1, 64, 1)`. */
 interface JavaType extends JavaObject { 'new'(...args: any[]): JavaObject }
 

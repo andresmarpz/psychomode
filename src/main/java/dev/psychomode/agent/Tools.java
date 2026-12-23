@@ -64,7 +64,7 @@ final class Tools {
 	static JsonObject call(String name, JsonObject args) {
 		try {
 			return switch (name) {
-				case "docs" -> docs(args.has("search") ? args.get("search").getAsString() : null);
+				case "docs" -> args.has("script") ? source(args.get("script").getAsString()) : docs(args.has("search") ? args.get("search").getAsString() : null);
 				case "run" -> run(args);
 				case "status" -> status(args);
 				case "stop" -> stop(args);
@@ -82,9 +82,14 @@ final class Tools {
 	}
 
 	private static JsonObject text(String text, boolean error) {
+		return whole(text.length() > LONGEST ? text.substring(0, LONGEST) + "\n… (cut; " + text.length() + " characters)" : text, error);
+	}
+
+	/** Never cut. */
+	private static JsonObject whole(String text, boolean error) {
 		JsonObject part = new JsonObject();
 		part.addProperty("type", "text");
-		part.addProperty("text", text.length() > LONGEST ? text.substring(0, LONGEST) + "\n… (cut; " + text.length() + " characters)" : text);
+		part.addProperty("text", text);
 		return content(part, error);
 	}
 
@@ -118,28 +123,40 @@ final class Tools {
 
 	// ---------- docs ----------
 
-	/** The whole documentation, or the parts between blank lines that contain a word. Never cut. */
+	/** The whole documentation, or the parts between blank lines that contain a word. */
 	private static JsonObject docs(String search) throws Exception {
 		StringBuilder all = new StringBuilder(Bundled.docs());
 		game(() -> Psychomode.scripts().libraries()).forEach((file, code) -> all.append("\n// ---------- import { ... } from './").append(file).append("' ----------\n\n").append(ScriptFile.exports(code)));
 		StringBuilder out = new StringBuilder();
 		if (search == null || search.isBlank()) out.append(all);
 		else for (String part : all.toString().split("\n\n")) if (part.toLowerCase().contains(search.toLowerCase())) out.append(part).append("\n\n");
-		JsonObject part = new JsonObject();
-		part.addProperty("type", "text");
-		part.addProperty("text", out.isEmpty() ? "Nothing about \"" + search + "\". Call docs without search for everything." : out.toString());
-		return content(part, false);
+		return whole(out.isEmpty() ? "Nothing about \"" + search + "\". Call docs without search for everything." : out.toString(), false);
+	}
+
+	private static JsonObject source(String name) throws Exception {
+		String code = game(() -> Psychomode.scripts().code(name));
+		return code == null ? text("There is no script " + name + ". Status lists them.", true) : whole(code, false);
 	}
 
 	// ---------- scripts ----------
+
+	/** What to answer instead of running or saving code with type errors, or null when it has none. */
+	private static JsonObject wrong(String what, String name, String code, Map<String, Object> args) {
+		String errors = Psychomode.scripts().check(name, code, args);
+		if (errors.isEmpty()) return null;
+		return text("It was not " + what + ", because of errors at these lines and columns:\n" + errors + "\nWhere the code is right all the same, // @ts-expect-error in the line above allows it.", true);
+	}
 
 	@SuppressWarnings("unchecked")
 	private static JsonObject run(JsonObject args) throws Exception {
 		Map<String, Object> given = args.has("args") ? GSON.fromJson(args.get("args"), Map.class) : null;
 		boolean code = args.has("code");
 		if (!code && !args.has("script")) return text("Give code to run, or the name of a script.", true);
+		String name = args.has("name") ? args.get("name").getAsString() : "agent";
+		JsonObject wrong = code ? wrong("run", name, args.get("code").getAsString(), given) : null;
+		if (wrong != null) return wrong;
 		Run run = game(() -> code
-			? Psychomode.scripts().launch(args.has("name") ? args.get("name").getAsString() : "agent", args.get("code").getAsString(), given)
+			? Psychomode.scripts().launch(name, args.get("code").getAsString(), given)
 			: Psychomode.scripts().launch(args.get("script").getAsString(), given, null));
 		return waitFor(run, args.has("wait") ? args.get("wait").getAsDouble() : 15);
 	}
@@ -216,6 +233,8 @@ final class Tools {
 	}
 
 	private static JsonObject save(JsonObject args) throws Exception {
+		JsonObject wrong = wrong("saved", args.get("name").getAsString(), args.get("code").getAsString(), null);
+		if (wrong != null) return wrong;
 		Path file = game(() -> Psychomode.scripts().save(args.get("name").getAsString(), args.get("code").getAsString()));
 		return text("Saved as " + Psychomode.scripts().dir().relativize(file).toString().replace('\\', '/') + "; the player sees it in the panel.", false);
 	}

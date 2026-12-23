@@ -60,7 +60,7 @@ final class PlayerApi {
 			return start(a, new Hands.Look(block ? at.add(0.5, 0.5, 0.5) : at, null, 0, 0));
 		});
 		later("player.goTo", a -> {
-			Args.Options o = a.options(1);
+			Args.Options o = a.options(1, "reach", "see", "build", "exact", "sprint", "dig", "place", "minutes");
 			Integer entity = a.entity(0);
 			boolean anyHeight = entity == null && a.get(0) instanceof Map<?, ?> m && m.get("y") == null && m.get("x") instanceof Number && m.get("z") instanceof Number;
 			List<BlockPos> targets = List.of();
@@ -93,17 +93,18 @@ final class PlayerApi {
 			return start(a, new Hands.Press(keys, (int) a.num(1, 1)));
 		});
 		later("player.mine", a -> {
-			Args.Options o = a.options(1);
+			Args.Options o = a.options(1, "tool", "drop");
 			if (o.get("tool") instanceof String tool) Items.hold(player(), tool);
 			return start(a, new Hands.Mine(a.block(0), !(o.get("tool") instanceof String) && o.flag("tool", true), o.flag("drop", false)));
 		});
 		later("player.place", a -> start(a, new Build(List.of(Blocks.want(a.block(0), a.text(1))), 30)));
 		later("player.build", a -> {
-			Build build = new Build(wants(a), (int) a.options(1).num("patience", 10)).many();
-			return start(a, a.options(1).flag("anyOrder", false) ? build.anyOrder() : build);
+			Args.Options o = a.options(1, "patience", "anyOrder");
+			Build build = new Build(wants(a), (int) o.num("patience", 10)).many();
+			return start(a, o.flag("anyOrder", false) ? build.anyOrder() : build);
 		});
 		later("player.interact", a -> {
-			Args.Options o = a.options(1);
+			Args.Options o = a.options(1, "menu", "item");
 			Integer e = a.entity(0);
 			return start(a, new Hands.Interact(e == null ? a.block(0) : null, e, o.flag("menu", false), o.get("item")));
 		});
@@ -111,9 +112,9 @@ final class PlayerApi {
 			if (!(a.get(1) instanceof List<?> lines) || lines.size() > 4) throw a.bad(1, "a list of up to 4 lines");
 			return start(a, new Hands.Write(a.block(0), lines.stream().map(String::valueOf).toList()));
 		});
-		later("player.attack", a -> start(a, new Hands.Attack(a.someEntity(0), a.options(1).flag("charge", true))));
+		later("player.attack", a -> start(a, new Hands.Attack(a.someEntity(0), a.options(1, "charge").flag("charge", true))));
 		later("player.use", a -> {
-			Args.Options o = a.options(0);
+			Args.Options o = a.options(0, "item", "ticks");
 			return start(a, new Hands.Use(o.get("item"), (int) o.num("ticks", 0)));
 		});
 		later("player.eat", a -> {

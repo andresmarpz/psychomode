@@ -4,12 +4,14 @@
 //! that awaits costs nothing until what it waits for happens. Host functions always run on the client thread; a
 //! stretch of plain computation longer than a millisecond moves to a worker by itself, so it never holds a frame.
 //!
-//! The C ABI (`ps_*`) is called from Java on the client thread only. Values cross as `wire` bytes.
+//! The C ABI (`ps_*`) is called from Java on the client thread only, but for `ps_check`. Values cross as `wire` bytes.
 
+mod check;
 mod engine;
 #[doc(hidden)]
 pub mod wire;
 
+pub use check::check;
 pub use engine::{Callbacks, Engine, Pump};
 
 use std::cell::RefCell;
@@ -39,7 +41,7 @@ unsafe fn text<'a>(ptr: *const u8, len: usize) -> &'a str {
 /// The version of this ABI, which the jar checks before anything else.
 #[unsafe(no_mangle)]
 pub extern "C" fn ps_abi() -> u32 {
-    2
+    3
 }
 
 /// Starts the engine on this thread. `functions` has a line `s path` or `a path` for each host function, whose id is
@@ -133,4 +135,38 @@ pub unsafe extern "C" fn ps_event(script: u64, name: *const u8, name_len: usize,
     if let Ok(value) = value {
         with(|e| e.event(script, name, value));
     }
+}
+
+/// The type errors of a script, as [`check()`] tells them. The text is for [`ps_drop`] afterwards; null when the script
+/// could not be checked. On any thread, for some hundredths of a second.
+///
+/// # Safety
+/// The strings must be readable, and `out_len` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ps_check(
+    dir: *const u8,
+    dir_len: usize,
+    name: *const u8,
+    name_len: usize,
+    code: *const u8,
+    code_len: usize,
+    args: *const u8,
+    args_len: usize,
+    out_len: *mut usize,
+) -> *mut u8 {
+    let (dir, name, code, args) =
+        unsafe { (text(dir, dir_len), text(name, name_len), text(code, code_len), text(args, args_len)) };
+    let Some(errors) = check(dir, name, code, args) else { return std::ptr::null_mut() };
+    let errors = errors.into_bytes().into_boxed_slice();
+    unsafe { *out_len = errors.len() };
+    Box::into_raw(errors).cast()
+}
+
+/// Frees what [`ps_check`] gave.
+///
+/// # Safety
+/// `ptr` and `len` must be from one call of it, and not be used again.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ps_drop(ptr: *mut u8, len: usize) {
+    drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len)) });
 }

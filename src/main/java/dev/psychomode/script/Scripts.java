@@ -17,6 +17,8 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.stream.Stream;
 
 /** The scripts folder, and what runs. For the client thread only. */
@@ -58,6 +60,12 @@ public final class Scripts implements Engine.Host {
 	/** The scripts that can be run. */
 	public List<ScriptFile> files() {
 		return read().stream().filter(f -> !f.library()).toList();
+	}
+
+	/** The code of a script or library, or null when there is none of that name. */
+	public String code(String name) throws IOException {
+		for (ScriptFile f : read()) if (f.id().equalsIgnoreCase(ScriptFile.id(name))) return Files.readString(dir.resolve(f.file()));
+		return null;
 	}
 
 	/** The code of those that are only for others to import, by file. */
@@ -114,10 +122,34 @@ public final class Scripts implements Engine.Host {
 		ScriptFile f = find(name);
 		if (f == null) throw new ScriptError("NoScript", "there is no script " + name + "; there are " + String.join(", ", files().stream().map(ScriptFile::id).toList()));
 		try {
-			return launch(f, Files.readString(dir.resolve(f.file())), f.args(Config.get().params.get(f.id()), args), parent);
+			String code = Files.readString(dir.resolve(f.file()));
+			Run run = launch(f, code, f.args(Config.get().params.get(f.id()), args), parent);
+			// Someone wrote it and wants it to run, so errors are only told. One that another script calls may be called often.
+			if (parent == null) CHECKER.execute(() -> {
+				String errors = check(f, code, args);
+				if (!errors.isEmpty()) run.log(1, "This may be wrong in " + f.file() + ":\n" + errors);
+			});
+			return run;
 		} catch (IOException e) {
 			throw new ScriptError("could not read " + f.file() + ": " + e.getMessage());
 		}
+	}
+
+	private static final ExecutorService CHECKER = Executors.newSingleThreadExecutor(r -> {
+		Thread t = new Thread(r, "Psychomode checker");
+		t.setDaemon(true);
+		return t;
+	});
+
+	/** The type errors of a script by its name and code, or an empty text. For any thread but the client's. */
+	public String check(String name, String code, Map<String, Object> args) {
+		return check(ScriptFile.parse(name.matches(".*\\.(ts|js)$") ? name : name + ".ts", code), code, args);
+	}
+
+	private String check(ScriptFile f, String code, Map<String, Object> args) {
+		String errors = f.file().endsWith(".js") ? "" : Engine.check(dir, f.file(), code, f.types(args));
+		if (errors == null) Psychomode.LOG.warn("the types in {} could not be checked", f.file());
+		return errors == null ? "" : errors;
 	}
 
 	/** Runs code that is in no file, for an agent. */

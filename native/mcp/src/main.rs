@@ -1,0 +1,125 @@
+//! Connects an AI agent to Psychomode over standard input and output. The mod itself is an MCP server; this stands in
+//! between, so that the agent has its tools also before the game is started and after it is restarted.
+//!
+//! It lies in the `psychomode` folder of the game, beside the files it reads.
+
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::path::Path;
+use std::{env, fs, process, thread};
+
+use serde_json::{Value, json};
+
+const NOT_RUNNING: &str = "Minecraft with Psychomode is not running.";
+
+fn main() {
+    let exe = env::current_exe().unwrap_or_default();
+    let here = exe.parent().unwrap_or(Path::new("."));
+    let known = match read(&here.join("agent-tools.json")) {
+        Ok(known) => known,
+        Err(error) => {
+            eprintln!("agent-tools.json, which Psychomode writes beside this program, can't be read: {error}");
+            process::exit(1);
+        }
+    };
+    thread::scope(|calls| {
+        for line in io::stdin().lock().split(b'\n') {
+            let Ok(line) = line else { break };
+            if line.trim_ascii().is_empty() {
+                continue;
+            }
+            let Ok(request) = serde_json::from_slice::<Value>(&line) else {
+                send(Value::Null, json!({ "error": { "code": -32700, "message": "that is not JSON" } }));
+                continue;
+            };
+            // One without an id wants no answer.
+            let Some(id) = request.get("id").cloned() else { continue };
+            match request["method"].as_str().unwrap_or_default() {
+                "initialize" => {
+                    let mut result = known["initialize"].clone();
+                    if let Some(version) = request["params"].get("protocolVersion") {
+                        result["protocolVersion"] = version.clone();
+                    }
+                    send(id, json!({ "result": result }));
+                }
+                "ping" => send(id, json!({ "result": {} })),
+                "tools/list" => send(id, json!({ "result": { "tools": known["tools"] } })),
+                // A script may run for minutes, and its status is asked for meanwhile.
+                "tools/call" => drop(calls.spawn(move || send(id, call(here, &request)))),
+                other => send(id, json!({ "error": { "code": -32601, "message": format!("no method {other}") } })),
+            }
+        }
+    });
+}
+
+fn send(id: Value, mut body: Value) {
+    body["jsonrpc"] = "2.0".into();
+    body["id"] = id;
+    let mut out = io::stdout().lock();
+    // When nobody reads it any more there is nobody to tell.
+    let _ = writeln!(out, "{body}").and_then(|()| out.flush());
+}
+
+fn read(file: &Path) -> io::Result<Value> {
+    Ok(serde_json::from_slice(&fs::read(file)?)?)
+}
+
+/// What the game answers, without the id; or why it does not.
+fn call(here: &Path, request: &Value) -> Value {
+    let error = match ask(here, request) {
+        Ok(mut answer) => {
+            let part = if answer.get("error").is_some() { "error" } else { "result" };
+            return json!({ part: answer[part].take() });
+        }
+        Err(error) => error,
+    };
+    let off = matches!(error.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound);
+    let params = &request["params"];
+    let everything = params["arguments"].as_object().is_none_or(|a| a.is_empty());
+    if off && params["name"] == "docs" && everything
+        && let Ok(docs) = fs::read_to_string(here.join("scripts/api.d.ts"))
+    {
+        let note = format!("// {NOT_RUNNING} What libraries such as lib.ts export is added here once it does.\n\n");
+        return json!({ "result": { "content": [{ "type": "text", "text": note + &docs }] } });
+    }
+    let why = if off { NOT_RUNNING.into() } else { format!("The game can't be reached: {error}") };
+    json!({ "result": { "isError": true, "content": [{ "type": "text", "text": why }] } })
+}
+
+fn ask(here: &Path, request: &Value) -> io::Result<Value> {
+    // Read every time: another start of the game may have another port.
+    let agent = read(&here.join("agent.json"))?;
+    let (Some(url), Some(token)) = (agent["url"].as_str(), agent["token"].as_str()) else {
+        return Err(io::Error::other("agent.json is damaged"));
+    };
+    let (host, path) = url.trim_start_matches("http://").split_once('/').unwrap_or((url, ""));
+    let body = request.to_string();
+    let mut game = TcpStream::connect(host)?;
+    write!(
+        game,
+        "POST /{path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )?;
+    let mut answer = BufReader::new(game);
+    let mut line = String::new();
+    answer.read_line(&mut line)?;
+    let status = line.split(' ').nth(1).unwrap_or_default().to_owned();
+    let mut length = 0;
+    loop {
+        line.clear();
+        if answer.read_line(&mut line)? == 0 || line.trim().is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            length = value.trim().parse().map_err(io::Error::other)?;
+        }
+    }
+    if status != "200" {
+        return Err(io::Error::other(format!("it answered {status}")));
+    }
+    let mut body = Vec::new();
+    answer.take(length).read_to_end(&mut body)?;
+    Ok(serde_json::from_slice(&body)?)
+}

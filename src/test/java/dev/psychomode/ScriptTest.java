@@ -53,6 +53,19 @@ class ScriptTest {
 	}
 
 	@Test
+	void optionsHaveTypes() {
+		ScriptFile f = ScriptFile.parse("a.ts", """
+			// @param radius number 16
+			// @param tool choice(axe|hand) hand
+			// @param note text
+			// @param quick boolean
+			""");
+		assertEquals("{ \"radius\": number; \"tool\": \"axe\" | \"hand\"; \"note\": string; \"quick\": boolean; }", f.types(null));
+		assertTrue(f.types(Map.of("radius", 1.0, "more", 1.0)).endsWith("; \"more\": any; }"));
+		assertEquals("", ScriptFile.parse("b.ts", "tick()").types(Map.of("more", 1.0)), "without @param lines anything goes");
+	}
+
+	@Test
 	void namesAScriptWithoutAHeader() {
 		assertEquals("My script", ScriptFile.parse("my_script.js", "tick()").name());
 	}
@@ -70,6 +83,21 @@ class ScriptTest {
 			ScriptFile f = ScriptFile.parse(name, resource("scripts/" + name));
 			assertTrue(f.library() || !f.description().isEmpty(), name);
 		}
+	}
+
+	/** Every name an error can have is in the docs, and no other. Those of JavaScript need no telling. */
+	@Test
+	void docsNameTheErrors() throws IOException {
+		TreeSet<String> thrown = new TreeSet<>();
+		try (var files = Files.walk(Path.of("src/main/java"))) {
+			for (Path file : files.filter(f -> f.toString().endsWith(".java")).toList()) {
+				Matcher m = Pattern.compile("(?:new ScriptError\\(|retry\\(p, )\"(\\w+)\",").matcher(Files.readString(file));
+				while (m.find()) if (!m.group(1).matches("(Type|Range)Error")) thrown.add(m.group(1));
+			}
+		}
+		Matcher list = Pattern.compile("(?s)// Errors have a name to tell them apart: (.*?)\\.").matcher(resource("api.d.ts"));
+		assertTrue(list.find());
+		assertEquals(thrown, new TreeSet<>(List.of(list.group(1).replace("\n//", "").split(", "))));
 	}
 
 	/** Every function of the game is documented, and nothing else is. */

@@ -242,7 +242,7 @@ final class SchematicApi {
 
 	private static Object todo(Args a) {
 		Schematic s = schematic(a);
-		Args.Options o = a.options(1);
+		Args.Options o = a.options(1, "limit", "minY", "maxY", "extra", "fluid", "ready", "near");
 		int limit = (int) o.num("limit", 256);
 		int minY = (int) o.num("minY", -4096), maxY = (int) o.num("maxY", 4096);
 		boolean extras = o.flag("extra", true), ready = o.flag("ready", false);

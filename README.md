@@ -27,7 +27,8 @@ under Settings.
 ## Scripts
 
 They are in `.minecraft/psychomode/scripts`; a file saved there appears in the panel. `api.d.ts` beside them documents
-every function, and editors such as VS Code use it for completion.
+every function, and editors such as VS Code use it for completion. When you start a script, type errors in it appear in
+its log; it runs all the same.
 
 ```ts
 // @name Tree cutter
@@ -51,9 +52,11 @@ A bundled script you have edited is not touched by updates.
 
 ## AI agents
 
-Settings, Copy Agent Setup puts an MCP server entry for the agent's configuration in the clipboard. It needs Node.js. The
-agent gets six tools: `docs`, `run`, `status`, `stop`, `save` and `screenshot`. The server listens only on this computer
-and wants the token in `psychomode/agent.json`; it can be turned off in the settings.
+Settings, Copy Agent Setup puts an MCP server entry for the agent's configuration in the clipboard. The agent
+gets six tools: `docs`, `run`, `status`, `stop`, `save` and `screenshot`. The server listens only on this computer and
+wants the token in `psychomode/agent.json`; it can be turned off in the settings.
+
+What an agent writes is checked for type errors first, and neither run nor saved while it has any.
 
 Scripts reach only the game, not files or the network. The exception are scripts marked `// @internals`: they can use
 Minecraft's own classes through `java`, with everything a mod can do. That is off until you turn on Script Internals in

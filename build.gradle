@@ -41,20 +41,26 @@ loom {
     }
 }
 
-// The script engine: a Rust library, built for this machine and packed into the jar.
+// The script engine, a Rust library, and the program that agents start; built for this machine and packed into the jar.
 def cargo = tasks.register('cargoBuild', Exec) {
     workingDir 'native'
     commandLine 'cargo', 'build', '--release', '--locked'
     inputs.files fileTree('native/src'), 'native/Cargo.toml', 'native/Cargo.lock'
     outputs.file 'native/target/release/psychomode.dll'
 }
+def cargoMcp = tasks.register('cargoBuildMcp', Exec) {
+    workingDir 'native/mcp'
+    commandLine 'cargo', 'build', '--release', '--locked'
+    inputs.files fileTree('native/mcp/src'), 'native/mcp/Cargo.toml', 'native/mcp/Cargo.lock'
+    outputs.file 'native/mcp/target/release/psychomode-mcp.exe'
+}
 
 processResources {
-    dependsOn cargo
+    dependsOn cargo, cargoMcp
     def v = version
     inputs.property 'version', v
     filesMatching('fabric.mod.json') { expand version: v }
-    from('native/target/release/psychomode.dll') { into 'natives/windows-x86_64' }
+    from(['native/target/release/psychomode.dll', 'native/mcp/target/release/psychomode-mcp.exe']) { into 'natives/windows-x86_64' }
     from('LICENSE') { into 'META-INF' }
     from('THIRD-PARTY.md') { into 'META-INF' }
 }

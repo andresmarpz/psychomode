@@ -108,6 +108,26 @@ public record ScriptFile(String file, String name, String description, boolean b
 		return out.toString();
 	}
 
+	/** The TypeScript type of what the script finds in {@code args}, or empty when it names no options. */
+	public String types(Map<String, Object> given) {
+		if (params.isEmpty()) return "";
+		StringBuilder out = new StringBuilder("{ ");
+		for (Param p : params) {
+			String type = switch (p.type) {
+				case "text" -> "string";
+				case "choice" -> String.join(" | ", p.choices.stream().map(ScriptFile::quoted).toList());
+				default -> p.type;
+			};
+			out.append(quoted(p.name)).append(": ").append(type).append("; ");
+		}
+		if (given != null) for (String name : given.keySet()) if (params.stream().noneMatch(p -> p.name.equals(name))) out.append(quoted(name)).append(": any; ");
+		return out.append('}').toString();
+	}
+
+	private static String quoted(String s) {
+		return new com.google.gson.JsonPrimitive(s).toString();
+	}
+
 	/** The options a run gets: the defaults, then what was saved, then what the caller says. */
 	public Map<String, Object> args(Map<String, Object> saved, Map<String, Object> given) {
 		Map<String, Object> out = new LinkedHashMap<>();

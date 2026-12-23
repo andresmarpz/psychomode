@@ -27,7 +27,7 @@ In this order; the first three make the loop, the others make it better:
    Long bundled scripts listen for `retarget`, with new values for their parameters: `gather`, `wall`, `guard`.
 3. **Results as data.** Tools also return `structuredContent` with an `outputSchema`: state, status, progress, new log
    lines, open questions, result, and the error with its name and line. Then Code Mode can use `result.placed` without
-   taking text apart. The text stays for agents that read only that. `psychomode-mcp.mjs` passes it on, and works from
+   taking text apart. The text stays for agents that read only that. `psychomode-mcp.exe` passes it on, and works from
    Code Mode in OpenCode, end to end.
 4. **A memory of the world.** Kept for each world or server and dimension, shared by all scripts and agents: named
    places, what was last seen in which chest and when, and what failed where. `store` stays for what belongs to one

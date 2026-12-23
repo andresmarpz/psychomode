@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
 import java.util.HexFormat;
 
 /** The scripts and documentation that come in the jar. An update replaces only what the player has not changed. */
@@ -34,13 +35,37 @@ public final class Bundled {
 			Files.createDirectories(scripts);
 			write(scripts.resolve("api.d.ts"), docs());
 			write(scripts.resolve("tsconfig.json"), text("tsconfig.json"));
-			write(Psychomode.dir().resolve("psychomode-mcp.mjs"), text("psychomode-mcp.mjs"));
 			write(Psychomode.dir().resolve("agent-tools.json"), text("agent-tools.json"));
 			for (String name : text("scripts/index.txt").split("\n")) if (!name.isBlank()) script(scripts, name.strip());
 			Config.get().save();
+			program(Psychomode.dir(), "psychomode-mcp.exe");
 		} catch (IOException e) {
-			Psychomode.LOG.warn("the bundled scripts could not be written", e);
+			Psychomode.LOG.warn("not all that comes with the mod could be written", e);
 		}
+	}
+
+	/** Windows holds on to a program while an agent runs it, but lets it be renamed. */
+	private static void program(Path dir, String name) throws IOException {
+		byte[] code;
+		try (InputStream in = Bundled.class.getResourceAsStream("/natives/windows-x86_64/" + name)) {
+			if (in == null) throw new IOException("the jar has no " + name);
+			code = in.readAllBytes();
+		}
+		try (var old = Files.newDirectoryStream(dir, name + ".*.old")) {
+			for (Path file : old) {
+				try {
+					Files.delete(file);
+				} catch (IOException e) {
+					Psychomode.LOG.debug("{} is still in use", file);
+				}
+			}
+		}
+		Path file = dir.resolve(name);
+		if (Files.exists(file)) {
+			if (Arrays.equals(Files.readAllBytes(file), code)) return;
+			Files.move(file, dir.resolve(name + "." + System.currentTimeMillis() + ".old"));
+		}
+		Files.write(file, code);
 	}
 
 	private static void script(Path dir, String name) throws IOException {

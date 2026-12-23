@@ -1,4 +1,4 @@
-﻿//! The engine against a stand-in for the game: `add` and `fail` are synchronous, `later` ends when the test says so.
+//! The engine against a stand-in for the game: `add` and `fail` are synchronous, `later` ends when the test says so.
 
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
@@ -267,4 +267,22 @@ fn endless_nesting_does_not_end_the_game() {
     e.start("after.ts", "console.log(math2.add(1, 2))", &[]);
     pump(&e, 3);
     assert_eq!(logs().last().unwrap(), "3");
+}
+
+/// Whatever a script finds in the engine is no type error. (`require` is only of old JavaScript.)
+#[test]
+fn the_checker_knows_every_global_of_the_engine() {
+    let dir = std::env::temp_dir().join(format!("psychomode-globals-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let api = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/main/resources/psychomode/api.d.ts");
+    std::fs::copy(api, dir.join("api.d.ts")).unwrap();
+    let globals: Vec<&str> = psychoscript::global_names().iter().copied().filter(|&g| g != "require").collect();
+    let found = psychomode::check(dir.to_str().unwrap(), "a.ts", &globals.join("\n"), "").unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(found, "");
+    // And what is declared for them works.
+    let e = engine();
+    e.start("a.ts", "console.log(crypto.randomUUID().length, atob(btoa('a')), structuredClone([1])[0], new URL('http://a/b').pathname)", &[]);
+    pump(&e, 4);
+    assert_eq!(logs(), ["36 a 1 /b"], "{:?}", exits());
 }

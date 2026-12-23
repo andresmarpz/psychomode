@@ -8,7 +8,7 @@
 //   node dev/game.mjs watch <name> [seconds]      follows a script until it ends or stands still for a minute
 //   node dev/game.mjs status|stop [name]
 //   node dev/game.mjs shot <file.png>
-//   node dev/game.mjs proxy                       asks it through psychomode-mcp.mjs, as agents do
+//   node dev/game.mjs proxy                       asks it through psychomode-mcp.exe, as agents do
 //   node dev/game.mjs test [name ...]             runs the scripts in dev/tests; each must end with ALL OK
 import { execFileSync, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -130,7 +130,7 @@ async function watch(name, seconds) {
 
 /** Talks to the game as an agent does, through the program that stands in between. */
 async function proxy() {
-  const child = spawn(process.execPath, [join(run, 'psychomode', 'psychomode-mcp.mjs')], { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true })
+  const child = spawn(join(run, 'psychomode', 'psychomode-mcp.exe'), [], { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true })
   const answers = new Map()
   createInterface({ input: child.stdout }).on('line', (l) => { const a = JSON.parse(l); answers.get(a.id)?.(a) })
   let id = 0
@@ -148,7 +148,8 @@ async function proxy() {
       'docs with a search': async () => (await tool('docs', { search: 'smelt' })).text.includes('smelt('),
       'docs of the library': async () => (await tool('docs', {})).text.includes("from './lib.ts'"),
       run: async () => /^result: 42$/m.test((await tool('run', { code: '6 * 7', wait: 10 })).text),
-      'an error with its line': async () => /line 2/.test((await tool('run', { code: 'const a = 1\nnull.b', wait: 10 })).text),
+      'a type error, which does not run': async () => /not run[^]*2:8 .*'pos'/.test((await tool('run', { code: 'const a = 1\nplayer.poss()', wait: 10 })).text),
+      'an error with its line': async () => /line 2/.test((await tool('run', { code: 'const a: any = null\na.b', wait: 10 })).text),
       screenshot: async () => (await tool('screenshot', {})).data.length > 1000,
       'no such method': async () => (await ask('nothing')).error.code === -32601,
     }

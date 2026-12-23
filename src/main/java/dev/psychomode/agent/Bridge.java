@@ -101,10 +101,8 @@ public final class Bridge {
 	/** What to put in an agent's MCP configuration. */
 	public static String setup() {
 		JsonObject command = new JsonObject();
-		command.addProperty("command", "node");
-		JsonArray args = new JsonArray();
-		args.add(Psychomode.dir().resolve("psychomode-mcp.mjs").toAbsolutePath().normalize().toString());
-		command.add("args", args);
+		command.addProperty("command", Psychomode.dir().resolve("psychomode-mcp.exe").toAbsolutePath().normalize().toString());
+		command.add("args", new JsonArray());
 		JsonObject servers = new JsonObject(), root = new JsonObject();
 		servers.add("psychomode", command);
 		root.add("mcpServers", servers);

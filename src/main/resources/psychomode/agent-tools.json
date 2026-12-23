@@ -9,12 +9,12 @@
     {
       "name": "docs",
       "description": "The TypeScript declarations of everything a script can use, with notes on how scripts work, what other mods add and what the player's libraries export. Read them before writing the first script.",
-      "inputSchema": { "type": "object", "properties": { "search": { "type": "string", "description": "Only the parts with this word" } } },
+      "inputSchema": { "type": "object", "properties": { "search": { "type": "string", "description": "Only the parts with this word" }, "script": { "type": "string", "description": "Instead, the code of a saved script or library, such as lib" } } },
       "annotations": { "readOnlyHint": true }
     },
     {
       "name": "run",
-      "description": "Runs a script in the game: code, or a saved script by name. Returns its log and result when it ends, or what it has logged so far after `wait` seconds, while it goes on. Starting a script that runs already starts it again. Code with `// @internals` in its first comment can also use Minecraft's own classes through `java`, if the player allows it.",
+      "description": "Runs a script in the game: code, or a saved script by name. Returns its log and result when it ends, or what it has logged so far after `wait` seconds, while it goes on. Code with type errors is not run; the answer has the errors. Starting a script that runs already starts it again. Code with `// @internals` in its first comment can also use Minecraft's own classes through `java`, if the player allows it.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -39,7 +39,7 @@
     },
     {
       "name": "save",
-      "description": "Saves a script in the player's scripts folder, where they can run it from the panel. Begin it with the @name, @description and @param comment from docs.",
+      "description": "Saves a script in the player's scripts folder, where they can run it from the panel, in place of one with that name. One with type errors is not saved; the answer has the errors. Begin it with the @name, @description and @param comment from docs.",
       "inputSchema": {
         "type": "object",
         "properties": { "name": { "type": "string", "description": "The file name, such as tree-farmer" }, "code": { "type": "string" } },

@@ -49,7 +49,16 @@ public record Args(String function, Run run, long call, List<Object> values) imp
 		throw bad(i, "a name such as \"oak_log\", \"#logs\" or \"*_log\", or a list of names");
 	}
 
-	public Options options(int i) {
+	/** Options with these names. Another one is an error, as it would do nothing and nobody would know. */
+	public Options options(int i, String... names) {
+		Options o = anyOptions(i);
+		for (Object name : o.values.keySet()) {
+			if (!List.of(names).contains(name)) throw new ScriptError("TypeError", function + ": there is no option \"" + name + "\", only " + String.join(", ", names));
+		}
+		return o;
+	}
+
+	public Options anyOptions(int i) {
 		Object v = get(i);
 		if (v == null) return new Options(function, Map.of());
 		if (v instanceof Map<?, ?> m) return new Options(function, m);

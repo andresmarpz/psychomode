@@ -81,7 +81,7 @@ final class WorldApi {
 		now("world.height", a -> player().level().getHeight(Heightmap.Types.MOTION_BLOCKING, (int) Math.floor(a.num(0)), (int) Math.floor(a.num(1))));
 		now("world.ray", a -> {
 			LocalPlayer p = player();
-			BlockHitResult hit = p.level().clip(new ClipContext(a.point(0), a.point(1), ClipContext.Block.OUTLINE, a.options(2).flag("fluids", false) ? ClipContext.Fluid.ANY : ClipContext.Fluid.NONE, p));
+			BlockHitResult hit = p.level().clip(new ClipContext(a.point(0), a.point(1), ClipContext.Block.OUTLINE, a.options(2, "fluids").flag("fluids", false) ? ClipContext.Fluid.ANY : ClipContext.Fluid.NONE, p));
 			if (hit.getType() == HitResult.Type.MISS) return null;
 			Map<String, Object> out = Args.at(hit.getBlockPos());
 			out.put("block", Blocks.text(p.level().getBlockState(hit.getBlockPos())));
@@ -110,7 +110,7 @@ final class WorldApi {
 			Entity e = p.level().getEntity(a.someEntity(0));
 			return e == null || !e.isAlive() ? null : entity(p, e);
 		});
-		now("world.entities", a -> entities(player(), a.options(0)));
+		now("world.entities", a -> entities(player(), a.options(0, "type", "range", "hostile", "visible", "limit")));
 		now("world.__region", a -> region((ClientLevel) player().level(), corner(a, false), corner(a, true)));
 		later("world.find", WorldApi::find);
 	}
@@ -163,7 +163,7 @@ final class WorldApi {
 	private static Object find(Args a) {
 		LocalPlayer p = player();
 		Predicate<BlockState> what = Blocks.matching(a.name(0));
-		Args.Options o = a.options(1);
+		Args.Options o = a.options(1, "range", "limit", "visible", "near", "minY", "maxY");
 		int range = (int) Math.min(o.num("range", 48), 256);
 		int limit = (int) Math.clamp(o.num("limit", 16), 1, CANDIDATES);
 		boolean mustSee = o.flag("visible", false);

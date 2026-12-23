@@ -45,7 +45,7 @@
   "psychomode.settings.internals.allow": "Allow",
   "psychomode.settings.copy": "Copy Agent Setup",
   "psychomode.settings.copied": "Copied",
-  "psychomode.settings.copy.help": "Copies the MCP server entry for your agent's configuration. It needs Node.js.",
+  "psychomode.settings.copy.help": "Copies the MCP server entry for your agent's configuration.",
   "psychomode.command.started": "Started %s",
   "psychomode.command.stopped": "Stopped %s",
   "psychomode.command.stopped_all": "Stopped all scripts",

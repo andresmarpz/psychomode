@@ -69,7 +69,7 @@ public final class UiApi {
 			return null;
 		});
 		now("ui.highlight", a -> {
-			Args.Options o = a.options(1);
+			Args.Options o = a.options(1, "color", "seconds", "label", "through");
 			Integer entity = a.entity(0);
 			MARKS.add(new Mark(a.run(), entity == null ? List.copyOf(a.blocks(0)) : List.of(), entity, color(o.text("color", "#55FFFF")), o.text("label", null),
 				o.flag("through", true), System.currentTimeMillis() + (long) (o.num("seconds", 10) * 1000)));
@@ -157,7 +157,7 @@ public final class UiApi {
 
 	private static Map<String, Object> named(Args a) {
 		Map<String, Object> args = new HashMap<>();
-		a.options(1).values().forEach((k, v) -> args.put(k.toString(), v));
+		a.anyOptions(1).values().forEach((k, v) -> args.put(k.toString(), v));
 		if (a.text(0).equalsIgnoreCase(a.run().script)) throw new ScriptError("a script can't start itself again");
 		return args;
 	}

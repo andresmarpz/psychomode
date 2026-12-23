@@ -123,7 +123,7 @@ final class ItemsApi {
 
 		now("container.state", a -> container(player()));
 		later("container.take", a -> transfer(a, true, -1));
-		later("container.put", a -> transfer(a, false, (int) a.options(2).num("slot", -1)));
+		later("container.put", a -> transfer(a, false, (int) a.options(2, "slot").num("slot", -1)));
 		now("container.rename", a -> {
 			for (var w : opened().children()) {
 				if (!(w instanceof EditBox name) || !(player().containerMenu instanceof AnvilMenu)) continue;
@@ -137,7 +137,7 @@ final class ItemsApi {
 			LocalPlayer p = player();
 			int slot = (int) a.num(0);
 			if (slot < 0 || slot >= p.containerMenu.slots.size()) throw a.bad(0, "a slot from 0 to " + (p.containerMenu.slots.size() - 1));
-			Args.Options o = a.options(1);
+			Args.Options o = a.options(1, "button", "mode");
 			ContainerInput how;
 			try {
 				how = ContainerInput.valueOf(o.text("mode", "pickup").toUpperCase(Locale.ROOT));
@@ -347,7 +347,7 @@ final class ItemsApi {
 
 	private static Object plan(Args a) {
 		LocalPlayer p = player();
-		Args.Options o = a.options(1);
+		Args.Options o = a.options(1, "have", "at");
 		Map<String, Integer> have = new HashMap<>();
 		if (o.get("have") instanceof Map<?, ?> given) {
 			given.forEach((id, n) -> have.put(id.toString(), ((Number) n).intValue()));
