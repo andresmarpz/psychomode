@@ -63,6 +63,8 @@ public final class Walk extends Action {
 	private int leaning;
 	private boolean extending;
 	private BlockPos aimedFor;
+	/** Ticks spent on the step it is at. */
+	private int spent;
 	private int plannedAt;
 	private Action child;
 	private boolean building;
@@ -279,10 +281,14 @@ public final class Walk extends Action {
 		int off = Math.max(Math.abs(s.x() - c.getX()), Math.abs(s.z() - c.getZ()));
 		if (headed != at) {
 			headed = at;
+			spent = 0;
 			stray = off + 2;
 		}
 		boolean lost = off > stray || (settled && (c.getY() < s.y() - 1 && s.move() != Planner.Move.CLIMB || c.getY() > s.y() + 24));
+		// Hopping in one place is not getting on either.
+		if (++spent > 160) lost = true;
 		if (age - lastMove > 40 || lost) {
+			spent = 0;
 			if (planning == null) retry(p, "Stuck", "stuck at " + c.toShortString() + " on the way (" + s.move().name().toLowerCase() + ")");
 			return false;
 		}

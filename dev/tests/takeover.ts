@@ -1,0 +1,31 @@
+// @background
+// The player takes the controls by moving, keeps them, and gives them back.
+import { arena, check, command, done } from './test/check.ts'
+
+const at = () => player.pos()
+const moved = (a: Pos, b: Pos) => Math.hypot(a.x - b.x, a.z - b.z)
+const walks = async (n: number) => { const a = at(); await tick(n); return moved(a, at()) }
+
+for (const key of ['w', 'a', 's', 'd', 'space', 'left.shift']) {
+  await arena()
+  scripts.run('test/walk')
+  await check(`walks before ${key}`, async () => { await tick(30); const d = await walks(10); return d > 1 && !player.state().paused || [d, player.state().paused] })
+  await check(`${key} takes over within two ticks`, async () => {
+    command(`dev key ${key} 6`)
+    const t = ticks()
+    await until(() => player.state().paused, 20)
+    return ticks() - t <= 3 && player.state().paused || [ticks() - t, player.state().paused]
+  })
+  await check('and it lets go of everything', async () => { await tick(25); const d = await walks(40); return d < 0.05 && player.state().paused || d })
+  await check('H gives the controls back, and it goes on', async () => {
+    command('dev key h 1')
+    await until(() => !player.state().paused, 20)
+    await tick(30)
+    const d = await walks(10)
+    return d > 1 && !player.state().paused || [d, player.state().paused]
+  })
+  scripts.stop('test/walk')
+  await tick(5)
+}
+await arena()
+done()

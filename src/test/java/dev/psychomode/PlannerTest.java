@@ -127,6 +127,15 @@ class PlannerTest {
 	}
 
 	@Test
+	void doesNotPillarOutOfAHopper() {
+		Flat t = new Flat().set(0, 3, 1, Terrain.Kind.SOLID);
+		t.cells.put(List.of(0, 0, 0), new Terrain.Cell(Terrain.Kind.SOLID, 0.6875f, 10, false));
+		Planner.Path p = find(t, false, 16, 0, 4, 1);
+		assertTrue(p.complete());
+		assertTrue(p.steps().getFirst().move() != Move.PILLAR);
+	}
+
+	@Test
 	void goesAroundLavaAndNeverIntoIt() {
 		Flat t = new Flat();
 		for (int z = -20; z <= 6; z++) for (int x = 3; x <= 9; x++) t.set(x, 0, z, Terrain.Kind.LAVA);

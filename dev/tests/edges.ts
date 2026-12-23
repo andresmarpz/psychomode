@@ -41,6 +41,11 @@ await check('goes on to a floor it has to put up', async () => {
   return `${x} ${y} ${z}` === '201 105 201' || here()
 })
 
+await arena({ stone: 16 })
+command('fill 199 101 199 201 101 201 hopper', 'tp @s 200.5 102 200.5')
+await tick(5)
+await check('climbs out of hoppers with blocks', async () => { await player.goTo(at(200, 108, 200), { place: 'stone', minutes: 1 }); return player.state().block.y === 108 && hp() === 20 || here() })
+
 await arena({ cobblestone: 2, stone: 3 })
 await check('runs out of blocks while building', async () => {
   const r = await player.build([...Array(5)].map((_, i) => ({ ...at(198 + i, 101, 202), block: 'cobblestone' })), { patience: 6 })
