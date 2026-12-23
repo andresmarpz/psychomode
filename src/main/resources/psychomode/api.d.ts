@@ -360,9 +360,10 @@ declare const world: {
   sees(at: At | Entity | number): boolean
   /**
    * Finds blocks, nearest first, without holding the game up. `visible` leaves out those out of sight. Ores are only
-   * ever found when they are in sight.
+   * ever found when they are in sight. `open` leaves out those with no free side, and tells with `sky` how much light of
+   * the sky gets to them, 0 in a cave, and with `dry` whether a side is free that is not under water.
    */
-  find(block: Names, options?: { range?: number; limit?: number; visible?: boolean; near?: At; minY?: number; maxY?: number }): Promise<(Pos & { block: string; distance: number })[]>
+  find(block: Names, options?: { range?: number; limit?: number; visible?: boolean; open?: boolean; near?: At; minY?: number; maxY?: number }): Promise<(Pos & { block: string; distance: number; sky?: number; dry?: boolean })[]>
   /** Entities, nearest first; `range` is 32 when left out. */
   entities(options?: { type?: Names; range?: number; hostile?: boolean; visible?: boolean; limit?: number }): Entity[]
   /** An entity as it is now, or null when it is gone. */

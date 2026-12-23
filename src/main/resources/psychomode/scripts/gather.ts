@@ -1,12 +1,12 @@
 // @name Gather
 // @description Collects blocks around you, such as wood or stone, with the best tool you have.
 // @param block text *_log Block to collect; * stands for anything
-// @param item text "" The item it gives, if that has another name
+// @param item text "" The item to count; empty for all that the block gives
 // @param count number 32 How many to have in the end
 // @param range number 48 How far to look
 // @param dig boolean false May dig through earth and rock on its way
 // @param builds choice(ask|yes|no) ask Take blocks of what looks built too, once there are no others
-import { gather, orders } from './lib.ts'
+import { gather, gives, orders } from './lib.ts'
 
 const order = orders(args)
 let got = 0
@@ -15,9 +15,9 @@ do {
   const to = order.take()
   // Another block gives another item.
   if (to.block && !to.item) args.item = ''
-  const item = args.item || args.block
+  const item = args.item || gives(args.block)
   const start = inventory.count(item)
-  const show = (have: number) => ui.status(`${have} of ${args.count}`, have / args.count)
+  const show = (have: number, doing = '') => ui.status(`${have} of ${args.count}${doing && `, ${doing}`}`, have / args.count)
   const name = args.block.replaceAll('*', '').replaceAll('_', ' ').trim()
   const builds = args.builds === 'yes' || args.builds === 'ask' && (async (n: number) => (await ui.ask(`All ${name} left here looks built: ${n} blocks. Take it?`, ['Take it', 'Leave it'])) === 'Take it')
   try {

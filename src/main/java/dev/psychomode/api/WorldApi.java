@@ -9,8 +9,10 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.OwnableEntity;
@@ -163,14 +165,14 @@ final class WorldApi {
 	private static Object find(Args a) {
 		LocalPlayer p = player();
 		Predicate<BlockState> what = Blocks.matching(a.name(0));
-		Args.Options o = a.options(1, "range", "limit", "visible", "near", "minY", "maxY");
+		Args.Options o = a.options(1, "range", "limit", "visible", "near", "minY", "maxY", "open");
 		int range = (int) Math.min(o.num("range", 48), 256);
 		int limit = (int) Math.clamp(o.num("limit", 16), 1, CANDIDATES);
-		boolean mustSee = o.flag("visible", false);
+		boolean mustSee = o.flag("visible", false), open = o.flag("open", false);
 		BlockPos near = o.block("near") == null ? p.blockPosition() : o.block("near");
 		int minY = (int) o.num("minY", -4096), maxY = (int) o.num("maxY", 4096);
 		ClientLevel level = (ClientLevel) p.level();
-		return Api.work(a, () -> scan(level, near, range, minY, maxY, what, mustSee ? CANDIDATES : limit), found -> {
+		return Api.work(a, () -> scan(level, near, range, minY, maxY, what, open, mustSee ? CANDIDATES : limit), found -> {
 			List<Object> out = new ArrayList<>();
 			LocalPlayer now = player();
 			for (Object each : (List<?>) found) {
@@ -179,6 +181,10 @@ final class WorldApi {
 				Map<String, Object> m = Args.at(f.pos);
 				m.put("block", Blocks.text(f.state));
 				m.put("distance", Math.sqrt(f.far));
+				if (open) {
+					m.put("sky", sky(level, f.pos));
+					m.put("dry", free(level, f.pos, true));
+				}
 				out.add(m);
 				if (out.size() >= limit) break;
 			}
@@ -187,7 +193,7 @@ final class WorldApi {
 	}
 
 	/** The nearest matches, nearest first. A section whose palette has none is skipped whole. */
-	private static List<Found> scan(ClientLevel level, BlockPos near, int range, int minY, int maxY, Predicate<BlockState> what, int limit) {
+	private static List<Found> scan(ClientLevel level, BlockPos near, int range, int minY, int maxY, Predicate<BlockState> what, boolean open, int limit) {
 		PriorityQueue<Found> best = new PriorityQueue<>(Comparator.comparingDouble((Found f) -> f.far).reversed());
 		Reference2IntOpenHashMap<BlockState> known = new Reference2IntOpenHashMap<>();
 		Predicate<BlockState> test = s -> {
@@ -220,6 +226,7 @@ final class WorldApi {
 							BlockPos at = new BlockPos((c[0] << 4) + x, base + y, (c[1] << 4) + z);
 							double far = at.distSqr(near);
 							if (far > (double) range * range || best.size() >= keep && far >= best.peek().far) continue;
+							if (open && !free(level, at, false)) continue;
 							best.add(new Found(at, s, far));
 							if (best.size() > keep) best.poll();
 						}
@@ -230,6 +237,25 @@ final class WorldApi {
 		List<Found> out = new ArrayList<>(best);
 		out.sort(Comparator.comparingDouble(Found::far));
 		return out;
+	}
+
+	/** Whether a side of a block is free, so that somebody may get at it without digging; when {@code dry}, out of water too. */
+	private static boolean free(ClientLevel level, BlockPos at, boolean dry) {
+		for (Direction d : Direction.values()) {
+			BlockPos side = at.relative(d);
+			LevelChunk chunk = level.getChunkSource().getChunk(side.getX() >> 4, side.getZ() >> 4, ChunkStatus.FULL, false);
+			if (chunk == null) continue;
+			BlockState s = chunk.getBlockState(side);
+			if (!s.isSolidRender() && !s.getFluidState().is(FluidTags.LAVA) && !(dry && s.getFluidState().is(FluidTags.WATER))) return true;
+		}
+		return false;
+	}
+
+	/** The most light of the sky on a side of a block. */
+	private static int sky(ClientLevel level, BlockPos at) {
+		int most = 0;
+		for (Direction d : Direction.values()) most = Math.max(most, level.getBrightness(LightLayer.SKY, at.relative(d)));
+		return most;
 	}
 
 	private static final double[][] SPOTS = {{0.5, 0.5, 0.02}, {0.5, 0.5, 0.98}, {0.5, 0.02, 0.5}, {0.5, 0.98, 0.5}, {0.02, 0.5, 0.5}, {0.98, 0.5, 0.5}};

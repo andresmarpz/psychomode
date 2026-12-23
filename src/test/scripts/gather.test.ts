@@ -81,3 +81,59 @@ test('an order that comes with the question does not get its answer', async () =
   await g.run('gather.ts', { ...OPTIONS, block: 'oak_log' })
   assert.deepEqual([g.asked.length, g.count('birch_log')], [1, 0])
 })
+
+test('goes for the open pile and not for the stone under the earth', async () => {
+  const g = new Game()
+  g.fill({ x: -20, y: -8, z: -20 }, { x: 30, y: -2, z: 20 }, 'stone')
+  g.fill({ x: -20, y: -1, z: -20 }, { x: 30, y: 0, z: 20 }, 'dirt')
+  // A cave below that no way leads to, and a pile on the ground.
+  g.fill({ x: 0, y: -6, z: 0 }, { x: 6, y: -4, z: 4 }, 'air')
+  g.dark = (p) => p.y < 0
+  g.closed = (p) => p.y < 0
+  g.fill({ x: 14, y: 1, z: 3 }, { x: 17, y: 2, z: 5 }, 'stone')
+  g.give('stone_pickaxe', 1)
+  await g.run('gather.ts', { ...OPTIONS, block: 'stone', count: 12 })
+  assert.equal(g.count('cobblestone'), 12, g.log.join('\n'))
+  assert.ok(g.log.some((l) => /0 of 12, looking around/.test(l)))
+  const before = g.searches
+  // Now only the cave is left: it says so soon.
+  await g.run('gather.ts', { ...OPTIONS, block: 'stone', count: 64 })
+  assert.ok(g.count('cobblestone') >= 12 && g.searches - before < 40, `${g.searches - before} searches`)
+})
+
+test('counts what blocks give when no item is named', async () => {
+  const g = new Game()
+  g.fill({ x: -5, y: 0, z: -5 }, { x: 20, y: 0, z: 10 }, 'dirt')
+  g.fill({ x: 6, y: 1, z: 3 }, { x: 9, y: 1, z: 3 }, 'coal_ore')
+  g.give('stone_pickaxe', 1)
+  await g.run('gather.ts', { ...OPTIONS, block: '*_ore', count: 3 })
+  assert.equal(g.count('coal'), 3, g.log.join('\n'))
+})
+
+test('tells why it ended short, and stops when nothing more fits', async () => {
+  const why = async (g: Game, o: Record<string, any>) => {
+    await g.run('../../../../test/scripts/gathering.ts', { block: 'stone', count: 12, builds: false, ...o })
+    return g.result
+  }
+  const rock = (closed = false) => { const g = new Game(); g.fill({ x: -5, y: 0, z: -5 }, { x: 30, y: 0, z: 10 }, 'dirt'); g.fill({ x: 6, y: 1, z: 0 }, { x: 11, y: 2, z: 2 }, 'stone'); g.closed = () => closed; g.give('stone_pickaxe', 1); return g }
+  const full = rock()
+  for (let i = 0; i < 35; i++) full.give('iron_axe', 1)
+  assert.equal(await why(rock(), {}), 'enough')
+  assert.equal(await why(rock(), { block: 'diamond_ore' }), 'nothing found')
+  assert.equal(await why(rock(true), {}), 'no way there')
+  assert.equal(await why(land(), { block: '*_log', count: 64 }), 'looks built')
+  assert.equal(await why(full, {}), 'inventory full')
+})
+
+test('takes what is dry first, and what is under water when there is nothing else', async () => {
+  const g = new Game()
+  g.fill({ x: -5, y: 0, z: -5 }, { x: 40, y: 0, z: 10 }, 'dirt')
+  g.fill({ x: 4, y: 1, z: 0 }, { x: 6, y: 1, z: 1 }, 'stone'); g.fill({ x: 20, y: 1, z: 0 }, { x: 22, y: 1, z: 1 }, 'stone')
+  g.wet = (p) => p.x < 10
+  g.give('stone_pickaxe', 1)
+  const near = () => { let n = 0; for (let x = 4; x <= 6; x++) for (const z of [0, 1]) if (g.at({ x, y: 1, z }) === 'stone') n++; return n }
+  await g.run('gather.ts', { ...OPTIONS, block: 'stone', count: 6 })
+  assert.deepEqual([g.count('cobblestone'), near()], [6, 6])
+  await g.run('gather.ts', { ...OPTIONS, block: 'stone', count: 9 })
+  assert.deepEqual([g.count('cobblestone'), near()], [9, 3])
+})

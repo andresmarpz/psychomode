@@ -47,6 +47,9 @@ The jar built from `6d67817` has no classes of the test game in it.
 - `gather` takes all in `gather` areas and nothing in other areas. Elsewhere it leaves blocks with something built within 4
   blocks, and asks once when there are no others. A build of plain logs, earth or stone only looks like nature to it, and a
   village like a build. With `dig` it goes through earth and rock, also under a build or in a marked area.
+- `gather` mines into rock from one spot, where some of the stones end up in holes too narrow to enter. It tries each
+  once and moves on after two rounds without a gain, but leaves the holes and those stones behind. On a steep slope it
+  once had 5 of 12 after two minutes.
 - No bundled script opens a chest outside of the `storage` areas; without one, `fetch`, `stash` and `survey` of `lib.ts`
   fail with `NoArea`. A script can still open any chest itself, and `smelt` uses any furnace nearby.
 - `schematic` asks before it digs, never digs what holds things, and takes from chests of `storage` areas only when

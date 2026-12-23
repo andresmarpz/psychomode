@@ -71,10 +71,12 @@ export function landed(e: Entity) {
   return Math.abs(e.motion.y) < 0.1 && (!world.is({ x: Math.floor(e.x), y: Math.floor(e.y - 0.3), z: Math.floor(e.z) }, ['air', 'cave_air']) || !!before && before.at < now && before.y === e.y)
 }
 
-/** Walks over what lies on the ground nearby. What was mined just now takes a moment to appear. */
-export async function pickUp(items: Names = '*', range = 8) {
+/**
+ * Walks over what lies on the ground nearby. What was mined just now takes a moment to appear. `given` has the drops it
+ * leaves alone, as it has been after them: keep it from one call to the next to try each only once.
+ */
+export async function pickUp(items: Names = '*', range = 8, given = new Set<number>()) {
   const wanted = (e: Entity) => matches(items, e.item!.id)
-  const given = new Set<number>()
   const around = () => world.entities({ type: 'item', range }).filter((e) => !given.has(e.id) && wanted(e))
   await until(() => around().length, 8)
   while (inventory.free() > 0) {
@@ -116,74 +118,152 @@ export function orders(options: Record<string, any>) {
   }
 }
 
+/** What blocks give that is called otherwise than the block. */
+const GIVES: Record<string, string> = {
+  stone: 'cobblestone', deepslate: 'cobbled_deepslate', grass_block: 'dirt', podzol: 'dirt', mycelium: 'dirt', dirt_path: 'dirt', farmland: 'dirt', clay: 'clay_ball', glowstone: 'glowstone_dust', melon: 'melon_slice', snow: 'snowball', snow_block: 'snowball',
+  coal_ore: 'coal', iron_ore: 'raw_iron', copper_ore: 'raw_copper', gold_ore: 'raw_gold', redstone_ore: 'redstone', lapis_ore: 'lapis_lazuli', diamond_ore: 'diamond', emerald_ore: 'emerald', nether_quartz_ore: 'quartz', nether_gold_ore: 'gold_nugget',
+  carrots: 'carrot', potatoes: 'potato', beetroots: 'beetroot', cocoa: 'cocoa_beans', sweet_berry_bush: 'sweet_berries', cobweb: 'string', bookshelf: 'book',
+}
+/** The items that blocks give, with or without silk touch; not what they give only now and then, as gravel does flint. */
+export function gives(blocks: Names): string[] {
+  const names = [blocks].flat().map((b) => b.split('[')[0]), out = new Set(names)
+  for (const b in GIVES) if (matches(names, b) || matches(names, `deepslate_${b}`)) out.add(GIVES[b])
+  return [...out]
+}
+
+const WET = ['water', 'seagrass', 'tall_seagrass', 'kelp', 'kelp_plant', 'bubble_column']
+/** Whether the head is under water. */
+const under = () => { const p = player.pos(); return world.is({ x: Math.floor(p.x), y: Math.floor(p.y + 1.62), z: Math.floor(p.z) }, WET) }
+/** Swims up when the head is under water, and takes a breath. Gives false when there is no way up. */
+export async function breathe() {
+  // Under a ceiling and in a waterfall holding jump gets nowhere.
+  for (let i = 0, top = player.pos().y, still = 0; still < 8 && i < 100 && under(); i++) {
+    await player.press('jump', 5)
+    const { y } = player.pos()
+    still = y > top + 0.1 ? 0 : still + 1
+    top = Math.max(top, y)
+  }
+  for (let i = 0; i < 20 && !under() && player.state().inWater && player.state().air < 280; i++) await player.press('jump', 5)
+  return !under()
+}
+
+/** Why gathering ended with fewer than asked for. */
+export type Short = 'nothing found' | 'no way there' | 'looks built' | 'inventory full'
+
 /**
  * Mines blocks nearby until so many of the item they give are in the inventory, or `stop` gives true. Returns how many
  * there are.
- * gather('*_log', 16)   gather('stone', 64, { item: 'cobblestone' })
+ * gather('*_log', 16)   gather('stone', 64)   gather('gravel', 8, { item: 'flint' })
+ *
+ * `onShort` hears why, when it ends with fewer and was not stopped.
+ *
+ * What lies open under the sky comes first, then what a cave leaves open, and buried blocks only with `dig`. What can be
+ * got at only under water comes last, with a breath in between.
  *
  * In areas for gathering it takes all, in others nothing. Elsewhere it leaves what looks built, unless `builds` is true
  * or a function that says so; that one is asked once, when there is nothing else, with how many blocks it is about.
  */
-export async function gather(blocks: Names, count: number, options: { item?: Names; range?: number; dig?: boolean; builds?: boolean | ((blocks: number) => unknown); onProgress?: (have: number) => void; stop?: () => boolean } = {}) {
-  const item = options.item ?? blocks
+export async function gather(blocks: Names, count: number, options: { item?: Names; range?: number; dig?: boolean; builds?: boolean | ((blocks: number) => unknown); onProgress?: (have: number, doing?: string) => void; onShort?: (why: Short) => void; stop?: () => boolean } = {}) {
+  const item = options.item ?? gives(blocks)
   const skip = new Set<string>()
   const key = (p: Pos) => `${p.x} ${p.y} ${p.z}`
   const looks = new Map<string, boolean>()
-  let builds = options.builds === true, asked = false, spared = 0
-  /** The nearest it may take. */
-  const next = async () => {
-    const out: Pos[] = []
-    // When the nearest ones are all to be left alone, it looks further.
-    for (let limit = 64; ; limit *= 8) {
-      const all = await world.find(blocks, { range: options.range ?? 48, limit })
-      out.length = spared = 0
-      let looked = 0
-      for (const b of all) {
-        if (skip.has(key(b))) continue
-        const uses = areas().filter((a) => inside(a, b)).map((a) => a.use)
-        if (uses.includes('keep out') || uses.length && !uses.includes('gather')) continue
-        if (!uses.length && !builds) {
-          let built = looks.get(key(b))
-          if (built === undefined) {
-            looks.set(key(b), built = looksBuilt(b))
-            if (++looked % 32 === 0) await tick()
-          }
-          if (built) { spared++; continue }
-        }
-        if (out.push(b) === 64) break
-      }
-      if (out.length || all.length < limit || limit > 4000) return out
+  let builds = options.builds === true, asked = false, spared = 0, nowhere = 0, trouble = 0
+  let why: Short = 'nothing found', vain = 0, again = true
+  const given = new Set<number>()
+  const tree = [blocks].flat().some((b) => /log|stem|wood|leaves|\*$/.test(b))
+  /** Whether it may take a block; those that look built are counted. */
+  let looked = 0
+  const may = async (b: Pos) => {
+    if (skip.has(key(b))) return false
+    const uses = areas().filter((a) => inside(a, b)).map((a) => a.use)
+    if (uses.includes('keep out') || uses.length && !uses.includes('gather')) return false
+    if (uses.length || builds) return true
+    let built = looks.get(key(b))
+    if (built === undefined) {
+      looks.set(key(b), built = looksBuilt(b))
+      if (++looked % 32 === 0) await tick()
     }
+    if (built) spared++
+    return !built
+  }
+  const some = async (all: Pos[]) => { const out: Pos[] = []; for (const b of all) if (await may(b) && out.push(b) === 64) break; return out }
+  /** Which to go for. Looking for a way to what nobody can get at takes seconds, so the best chances come first. */
+  const next = async () => {
+    let wet: Pos[] = []
+    const range = options.range ?? 48
+    // Who is in a cave takes what is there.
+    const above = world.light(player.pos()).sky > 0
+    // When the nearest ones are all to be left alone, it looks further.
+    for (let limit = 512; ; limit *= 8) {
+      spared = 0
+      const open = await world.find(blocks, { range, limit, open: true })
+      const all = open.filter((b) => b.dry)
+      const out = await some(above ? all.filter((b) => b.sky! > 0 && !(options.dig && b.distance > 24)) : all)
+      if (out.length) return out
+      if (open.length < limit || limit > 4000) {
+        wet = open.filter((b) => !b.dry)
+        const dark = options.dig ? [] : await some(all.filter((b) => above && !b.sky))
+        if (dark.length) return dark
+        if (!options.dig) return some(wet)
+        break
+      }
+    }
+    spared = 0
+    const last = new Set(wet.map(key))
+    const buried = await some((await world.find(blocks, { range, limit: 4096 })).filter((b) => !last.has(key(b))))
+    return buried.length ? buried : some(wet)
   }
   while (inventory.count(item) < count && !options.stop?.()) {
-    options.onProgress?.(inventory.count(item))
+    await breathe()
+    options.onProgress?.(inventory.count(item), 'looking around')
     const found = await next()
     if (options.stop?.()) break
-    if (!found.length) {
-      await pickUp(item, 16)
-      if (!spared || asked || options.stop?.() || typeof options.builds !== 'function' || inventory.count(item) >= count) break
-      asked = true
-      builds = !!(await options.builds(spared))
-      if (!builds) break
+    if (!found.length && again) {
+      // What was put down just now has not reached the game here yet.
+      again = false
+      await tick(10)
       continue
     }
+    again = false
+    if (!found.length) {
+      await pickUp(item, 16)
+      if (!spared || asked || options.stop?.() || typeof options.builds !== 'function' || inventory.count(item) >= count) {
+        if (spared) why = 'looks built'
+        else if (nowhere) why = 'no way there'
+        break
+      }
+      asked = true
+      builds = !!(await options.builds(spared))
+      if (!builds) { why = 'looks built'; break }
+      continue
+    }
+    options.onProgress?.(inventory.count(item))
     try {
       // Leaves are broken only when there is no other way, such as down from a tree.
       await player.goTo(found, { see: true }).catch((error) => {
-        if (error.name !== 'NoPath') throw error
+        const { block: b } = player.state()
+        if (error.name !== 'NoPath' || !options.dig && !tree && !world.is({ ...b, y: b.y - 1 }, '*_leaves')) throw error
         return player.goTo(found, { see: true, dig: options.dig ? GROUND : '*_leaves[persistent=false]' })
       })
     } catch (error) {
       if (options.stop?.()) break
-      if (!['NoPath', 'Stuck', 'Unsafe'].includes(error.name)) throw error
+      if (!['NoPath', 'Stuck', 'Unsafe', 'Unreachable', 'Timeout'].includes(error.name)) throw error
+      // Something on the way did not go as planned: from here there may be another one.
+      if (error.name !== 'NoPath' && ++trouble % 3) { await tick(5); continue }
       found.forEach((b) => skip.add(key(b)))
+      // The rest is most likely behind the same walls.
+      if (++nowhere === 4) { why = 'no way there'; await pickUp(item, 16); break }
       continue
     }
     // Everything within reach from here, nearest first.
     const eye = { ...player.pos(), y: player.pos().y + 1.6 }
+    const had = inventory.count(item)
     let mined = 0
     for (const b of found.filter((b) => distance({ x: b.x + 0.5, y: b.y + 0.5, z: b.z + 0.5 }, eye) < 4.6)) {
       if (inventory.count(item) + mined >= count || options.stop?.()) break
+      // Half of the air is for the way up.
+      if (under() && (player.state().air < 150 || !player.state().onGround)) break
       if (!world.sees(b)) continue
       try {
         await player.mine(b, { drop: true })
@@ -195,10 +275,21 @@ export async function gather(blocks: Names, count: number, options: { item?: Nam
         if (!['Unreachable', 'Unsafe'].includes(error.name)) throw error
       }
     }
-    if (!mined) skip.add(key(found[0]))
+    if (mined) nowhere = trouble = 0
+    else skip.add(key(found[0]))
     await tick(4)
-    await pickUp('*', 6)
+    await pickUp('*', 6, given)
+    // What it mines here gets lost, down a cliff or in water: on to another place.
+    if (!mined || inventory.count(item) > had) vain = 0
+    else if (++vain === 2) {
+      vain = 0
+      const me = player.pos()
+      found.filter((b) => distance(b, me) < 7).forEach((b) => skip.add(key(b)))
+    }
+    // More would only lie around.
+    if (mined && !inventory.free() && inventory.count(item) <= had) { why = 'inventory full'; break }
   }
+  if (inventory.count(item) < count && !options.stop?.()) options.onShort?.(why)
   return inventory.count(item)
 }
 

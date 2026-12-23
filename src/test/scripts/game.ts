@@ -38,7 +38,7 @@ export const RECIPES: Recipe[] = [
 const ITEMS = new Set(RECIPES.flatMap((x) => [x.id, ...x.ingredients.flatMap((i) => i.any)]).concat(['bread', 'dirt', 'emerald', 'iron_axe', 'iron_shovel', 'gravel', 'egg', 'diamond', 'wheat_seeds', 'rotten_flesh', 'cooked_beef']))
 export const stackSize = (id: string) => !ITEMS.has(id) ? 0 : /_(pickaxe|sword|axe|shovel|bed)$/.test(id) ? 1 : id === 'egg' ? 16 : 64
 const LASTS: Record<string, number> = { wooden_pickaxe: 59, stone_pickaxe: 131, iron_pickaxe: 250, wooden_shovel: 59, stone_shovel: 131, wooden_axe: 59, stone_axe: 131, iron_axe: 250 }
-const DROPS: Record<string, string> = { stone: 'cobblestone', grass_block: 'dirt' }
+const DROPS: Record<string, string> = { stone: 'cobblestone', grass_block: 'dirt', coal_ore: 'coal' }
 const FUEL: Record<string, number> = { coal: 1600, charcoal: 1600, coal_block: 16000, ...Object.fromEntries([...planks, ...logs].map((p) => [p, 300])) }
 
 const key = (p: Pos) => `${p.x} ${p.y} ${p.z}`
@@ -77,11 +77,18 @@ export class Game {
   refused = 0
   /** What a script gave back by `result`. */
   result: any
+  /** What can be got at only under water. */
+  wet: (p: Pos) => boolean = () => false
+  /** Where no light of the sky gets to, and where no way leads. */
+  dark: (p: Pos) => boolean = () => false
+  closed: (p: Pos) => boolean = () => false
   /** What the player was asked, and which answer they give. */
   asked: string[] = []
   answer = 0
   walked = 0
   opened = 0
+  /** How often a way was looked for. */
+  searches = 0
   /** Where something was broken or put down. */
   touched = new Set<string>()
   private open: Box | null = null
@@ -243,7 +250,8 @@ export class Game {
         respawn: () => { game.dead = false; game.me = { ...game.spawn } },
         goTo: async (to: any, o: any = {}) => {
           const all = [to].flat().map((t: any) => t.y === undefined ? { ...t, y: 1 } : t)
-          const found = all.map((t: Pos) => game.stand(t, o.reach ?? (o.see || o.build ? 3 : 1.5))).filter((s: any) => !!s).sort((a: any, b: any) => a.far - b.far)[0] as { at: Pos; far: number } | undefined
+          game.searches++
+          const found = all.filter((t: Pos) => !game.closed(t)).map((t: Pos) => game.stand(t, o.reach ?? (o.see || o.build ? 3 : 1.5))).filter((s: any) => !!s).sort((a: any, b: any) => a.far - b.far)[0] as { at: Pos; far: number } | undefined
           if (!found) return game.takes(5, () => { throw error('NoPath') })
           return game.takes(Math.ceil(found.far / 0.25), () => { game.walked += found.far; game.me = found.at; game.collect(); return { ...found.at, placed: [], mined: 0, built: 0 } })
         },
@@ -327,12 +335,13 @@ export class Game {
         state: (p: Pos) => game.at(p),
         is: (p: Pos, names: string | string[]) => matches(names, game.at(p).split('[')[0]),
         loaded: () => true,
+        light: (p: Pos) => ({ block: 0, sky: game.dark(whole(p)) ? 0 : 15 }),
         sees: (p: Pos) => game.exposed(whole(p)),
         find: async (names: string | string[], o: any = {}) => {
           const out: any[] = [], from = whole(o.near ?? game.me)
           for (const [c, block] of game.blocks) {
             const xz = Math.floor(c / 256), p = { x: Math.floor(xz / 1024) - 512, y: c % 256 - 64, z: xz % 1024 - 512 }
-            if (matches(names, block.split('[')[0]) && far(p, from) <= (o.range ?? 48)) out.push({ ...p, block, distance: far(p, from) })
+            if (matches(names, block.split('[')[0]) && far(p, from) <= (o.range ?? 48) && (!o.open || game.exposed(p))) out.push({ ...p, block, distance: far(p, from), ...(o.open && { sky: game.dark(p) ? 0 : 15, dry: !game.wet(p) }) })
           }
           return out.sort((a, b) => a.distance - b.distance).slice(0, o.limit ?? 16)
         },
