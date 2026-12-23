@@ -29,6 +29,17 @@ await check('stopping it is an error here', async () => {
   scripts.stop('test/child')
   return (await e).startsWith('Stopped') || await e
 })
+await check('a copy with the same title is not taken for it', async () => {
+  const { x, y, z } = player.state().block, state = () => scripts.list().find((s) => s.name === 'test/waits')?.state
+  scripts.run('test/twin')
+  await tick(4)
+  const ran = scripts.run('test/waits', { x, y, z })
+  await tick(4)
+  const stopped = scripts.stop('test/waits'), now = state()
+  // Whatever happened, nothing of it goes on.
+  if (now === 'running') scripts.run('test/waits', { x, y, z })
+  return ran === 'test/waits' && stopped && now === 'stopped' || [ran, stopped, now]
+})
 await check('no going round in circles', async () => { const e = await error(() => child({ what: 'deep' })); return e.includes("can't be called") || e })
 await check('no such script', async () => { const e = await error(() => scripts.call('nothing')); return e.startsWith('NoScript') || e })
 done()

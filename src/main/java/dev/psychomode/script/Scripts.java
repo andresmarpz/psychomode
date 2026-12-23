@@ -93,9 +93,12 @@ public final class Scripts implements Engine.Host {
 		return out;
 	}
 
+	/** By its file, or else by its title, which a copy of it has too. */
 	public ScriptFile find(String name) {
 		String id = ScriptFile.id(name);
-		for (ScriptFile f : files()) if (f.id().equalsIgnoreCase(id) || f.name().equalsIgnoreCase(name)) return f;
+		List<ScriptFile> all = files();
+		for (ScriptFile f : all) if (f.id().equalsIgnoreCase(id)) return f;
+		for (ScriptFile f : all) if (f.name().equalsIgnoreCase(name)) return f;
 		return null;
 	}
 
@@ -212,9 +215,13 @@ public final class Scripts implements Engine.Host {
 		return last.get(script);
 	}
 
+	/** The last run of a script: by its file, or else by its title, of which one that still runs comes first. */
 	public Run byName(String name) {
-		for (Run r : last.values()) if (r.script.equalsIgnoreCase(ScriptFile.id(name)) || r.name.equalsIgnoreCase(name)) return r;
-		return null;
+		String id = ScriptFile.id(name);
+		for (Run r : last.values()) if (r.script.equalsIgnoreCase(id)) return r;
+		Run found = null;
+		for (Run r : last.values()) if (r.name.equalsIgnoreCase(name) && (found == null || r.alive() || !found.alive())) found = r;
+		return found;
 	}
 
 	public void pause(Run run, boolean paused) {
