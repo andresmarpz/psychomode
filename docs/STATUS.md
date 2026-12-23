@@ -17,6 +17,7 @@ landed are in `docs/handoff/`.
 | Events that wake an agent | `dev/wake.mjs` passes: test game, private OpenCode 2.6.7, a stand-in for the model. A question, a death, a failed, a stuck and a finished script each started one session, also with two projects open and after OpenCode or the game was closed in between. A real model made the automation from one sentence; the one that was woken met its provider's free limit, so no real model has handled an event yet |
 | Type checking of scripts, the Rust agent proxy, results as data | Live tests pass; the proxy worked in OpenCode, from Code Mode |
 | The memory of a world, its file | Unit tests pass, and `dev/memory.mjs` in the test game: a damaged file, another world of the same name, a file from before, and closing the game at once. Not tried: a Realm, a world in the local network, a server the game has no entry for |
+| Places with a name | Unit tests and the live test `places` pass: set, listed, found and forgotten from scripts and the chat, and walked to. Bundled scripts don't take a name yet where they take a position |
 | Wire format, planner, who holds the character | Tear properties pass; each caught a planted bug, and two real bugs were found this way |
 | Schematic builder | Finishes the hut of the tests, 174 blocks with all of it in the inventory: 4 of 4 at 1x, nothing left over. Has not finished anything bigger: best 147 of 149 of the iron farm and 1075 of 1085 of the house |
 
@@ -84,9 +85,12 @@ The jar built from `6d67817` has no classes of the test game in it.
   takes 9 ms, at worst 30, so it can still be seen as a hitch (`dev/bench/memory.ts`, 60 times each). For the next
   change of the native interface: hand it over as one text, not value by value. Until then a script asks for single keys
   in a loop.
+- Places and the player's areas share their names: `places.set` refuses the name of an area. The script Areas does not
+  look the other way yet; then `places.get` gives the place, not the area. There are 200 places at most in a world.
 - An older jar of the mod does not find a memory that this one has used, and says nothing: the marked areas are missing
   there. To bring it back, close the game and look in `psychomode/memory`: `<name>.moved` holds the name of the file
-  that has it now. Rename that file to `<name>.json`. What an older jar has written there itself has to be moved away first.
+  that has it now. Rename that file to `<name>.json`. What an older jar has written there itself has to be moved away
+  first.
 - Text from other players (chat, signs, item names, books) reaches agents. That it stays data and never becomes an order
   is a convention for scripts and models, not something the mod enforces.
 - Scripts press the game's own inputs, but turn, click and place steadily (`placesPerSecond`, 8 by default, up to 20) and

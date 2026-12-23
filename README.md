@@ -22,6 +22,7 @@ Fabric mods are not allowed on every server, and automation on fewer. Ask before
 | `H` | Takes the controls from the scripts, or gives them back |
 | A movement key | Takes the controls at once while a script plays |
 | `/psycho run <script>`, `stop`, `list`, `resume` | The same from the chat |
+| `/psycho place set <name>`, `list`, `forget <name>` | Names where you stand, such as home, for scripts and agents |
 
 Keys are changed in Minecraft's controls; the settings show when another mod uses one too. The corner of the overlay, the turning speed and the rest are in the panel
 under Settings.

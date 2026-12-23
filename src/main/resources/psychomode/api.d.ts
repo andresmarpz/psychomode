@@ -474,6 +474,31 @@ declare const memory: {
   set(key: string, value?: any): void
 }
 
+interface Place extends Pos {
+  name: string
+  dimension: string
+  /** When it was set, in seconds since 1970; areas have none. */
+  time?: number
+  /** Only of an area that the player marked: what for, and its corners. x, y and z are the middle of its floor. */
+  use?: string
+  from?: Pos
+  to?: Pos
+}
+
+/**
+ * Places of this world with a name, for all scripts, agents and the player, who has `/psycho place set home`. Areas that
+ * the player marked are found by their names too. A name says where something is, not that a script may dig there.
+ */
+declare const places: {
+  /** Without a position it is where the player stands. A place of that name moves; an area's name is refused. */
+  set(name: string, at?: Pos & { dimension?: string }): Place
+  /** Or null. It may be in another dimension, where goTo does not lead: `if (home?.dimension === player.state().dimension)`. */
+  get(name: string): Place | null
+  list(): Place[]
+  /** Whether there was one. */
+  forget(name: string): boolean
+}
+
 /** What a script remembers from one run to the next, in any world. */
 declare const store: {
   get(key: string, otherwise?: any): any

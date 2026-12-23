@@ -3,6 +3,7 @@ package dev.psychomode;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
+import dev.psychomode.api.UiApi;
 import dev.psychomode.engine.ScriptError;
 import dev.psychomode.script.Run;
 import dev.psychomode.script.ScriptFile;
@@ -12,10 +13,13 @@ import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 
+import java.util.Map;
+import java.util.function.Function;
+
 import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.argument;
 import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal;
 
-/** {@code /psycho}: run, stop and list scripts from the chat. */
+/** {@code /psycho}: run, stop and list scripts, and name places, from the chat. */
 final class Commands {
 	private Commands() {}
 
@@ -25,6 +29,12 @@ final class Commands {
 	};
 	private static final SuggestionProvider<FabricClientCommandSource> RUNNING = (c, b) -> {
 		for (Run r : Psychomode.scripts().alive()) if (r.script.toLowerCase().startsWith(b.getRemainingLowerCase())) b.suggest(r.script);
+		return b.buildFuture();
+	};
+
+	/** Only places, as areas are changed with their script. */
+	private static final SuggestionProvider<FabricClientCommandSource> PLACES = (c, b) -> {
+		for (Map<?, ?> p : UiApi.places().list()) if (p.get("use") == null && p.get("name").toString().toLowerCase().startsWith(b.getRemainingLowerCase())) b.suggest(p.get("name").toString());
 		return b.buildFuture();
 	};
 
@@ -63,6 +73,17 @@ final class Commands {
 					say(c, Component.translatable("psychomode.command.stopped", run.name));
 					return 1;
 				})))
+			.then(literal("place")
+				.executes(Commands::listPlaces)
+				.then(literal("list").executes(Commands::listPlaces))
+				.then(literal("set").then(argument("name", StringArgumentType.greedyString()).suggests(PLACES).executes(c -> place(c, name -> {
+					var p = UiApi.setPlace(name, c.getSource().getPlayer().blockPosition(), null);
+					return Component.translatable("psychomode.command.place.set", p.get("name"), at(p));
+				}))))
+				.then(literal("forget").then(argument("name", StringArgumentType.greedyString()).suggests(PLACES).executes(c -> place(c, name -> {
+					if (!UiApi.places().forget(name)) throw new ScriptError(Component.translatable("psychomode.command.place.unknown", name).getString());
+					return Component.translatable("psychomode.command.place.forgotten", name);
+				})))))
 			.then(literal("resume").executes(c -> {
 				Psychomode.scripts().resume();
 				return 1;
@@ -74,6 +95,27 @@ final class Commands {
 				}
 				return 1;
 			}))));
+	}
+
+	private static int place(CommandContext<FabricClientCommandSource> c, Function<String, Component> what) {
+		try {
+			say(c, what.apply(StringArgumentType.getString(c, "name")));
+			return 1;
+		} catch (ScriptError e) {
+			c.getSource().sendError(Component.literal(e.getMessage()));
+			return 0;
+		}
+	}
+
+	private static int listPlaces(CommandContext<FabricClientCommandSource> c) {
+		var all = UiApi.places().list();
+		if (all.isEmpty()) say(c, Component.translatable("psychomode.command.place.none"));
+		for (Map<?, ?> p : all) say(c, Component.literal(p.get("name") + ": " + at(p) + (p.get("use") == null ? "" : ", " + p.get("use"))));
+		return all.size();
+	}
+
+	private static String at(Map<?, ?> p) {
+		return ((Number) p.get("x")).intValue() + " " + ((Number) p.get("y")).intValue() + " " + ((Number) p.get("z")).intValue() + ", " + p.get("dimension");
 	}
 
 	private static void say(CommandContext<FabricClientCommandSource> c, Component text) {

@@ -4,6 +4,7 @@ import com.google.common.hash.Hashing;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import dev.psychomode.Psychomode;
+import dev.psychomode.act.Items;
 import dev.psychomode.engine.Engine;
 import dev.psychomode.engine.ScriptError;
 import dev.psychomode.script.Run;
@@ -46,7 +47,7 @@ import static dev.psychomode.api.Api.now;
 import static dev.psychomode.api.Args.map;
 import static dev.psychomode.api.Args.player;
 
-/** {@code ui}, {@code scripts}, {@code store} and {@code memory}. */
+/** {@code ui}, {@code scripts}, {@code store}, {@code memory} and {@code places}. */
 public final class UiApi {
 	private UiApi() {}
 
@@ -137,6 +138,14 @@ public final class UiApi {
 			memory().set(a.text(0), a.get(1));
 			return null;
 		});
+		now("places.set", a -> {
+			// What places.get gives can be put under another name, also from another dimension.
+			String there = a.get(1) instanceof Map<?, ?> m && m.get("dimension") instanceof String d ? d : null;
+			return setPlace(a.text(0), a.has(1) ? a.block(1) : player().blockPosition(), there);
+		});
+		now("places.get", a -> places().get(a.text(0)));
+		now("places.list", a -> places().list());
+		now("places.forget", a -> places().forget(a.text(0)));
 	}
 
 	/** What the server shows on the screen. */
@@ -269,6 +278,16 @@ public final class UiApi {
 		memory = Memory.open(Psychomode.dir().resolve("memory"), next);
 		connection = now;
 		return memory;
+	}
+
+	public static Places places() {
+		return new Places(memory());
+	}
+
+	/** @param dimension null for the one that the player is in */
+	public static Map<String, Object> setPlace(String name, BlockPos at, String dimension) {
+		String here = Items.shorten(player().level().dimension().identifier());
+		return places().set(name, dimension == null ? here : dimension, at.getX(), at.getY(), at.getZ(), System.currentTimeMillis() / 1000);
 	}
 
 	/** Reads the memory while the world is still loading, where it holds up nothing. */
