@@ -13,3 +13,4 @@ accessible	field	net/minecraft/client/gui/Hud	titleTime	I
 accessible	field	net/minecraft/client/gui/Hud	overlayMessageString	Lnet/minecraft/network/chat/Component;
 accessible	field	net/minecraft/client/gui/Hud	overlayMessageTime	I
 accessible	field	net/minecraft/client/gui/components/BossHealthOverlay	events	Ljava/util/Map;
+accessible	field	net/minecraft/client/gui/components/toasts/ToastManager	occupiedSlots	Ljava/util/BitSet;

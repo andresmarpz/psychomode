@@ -9,6 +9,7 @@ import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.toasts.Toast;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -70,7 +71,8 @@ public final class Overlay {
 		for (Run r : shown) height += height(r) + GAP;
 		int x = right ? g.guiWidth() - WIDTH - 2 : 2;
 		int y = top ? 2 : g.guiHeight() - height - (right ? 2 : 42);
-		// Below the icons of the effects, which are in that corner too.
+		// Below the icons of the effects and the messages, which are in that corner too. A new player has one there all
+		// the time: Minecraft's hints how to walk and to look around.
 		if (corner == Config.Corner.TOP_RIGHT) {
 			boolean good = false, bad = false;
 			for (var e : p.getActiveEffects()) {
@@ -78,7 +80,7 @@ public final class Overlay {
 				if (e.getEffect().value().isBeneficial()) good = true;
 				else bad = true;
 			}
-			y += bad ? 52 : good ? 26 : 0;
+			y = Math.max(y + (bad ? 52 : good ? 26 : 0), mc.gui.toastManager().occupiedSlots.length() * Toast.SLOT_HEIGHT + 2);
 		}
 
 		int back = mc.options.getBackgroundColor(0.3f), head = mc.options.getBackgroundColor(0.4f);
