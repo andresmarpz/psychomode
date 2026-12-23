@@ -52,7 +52,7 @@ class CraftPlanTest {
 	}
 
 	/** Does the steps and looks whether they go, with what is missing added. */
-	private static void works(CraftPlan plan, String id, int n, Map<String, Integer> have) {
+	static void works(CraftPlan plan, String id, int n, Map<String, Integer> have) {
 		Map<String, Integer> now = new HashMap<>(have);
 		plan.missing().forEach((k, m) -> now.merge(k, m, Integer::sum));
 		for (CraftPlan.Step s : plan.steps()) {

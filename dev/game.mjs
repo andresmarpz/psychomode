@@ -38,7 +38,7 @@ function games() {
     return lines.filter((l) => l.includes(root) && l.includes('-Dpsychomode.world=')).map((l) => parseInt(l))
   }
   const list = "Get-CimInstance Win32_Process -Filter \"Name like 'java%'\" | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"
-  const lines = execFileSync('powershell', ['-NoProfile', '-Command', list], { maxBuffer: 1 << 26 }).toString().split('\n')
+  const lines = execFileSync('powershell', ['-NoProfile', '-Command', list], { maxBuffer: 1 << 26, windowsHide: true }).toString().split('\n')
   const here = root.toLowerCase()
   return lines.filter((l) => l.includes('-Dpsychomode.world=') && [here, here.replaceAll('\\', '/')].some((r) => l.toLowerCase().includes(`${r}${r.includes('/') ? '/' : '\\'}`))).map((l) => parseInt(l))
 }
@@ -46,15 +46,27 @@ function games() {
 async function down() {
   for (const pid of games()) {
     // Closing its window saves the world; one that hangs is killed.
-    if (windows) execFileSync('powershell', ['-NoProfile', '-Command', `$p = Get-Process -Id ${pid}; [void]$p.CloseMainWindow(); if (-not $p.WaitForExit(20000)) { Stop-Process -Id ${pid} -Force }`])
+    if (windows) execFileSync('powershell', ['-NoProfile', '-Command', `$p = Get-Process -Id ${pid}; [void]$p.CloseMainWindow(); if (-not $p.WaitForExit(20000)) { Stop-Process -Id ${pid} -Force }`], { windowsHide: true })
     else process.kill(pid)
   }
   for (let i = 0; i < 40 && games().length; i++) await wait(500)
 }
 
+/** The game runs beside whatever its developer does: no window, no pointer taken, no sound. */
+function quiet() {
+  for (const file of ['MouseMixin', 'WindowMixin']) {
+    if (!existsSync(join(root, 'src/dev/java/dev/psychomode/dev/mixin', `${file}.java`))) throw new Error(`${file} is missing: the game would take the mouse`)
+  }
+  const file = join(run, 'options.txt')
+  const options = existsSync(file) ? readFileSync(file, 'utf8') : 'preferredGraphicsBackend:"opengl"\nrenderDistance:8\nmaxFps:60\nguiScale:2\npauseOnLostFocus:false\nonboardAccessibility:false\n'
+  writeFileSync(file, /^soundCategory_master:/m.test(options) ? options.replace(/^soundCategory_master:.*/m, 'soundCategory_master:0.0') : `${options.trimEnd()}\nsoundCategory_master:0.0\n`)
+}
+
 async function up(options) {
   await down()
   mkdirSync(run, { recursive: true })
+  if (options.some((o) => o.includes('psychomode.show'))) throw new Error('the window stays hidden')
+  quiet()
   // The bundled scripts and the settings as a new player gets them.
   for (const old of ['psychomode/scripts', 'config/psychomode.json', 'client.log']) rmSync(join(run, old), { recursive: true, force: true })
   // Script internals are on, as nobody is there to allow them.
@@ -62,7 +74,7 @@ async function up(options) {
   writeFileSync(join(run, 'config', 'psychomode.json'), '{ "internals": true }')
   const out = openSync(log, 'w')
   const gradle = windows ? ['cmd', ['/c', '.\\gradlew.bat']] : ['./gradlew', []]
-  spawn(gradle[0], [...gradle[1], 'runClient', '--console=plain', ...options], { cwd: root, detached: true, stdio: ['ignore', out, out], windowsHide: true }).unref()
+  spawn(gradle[0], [...gradle[1], 'runClient', '--console=plain', ...options], { cwd: root, detached: !windows, stdio: ['ignore', out, out], windowsHide: true }).unref()
   const begun = Date.now()
   while (Date.now() - begun < 900_000) {
     await wait(1000)

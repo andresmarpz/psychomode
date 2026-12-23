@@ -166,8 +166,14 @@ public final class Recipes {
 		Map<String, List<CraftPlan.Recipe>> out = book = new HashMap<>();
 		for (Recipe r : find(p, s -> true)) {
 			String id = dev.psychomode.act.Items.id(r.result);
-			boolean scraps = r.cells.size() == 1 && !r.cells.getFirst().isEmpty() && r.cells.getFirst().stream().allMatch(i -> i.components().has(DataComponents.MAX_DAMAGE));
-			out.computeIfAbsent(id, k -> new ArrayList<>()).add(new CraftPlan.Recipe(id, r.result.getCount(), r.at, r.ticks, scraps, needs(r)));
+			Set<String> gear = new java.util.HashSet<>(), all = new java.util.HashSet<>();
+			for (Set<Item> cell : r.cells) {
+				for (Item i : cell) {
+					all.add(dev.psychomode.act.Items.id(new ItemStack(i)));
+					if (i.components().has(DataComponents.MAX_DAMAGE) || i.components().has(DataComponents.EQUIPPABLE) && r.at != null && r.at.equals("furnace")) gear.add(dev.psychomode.act.Items.id(new ItemStack(i)));
+				}
+			}
+			out.computeIfAbsent(id, k -> new ArrayList<>()).add(new CraftPlan.Recipe(id, r.result.getCount(), r.at, r.ticks, CraftPlan.odd(all, gear::contains), needs(r)));
 		}
 		return out;
 	}

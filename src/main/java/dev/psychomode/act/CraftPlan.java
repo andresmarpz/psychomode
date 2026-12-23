@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
  * Finds the steps to make things from what there is, through as many recipes as it takes. What can't be made is traced
@@ -22,17 +23,24 @@ public final class CraftPlan {
 	public record Need(Collection<String> any, int count) {}
 
 	/**
-	 * @param at     the block it is made at; null in the inventory
-	 * @param ticks  how long a furnace takes for it
-	 * @param scraps whether it takes a tool or armour apart, which nobody does to get material
+	 * @param at    the block it is made at; null in the inventory
+	 * @param ticks how long a furnace takes for it
+	 * @param odd   whether it is only for when its ingredients are there anyway; see {@link #odd}
 	 */
-	public record Recipe(String id, int count, String at, int ticks, boolean scraps, List<Need> needs) {}
+	public record Recipe(String id, int count, String at, int ticks, boolean odd, List<Need> needs) {}
+
+	/** Nobody makes a tool to melt it down, or takes an ore home whole instead of what it drops. */
+	public static boolean odd(Collection<String> ingredients, Predicate<String> gear) {
+		return ingredients.stream().allMatch(gear.or(id -> id.endsWith("_ore") || id.equals("ancient_debris")));
+	}
 
 	/** Making {@code count} of an item, out of what {@code uses} says. */
 	public record Step(Recipe recipe, int count, Map<String, Integer> uses) {}
 
-	/** Looking at more than this many recipes means there are too many ways; the first is good enough then. */
-	private static final int BUDGET = 20_000;
+	/** Looking at more than this many recipes means there are too many ways; the usual one is good enough then. */
+	private static final int BUDGET = 1000;
+	/** As deep as things made of things go. */
+	private static final int DEPTH = 6;
 
 	private final Function<String, List<Recipe>> book;
 	private final Map<String, List<Recipe>> known = new HashMap<>();
@@ -112,7 +120,7 @@ public final class CraftPlan {
 
 	private void need(String id, int count, Set<String> making) {
 		int there = Math.min(count, have.getOrDefault(id, 0));
-		if (there > 0) have.merge(id, -there, Integer::sum);
+		if (there > 0) change(id, -there);
 		int left = count - there;
 		if (left == 0) return;
 		Set<String> now = new HashSet<>(making);
@@ -120,7 +128,7 @@ public final class CraftPlan {
 		if (within.contains(id)) {
 			for (Recipe r : recipes(id)) {
 				if (left == 0) return;
-				if (within(r)) left -= most(left, n -> use(r, n, now));
+				if (within(r)) left -= most(left, bounds(r) * r.count, n -> use(r, n, now));
 			}
 			if (left == 0) return;
 		}
@@ -133,8 +141,44 @@ public final class CraftPlan {
 		void run(int count);
 	}
 
-	/** Does as many as go without anything missing, and returns how many those are. */
-	private int most(int count, Attempt attempt) {
+	/** The most of each item there could be, if nothing were used twice. Never too low. */
+	private Map<String, Integer> bounds;
+
+	private Map<String, Integer> bounds() {
+		if (bounds != null) return bounds;
+		Map<String, Integer> most = new HashMap<>();
+		for (String id : within) most.put(id, have.getOrDefault(id, 0));
+		for (int i = 0; i < DEPTH; i++) {
+			Map<String, Integer> next = new HashMap<>(most);
+			for (String id : within) {
+				long sum = have.getOrDefault(id, 0);
+				for (Recipe r : recipes(id)) sum += (long) sets(r, most) * r.count;
+				next.put(id, (int) Math.min(sum, 1_000_000));
+			}
+			if (next.equals(most)) break;
+			most = next;
+		}
+		return bounds = most;
+	}
+
+	private int bounds(Recipe r) {
+		return Math.min(sets(r, bounds()), 1_000_000);
+	}
+
+	private static int sets(Recipe r, Map<String, Integer> most) {
+		int sets = Integer.MAX_VALUE;
+		for (Need n : r.needs) {
+			long sum = 0;
+			for (String o : n.any) sum += most.getOrDefault(o, 0);
+			sets = (int) Math.min(sets, sum / n.count);
+		}
+		return sets;
+	}
+
+	/** Does as many as go without anything missing, and returns how many those are; {@code bound} are surely enough to try. */
+	private int most(int wanted, int bound, Attempt attempt) {
+		int count = Math.min(wanted, bound);
+		if (count <= 0) return 0;
 		if (goes(count, attempt)) return count;
 		int low = 0, high = count;
 		while (high - low > 1 && looked < BUDGET) {
@@ -145,6 +189,7 @@ public final class CraftPlan {
 				low = middle;
 				have = had;
 				steps = did;
+				bounds = null;
 			} else {
 				high = middle;
 			}
@@ -156,6 +201,7 @@ public final class CraftPlan {
 		if (looked >= BUDGET) return false;
 		Map<String, Integer> had = have, lacked = missing;
 		List<Step> did = steps;
+		Map<String, Integer> bound = bounds;
 		have = new HashMap<>(had);
 		steps = new ArrayList<>(did);
 		missing = new LinkedHashMap<>();
@@ -165,6 +211,7 @@ public final class CraftPlan {
 		if (good) return true;
 		have = had;
 		steps = did;
+		bounds = bound;
 		return false;
 	}
 
@@ -178,7 +225,7 @@ public final class CraftPlan {
 			for (String o : n.any) {
 				int there = Math.min(left, have.getOrDefault(o, 0));
 				if (there <= 0) continue;
-				have.merge(o, -there, Integer::sum);
+				change(o, -there);
 				uses.merge(o, there, Integer::sum);
 				left -= there;
 			}
@@ -187,7 +234,7 @@ public final class CraftPlan {
 				if (making.contains(o)) continue;
 				if (usual == null) usual = o;
 				if (left == 0 || !within.contains(o)) continue;
-				int made = most(left, k -> need(o, k, making));
+				int made = most(left, bounds().getOrDefault(o, 0), k -> need(o, k, making));
 				if (made > 0) uses.merge(o, made, Integer::sum);
 				left -= made;
 			}
@@ -198,16 +245,35 @@ public final class CraftPlan {
 			else need(usual, left, making);
 		}
 		steps.add(new Step(r, sets * r.count, uses));
-		have.merge(r.id, sets * r.count - count, Integer::sum);
+		change(r.id, sets * r.count - count);
+	}
+
+	private void change(String id, int by) {
+		if (by == 0) return;
+		have.merge(id, by, Integer::sum);
+		bounds = null;
 	}
 
 	/** How an item is normally made; null when it is found, or only comes out of a block it was packed into. */
 	private Recipe usual(String id, Set<String> making) {
+		Recipe plain = plain(id, making);
+		if (plain != null) return plain;
+		// Nine ingots are a block. A block is nine ingots only when there is another way to the ingots in it.
+		for (Recipe r : recipes(id)) if (!r.odd && r.needs.getFirst().count > r.count && open(r, making)) return r;
+		for (Recipe r : recipes(id)) if (!r.odd && open(r, making) && r.needs.stream().allMatch(n -> n.any.stream().allMatch(o -> plain(o, making) != null))) return r;
+		return null;
+	}
+
+	/** A recipe with nothing in it that is made of the item itself. */
+	private Recipe plain(String id, Set<String> making) {
 		for (Recipe r : recipes(id)) {
-			if (r.scraps) continue;
-			if (r.needs.stream().allMatch(n -> n.any.stream().anyMatch(o -> !making.contains(o) && recipes(o).stream().noneMatch(back -> of(back, id))))) return r;
+			if (!r.odd && r.needs.stream().allMatch(n -> n.any.stream().anyMatch(o -> !making.contains(o) && recipes(o).stream().noneMatch(back -> of(back, id))))) return r;
 		}
 		return null;
+	}
+
+	private static boolean open(Recipe r, Set<String> making) {
+		return r.needs.stream().allMatch(n -> n.any.stream().anyMatch(o -> !making.contains(o)));
 	}
 
 	private static boolean of(Recipe r, String id) {
