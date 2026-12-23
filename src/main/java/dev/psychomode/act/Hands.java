@@ -194,6 +194,7 @@ public final class Hands {
 			}
 			if (there && !p.isUsingItem()) {
 				body.keys.clickUse();
+				body.opens();
 				clicked = age;
 			} else if (age > AIM_TICKS * (tries + 1)) {
 				throw new ScriptError("Unreachable", "could not get the crosshair on " + (entity != null ? "that entity" : name(p, pos)));
@@ -265,12 +266,25 @@ public final class Hands {
 				return true;
 			}
 			boolean using = p.isUsingItem();
+			if (!used && !using) {
+				// The same button opens a chest or talks to a villager: sneaking leaves the one alone, looking away the other.
+				body.opens();
+				BlockHitResult on = Sight.crosshairBlock(p);
+				if (on != null && Placing.opens(p, p.level().getBlockState(on.getBlockPos()), on.getBlockPos())) {
+					body.keys.sneak();
+					if (!p.isShiftKeyDown()) return false;
+				}
+				if (ticks < 0 && age < 20 && Sight.crosshairEntity(p) != null) {
+					body.camera.turn(this, 10, p.getYRot(), -60);
+					return false;
+				}
+			}
 			if (used && !using || ticks > 0 && age >= ticks || age > 200) {
 				value = used;
 				return true;
 			}
 			used |= using;
-			if (age > 10 && !used) throw new ScriptError("that can't be used now");
+			if (age > 30 && !used) throw new ScriptError("that can't be used now");
 			body.keys.holdUse();
 			return false;
 		}

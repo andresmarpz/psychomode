@@ -4,6 +4,7 @@ import dev.psychomode.engine.Engine;
 import dev.psychomode.engine.ScriptError;
 import dev.psychomode.script.Run;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen;
 import net.minecraft.client.player.LocalPlayer;
 
@@ -198,6 +199,7 @@ public final class Body {
 			signs--;
 			if (MC.gui.screen() instanceof AbstractSignEditScreen s) s.onClose();
 		}
+		watchMenu(p);
 		blocked = false;
 		if (paused) return;
 		if (holder == null) {
@@ -218,6 +220,7 @@ public final class Body {
 				continue;
 			}
 			if (a.blockedByScreen()) {
+				if (ownMenu(p)) p.closeContainer();
 				blocked = true;
 				continue;
 			}
@@ -238,6 +241,28 @@ public final class Body {
 		}
 		settle();
 		if (holder == null) coast(p);
+	}
+
+	/** Ticks in which a menu that opens is there because a script clicked. */
+	private int opening;
+	private int menu = -1;
+
+	void opens() {
+		opening = 40;
+	}
+
+	private void watchMenu(LocalPlayer p) {
+		if (p == null || p.containerMenu == p.inventoryMenu) menu = -1;
+		else if (opening > 0) {
+			menu = p.containerMenu.containerId;
+			opening = 0;
+		}
+		if (opening > 0) opening--;
+	}
+
+	/** Whether the menu that is open was opened by a script, so that it may be closed when the hands are needed. */
+	private boolean ownMenu(LocalPlayer p) {
+		return menu >= 0 && p.containerMenu.containerId == menu && MC.gui.screen() instanceof AbstractContainerScreen;
 	}
 
 	private int coasting;

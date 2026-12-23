@@ -46,6 +46,13 @@ public final class Sight {
 		int feet = Mth.floor(p.getY() - 0.01);
 		BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
 		for (int y = feet; y > feet - 64; y--) {
+			if (y == feet - 1) {
+				// Further down only what is well under the body catches it.
+				x0 = Mth.floor(box.minX + 0.12);
+				x1 = Mth.floor(box.maxX - 0.12);
+				z0 = Mth.floor(box.minZ + 0.12);
+				z1 = Mth.floor(box.maxZ - 0.12);
+			}
 			for (int x = x0; x <= x1; x++) for (int z = z0; z <= z1; z++) {
 				at.set(x, y, z);
 				if (at.equals(gone)) continue;
@@ -57,14 +64,14 @@ public final class Sight {
 		return 99;
 	}
 
-	/** Whether the way the player slides ends over a drop that hurts. */
+	/** Whether the player, sliding on without a key held, would end with nothing under any part of the body and fall deep. */
 	static boolean slidesOff(LocalPlayer p) {
 		Vec3 v = p.getDeltaMovement();
-		if (!p.onGround() || p.getAbilities().flying || v.horizontalDistanceSqr() < 1e-4) return false;
-		BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
-		int x = Mth.floor(p.getX() + v.x * 2.2), z = Mth.floor(p.getZ() + v.z * 2.2), feet = Mth.floor(p.getY() - 0.01);
-		for (int y = feet; y > feet - 4; y--) {
-			at.set(x, y, z);
+		if (!p.onGround() || p.getAbilities().flying || v.x == 0 && v.z == 0) return false;
+		// On most blocks 0.546 of the speed is left each tick, which adds up to 2.2 times the speed.
+		AABB box = p.getBoundingBox().move(v.x * 2.3, 0, v.z * 2.3).deflate(0.02, 0, 0.02);
+		int feet = Mth.floor(p.getY() - 0.01);
+		for (BlockPos at : BlockPos.betweenClosed(Mth.floor(box.minX), feet - 3, Mth.floor(box.minZ), Mth.floor(box.maxX), feet, Mth.floor(box.maxZ))) {
 			BlockState s = p.level().getBlockState(at);
 			if (s.getFluidState().is(FluidTags.WATER) || !s.getCollisionShape(p.level(), at).isEmpty()) return false;
 		}

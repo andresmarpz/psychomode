@@ -114,7 +114,10 @@ final class PlayerApi {
 		later("player.eat", a -> {
 			LocalPlayer p = player();
 			Object item = a.has(0) ? a.name(0) : food(p);
-			if (item == null || Items.find(p, Items.matching(item)) < 0) return false;
+			int slot = item == null ? -1 : Items.find(p, Items.matching(item));
+			if (slot < 0) return false;
+			var food = p.getInventory().getItem(slot).get(DataComponents.FOOD);
+			if (food != null && !p.canEat(food.canAlwaysEat())) return false;
 			return start(a, new Hands.Use(item, -1));
 		});
 		now("player.hold", a -> {

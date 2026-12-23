@@ -246,6 +246,8 @@ public final class Walk extends Action {
 		planned(p);
 		if (order.entity != null) {
 			Entity e = p.level().getEntity(order.entity);
+			// An item is picked up on arrival.
+			if (e == null && aimedFor.closerToCenterThan(p.position(), 2.5)) return arrived(p);
 			if (e == null) throw new ScriptError("Gone", "that entity is gone");
 			if (planning == null && age - plannedAt > 8 && e.blockPosition().distSqr(aimedFor) > 2 && settled) plan(p, null, false);
 		}
