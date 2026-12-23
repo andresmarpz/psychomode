@@ -1,11 +1,14 @@
 package dev.psychomode;
 
+import com.google.gson.Gson;
 import dev.psychomode.api.Chests;
 import dev.psychomode.api.Memory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -75,6 +78,42 @@ class ChestsTest {
 		assertEquals(List.of(), places());
 		area("keep out", "overworld", 7, 9);
 		assertEquals(List.of(5), places());
+	}
+
+	private static final Map<String, Object> AT = Map.of("x", 1, "y", 64, "z", 0), BESIDE = Map.of("x", 2, "y", 64, "z", 0);
+
+	private void note(Map<String, Object> other, int size, List<Map<String, Object>> items) {
+		Chests.note(memory, "overworld", AT, other, "chest", size, items, id -> id.equals("filled_map") ? 64 : 16, 500);
+	}
+
+	@Test
+	void isNotedAsTheScriptsDoIt() {
+		note(null, 27, List.of(Map.of("id", "egg", "count", 16), Map.of("id", "egg", "count", 3), Map.of("id", "filled_map", "count", 1), Map.of("id", "filled_map", "count", 1)));
+		assertEquals(Map.of("x", 1, "y", 64, "z", 0, "block", "chest", "size", 27, "used", 4, "items", Map.of("egg", 19, "filled_map", 2), "seen", 500L, "odd", Map.of("filled_map", 2)),
+			memory.get("chest overworld 1 64 0", null));
+		note(null, 27, List.of());
+		assertEquals(Map.of("x", 1, "y", 64, "z", 0, "block", "chest", "size", 27, "used", 0, "items", Map.of(), "seen", 500L), memory.get("chest overworld 1 64 0", null));
+	}
+
+	@Test
+	void nothingIsNotedWhereToKeepOut() {
+		area("keep out", "overworld", 2, 9);
+		note(BESIDE, 54, List.of());
+		assertNull(memory.get("chest overworld 1 64 0", null), "the other half is in it");
+		area("keep out", "overworld", 0, 1);
+		note(null, 27, List.of());
+		assertNull(memory.get("chest overworld 1 64 0", null));
+		area("keep out", "the_nether", 0, 1);
+		note(null, 27, List.of());
+		assertNotNull(memory.get("chest overworld 1 64 0", null));
+	}
+
+	/** The scripts' side of it is in kinds.test.ts. */
+	@Test
+	void stacksAreCalledWhatTheScriptsCallThem() throws IOException {
+		List<?> all = new Gson().fromJson(Files.readString(Path.of("src/test/scripts/kinds.json")), List.class);
+		assertFalse(all.isEmpty());
+		for (Object o : all) assertEquals(((Map<?, ?>) o).get("kind"), Chests.kind((Map<?, ?>) ((Map<?, ?>) o).get("item")));
 	}
 
 	@Test

@@ -277,7 +277,7 @@ public final class UiApi {
 			? new Memory.Where("realm_" + r.realmId(), String.valueOf(r.slotId()), name, false) : new Memory.Where(name, null, null, false);
 	}
 
-	private static Memory memory() {
+	static Memory memory() {
 		player();
 		Object now = Minecraft.getInstance().getConnection();
 		if (memory != null && now == connection) return memory;

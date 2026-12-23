@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
+import java.util.function.ToIntFunction;
 
 /** What was seen in chests, as the memory of the world has it. Knows nothing of the game. */
 public final class Chests {
@@ -39,6 +40,49 @@ public final class Chests {
 		});
 		all.sort(Comparator.comparingDouble(Chests::time).reversed());
 		return all;
+	}
+
+	/**
+	 * Notes what is in a chest, as {@code noteChest} in {@code lib.ts} does; not in an area to keep out of.
+	 *
+	 * @param at    {@code x}, {@code y} and {@code z}; of a double chest the half that is not the right one
+	 * @param other the other half, or null
+	 * @param stack how many of an item go in one slot, by its id
+	 * @param items the stacks, as scripts get them
+	 */
+	public static void note(Memory memory, String dimension, Map<String, Object> at, Map<String, Object> other, String block, int size, List<Map<String, Object>> items, ToIntFunction<String> stack, long time) {
+		for (Map<?, ?> a : keepOut(memory)) if (isIn(a, dimension, at) || other != null && isIn(a, dimension, other)) return;
+		Map<String, Object> counts = new LinkedHashMap<>(), odd = new LinkedHashMap<>();
+		Map<String, Integer> slots = new LinkedHashMap<>();
+		for (Map<String, Object> i : items) {
+			String kind = kind(i);
+			counts.merge(kind, whole(i.get("count")), (a, b) -> (int) a + (int) b);
+			slots.merge(kind, 1, Integer::sum);
+		}
+		slots.forEach((kind, n) -> {
+			int each = Math.max(1, stack.applyAsInt(kind.split(" ")[0]));
+			if (n > Math.ceilDiv((int) counts.get(kind), each)) odd.put(kind, n);
+		});
+		Map<String, Object> chest = Args.map("x", at.get("x"), "y", at.get("y"), "z", at.get("z"), "block", block, "size", size, "used", items.size(), "items", counts, "seen", time);
+		if (!odd.isEmpty()) chest.put("odd", odd);
+		memory.set(KEY + dimension + " " + at.get("x") + " " + at.get("y") + " " + at.get("z"), chest);
+	}
+
+	/** What a stack counts as, the same as {@code kind} in {@code lib.ts}; {@code kinds.json} of the tests holds both to it. */
+	public static String kind(Map<?, ?> item) {
+		List<String> parts = new ArrayList<>();
+		parts.add((String) item.get("id"));
+		if (item.get("name") instanceof String name && !name.isEmpty()) parts.add("\"" + name + "\"");
+		if (item.get("potion") instanceof String potion && !potion.isEmpty()) parts.add(potion);
+		if (item.get("contents") instanceof List<?> l && !l.isEmpty()) {
+			parts.add("with " + String.join(", ", l.stream().map(c -> whole(((Map<?, ?>) c).get("count")) + " " + kind((Map<?, ?>) c)).sorted().toList()));
+		}
+		if (item.get("enchantments") instanceof Map<?, ?> m) m.entrySet().stream().map(e -> e.getKey() + " " + whole(e.getValue())).sorted().forEach(parts::add);
+		return String.join(" ", parts);
+	}
+
+	private static int whole(Object n) {
+		return ((Number) n).intValue();
 	}
 
 	private static double time(Map<?, ?> chest) {

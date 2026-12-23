@@ -5,6 +5,7 @@ import dev.psychomode.act.Body;
 import dev.psychomode.agent.Progress;
 import dev.psychomode.agent.Bridge;
 import dev.psychomode.api.AgentApi;
+import dev.psychomode.api.ByHand;
 import dev.psychomode.api.Events;
 import dev.psychomode.api.Plugins;
 import dev.psychomode.api.UiApi;
@@ -77,6 +78,7 @@ public final class Psychomode implements ClientModInitializer {
 		Overlay.register();
 		Commands.register();
 		Events.register();
+		ByHand.register();
 		ClientLifecycleEvents.CLIENT_STARTED.register(client -> {
 			Plugins.load();
 			scripts = new Scripts(dir().resolve("scripts").toAbsolutePath().normalize());
@@ -98,6 +100,7 @@ public final class Psychomode implements ClientModInitializer {
 			starting = -1;
 			if (body != null) scripts.stopAll();
 			UiApi.close();
+			ByHand.leave();
 		}));
 		ClientTickEvents.START_CLIENT_TICK.register(Psychomode::beforeTick);
 		ClientTickEvents.END_CLIENT_TICK.register(Psychomode::afterTick);
@@ -145,6 +148,7 @@ public final class Psychomode implements ClientModInitializer {
 				}
 			}
 		}
+		ByHand.tick(mc.player);
 		UiApi.tick();
 		if (scripts.alive().isEmpty()) return;
 		AgentApi.questions().tick(System.currentTimeMillis());

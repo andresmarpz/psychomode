@@ -1,6 +1,7 @@
-// What was seen in chests, asked for from the memory of the world.
+// @internals
+// What was seen in chests, by scripts and by the player's own hand, asked for from the memory of the world.
 import { arena, check, command, done, error, settled } from './test/check.ts'
-import { chests, eachChest } from './lib.ts'
+import { chests, eachChest, open } from './lib.ts'
 
 await arena()
 const before = Object.fromEntries(Object.entries(memory.get()).filter(([k]) => k.startsWith('chest ') || k === 'areas'))
@@ -26,8 +27,52 @@ await check('what nobody has', () => memory.chests({ item: 'diamond' }).length =
 await check('not one that is now to keep out of', () => { memory.set('areas', [area('one', 'storage', 197), area('two', 'keep out', 202)]); return `${xs()}` === '198' || xs() })
 await check('a wrong option says so', async () => { const e = await error(() => memory.chests({ items: 'dirt' } as any)); return e.includes('no option "items"') || e })
 
-for (const k in memory.get()) if (k.startsWith('chest ')) memory.set(k)
+// ---------- the player's own hand ----------
+
+const mc = java.type('net.minecraft.client.Minecraft').getInstance(), KeyMapping = java.type('net.minecraft.client.KeyMapping')
+const entry = (x: number) => { const c = memory.get(`chest overworld ${x} 101 204`); return c && JSON.stringify({ ...c, seen: c.seen > 0 }) }
+const forget = () => { for (const k in memory.get()) if (k.startsWith('chest ')) memory.set(k) }
+/** Stands before a block, presses the use key as the player does, and closes what opens. */
+async function byHand(x: number) {
+  command(`tp @s ${x}.5 101 202.5 0 30`)
+  await settled()
+  await tick(5)
+  const key = java.get(mc.options.keyUse, 'key')
+  KeyMapping.click(key)
+  KeyMapping.set(key, true)
+  await tick(2)
+  KeyMapping.set(key, false)
+  if (!(await until(() => container.state(), 60))) throw new Error('nothing opened')
+  await tick(5)
+  mc.player.closeContainer()
+  await tick(5)
+}
+command('setblock 203 101 204 air', 'setblock 203 101 204 chest[facing=north,type=left]', 'setblock 204 101 204 chest[facing=north,type=right]', 'setblock 207 101 204 ender_chest[facing=north]',
+  'item replace block 203 101 204 container.2 with filled_map 1', 'item replace block 204 101 204 container.3 with filled_map 1',
+  'item replace block 198 101 204 container.5 with shulker_box[custom_name="Tools",container=[{slot:0,item:{id:"egg",count:3}},{slot:1,item:{id:"dirt",count:12}}]]',
+  'item replace block 198 101 204 container.6 with splash_potion[potion_contents={potion:"long_swiftness"}]')
+await settled()
+memory.set('areas', [area('one', 'storage', 197), area('two', 'storage', 202)])
+await tick(12)
+await eachChest(await chests(), () => true)
+const script = [entry(198), entry(203)]
+forget()
+await check('what the player opens is noted as a script would', async () => { await byHand(198); return !!script[0] && entry(198) === script[0] || [entry(198), script[0]] })
+await check('a double chest at the same half, whichever they open', async () => { await byHand(204); return !!script[1] && entry(203) === script[1] && !entry(204) || [entry(203), script[1], entry(204)] })
+await check('not an ender chest', async () => { forget(); await byHand(207); return !Object.keys(memory.get()).some((k) => k.startsWith('chest ')) })
+await check('nor one to keep out of', async () => { memory.set('areas', [area('two', 'keep out', 204)]); await byHand(203); return !entry(203) || entry(203) })
+await check('nor what a script opens, which notes for itself', async () => {
+  memory.set('areas', [area('one', 'storage', 197)])
+  await tick(12)
+  await open({ x: 198, y: 101, z: 204 })
+  await tick(5)
+  container.close()
+  await tick(5)
+  return !entry(198) || entry(198)
+})
+
+forget()
 memory.set('areas')
 for (const k in before) memory.set(k, before[k])
-command('setblock 198 101 204 air', 'setblock 203 101 204 air', 'kill @e[type=item]')
+command('setblock 198 101 204 air', 'setblock 203 101 204 air', 'setblock 204 101 204 air', 'setblock 207 101 204 air', 'kill @e[type=item]')
 done()

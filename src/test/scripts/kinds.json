@@ -1,0 +1,10 @@
+[
+  { "kind": "dirt", "item": { "id": "dirt", "count": 3 } },
+  { "kind": "dirt", "item": { "id": "dirt", "count": 3, "name": "", "contents": [], "enchantments": {} } },
+  { "kind": "oak_log \"My \"wood\"\"", "item": { "id": "oak_log", "count": 1, "name": "My \"wood\"" } },
+  { "kind": "splash_potion long_swiftness", "item": { "id": "splash_potion", "count": 1, "potion": "long_swiftness" } },
+  { "kind": "enchanted_book mending 1", "item": { "id": "enchanted_book", "count": 1, "enchantments": { "mending": 1 } } },
+  { "kind": "bow \"Zed\" fire 1 fire_aspect 2 mod:x 3 unbreaking 3", "item": { "id": "bow", "count": 1, "durability": 9, "name": "Zed", "enchantments": { "unbreaking": 3, "fire_aspect": 2, "mod:x": 3, "fire": 1 } } },
+  { "kind": "mod:box with 1 stone, 10 dirt, 2 dirt", "item": { "id": "mod:box", "count": 1, "contents": [{ "id": "dirt", "count": 2 }, { "id": "stone", "count": 1 }, { "id": "dirt", "count": 10 }] } },
+  { "kind": "shulker_box \"Älter\" with 1 bundle with 5 egg, 1 iron_sword sharpness 5", "item": { "id": "shulker_box", "count": 1, "name": "Älter", "contents": [{ "id": "iron_sword", "count": 1, "enchantments": { "sharpness": 5 } }, { "id": "bundle", "count": 1, "contents": [{ "id": "egg", "count": 5 }] }] } }
+]

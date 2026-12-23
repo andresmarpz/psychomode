@@ -18,6 +18,7 @@ landed are in `docs/handoff/`.
 | Type checking of scripts, the Rust agent proxy, results as data | Live tests pass; the proxy worked in OpenCode, from Code Mode |
 | The memory of a world, its file | Unit tests pass, and `dev/memory.mjs` in the test game: a damaged file, another world of the same name, a file from before, and closing the game at once. Not tried: a Realm, a world in the local network, a server the game has no entry for |
 | Places with a name | Unit tests and the live test `places` pass: set, listed, found and forgotten from scripts and the chat, and walked to. Bundled scripts don't take a name yet where they take a position |
+| What was seen in chests | Unit tests and the live test `chests` pass: noted by scripts and when the player opens one by hand, and asked for with `memory.chests`. Not tried: a server's own menus, a slow server |
 | Wire format, planner, who holds the character | Tear properties pass; each caught a planted bug, and two real bugs were found this way |
 | Schematic builder | Finishes the hut of the tests, 174 blocks with all of it in the inventory: 4 of 4 at 1x, nothing left over. Has not finished anything bigger: best 147 of 149 of the iron farm and 1075 of 1085 of the house |
 
@@ -87,6 +88,9 @@ The jar built from `6d67817` has no classes of the test game in it.
   in a loop.
 - Places and the player's areas share their names: `places.set` refuses the name of an area. The script Areas does not
   look the other way yet; then `places.get` gives the place, not the area. There are 200 places at most in a world.
+- A chest that the player opens by hand is noted when they close it, anybody's, but in areas to keep out of. It has to be
+  the block they clicked, with a menu of its kind and size; a server that shows a menu of its own in just that size for a
+  real chest is not told apart.
 - An older jar of the mod does not find a memory that this one has used, and says nothing: the marked areas are missing
   there. To bring it back, close the game and look in `psychomode/memory`: `<name>.moved` holds the name of the file
   that has it now. Rename that file to `<name>.json`. What an older jar has written there itself has to be moved away

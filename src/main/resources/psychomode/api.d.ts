@@ -473,7 +473,7 @@ declare const memory: {
   /** Without a value it is forgotten. */
   set(key: string, value?: any): void
   /**
-   * What was seen in chests, those seen last first; with `item` only chests that have it. It is a hint, so look again.
+   * What was seen in chests, by scripts and by the player, those seen last first; with `item` only chests that have it. It is a hint, so look again.
    * Knowing what is in a chest is no leave to take it: it may be anybody's. Take only from areas marked for storage.
    * Chests in an area to keep out of are left out.
    */

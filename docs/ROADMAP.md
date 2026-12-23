@@ -19,8 +19,8 @@ can't: a new target, another plan, better code. The two can speak to each other:
 
 In this order. The history of runs is written on the branch `agents-loop`, but has never run.
 
-1. **A memory of the world.** Kept for each world or server and dimension, shared by all scripts and agents: what was
-   last seen in which chest and when, and what failed where. Places with a name are there. `store` stays for what
+1. **A memory of the world.** Kept for each world or server and dimension, shared by all scripts and agents: what failed
+   where. Places with a name and what was seen in chests are there. `store` stays for what
    belongs to one script. What is in chests is there already, in a file that is safe. Everything in it can be out of date, so
    it has its time, and scripts look again before they rely on it. Only what the player could have seen: no ores behind
    walls.
