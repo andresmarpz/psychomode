@@ -37,6 +37,14 @@ await check('climbs with blocks and comes back', async () => {
   return up === 111 && left === 0 && hp() === 20 || [up, left, hp(), player.state().block]
 })
 
+await arena({ cobblestone: 8 })
+command('setblock 200 101 200 chest', 'tp @s 200.5 102 200.5')
+await tick(10)
+await check('climbs from the top of a chest without opening it', async () => {
+  await player.goTo(at(200, 105, 200), { place: 'cobblestone', minutes: 0.3 })
+  return player.state().block.y === 105 && !container.state() || [player.state().block, container.state()?.title]
+})
+
 await arena()
 command('fill 197 101 203 203 101 209 stone', 'fill 197 102 203 203 104 209 stone hollow', 'fill 198 102 204 202 103 208 air', 'setblock 200 102 203 oak_door[facing=south,half=lower]', 'setblock 200 103 203 oak_door[facing=south,half=upper]')
 await until(() => world.is(at(200, 103, 203), 'oak_door'), 60)

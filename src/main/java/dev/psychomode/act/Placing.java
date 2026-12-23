@@ -259,7 +259,7 @@ public final class Placing {
 	}
 
 	/** Whether a click there would do something else than place, unless sneaking. */
-	static boolean opens(LocalPlayer p, BlockState s, BlockPos pos) {
+	public static boolean opens(LocalPlayer p, BlockState s, BlockPos pos) {
 		if (s.hasBlockEntity() || s.getMenuProvider(p.level(), pos) != null) return true;
 		String kind = s.getBlock().getClass().getSimpleName();
 		return kind.matches(".*(Door|Gate|Button|Lever|Bed|Cake|Note|Repeater|Comparator|Candle|FlowerPot|Composter|Anvil|Table|Daylight|Respawn|Cauldron|Dragon).*");

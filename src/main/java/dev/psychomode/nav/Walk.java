@@ -569,6 +569,9 @@ public final class Walk extends Action {
 		BlockState filler = filler(p);
 		Items.hold(p, Items.find(p, i -> i.getItem() == filler.getBlock().asItem()));
 		body.camera.turn(this, 10, p.getYRot(), 90);
+		// On a chest the click would open it.
+		BlockPos floor = under.below();
+		if (Placing.opens(p, p.level().getBlockState(floor), floor)) body.keys.sneak();
 		if (p.getXRot() < 80) return;
 		body.keys.jump();
 		BlockHitResult on = Sight.crosshairBlock(p);
