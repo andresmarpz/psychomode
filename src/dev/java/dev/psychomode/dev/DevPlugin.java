@@ -20,6 +20,8 @@ import java.util.concurrent.TimeUnit;
 /** A mod that adds to Psychomode, to test that it can. */
 public final class DevPlugin implements ScriptPlugin {
 	private CompletableFuture<Object> waiting;
+	/** In how many ticks from now moving the character fails. */
+	public static int broken;
 
 	/** Tells something to dev/server.mjs, which runs the server. */
 	private static void host(String what, Object value) {
@@ -57,6 +59,10 @@ public final class DevPlugin implements ScriptPlugin {
 		});
 		registry.now("fail", c -> {
 			throw c.has(0) ? new ScriptError("NoLuck", c.text(0)) : new IllegalStateException("broken");
+		});
+		registry.now("breakBody", c -> {
+			broken = (int) c.num(0);
+			return null;
 		});
 		registry.later("slow", c -> CompletableFuture.supplyAsync(() -> {
 			registry.emit("slept", () -> Map.of("ms", c.num(0)));

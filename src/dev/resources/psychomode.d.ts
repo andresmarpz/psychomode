@@ -9,6 +9,8 @@ declare const psychomodeDev: {
   above(at: At, by?: number): { at: Pos; all: Pos[] }
   /** Always fails, with NoLuck when it gets a text. */
   fail(text?: string): never
+  /** Whatever moves the character fails for so many ticks. */
+  breakBody(ticks: number): void
   /** Takes some milliseconds and gives them back. */
   slow(ms: number): Promise<number>
   never(): Promise<never>

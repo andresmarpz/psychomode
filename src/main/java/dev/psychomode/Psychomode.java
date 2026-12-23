@@ -132,8 +132,12 @@ public final class Psychomode implements ClientModInitializer {
 
 	/** What scripts play with. When it goes wrong nobody knows what it left behind, so no script goes on after it. */
 	private static void drive(String what, Runnable work) {
-		if (Safely.run(what, work) || scripts.alive().isEmpty()) return;
-		Safely.run("stopping the scripts", scripts::stopAll);
+		if (Safely.run(what, work)) return;
+		boolean any = !scripts.alive().isEmpty();
+		if (any) Safely.run("stopping the scripts", scripts::stopAll);
+		// Keys are let go in the next tick else, and that may fail too: the character would walk on.
+		Safely.run("letting go of the keys", body.keys::release);
+		if (!any) return;
 		toast("Psychomode", Component.translatable("psychomode.broken").getString());
 	}
 
