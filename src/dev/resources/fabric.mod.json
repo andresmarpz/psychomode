@@ -4,5 +4,6 @@
   "version": "1",
   "name": "Psychomode Dev",
   "environment": "client",
+  "mixins": ["psychomode-dev.mixins.json"],
   "entrypoints": { "client": ["dev.psychomode.dev.DevWorld"], "psychomode": ["dev.psychomode.dev.DevPlugin"] }
 }

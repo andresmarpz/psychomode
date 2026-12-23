@@ -19,3 +19,4 @@ Thumbs.db
 # secrets
 .env
 agent.json
+logs/

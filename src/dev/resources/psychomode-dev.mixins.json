@@ -1,0 +1,1 @@
+{ "required": true, "package": "dev.psychomode.dev.mixin", "compatibilityLevel": "JAVA_25", "client": ["MouseMixin", "WindowMixin"], "injectors": { "defaultRequire": 1 } }
