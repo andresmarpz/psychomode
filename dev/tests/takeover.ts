@@ -1,6 +1,6 @@
 // @background
 // The player takes the controls by moving, keeps them, and gives them back.
-import { arena, check, command, done } from './test/check.ts'
+import { arena, check, command, done, settled } from './test/check.ts'
 
 const at = () => player.pos()
 const moved = (a: Pos, b: Pos) => Math.hypot(a.x - b.x, a.z - b.z)
@@ -33,5 +33,42 @@ for (const key of ['w', 'a', 's', 'd', 'space', 'left.shift']) {
   scripts.stop('test/walk')
   await tick(5)
 }
+// ---------- a script that only waits looks after the body, but not against the player ----------
+const waits = () => until(() => scripts.list().find((s) => s.name === 'test/waits')?.status === 'waits', 200)
+/** Holds a key for so long, and tells what the character did meanwhile. */
+async function holds(key: string, n: number) {
+  const from = at(), seen: { y: number; sneaking: boolean }[] = []
+  command(`dev key ${key} ${n}`)
+  await tick(2)
+  for (let i = 2; i < n; i++) { await tick(); const { y, sneaking } = player.state(); seen.push({ y, sneaking }) }
+  return { from, seen, last: seen[seen.length - 1] }
+}
+for (const later of [0, 40]) {
+  await check(`the player walks over an edge ${later ? 'while a script waits' : 'right after its last step'}`, async () => {
+    await arena()
+    command('fill 199 109 197 201 109 201 stone', 'effect give @s slow_falling 60', 'tp @s 200.5 110 198.5 0 0')
+    await settled()
+    await until(() => player.state().onGround, 60)
+    scripts.run('test/waits', { x: 200, y: 110, z: 200 })
+    await waits()
+    await tick(later)
+    const r = await holds('w', 30)
+    return r.last.y < 109.5 && !r.seen.some((s) => s.sneaking) || r
+  })
+  scripts.stop('test/waits')
+}
+await check('the player dives while a script waits, also with little air', async () => {
+  await arena()
+  command('fill 198 101 198 202 108 202 glass', 'fill 199 101 199 201 108 201 water', 'tp @s 200.5 101 200.5 0 0')
+  await settled()
+  scripts.run('test/waits', { x: 200, y: 101, z: 200 })
+  await waits()
+  // Half of the air is gone after 150 ticks; from then on a waiting script swims up by itself.
+  const r = await holds('left.shift', 220), { air } = player.state()
+  const rose = Math.max(...r.seen.map((s, i) => i ? s.y - r.seen[i - 1].y : 0))
+  return air < 140 && rose < 0.02 && r.last.y < 101.5 || [air, rose, r.from, r.seen.filter((_, i) => i % 20 === 0)]
+})
+await check('and is brought up for air once they let go', async () => await until(() => player.state().air >= 290, 300) === true || player.state())
+scripts.stop('test/waits')
 await arena()
 done()
