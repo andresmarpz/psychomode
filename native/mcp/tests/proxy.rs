@@ -231,6 +231,19 @@ fn passes_events_on_until_it_is_told_to_stop() {
 }
 
 #[test]
+fn a_stream_that_opens_again_gets_what_it_missed() {
+    let mut a = Agent::start("again");
+    game(&a.dir, "secret");
+    a.say(&modern(1, "events/stream", json!({ "name": "attention", "cursor": "game:0", "maxAgeMs": 3600000 })));
+    // The place before it, or it would count as received if the stream broke in between.
+    let active = a.hear();
+    assert_eq!((&active["method"], &active["params"]["cursor"]), (&json!("notifications/events/active"), &json!("game:0")));
+    let event = a.hear();
+    assert_eq!((&event["method"], &event["params"]["cursor"]), (&json!("notifications/events/event"), &json!("game:1")));
+    assert_eq!(a.hear()["method"], "notifications/events/heartbeat");
+}
+
+#[test]
 fn an_event_stream_opens_before_the_game_does() {
     let mut a = Agent::start("early");
     a.say(&modern(1, "events/stream", json!({ "name": "attention" })));

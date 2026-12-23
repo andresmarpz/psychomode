@@ -53,11 +53,11 @@ struct Stream {
 
 impl Stream {
     fn run(self, from: Value) {
-        // Where "from now" is. With no game yet, all that the next one has is new; an empty cursor says that.
-        let mut cursor = match self.fetch(&from, 0) {
-            Some(first) => first["cursor"].clone(),
-            None if from.is_null() => "".into(),
-            None => from,
+        // Only one from now has to ask where that is; another could get an event before it is open. With no game yet, all
+        // that the next one has is new, which an empty cursor says.
+        let mut cursor = match from {
+            Value::Null => self.fetch(&from, 0).map_or("".into(), |first| first["cursor"].clone()),
+            from => from,
         };
         self.tell("active", json!({ "cursor": cursor, "truncated": false, "heartbeatMs": HEARTBEAT.as_millis() as u64 }));
         let mut told = Instant::now();
