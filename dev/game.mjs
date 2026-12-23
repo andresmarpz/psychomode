@@ -9,7 +9,9 @@
 //   node dev/game.mjs checkpoints                 whether a load brings back all of it, after a new start of the game too
 //   node dev/game.mjs server [delay=150] [jitter=15]   takes the game to a server of its own, so many ms away and back
 //   node dev/game.mjs installed                   the same with the jar in build/libs, outside Gradle, beside copies of the
-//                                                 player's own mods; for the other commands set PSYCHOMODE_RUN=run/installed
+//                                                 player's own mods; for the other commands set PSYCHOMODE_RUN=run/installed;
+//                                                 `installed clean`: only with Fabric API, as on the first start of
+//                                                 a new player, in run/clean, which it empties
 //   node dev/game.mjs down                        stops it, and no other game
 //   node dev/game.mjs run <file.ts> [seconds]     runs a file as an agent would
 //   node dev/game.mjs script <name> [args] [seconds]   runs a saved script; args are JSON
@@ -29,8 +31,8 @@ import { write as schematics } from './schematics.mjs'
 import { EULA, accepted, state, tell } from './server.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const installed = process.argv[2] === 'installed'
-const run = installed ? join(root, 'run', 'installed') : resolve(root, process.env.PSYCHOMODE_RUN ?? 'run'), log = join(run, 'client.log')
+const installed = process.argv[2] === 'installed', clean = installed && process.argv[3] === 'clean'
+const run = installed ? join(root, 'run', clean ? 'clean' : 'installed') : resolve(root, process.env.PSYCHOMODE_RUN ?? 'run'), log = join(run, 'client.log')
 const windows = process.platform === 'win32'
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -239,7 +241,7 @@ function startInstalled() {
   const mods = join(run, 'mods'), built = join(root, 'build')
   rmSync(mods, { recursive: true, force: true })
   mkdirSync(mods, { recursive: true })
-  for (const m of readdirSync(join(mc, 'mods'))) if (m.endsWith('.jar') && !m.startsWith('psychomode')) copyFileSync(join(mc, 'mods', m), join(mods, m))
+  for (const m of readdirSync(join(mc, 'mods'))) if (m.endsWith('.jar') && (clean ? m.startsWith('fabric-api') : !m.startsWith('psychomode'))) copyFileSync(join(mc, 'mods', m), join(mods, m))
   const jars = readdirSync(join(built, 'libs')).filter((j) => j.endsWith('.jar') && !j.endsWith('-sources.jar'))
   if (jars.length !== 1) throw new Error(`one jar is expected in build/libs, there are ${jars.length}`)
   copyFileSync(join(built, 'libs', jars[0]), join(mods, jars[0]))
@@ -269,16 +271,19 @@ async function up(options) {
     await down()
     await take('game')
   }
+  if (clean) rmSync(run, { recursive: true, force: true })
   mkdirSync(run, { recursive: true })
   if (options.some((o) => o.includes('psychomode.show'))) throw new Error('the window stays hidden')
   quiet()
   // The bundled scripts and the settings as a new player gets them.
   for (const old of ['psychomode/scripts', 'config/psychomode.json', 'client.log']) rmSync(join(run, old), { recursive: true, force: true })
-  // Script internals are on, as nobody is there to allow them.
-  mkdirSync(join(run, 'config'), { recursive: true })
-  writeFileSync(join(run, 'config', 'psychomode.json'), '{ "internals": true, "autostart": ["test/auto"] }')
-  mkdirSync(join(run, 'psychomode', 'scripts', 'test'), { recursive: true })
-  writeFileSync(join(run, 'psychomode', 'scripts', 'test', 'auto.ts'), "// @description Starts by itself, for the tests\n'started'\n")
+  if (!clean) {
+    // Script internals are on, as nobody is there to allow them.
+    mkdirSync(join(run, 'config'), { recursive: true })
+    writeFileSync(join(run, 'config', 'psychomode.json'), '{ "internals": true, "autostart": ["test/auto"] }')
+    mkdirSync(join(run, 'psychomode', 'scripts', 'test'), { recursive: true })
+    writeFileSync(join(run, 'psychomode', 'scripts', 'test', 'auto.ts'), "// @description Starts by itself, for the tests\n'started'\n")
+  }
   writeFileSync(log, '')
   if (installed) startInstalled()
   else if (windows) {
