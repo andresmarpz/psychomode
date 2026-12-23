@@ -14,6 +14,8 @@ export async function check(name: string, fn: () => unknown) {
   if (got === true) return console.log(`ok   ${name}`)
   bad++
   console.error(`FAIL ${name}: ${JSON.stringify(got)}`)
+  // The world as it is now, for whoever looks for the cause; what comes next clears it away.
+  if (bad === 1) { command('dev save failed'); await tick(10) }
 }
 
 /** The error of something that should fail. */
