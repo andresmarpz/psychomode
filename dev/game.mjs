@@ -177,13 +177,23 @@ function sources(options) {
   return h.digest('hex')
 }
 
-/** Builds the game to start, unless it is there already: Gradle takes 15 s to find that out. */
-async function ready(options = []) {
+/**
+ * Builds the game to start, unless it is there already: Gradle takes 15 s to find that out. It waits for its turn like any
+ * other build: two at once took 60 % of the processor, and the servers of the test games stand still when it is full.
+ */
+async function ready(options = [], first = false) {
   const file = join(root, 'build', 'launch.key'), now = sources(options)
   if (existsSync(file) && readFileSync(file, 'utf8') === now) return true
-  if (!await gradle(['launch', ...options])) return false
-  writeFileSync(file, now)
-  return true
+  await take('build', { first })
+  try {
+    // What it builds is what is there now, not what was there before the wait.
+    const built = sources(options)
+    if (!await gradle(['launch', ...options])) return false
+    writeFileSync(file, built)
+    return true
+  } finally {
+    give('build')
+  }
 }
 
 /** Gives whether it went well, and says what did not. */
@@ -363,7 +373,8 @@ function startBuilt(fps) {
 
 /** `built`: it is built already; `now`: only if there is room at once, or it ends with 3; `first`: ahead of all who wait. Other options are Gradle's. */
 async function up(options) {
-  const built = options.includes('built')
+  const built = options.includes('built'), first = options.includes('first')
+  const build = () => built || installed || ready(options.filter((o) => o !== 'now' && o !== 'first' && !o.startsWith('fps=')), first)
   // Who has a place keeps it, or each new build would go to the end of the line.
   const mine = places('game').find((file) => holder(file)?.root === me)
   if (mine) {
@@ -372,7 +383,9 @@ async function up(options) {
     await closeServer()
   } else {
     await down()
-    if (!await take('game', { now: options.includes('now'), first: options.includes('first') })) process.exit(3)
+    // Before it has a place, which would stand empty meanwhile.
+    if (!await build()) process.exit(1)
+    if (!await take('game', { now: options.includes('now'), first })) process.exit(3)
   }
   if (clean) rmSync(run, { recursive: true, force: true })
   mkdirSync(run, { recursive: true })
@@ -391,7 +404,7 @@ async function up(options) {
   const asked = Date.now()
   if (installed) startInstalled()
   else {
-    if (!built && !await ready(options.filter((o) => o !== 'now' && o !== 'first' && !o.startsWith('fps=')))) {
+    if (!await build()) {
       await down()
       process.exit(1)
     }
@@ -567,7 +580,7 @@ async function suite(words) {
   const option = (name, or) => +(words.find((w) => w.startsWith(`${name}=`))?.split('=')[1] ?? or)
   const ahead = words.includes('first'), most = option('games', 3), begun = Date.now(), seconds = (since) => (Date.now() - since) / 1000
   await down()
-  if (!await ready()) { process.exitCode = 1; return }
+  if (!await ready([], ahead)) { process.exitCode = 1; return }
   // How long each took the last time; of a new one its length says a little.
   const kept = join(suites, 'times.json'), tests = join(root, 'dev', 'tests')
   const took = existsSync(kept) ? JSON.parse(readFileSync(kept, 'utf8')) : {}, last = { ...took }
