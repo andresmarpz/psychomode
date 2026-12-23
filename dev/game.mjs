@@ -17,7 +17,7 @@
 //   node dev/game.mjs test [speed=4] [name ...]   runs the scripts in dev/tests; each must end with ALL OK. What goes to
 //                                                 main passes without speed too: long searches for a way take more ticks then
 import { execFileSync, spawn } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { constants, setPriority, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -43,18 +43,46 @@ async function call(name, args = {}) {
 const text = async (name, args) => (await call(name, args)).text
 
 /** Beside the player's own game this computer has room for so many test games and builds, of all copies together. */
-const ROOM = { game: +(process.env.PSYCHOMODE_GAMES ?? 2), build: 1 }
+const ROOM = { game: +(process.env.PSYCHOMODE_GAMES ?? 3), build: 1 }
 const alive = (pid) => { try { return process.kill(pid, 0) } catch { return false } }
 const places = (kind) => Array.from({ length: ROOM[kind] }, (_, i) => join(tmpdir(), 'psychomode-slots', `${kind}-${i}.json`))
 const holder = (file) => { try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return null } }
 
-/** Waits for room. A place is free again when its owner gives it back, or is gone. */
+/** Those who wait for a place, the first to come first. Who has not looked for a minute, or is gone, waits no more. */
+function waiting(kind) {
+  const dir = join(tmpdir(), 'psychomode-slots')
+  return readdirSync(dir).filter((f) => f.startsWith(`wait-${kind}-`)).sort().filter((f) => {
+    try {
+      if (alive(+f.match(/(\d+)$/)[1]) && Date.now() - statSync(join(dir, f)).mtimeMs < 60_000) return true
+      rmSync(join(dir, f), { force: true })
+    } catch {}
+    return false
+  })
+}
+
+/** Waits for room, in the order of arrival. A place is free again when its owner gives it back, or is gone. */
 async function take(kind) {
-  mkdirSync(join(tmpdir(), 'psychomode-slots'), { recursive: true })
+  const dir = join(tmpdir(), 'psychomode-slots'), ticket = `wait-${kind}-${Date.now()}-${process.pid}`
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, ticket), root)
+  try {
+    await turn(kind, dir, ticket)
+  } finally {
+    rmSync(join(dir, ticket), { force: true })
+  }
+}
+
+async function turn(kind, dir, ticket) {
   for (let told = false; ; told = true) {
-    for (const file of places(kind)) {
+    try { utimesSync(join(dir, ticket), new Date(), new Date()) } catch { writeFileSync(join(dir, ticket), root) }
+    const before = waiting(kind).indexOf(ticket)
+    if (before <= 0) for (const file of places(kind)) {
       const by = holder(file)
-      if (by && by.root !== root && !alive(by.pid) && !(kind === 'game' && games(by.root).length)) rmSync(file, { force: true })
+      if (by && by.root !== root && !alive(by.pid) && !(kind === 'game' && plays(by.root))) {
+        // Looking for its game takes a second or more, and someone else may have the place by now.
+        const now = holder(file)
+        if (now?.root === by.root && now.pid === by.pid) rmSync(file, { force: true })
+      }
       if (by?.root === root) rmSync(file, { force: true })
       try {
         return writeFileSync(file, JSON.stringify({ root, pid: process.pid }), { flag: 'wx' })
@@ -62,10 +90,12 @@ async function take(kind) {
         if (e.code !== 'EEXIST') throw e
       }
     }
-    if (!told) console.log(`waiting for room for a ${kind}; held by ${places(kind).map((f) => holder(f)?.root).join(', ')}`)
+    if (!told) console.log(`waiting for room for a ${kind}, ${Math.max(0, before)} before; held by ${places(kind).map((f) => holder(f)?.root).join(', ')}`)
     await wait(5000)
   }
 }
+/** Whether a folder's game runs; also when that can't be told, or its place would go to another. */
+const plays = (root) => { try { return games(root).length > 0 } catch { return true } }
 const give = (kind) => { for (const file of places(kind)) if (holder(file)?.root === root) rmSync(file, { force: true }) }
 
 /** The processes of a folder's game: its command line names both the folder and the test world. */
@@ -74,7 +104,7 @@ function games(root = resolve(dirname(fileURLToPath(import.meta.url)), '..')) {
     const lines = execFileSync('ps', ['-axww', '-o', 'pid=,command=']).toString().split('\n')
     return lines.filter((l) => l.includes(root) && l.includes('-Dpsychomode.world=')).map((l) => parseInt(l))
   }
-  const list = "Get-CimInstance Win32_Process -Filter \"Name like 'java%'\" | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"
+  const list = "$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_Process -Filter \"Name like 'java%'\" | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"
   const lines = execFileSync('powershell', ['-NoProfile', '-Command', list], { maxBuffer: 1 << 26, windowsHide: true }).toString().split('\n')
   const here = root.toLowerCase()
   return lines.filter((l) => l.includes('-Dpsychomode.world=') && [here, here.replaceAll('\\', '/')].some((r) => l.toLowerCase().includes(`${r}${r.includes('/') ? '/' : '\\'}`))).map((l) => parseInt(l))

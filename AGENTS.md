@@ -134,7 +134,7 @@ $env:JAVA_HOME='C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot'; $en
 - Order: type check and unit tests, then one live test, then the full suite once before a commit to shared code.
 - **In the background**: native builds (8 to 14 minutes cold, 2 to 5 after a change), and the full live suite (11 minutes).
   A command in front is cut off at 10.
-- **The computer is shared**: one build and two test games at a time, over all threads. `build` and `up` wait for a place
+- **The computer is shared**: one build and three test games at a time, over all threads. `build` and `up` wait for a place
   and run below normal priority; never build another way beside them. `down` as soon as you stop testing.
 - In a new worktree, first copy `native/target` and `native/mcp/target` from another one with `robocopy /E`: the first build
   then takes a minute. No edits to sources while a build runs.
