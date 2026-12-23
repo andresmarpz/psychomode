@@ -25,6 +25,7 @@
 //   node dev/game.mjs test [speed=4] [games=3]    all of them, in games of its own that it starts and stops: the first when it is
 //                                                 its turn, others where there is room and nobody waits. No `up` before it
 import { execFileSync, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { constants, setPriority, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -156,9 +157,33 @@ const JOBS = process.env.CARGO_BUILD_JOBS ?? '2'
 // A daemon that is there already would keep the priority of whoever started it.
 const SPARING = ['--no-daemon', '--max-workers=2', '--console=plain']
 
+/** What the game is built of; the same means that there is nothing to build. */
+function sources(options) {
+  const h = createHash('sha1').update(options.join(' '))
+  const add = (path) => {
+    const file = join(root, path)
+    if (!existsSync(file)) return
+    if (statSync(file).isDirectory()) return readdirSync(file).sort().forEach((f) => add(join(path, f)))
+    h.update(`${path}\n`).update(readFileSync(file))
+  }
+  for (const p of ['build.gradle', 'settings.gradle', 'gradle.properties', 'gradle', 'LICENSE', 'THIRD-PARTY.md', 'src/main', 'src/dev', ...['native', 'native/mcp'].flatMap((n) => ['src', 'Cargo.toml', 'Cargo.lock', 'build.rs'].map((f) => `${n}/${f}`))]) add(p)
+  return h.digest('hex')
+}
+
+/** Builds the game to start, unless it is there already: Gradle takes 15 s to find that out. */
+async function ready(options = []) {
+  const file = join(root, 'build', 'launch.key'), now = sources(options)
+  if (existsSync(file) && readFileSync(file, 'utf8') === now) return true
+  if (!await gradle(['launch', ...options])) return false
+  writeFileSync(file, now)
+  return true
+}
+
 /** Gives whether it went well, and says what did not. */
 async function gradle(tasks) {
   mkdirSync(join(root, 'run'), { recursive: true })
+  // Whatever this builds, it may be of other sources.
+  rmSync(join(root, 'build', 'launch.key'), { force: true })
   const file = join(root, 'run', 'build.log'), out = openSync(file, 'w')
   const [program, first] = windows ? ['cmd.exe', ['/c', '.\\gradlew.bat']] : ['./gradlew', []]
   // What this starts begins with its priority. Raising it again is only for Windows: others may not.
@@ -357,7 +382,7 @@ async function up(options) {
   const asked = Date.now()
   if (installed) startInstalled()
   else {
-    if (!built && !await gradle(['launch', ...options.filter((o) => o !== 'now')])) {
+    if (!built && !await ready(options.filter((o) => o !== 'now'))) {
       await down()
       process.exit(1)
     }
@@ -521,11 +546,11 @@ n`)
 /** How far the logs of the world and of the server have come, to tell later what they said since. */
 const logs = () => [log, join(run, 'server', 'server.log')].map((file) => [file, existsSync(file) ? statSync(file).size : 0])
 
-/** The seconds that a server stood still since then; the game tells it from 2 s on, and at most every 15 s. */
+/** The seconds that a server stood still since then: the test world's by src/dev, the other by the game, at most every 15 s. */
 const stalls = (since) => since.flatMap(([file, from]) => {
   if (!existsSync(file)) return []
   const all = readFileSync(file)
-  return [...all.subarray(all.length < from ? 0 : from).toString().matchAll(/Can't keep up!.*Running (\d+)ms/g)].map((m) => +m[1] / 1000).filter((s) => s > 2)
+  return [...all.subarray(all.length < from ? 0 : from).toString().matchAll(file === log ? /the server stood still for (\d+) ms/g : /Can't keep up!.*Running (\d+)ms/g)].map((m) => +m[1] / 1000).filter((s) => s > 2)
 })
 
 /** All tests, shared among several games of this copy. */
@@ -533,7 +558,7 @@ async function suite(words) {
   const option = (name, or) => +(words.find((w) => w.startsWith(`${name}=`))?.split('=')[1] ?? or)
   const most = option('games', 3), begun = Date.now(), seconds = (since) => (Date.now() - since) / 1000
   await down()
-  if (!await gradle(['launch'])) { process.exitCode = 1; return }
+  if (!await ready()) { process.exitCode = 1; return }
   // How long each took the last time; of a new one its length says a little.
   const kept = join(suites, 'times.json'), tests = join(root, 'dev', 'tests')
   const took = existsSync(kept) ? JSON.parse(readFileSync(kept, 'utf8')) : {}, last = { ...took }
