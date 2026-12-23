@@ -27,6 +27,8 @@ export const command = (...commands: string[]) => commands.forEach((c) => player
 /** An empty stone floor, 31 blocks wide with its middle at 200 100 200, and the player on it with only these things. */
 export async function arena(items: Record<string, number> = {}, mode = 'survival') {
   container.close()
+  // A command overtakes the closing of a menu, and what it changes then is lost to the client.
+  await tick(3)
   if (player.state().dead) { player.respawn(); await tick(20) }
   command(`gamemode ${mode}`, 'tp @s 200.5 101 200.5 0 0', 'difficulty peaceful', 'time set noon', 'weather clear', 'effect clear @s', 'clear @s')
   await until(() => world.loaded({ x: 185, y: 100, z: 185 }) && world.loaded({ x: 215, y: 100, z: 215 }), 200)

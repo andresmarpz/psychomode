@@ -24,8 +24,11 @@ export async function pickUp(items: Names = '*', range = 8) {
     if (!drop) return
     given.add(drop.id)
     try {
-      await player.goTo(drop, { reach: 1, minutes: 0.3 })
-      await until(() => !world.entity(drop), 15)
+      // It may have rolled on while it was too new to be picked up: then right onto it.
+      for (const reach of [1, 0]) {
+        await player.goTo(drop, { reach, minutes: 0.3 })
+        if (await until(() => !world.entity(drop), 12)) break
+      }
     } catch { /* out of reach: leave it */ }
   }
 }
@@ -483,4 +486,45 @@ export async function ride(to: { x: number; z: number }, options: { reach?: numb
     await player.press(keys.length ? keys : ['forward'])
   }
   return false
+}
+
+/**
+ * Flies to a place with an elytra, high over what is in between, and lands there. Firework rockets in the inventory keep
+ * it up; without them it glides as far as it gets. False when it came down more than `reach` blocks away.
+ */
+export async function fly(to: { x: number; z: number }, options: { height?: number; reach?: number; minutes?: number } = {}) {
+  if (!inventory.items().some((i) => i.slot === 38 && i.id === 'elytra')) inventory.wear('elytra')
+  const left = () => { const { x, z } = player.pos(); return Math.hypot(to.x + 0.5 - x, to.z + 0.5 - z) }
+  for (let i = 0; i < 3 && !player.state().gliding; i++) {
+    if (player.state().onGround) await player.press('jump', 2)
+    await until(() => player.state().motion.y < -0.05, 20)
+    await player.press('jump', 2)
+    await until(() => player.state().gliding, 5)
+  }
+  if (!player.state().gliding) throw failure('Refused', 'no room to take off here')
+  const cruise = player.pos().y + (options.height ?? 40)
+  let rocket = -100, landing = false
+  for (let i = 0; i < (options.minutes ?? 10) * 1200; i++) {
+    const { x, y, z, gliding, motion } = player.state()
+    if (!gliding) break
+    const far = left()
+    const ground = world.height(Math.floor(x), Math.floor(z))
+    const down = y - (far < 100 ? world.height(to.x, to.z) : ground)
+    const angle = (Math.atan2(down, far) * 180) / Math.PI
+    // From here on it is downhill all the way.
+    landing ||= angle > 14 && far < 200
+    const ahead = { x: x + motion.x * 25, y: y + motion.y * 10, z: z + motion.z * 25 }
+    const blocked = !landing && world.ray({ x, y, z }, ahead)
+    const pitch = blocked ? -50 : !landing ? (y < cruise - 4 ? -35 : 3) : y - ground < 4 ? 0 : Math.min(angle, 40)
+    // Too high above it to go straight down: around it in a circle.
+    const turn = landing && angle > 45 && y - ground > 8 ? 80 : 0
+    player.look({ yaw: (Math.atan2(to.z + 0.5 - z, to.x + 0.5 - x) * 180) / Math.PI - 90 + turn, pitch }).catch(() => {})
+    if (!landing && i - rocket > 25 && (y < cruise - 4 || Math.hypot(motion.x, motion.z) < 0.8) && inventory.count('firework_rocket')) {
+      rocket = i
+      player.hold('firework_rocket')
+      await player.use()
+    }
+    await tick()
+  }
+  return left() <= (options.reach ?? 16)
 }

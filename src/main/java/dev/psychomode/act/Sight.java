@@ -37,7 +37,7 @@ public final class Sight {
 		return crosshair(p) instanceof EntityHitResult e ? e.getEntity() : null;
 	}
 
-	/** How far the player would fall if a block were gone; 0 when something else holds them. */
+	/** How far the player would fall if a block were gone; 0 when something else holds them, or water catches them. */
 	static int drop(LocalPlayer p, BlockPos gone) {
 		if (!p.onGround() || p.getAbilities().flying || gone.getY() > p.getBlockY() || gone.getY() < p.getBlockY() - 2) return 0;
 		AABB box = p.getBoundingBox();
@@ -58,7 +58,8 @@ public final class Sight {
 				if (at.equals(gone)) continue;
 				BlockState s = p.level().getBlockState(at);
 				if (s.getFluidState().is(FluidTags.LAVA)) return 99;
-				if (s.getFluidState().is(FluidTags.WATER) || !s.getCollisionShape(p.level(), at).isEmpty()) return feet - y;
+				if (s.getFluidState().is(FluidTags.WATER)) return 0;
+				if (!s.getCollisionShape(p.level(), at).isEmpty()) return feet - y;
 			}
 		}
 		return 99;

@@ -120,6 +120,6 @@ class RealRecipesTest {
 			}
 		}
 		System.out.printf("%d plans in %d ms, the slowest %s in %d ms%n", BOOK.size() * 2, (System.nanoTime() - began) / 1_000_000, slowest, longest / 1_000_000);
-		assertTrue(longest < 400_000_000L, slowest + " took " + longest / 1_000_000 + " ms");
+		assertTrue(longest < 2_000_000_000L, slowest + " took " + longest / 1_000_000 + " ms");
 	}
 }

@@ -95,6 +95,28 @@ class PlannerTest {
 		assertTrue(p.steps().stream().anyMatch(s -> !s.dig().isEmpty()));
 	}
 
+	/** On a plate in the air, with walls around it that can't be dug. */
+	private static Flat plate(int height) {
+		Flat t = new Flat();
+		for (int x = -2; x <= 2; x++) for (int z = -2; z <= 2; z++) {
+			boolean rim = Math.abs(x) == 2 || Math.abs(z) == 2;
+			t.set(x, height, z, Terrain.Kind.SOLID);
+			for (int y = height + 1; rim && y <= height + 3; y++) t.set(x, y, z, Terrain.Kind.WALL);
+		}
+		return t;
+	}
+
+	@Test
+	void digsThroughAThinFloorOnlyWhenTheFallIsShort() {
+		Planner.Path p = new Planner(plate(3), true, 0, 50_000).find(0, 4, 0, at(0, 1, 0));
+		assertNotNull(p);
+		assertEquals(1, p.steps().size());
+		assertEquals(3, p.steps().getFirst().dig().getFirst()[1]);
+		assertNull(new Planner(plate(4), true, 0, 50_000).find(0, 5, 0, at(0, 1, 0)));
+		assertNotNull(new Planner(plate(9).set(0, 1, 0, Terrain.Kind.WATER), true, 0, 50_000).find(0, 10, 0, at(0, 1, 0)));
+		assertNull(new Planner(plate(3).set(0, 1, 0, Terrain.Kind.LAVA), true, 0, 50_000).find(0, 4, 0, at(0, 1, 0)));
+	}
+
 	@Test
 	void pillarsOnlyWithBlocks() {
 		Flat t = new Flat().set(2, 4, 0, Terrain.Kind.SOLID);

@@ -77,6 +77,7 @@ public final class Goals {
 		};
 	}
 
+	private static final double OFF = 0.12;
 	/** How far past the middle of a block a sneaking body leans over its edge. */
 	public static final double LEAN = 0.74;
 
@@ -254,6 +255,8 @@ public final class Goals {
 	 */
 	public static Planner.Goal touching(LocalPlayer p, Terrain terrain, List<BlockPos> targets, boolean digs, Slope slope) {
 		double reach = p.blockInteractionRange() - 0.3;
+		// A walk ends near the middle of a cell, not on it.
+		double[][] around = {{0, 0}, {OFF, OFF}, {-OFF, OFF}, {OFF, -OFF}, {-OFF, -OFF}};
 		return new Planner.Goal() {
 			@Override
 			public boolean reached(int x, int y, int z) {
@@ -264,8 +267,13 @@ public final class Goals {
 					int side = Math.abs(t.getX() - x) + Math.abs(t.getZ() - z), up = t.getY() - y;
 					if (digs && (side == 1 && (up == 0 || up == 1) || side == 0 && up == 2)) return true;
 					if (t.distToCenterSqr(eye) > (reach + 0.7) * (reach + 0.7)) continue;
-					Vec3 at = Sight.onBlock(p, eye, t, null, null);
-					if (at != null && at.distanceTo(eye) <= reach) return true;
+					boolean sees = true;
+					for (int i = 0; i < around.length && sees; i++) {
+						Vec3 from = eye.add(around[i][0], 0, around[i][1]);
+						Vec3 at = Sight.onBlock(p, from, t, null, null);
+						sees = at != null && at.distanceTo(from) <= reach;
+					}
+					if (sees) return true;
 				}
 				return false;
 			}

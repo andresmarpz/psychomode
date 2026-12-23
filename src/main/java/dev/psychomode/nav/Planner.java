@@ -219,8 +219,7 @@ public final class Planner {
 			}
 			if (dig && !swims) tunnel(n, hx, hz, free, grounded, climbs, side);
 		}
-		// Straight down, when it is known what holds the body one deeper.
-		if (dig && grounded && !placed && c(x, y - 1, z).solid() && c(x, y - 2, z).solid()) dig(n, x, y - 1, z, 1, false, List.<long[]>of(new long[] {x, y - 1, z}));
+		if (dig && grounded && !placed && c(x, y - 1, z).solid()) down(n);
 		// Corners may only be cut when both sides are free.
 		for (int i = 0; i < 4; i++) {
 			int k = (i + 1) & 3;
@@ -271,6 +270,23 @@ public final class Planner {
 				return;
 			}
 			if (!land.open() || land.kind() == Kind.WATER) return;
+		}
+	}
+
+	/** Digs what it stands on, when it is known what holds the body then: the block below, or a floor not far down. */
+	private void down(Node n) {
+		List<long[]> floor = List.<long[]>of(new long[] {n.x, n.y - 1, n.z});
+		if (c(n.x, n.y - 2, n.z).solid()) {
+			dig(n, n.x, n.y - 1, n.z, 1, false, floor);
+			return;
+		}
+		for (int d = 2; d <= SOFT_DROP; d++) {
+			Cell land = c(n.x, n.y - d, n.z);
+			if (!land.open()) return;
+			if (land.kind() == Kind.WATER || c(n.x, n.y - d - 1, n.z).solid() || land.top() > 0) {
+				if (d <= SAFE_DROP || land.kind() == Kind.WATER) dig(n, n.x, n.y - d, n.z, 1 + 0.3 * d, false, floor);
+				return;
+			}
 		}
 	}
 

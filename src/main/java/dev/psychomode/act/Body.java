@@ -146,6 +146,7 @@ public final class Body {
 			if ((other.uses & action.uses) != 0) end(other, new ScriptError("Replaced", "replaced by a newer action"));
 		}
 		holder.actions.add(action);
+		if (MC.player != null) action.begun(MC.player);
 		return Engine.PENDING;
 	}
 

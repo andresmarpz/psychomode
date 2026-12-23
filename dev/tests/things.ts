@@ -1,7 +1,7 @@
 // Menus, items, signs, books, what the server shows, and events.
 // @background
 import { arena, check, command, done, error } from './test/check.ts'
-import { fish, rest, ride } from './lib.ts'
+import { fish, fly, rest, ride } from './lib.ts'
 
 await arena({ iron_sword: 1, lapis_lazuli: 10, writable_book: 1, oak_sign: 1, stone: 4 })
 command('xp set @s 40 levels', 'give @s potion[potion_contents="strong_healing"]', 'give @s shulker_box[container=[{slot:0,item:{id:"stone",count:5}}]]')
@@ -80,6 +80,39 @@ await check('hears of a block that changes', async () => {
   await tick(6)
   stop()
   return seen.some((e) => e.x === 205 && e.block === 'gold_block' && e.before === 'air') || seen
+})
+
+await arena({ diamond_sword: 1, netherite_ingot: 1, netherite_upgrade_smithing_template: 1, nether_wart: 1, blaze_powder: 1 })
+command('give @s potion[potion_contents="water"]', 'setblock 202 101 200 smithing_table', 'setblock 202 101 202 brewing_stand')
+await tick(5)
+await check('makes netherite of diamond', async () => {
+  await player.interact({ x: 202, y: 101, z: 200 }, { menu: true })
+  await container.put('netherite_upgrade_smithing_template', 1, { slot: 0 })
+  await container.put('diamond_sword', 1, { slot: 1 })
+  await container.put('netherite_ingot', 1, { slot: 2 })
+  await until(() => container.state()!.items.some((i) => i.slot === 3), 20)
+  await container.take(3)
+  container.close()
+  return inventory.count('netherite_sword') === 1 || inventory.items()
+})
+await check('brews', async () => {
+  await player.interact({ x: 202, y: 101, z: 202 }, { menu: true })
+  await container.put('blaze_powder', 1, { slot: 4 })
+  await container.put('potion', 1, { slot: 0 })
+  await container.put('nether_wart', 1, { slot: 3 })
+  await tick(20)
+  const { progress, fuel } = container.state()!
+  await until(() => container.state()!.items[0]?.potion === 'awkward', 420)
+  await container.take(0)
+  container.close()
+  return progress! > 0 && progress! < 0.2 && fuel === 19 && item('potion')?.potion === 'awkward' || [progress, fuel, inventory.items()]
+})
+
+await arena({ elytra: 1, firework_rocket: 20 })
+await check('flies there and lands unharmed', async () => {
+  const there = await fly({ x: 200, z: 330 })
+  const s = player.state()
+  return there && s.health === 20 || [there, s.block, s.health, s.dead]
 })
 
 await arena({ oak_boat: 1 })

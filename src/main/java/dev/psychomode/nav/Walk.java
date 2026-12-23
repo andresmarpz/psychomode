@@ -264,6 +264,7 @@ public final class Walk extends Action {
 			if (order.exact && order.targets != null && !order.targets.isEmpty() && !centre(p)) return false;
 			if (lean != null && !lean(p)) return false;
 			if (lean == null && goal instanceof Goals.Spot s && ++leaning < 20 && !s.sure().is(p.level().getBlockState(s.sure().pos())) && !Placing.possible(p, p.getEyePosition(), s.sure()) && !centre(p)) return false;
+			if (order.see && ++leaning < 20 && order.targets.stream().noneMatch(b -> Sight.onBlock(p, p.getEyePosition(), b, null, null) != null) && !centre(p)) return false;
 			return arrived(p);
 		}
 		BlockPos c = cell(p);

@@ -75,17 +75,22 @@ public final class Hands {
 			this.pitch = pitch;
 		}
 
+		/** At once, so that the head also moves when a script turns it anew each tick. */
+		@Override
+		protected void begun(LocalPlayer p) {
+			aim(p);
+		}
+
+		private boolean aim(LocalPlayer p) {
+			if (entity == null) return point != null ? body.camera.aim(this, 5, point) : body.camera.turn(this, 5, yaw, pitch);
+			Entity e = p.level().getEntity(entity);
+			return e != null && body.camera.aim(this, 5, e.getEyePosition());
+		}
+
 		@Override
 		protected boolean tick(LocalPlayer p) {
-			boolean mine;
-			if (entity != null) {
-				Entity e = p.level().getEntity(entity);
-				if (e == null) throw new ScriptError("Gone", "that entity is gone");
-				mine = body.camera.aim(this, 5, e.getEyePosition());
-			} else {
-				mine = point != null ? body.camera.aim(this, 5, point) : body.camera.turn(this, 5, yaw, pitch);
-			}
-			return mine && body.camera.error(p) < (entity != null ? 3 : 0.5) || age > 60;
+			if (entity != null && p.level().getEntity(entity) == null) throw new ScriptError("Gone", "that entity is gone");
+			return aim(p) && body.camera.error(p) < (entity != null ? 3 : 0.5) || age > 60;
 		}
 	}
 

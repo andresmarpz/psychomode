@@ -29,6 +29,9 @@ public abstract class Action {
 	/** One tick, before the game reads the keys. Returns whether it is finished; a ScriptError fails the call. */
 	protected abstract boolean tick(LocalPlayer p);
 
+	/** It was started, now that nothing is in its way. */
+	protected void begun(LocalPlayer p) {}
+
 	/** It ended, whatever way. */
 	protected void ended() {}
 
