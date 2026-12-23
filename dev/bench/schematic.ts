@@ -1,6 +1,7 @@
 // @name Builder benchmark
 // @description Builds a whole schematic from nothing in survival, then compares it block by block.
 // @param file text house.nbt File in the schematics folder
+// @param cold boolean false In a biome where water freezes
 // @param stall number 240 Seconds without a new block that count as stuck
 // @background
 import { command } from './test/check.ts'
@@ -15,11 +16,16 @@ container.close()
 scripts.stop('schematic')
 await tick(3)
 if (player.state().dead) { player.respawn(); await tick(20) }
+// What is not loaded can't be cleared, and after a death it is somewhere else.
+command('gamemode spectator', `tp @s ${M}.5 ${FLOOR + 1} ${M}.5`)
+await until(() => Math.abs(player.pos().x - M) < 2 && world.loaded({ x: M - R, y: FLOOR, z: M - R }) && world.loaded({ x: M + R, y: FLOOR, z: M + R }), 400)
+await tick(40)
 command('difficulty peaceful', 'gamerule advance_time false', 'gamerule spawn_mobs false', 'time set noon', 'weather clear', 'gamemode spectator', `tp @s ${M}.5 ${FLOOR + 1} ${M}.5`, 'effect clear @s', 'clear @s')
 const corners = [-R, 0, R - 1].flatMap((x) => [-R, 0, R - 1].map((z) => ({ x: M + x, y: FLOOR, z: M + z })))
 for (let i = 0; ; i++) {
   each(R, (x, z) => {
     for (let y = FLOOR + 1; y < FLOOR + 65; y += 32) command(`fill ${x} ${y} ${z} ${x + 15} ${y + 31} ${z + 15} air`)
+    for (let y = FLOOR - 8; y < FLOOR + 65; y += 32) command(`fillbiome ${x} ${y} ${z} ${x + 15} ${y + 31} ${z + 15} ${args.cold ? 'snowy_plains' : 'plains'}`)
     command(`fill ${x} ${FLOOR - 5} ${z} ${x + 15} ${FLOOR} ${z + 15} stone`)
   })
   if (await until(() => corners.every((p) => world.is(p, 'stone') && world.is({ ...p, y: FLOOR + 1 }, 'air')), 60)) break
@@ -128,4 +134,4 @@ for (let y = FLOOR + 1; y < FLOOR + 65; y++) for (let z = M - R; z < M + R; z++)
 }
 const { left, unloaded } = schematic.todo(plan, { limit: 1, extra: false })
 for (const [name, all] of Object.entries({ wrong, extra, 'flows otherwise': flows })) if (all.length) console.log(`${name}, ${all.length}: ${all.slice(0, 40).join('; ')}`)
-console.log(`BENCH ${file}: ${plan.blocks - left} of ${plan.blocks} blocks, ${seconds} s, ${deaths} deaths, ${trips} trips, ${near(hurt)} hurt; ${wrong.length} wrong, ${extra.length} extra, ${held} of ${supports.size} supports; ${ended}${unloaded ? `, ${unloaded} not loaded` : ''}${last ? ` · ${last}` : ''}`)
+console.log(`BENCH ${file}${args.cold ? ', cold' : ''}: ${plan.blocks - left} of ${plan.blocks} blocks, ${seconds} s, ${deaths} deaths, ${trips} trips, ${near(hurt)} hurt; ${wrong.length} wrong, ${extra.length} extra, ${held} of ${supports.size} supports; ${ended}${unloaded ? `, ${unloaded} not loaded` : ''}${last ? ` · ${last}` : ''}`)
