@@ -59,8 +59,11 @@ async function ran(args, seconds) {
   return all
 }
 
-/** This computer has room for so many test games and builds, of all copies together; for one game less while the player plays. */
-const ROOM = { game: +(process.env.PSYCHOMODE_GAMES ?? 4), build: 1 }
+/**
+ * This computer has room for so many test games and builds, of all copies together; for one game less while the player
+ * plays. With four the processor is still half idle, but the servers of several stand still for 2 to 4 s at the same moment.
+ */
+const ROOM = { game: +(process.env.PSYCHOMODE_GAMES ?? 3), build: 1 }
 /** Whether the player's own game runs. Test games and Gradle are java.exe. When it can't be told, it does. */
 const playing = () => { try { return windows && /javaw\.exe/i.test(execFileSync('tasklist', ['/FI', 'IMAGENAME eq javaw.exe', '/NH'], { windowsHide: true }).toString()) } catch { return true } }
 const alive = (pid) => { try { return process.kill(pid, 0) } catch { return false } }
