@@ -1,0 +1,127 @@
+# Working on Psychomode
+
+A Fabric client mod for Minecraft 26.4.1: Java 25 for the game, a Rust engine (`native/`) that runs TypeScript scripts,
+and the scripts themselves (`src/main/resources/psychomode/scripts`). `README.md` says what it does, `docs/STATUS.md`
+what works today, `docs/ROADMAP.md` what comes next, `docs/handoff/` what the first threads left behind.
+
+Each rule here comes from something that went wrong. Add one when something new does; delete one that no longer holds.
+
+## Never
+
+The user plays Minecraft on this computer while you work, on a Realm with friends.
+
+- **Never touch their game**: `javaw.exe` / `Minecraft.exe`, and `%APPDATA%\.minecraft`, which you may only read. Install
+  a jar there only when they ask for it.
+- **Never stop processes by name**, and never `gradlew --stop`: that hits their game and other threads. Stop a process by
+  its id, after its command line showed that it is yours.
+- **Never start a game except with `dev/game.mjs`**. It hides the window, leaves the mouse alone, and sets OpenGL and no
+  sound. A visible test game took the user's mouse while they played. Never pass `-Dpsychomode.show=true`.
+- **Never print or commit tokens**: `agent.json`, `opencode.json`.
+- **Never play on the user's real character** unless they ask for it in that moment. If they do: break and place only in
+  their own base, stay out of friends' bases, never attack players, pets, golems or villagers, no x-ray for ores or
+  others' things. When they take the controls, only they give them back.
+
+## Threads
+
+- **One thread, one worktree, one branch, one goal.** Two threads in one checkout changed each other's branch and files
+  within minutes. Scratch files go in `%TEMP%\opencode\<branch>\`; tests worth keeping go in `dev/tests`.
+- **Only the coordinating thread writes to `main`.** The others push their own branch after every commit and say when it
+  is ready. Rebase on `main` at the start and before handing over, not each time it moves.
+- **One slice at a time**: one feature, its test, one commit, then the next. 700 lines over Java, Rust, tools and five
+  scripts, none of it run, is how `agents-loop` ended up unusable.
+- Shared code (`act/`, `nav/`, `lib.ts`, `base.ts`, `guard.ts`) needs the full live suite before it is handed over.
+  Say which shared files you change, so nobody else edits them meanwhile.
+- `git add` files by name. Commit what works at once; unfinished work gets `WIP:` and what is missing.
+- When you stop, write `docs/handoff/<branch>.md`: what is verified and how, what is not, what is broken, what is next.
+
+## Stuck?
+
+- **At the second identical failure, stop editing and measure.** Log what the game sees each tick, in a small script, while
+  the character still stands there. Three blind fixes of the lectern aim failed; a 40-line probe showed the cause at once.
+- **No progress for 60 seconds means stuck.** Count what the job is for (blocks placed), not status text, which keeps
+  changing. Threads watched a dead build for 10 minutes, twice.
+- **Does it fail on the untouched commit too?** Know that before you hunt for it in your change. Known failures are in
+  `docs/STATUS.md`.
+- A test that passes alone and fails in the suite needs the steps before it to fail.
+- Read the game's own sources before you design around it: villagers walk to a lectern by themselves, and a rail router
+  was written and tested before anyone looked.
+- What a job has to build, build once by the job's own means. `/setblock` hid a stall that can't be built in survival.
+
+## Saying what is true
+
+- "Works" needs the test, the commit and the result. Type checks and compiling are not tests, and a status line is not
+  progress. "The whole stack works", "working well now" and "every safety test passes" were each wrong within the hour.
+- A build that matches its plan can still be useless: check what it is for (does the door open?).
+- Say "not verified" for what was not checked: other players, lag and Realms are untested until someone tests them.
+- Give the user results, not a story about code and tests. Don't ask what comes next when the roadmap says it; ask only
+  for what they alone can give.
+
+## What the user wants from the mod
+
+- It looks like a person playing: smooth, fast, no needless turning, walking or jumping, nothing hidden.
+- A goal goes in, a finished job comes out. No micromanaging, and no single-step tools for agents.
+- Nothing hardcoded: no schematic, base or coordinate. The mod is infrastructure, the jobs are scripts on top.
+- It works for people with nothing installed: no Node, Bun or `tsc`. New native parts are Rust.
+- Minecraft's own look for every screen. A movement key gives the player the controls at once.
+- Never lose an item, never break what someone built.
+
+## Commands
+
+PowerShell 5.1. Node, Java and Cargo are installed but not on the PATH, so begin each command with:
+
+```powershell
+$env:JAVA_HOME='C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot'; $env:Path+=";C:\Program Files\nodejs;$HOME\.cargo\bin"
+```
+
+| | |
+|---|---|
+| `cmd /c ".\gradlew.bat build --console=plain > run\build.log 2>&1"` | Engine, proxy, Java tests, the jar |
+| `cd native; cargo test --release --locked` | Engine and type checker; the proxy's tests are in `native/mcp` |
+| `node --test src/test/scripts/*.test.ts` | Planners and whole jobs, without the game |
+| `node dev/game.mjs up`, `test [names]`, `down` | Test game from the sources, and the live suite |
+| `gradlew build devClasses`, then `node dev/game.mjs installed` | The real jar beside copies of the user's mods. For `test` and `down` then set `$env:PSYCHOMODE_RUN='run/installed'` |
+
+- Order: type check and unit tests, then one live test, then the full suite once before a commit to shared code.
+- **In the background**: native builds (8 to 14 minutes cold, 2 to 5 after a change), and the full live suite (11 minutes).
+  A command in front is cut off at 10. Set `(Get-Process -Id $PID).PriorityClass='BelowNormal'` first: the user is playing.
+- Not several cold Rust builds at the same time, and no edits to sources while a build runs.
+- Batch changes to the native interface. Each costs a rebuild and makes older libraries useless.
+- Stop at the first step that fails. A failed restart followed by tests against the old game cost more than once.
+
+## Traps
+
+**PowerShell and Windows**
+- Native programs that write to stderr look like errors. Redirect inside `cmd /c "… 2>&1"` and read the log and exit code.
+- Redirect Gradle to a file, never through a pipe: its daemon keeps the pipe open and the command never ends.
+- `.ps1` files are blocked (`npm.cmd`, not `npm`). Commands over 32K characters fail: write files with the write tool.
+- `$t` and `$T` are the same variable. JSON arguments to native programs lose their quotes.
+- A running `.exe` is locked, but it can be renamed. A game that is closing still locks its world: wait for its process.
+- Git may open a login window and hang: set `GIT_TERMINAL_PROMPT=0` and use the `gh` credential helper.
+- Take a screenshot in one step and read it in the next, never both at once.
+- A scripted edit has to fail unless its text matches exactly once.
+
+**The game**
+- 26.4.1 is not obfuscated. Look signatures up with `javap` in `~/.gradle/caches/fabric-loom/26.4.1/minecraft-client.jar`.
+- It uses SDL key codes, not GLFW: the left mouse button is 1.
+- An open screen blocks the hands. Close it before a test. Scripts that open screens need `// @background`.
+- After a menu closes, wait 3 ticks before a command that changes the inventory.
+- Mixins run before the mod is ready. Static block states in API classes load the registries too early for unit tests.
+- Running water depends on the block below it, so don't cache it by its state alone.
+- Before a suite the character has to be alive, healed and without a screen. In a new world, run a failed suite once more.
+- Calls from a script to the game are cheap but not free: cache lookups in loops and measure the worst frame, not the mean.
+
+**The engine**
+- No timers, `performance` or `globalThis`; `return` at the top level is allowed.
+- `Args.options(i)` without names refuses every option. A new option goes at its call and in `api.d.ts`.
+- Anything that handles foreign input gets a time limit and a depth limit from the start.
+- `gradlew tearHost` before the Tear tests. Plant a bug and demand coverage: a property that never fails proves nothing.
+
+## Decisions that stay
+
+- The game's own inputs only: no made-up packets, no added randomness, nothing that hides from a server.
+- One script holds the character; a higher priority interrupts it.
+- Jobs keep no list of finished steps: look, plan, one trip, look again. So a stop, a death and a restart are one case.
+- `plan.ts`, `layout.ts`, `trades.ts` and `act/Turns` know nothing of the game, so that they can be tested without it.
+- A type error stops an agent's script and only warns a player. If the checker fails, the script runs.
+- Script internals are off by default. Bundled scripts that the player edited are never overwritten.
+- `api.d.ts` is the documentation of the API; a test compares it with the code.
