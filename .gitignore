@@ -3,7 +3,7 @@
 build/
 bin/
 out/
-**/target/
+target/
 node_modules/
 
 # the test game: worlds, logs, tokens, other people's schematics
@@ -19,7 +19,8 @@ Thumbs.db
 # secrets
 .env
 agent.json
+opencode.json
 logs/
 
 # failures that Tear found, to try first the next time
-.tear-failures/
+.tear-failures
