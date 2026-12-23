@@ -152,7 +152,9 @@ public final class Body {
 			return;
 		}
 		coasting = 12;
-		recent = turns.holder();
+		Run holder = turns.holder();
+		// One in the background only borrows the character: in between it is the player's.
+		if (!holder.background) recent = holder;
 		keys.clear();
 		for (Action a : turns.actions()) {
 			// One before it may have ended it.
@@ -272,12 +274,14 @@ public final class Body {
 	/** Lets go of everything, but not while the last steps would still carry it over an edge. */
 	private void coast(LocalPlayer p) {
 		// A script that waits between two actions still looks after the body, unless the player moves it.
-		boolean waits = recent != null && recent.alive() && p != null && !p.isDeadOrDying() && MC.gui.screen() == null && !keys.playerMoves();
-		if (coasting == 0 && !waits && !reflex) return;
+		// Their keys come first, also right after its last action.
+		boolean theirs = keys.playerMoves();
+		boolean waits = recent != null && recent.alive() && p != null && !p.isDeadOrDying() && MC.gui.screen() == null;
+		if (coasting == 0 && (!waits || theirs) && !reflex) return;
 		boolean before = reflex;
 		reflex = false;
 		keys.clear();
-		if (p != null && (coasting > 1 || waits)) reflex = reflexes(p, true);
+		if (p != null && !theirs && (coasting > 1 || waits)) reflex = reflexes(p, true);
 		if (coasting > 0 || before || reflex) keys.apply();
 		if (coasting > 0) coasting--;
 	}

@@ -98,6 +98,19 @@ await check('a lectern of its own is closed when the hands are needed', async ()
   container.close()
   return open?.type === 'lectern' && open.script && said === 'done' || [open, said]
 })
+await check('a background script that has moved leaves a diver alone', async () => {
+  await arena()
+  scripts.run('test/borrows')
+  if (!(await until(() => scripts.list().some((s) => s.name === 'test/borrows' && s.status === 'done'), 200))) return 'it did not take its step'
+  command('fill 197 96 197 203 100 203 water', 'tp @s 200.5 96 200.5')
+  await until(() => player.state().inWater && player.pos().y < 96.5, 60)
+  await tick(200)
+  const { y } = player.pos(), { air, health } = player.state()
+  scripts.stop('test/borrows')
+  command('tp @s 210.5 101 200.5')
+  await settled()
+  return y < 96.5 && air < 150 && health === 20 || [y, air, health]
+})
 scripts.stop('guard')
 await arena()
 done()
