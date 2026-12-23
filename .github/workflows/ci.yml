@@ -1,0 +1,166 @@
+# Builds the native parts for each system, then one jar with all of them, then tries that jar on each system.
+# The repository is private, so minutes cost money: a native part is built only when its sources changed, and macOS,
+# which costs the most, only in a run started by hand. The game never runs here.
+name: CI
+
+on:
+  push:
+    branches: [main, release]
+    paths-ignore: ['docs/**', '*.md', 'dev/bench/**']
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: Build for macOS too (costs ten times as much)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST: 1.100.0
+  # The oldest macOS it is built for.
+  MACOSX_DEPLOYMENT_TARGET: '11.0'
+
+jobs:
+  native:
+    name: native ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux on an old system, as the library needs at least the C library it was built with.
+        include: >-
+          ${{ fromJSON(inputs.macos && '[
+            { "platform": "linux-x86_64", "runner": "ubuntu-22.04", "target": "x86_64-unknown-linux-gnu", "engine": "libpsychomode.so", "proxy": "psychomode-mcp", "minutes": 60 },
+            { "platform": "windows-x86_64", "runner": "windows-2025", "target": "x86_64-pc-windows-msvc", "engine": "psychomode.dll", "proxy": "psychomode-mcp.exe", "minutes": 60 },
+            { "platform": "macos-aarch64", "runner": "macos-15", "target": "aarch64-apple-darwin", "engine": "libpsychomode.dylib", "proxy": "psychomode-mcp", "minutes": 30 },
+            { "platform": "macos-x86_64", "runner": "macos-15", "target": "x86_64-apple-darwin", "engine": "libpsychomode.dylib", "proxy": "psychomode-mcp", "minutes": 30 }
+          ]' || '[
+            { "platform": "linux-x86_64", "runner": "ubuntu-22.04", "target": "x86_64-unknown-linux-gnu", "engine": "libpsychomode.so", "proxy": "psychomode-mcp", "minutes": 60 },
+            { "platform": "windows-x86_64", "runner": "windows-2025", "target": "x86_64-pc-windows-msvc", "engine": "psychomode.dll", "proxy": "psychomode-mcp.exe", "minutes": 60 }
+          ]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.minutes }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      # Saved only when the whole job passed, so what is found here was tested.
+      - id: built
+        uses: actions/cache@v6
+        with:
+          path: dist
+          key: natives-${{ matrix.platform }}-${{ env.RUST }}-${{ hashFiles('native/src/**', 'native/tests/**', 'native/Cargo.*', 'native/mcp/src/**', 'native/mcp/tests/**', 'native/mcp/Cargo.*') }}
+      - id: compiled
+        if: steps.built.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/target
+            native/mcp/target
+          key: cargo-${{ matrix.platform }}-${{ env.RUST }}-${{ hashFiles('native/Cargo.lock', 'native/mcp/Cargo.lock') }}
+      - if: steps.built.outputs.cache-hit != 'true'
+        run: |
+          rustup toolchain install "$RUST" --profile minimal --target ${{ matrix.target }}
+          rustup default "$RUST"
+      - name: Engine
+        if: steps.built.outputs.cache-hit != 'true'
+        working-directory: native
+        run: |
+          cargo test --release --locked --target ${{ matrix.target }}
+          cargo build --release --locked --target ${{ matrix.target }}
+      # One after another: Linux does not start a program that another test is still writing.
+      - name: Program for agents
+        if: steps.built.outputs.cache-hit != 'true'
+        working-directory: native/mcp
+        run: |
+          cargo test --release --locked --target ${{ matrix.target }} -- --test-threads=1
+          cargo build --release --locked --target ${{ matrix.target }}
+      - name: Collect
+        if: steps.built.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p dist/${{ matrix.platform }}
+          cp native/target/${{ matrix.target }}/release/${{ matrix.engine }} native/mcp/target/${{ matrix.target }}/release/${{ matrix.proxy }} dist/${{ matrix.platform }}/
+          ls -l dist/${{ matrix.platform }}
+      # Also after a failed test, or the next try compiles all of it again.
+      - if: always() && steps.built.outputs.cache-hit != 'true' && steps.compiled.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/target
+            native/mcp/target
+          key: ${{ steps.compiled.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-${{ matrix.platform }}
+          path: dist
+          if-no-files-found: error
+          retention-days: 1
+
+  jar:
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: native-*
+          path: natives
+          merge-multiple: true
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: gradle
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Tests of the scripts
+        run: node --test src/test/scripts/*.test.ts
+      - name: Java tests, types of the scripts, the jar
+        run: sh ./gradlew build -Pnatives=natives --no-daemon --console=plain
+      - name: The jar has every system's parts and nothing of the test game
+        run: |
+          jar=$(ls build/libs/*.jar | grep -v sources)
+          unzip -l "$jar" | tee /tmp/list | grep natives/
+          for platform in $(ls natives); do test "$(grep -c "natives/$platform/." /tmp/list)" -eq 2; done
+          if grep -E 'dev/psychomode/dev/|psychomode-dev|TearHost|TearWire' /tmp/list; then exit 1; fi
+          mkdir jar && cp "$jar" jar/psychomode.jar
+      - uses: actions/upload-artifact@v7
+        with:
+          name: psychomode
+          path: jar/psychomode.jar
+          if-no-files-found: error
+          retention-days: 7
+
+  try:
+    name: try on ${{ matrix.runner }}
+    needs: jar
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(inputs.macos && '["ubuntu-22.04", "windows-2025", "macos-15", "macos-15-intel"]' || '["ubuntu-22.04", "windows-2025"]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+      - uses: actions/download-artifact@v8
+        with:
+          name: psychomode
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+      - run: java --enable-native-access=ALL-UNNAMED -cp psychomode.jar .github/JarCheck.java
