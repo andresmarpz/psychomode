@@ -1,5 +1,5 @@
 // How the character moves while it works, as a watcher sees it: the view, the keys and the walk in each frame. Start the
-// game with `up -Pfps=0`, so that it draws as the player's does, and compare only runs at the usual speed.
+// game with `up fps=0`, so that it draws as the player's does, and compare only runs at the usual speed.
 // @param jobs text "walk,wall,gather,chests,zombies,skeleton" Which jobs
 // @param tries number 3 How often each
 // @param label text now What to call this run

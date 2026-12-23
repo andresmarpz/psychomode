@@ -23,7 +23,7 @@ the same job and clock speed. Rows marked "before" were measured by the first th
 
 ## How it moves
 
-What a watcher sees, measured in each frame by `dev/bench/motion.ts`, at 1x in a game started with `up -Pfps=0`; fewer than
+What a watcher sees, measured in each frame by `dev/bench/motion.ts`, at 1x in a game started with `up fps=0`; fewer than
 50 frames a second are no result. `film=true` keeps pictures instead, of which `dev/bench/clips.mjs` makes clips.
 
 - **Fastest**: the highest speed of the view. **Jumps**: how often that speed changed by more than 300 degrees a second
