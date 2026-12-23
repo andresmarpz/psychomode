@@ -10,6 +10,7 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import dev.psychomode.Config;
 import dev.psychomode.Psychomode;
+import dev.psychomode.engine.Natives;
 
 import java.io.IOException;
 import java.net.BindException;
@@ -101,7 +102,7 @@ public final class Bridge {
 	/** What to put in an agent's MCP configuration. */
 	public static String setup() {
 		JsonObject command = new JsonObject();
-		command.addProperty("command", Psychomode.dir().resolve("psychomode-mcp.exe").toAbsolutePath().normalize().toString());
+		command.addProperty("command", Psychomode.dir().resolve(Natives.PROXY).toAbsolutePath().normalize().toString());
 		command.add("args", new JsonArray());
 		JsonObject servers = new JsonObject(), root = new JsonObject();
 		servers.add("psychomode", command);

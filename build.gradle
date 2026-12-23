@@ -41,26 +41,37 @@ loom {
     }
 }
 
-// The script engine, a Rust library, and the program that agents start; built for this machine and packed into the jar.
+// The script engine, a Rust library, and the program that agents start, packed into the jar: built here for this system,
+// or with -Pnatives=<folder> as they are there, in a folder for each system. The mod finds its own by engine/Natives.
+def os = System.getProperty('os.name').toLowerCase(), windows = os.startsWith('windows'), mac = os.startsWith('mac')
+def platform = "${windows ? 'windows' : mac ? 'macos' : 'linux'}-${System.getProperty('os.arch') in ['aarch64', 'arm64'] ? 'aarch64' : 'x86_64'}"
+def engine = "native/target/release/${windows ? 'psychomode.dll' : mac ? 'libpsychomode.dylib' : 'libpsychomode.so'}"
+def proxy = "native/mcp/target/release/${windows ? 'psychomode-mcp.exe' : 'psychomode-mcp'}"
+def prebuilt = findProperty('natives')
+
 def cargo = tasks.register('cargoBuild', Exec) {
     workingDir 'native'
     commandLine 'cargo', 'build', '--release', '--locked'
     inputs.files fileTree('native/src'), 'native/Cargo.toml', 'native/Cargo.lock'
-    outputs.file 'native/target/release/psychomode.dll'
+    outputs.file engine
 }
 def cargoMcp = tasks.register('cargoBuildMcp', Exec) {
     workingDir 'native/mcp'
     commandLine 'cargo', 'build', '--release', '--locked'
     inputs.files fileTree('native/mcp/src'), 'native/mcp/Cargo.toml', 'native/mcp/Cargo.lock'
-    outputs.file 'native/mcp/target/release/psychomode-mcp.exe'
+    outputs.file proxy
 }
 
 processResources {
-    dependsOn cargo, cargoMcp
     def v = version
     inputs.property 'version', v
     filesMatching('fabric.mod.json') { expand version: v }
-    from(['native/target/release/psychomode.dll', 'native/mcp/target/release/psychomode-mcp.exe']) { into 'natives/windows-x86_64' }
+    if (prebuilt) {
+        from(prebuilt) { into 'natives' }
+    } else {
+        dependsOn cargo, cargoMcp
+        from([engine, proxy]) { into "natives/$platform" }
+    }
     from('LICENSE') { into 'META-INF' }
     from('THIRD-PARTY.md') { into 'META-INF' }
 }

@@ -1,6 +1,7 @@
 package dev.psychomode;
 
 import dev.psychomode.api.Plugins;
+import dev.psychomode.engine.Natives;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -38,7 +39,7 @@ public final class Bundled {
 			write(Psychomode.dir().resolve("agent-tools.json"), text("agent-tools.json"));
 			for (String name : text("scripts/index.txt").split("\n")) if (!name.isBlank()) script(scripts, name.strip());
 			Config.get().save();
-			program(Psychomode.dir(), "psychomode-mcp.exe");
+			program(Psychomode.dir(), Natives.PROXY);
 		} catch (IOException e) {
 			Psychomode.LOG.warn("not all that comes with the mod could be written", e);
 		}
@@ -46,11 +47,7 @@ public final class Bundled {
 
 	/** Windows holds on to a program while an agent runs it, but lets it be renamed. */
 	private static void program(Path dir, String name) throws IOException {
-		byte[] code;
-		try (InputStream in = Bundled.class.getResourceAsStream("/natives/windows-x86_64/" + name)) {
-			if (in == null) throw new IOException("the jar has no " + name);
-			code = in.readAllBytes();
-		}
+		byte[] code = Natives.read(name);
 		try (var old = Files.newDirectoryStream(dir, name + ".*.old")) {
 			for (Path file : old) {
 				try {
@@ -66,6 +63,7 @@ public final class Bundled {
 			Files.move(file, dir.resolve(name + "." + System.currentTimeMillis() + ".old"));
 		}
 		Files.write(file, code);
+		if (!file.toFile().setExecutable(true)) throw new IOException(file + " can't be made a program");
 	}
 
 	private static void script(Path dir, String name) throws IOException {

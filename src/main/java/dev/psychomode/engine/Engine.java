@@ -1,7 +1,5 @@
 package dev.psychomode.engine;
 
-import java.io.IOException;
-import java.io.InputStream;
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
@@ -18,7 +16,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.Locale;
 
 import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_BYTE;
@@ -127,18 +124,9 @@ public final class Engine {
 
 	/** Copies this platform's library out of the jar, under its hash, so a running game never holds an update back. */
 	private static Path unpack(Path dir) throws Exception {
-		String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
-		String arch = System.getProperty("os.arch").toLowerCase(Locale.ROOT);
-		boolean arm = arch.contains("aarch64") || arch.contains("arm64");
-		String platform = (os.contains("win") ? "windows" : os.contains("mac") ? "macos" : "linux") + (arm ? "-aarch64" : "-x86_64");
-		String file = os.contains("win") ? "psychomode.dll" : os.contains("mac") ? "libpsychomode.dylib" : "libpsychomode.so";
-		byte[] library;
-		try (InputStream in = Engine.class.getResourceAsStream("/natives/" + platform + "/" + file)) {
-			if (in == null) throw new IOException("this Psychomode jar has no engine for " + platform);
-			library = in.readAllBytes();
-		}
+		byte[] library = Natives.read(Natives.ENGINE);
 		String hash = HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(library), 0, 8);
-		Path target = dir.resolve(hash + "-" + file);
+		Path target = dir.resolve(hash + "-" + Natives.ENGINE);
 		if (!Files.exists(target) || Files.size(target) != library.length) {
 			Files.createDirectories(dir);
 			Path part = Files.createTempFile(dir, "engine", ".part");
