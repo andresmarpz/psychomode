@@ -4,6 +4,7 @@ import dev.psychomode.act.Items;
 import dev.psychomode.act.Sight;
 import dev.psychomode.engine.ScriptError;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.player.LocalPlayer;
@@ -13,17 +14,23 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.OwnableEntity;
+import net.minecraft.world.entity.animal.sheep.Sheep;
+import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.vehicle.VehicleEntity;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.block.entity.SignBlockEntity;
+import net.minecraft.world.level.block.entity.SignTextSlot;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -65,6 +72,27 @@ final class WorldApi {
 			long t = level.getOverworldClockTime();
 			return map("time", t % 24000, "day", t / 24000, "dark", t % 24000 >= 13000 && t % 24000 < 23000, "raining", level.isRaining(), "thundering", level.isThundering());
 		});
+		now("world.info", a -> {
+			Minecraft mc = Minecraft.getInstance();
+			var level = player().level();
+			var server = mc.isLocalServer() ? null : mc.getCurrentServer();
+			return map("server", server == null ? null : server.ip, "difficulty", level.getDifficulty().getSerializedName(), "minY", level.getMinY(), "maxY", level.getMaxY());
+		});
+		now("world.height", a -> player().level().getHeight(Heightmap.Types.MOTION_BLOCKING, (int) Math.floor(a.num(0)), (int) Math.floor(a.num(1))));
+		now("world.ray", a -> {
+			LocalPlayer p = player();
+			BlockHitResult hit = p.level().clip(new ClipContext(a.point(0), a.point(1), ClipContext.Block.OUTLINE, a.options(2).flag("fluids", false) ? ClipContext.Fluid.ANY : ClipContext.Fluid.NONE, p));
+			if (hit.getType() == HitResult.Type.MISS) return null;
+			Map<String, Object> out = Args.at(hit.getBlockPos());
+			out.put("block", Blocks.text(p.level().getBlockState(hit.getBlockPos())));
+			out.put("face", hit.getDirection().getName());
+			out.put("point", PlayerApi.pos(hit.getLocation()));
+			return out;
+		});
+		now("world.sign", a -> {
+			if (!(player().level().getBlockEntity(a.block(0)) instanceof SignBlockEntity s)) return null;
+			return map("front", lines(s, SignTextSlot.FRONT), "back", lines(s, SignTextSlot.BACK));
+		});
 		now("world.players", a -> {
 			List<Object> out = new ArrayList<>();
 			for (PlayerInfo i : player().connection.getOnlinePlayers()) out.add(i.getProfile().name());
@@ -85,6 +113,10 @@ final class WorldApi {
 		now("world.entities", a -> entities(player(), a.options(0)));
 		now("world.__region", a -> region((ClientLevel) player().level(), corner(a, false), corner(a, true)));
 		later("world.find", WorldApi::find);
+	}
+
+	private static List<String> lines(SignBlockEntity s, SignTextSlot side) {
+		return s.getText(side).getMessages(false).stream().map(net.minecraft.network.chat.Component::getString).toList();
 	}
 
 	/** The lowest or highest corner of a box given as six numbers. */
@@ -245,7 +277,7 @@ final class WorldApi {
 
 	static Map<String, Object> entity(LocalPlayer p, Entity e) {
 		Map<String, Object> out = map("id", e.getId(), "uuid", e.getStringUUID(), "type", type(e), "x", e.getX(), "y", e.getY(), "z", e.getZ(),
-			"height", e.getBbHeight(), "distance", e.distanceTo(p), "hostile", e instanceof Enemy);
+			"height", e.getBbHeight(), "distance", e.distanceTo(p), "hostile", e instanceof Enemy, "motion", PlayerApi.pos(e.getDeltaMovement()));
 		if (e.hasCustomName() || e instanceof Player) out.put("name", e.getName().getString());
 		if (e instanceof LivingEntity l) {
 			out.put("health", l.getHealth());
@@ -254,6 +286,13 @@ final class WorldApi {
 		}
 		if (e instanceof OwnableEntity owned) out.put("tame", owned.getOwnerReference() != null);
 		if (e instanceof ItemEntity i) out.put("item", ItemsApi.item(i.getItem()));
+		if (e instanceof ItemFrame f) out.put("item", ItemsApi.item(f.getItem()));
+		if (e instanceof Sheep s) {
+			out.put("color", s.getColor().getName());
+			out.put("sheared", s.isSheared());
+		}
+		if (e instanceof VehicleEntity || e.isVehicle()) out.put("yaw", (double) net.minecraft.util.Mth.wrapDegrees(e.getYRot()));
+		if (e.isVehicle()) out.put("riders", e.getPassengers().stream().map(Entity::getId).toList());
 		if (e instanceof Creeper c) out.put("fuse", c.getSwellDir() > 0);
 		if (e instanceof Villager v) {
 			out.put("profession", Blocks.shorten(v.getVillagerData().profession().getRegisteredName()));

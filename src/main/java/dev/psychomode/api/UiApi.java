@@ -8,6 +8,7 @@ import dev.psychomode.engine.ScriptError;
 import dev.psychomode.script.Run;
 import dev.psychomode.ui.AskScreen;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Hud;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gizmos.GizmoProperties;
@@ -18,12 +19,18 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.scores.DisplaySlot;
+import net.minecraft.world.scores.Objective;
+import net.minecraft.world.scores.PlayerScoreEntry;
+import net.minecraft.world.scores.PlayerTeam;
+import net.minecraft.world.scores.Scoreboard;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -70,6 +77,7 @@ public final class UiApi {
 			forgetMarks(a.run());
 			return null;
 		});
+		now("ui.hud", a -> hud(player()));
 		later("ui.ask", a -> {
 			List<?> choices = a.has(1) ? a.get(1) instanceof List<?> l && !l.isEmpty() ? l : null : List.of("OK");
 			if (choices == null) throw a.bad(1, "a list of answers");
@@ -118,6 +126,23 @@ public final class UiApi {
 			save(a.run(), s);
 			return null;
 		});
+	}
+
+	/** What the server shows on the screen. */
+	private static Object hud(LocalPlayer p) {
+		Hud hud = Minecraft.getInstance().gui.hud;
+		List<Object> bosses = hud.bossOverlay.events.values().stream().map(b -> (Object) map("name", b.getName().getString(), "progress", b.getProgress())).toList();
+		Scoreboard board = p.level().getScoreboard();
+		Objective shown = board.getDisplayObjective(DisplaySlot.SIDEBAR);
+		Object sidebar = shown == null ? null : map("title", shown.getDisplayName().getString(), "lines", board.listPlayerScores(shown).stream().filter(s -> !s.isHidden())
+			.sorted(Comparator.comparingInt(PlayerScoreEntry::value).reversed().thenComparing(PlayerScoreEntry::owner, String.CASE_INSENSITIVE_ORDER)).limit(15)
+			.map(s -> map("text", PlayerTeam.formatNameForTeam(board.getPlayersTeam(s.owner()), s.ownerName()).getString(), "score", s.value())).toList());
+		boolean title = hud.titleTime > 0;
+		return map("title", title ? text(hud.title) : null, "subtitle", title ? text(hud.subtitle) : null, "actionbar", hud.overlayMessageTime > 0 ? text(hud.overlayMessageString) : null, "bosses", bosses, "sidebar", sidebar);
+	}
+
+	private static String text(Component c) {
+		return c == null ? null : c.getString();
 	}
 
 	private static Map<String, Object> named(Args a) {

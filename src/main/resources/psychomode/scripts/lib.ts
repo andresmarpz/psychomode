@@ -15,8 +15,7 @@ export async function open(at: Pos) {
 
 /** Walks over what lies on the ground nearby. */
 export async function pickUp(items: Names = '*', range = 8) {
-  const names = [items].flat()
-  const wanted = (e: Entity) => names.some((n) => n === '*' || n === e.item!.id || (n.includes('*') && new RegExp(`^${n.replaceAll('*', '.*')}$`).test(e.item!.id)))
+  const wanted = (e: Entity) => matches(items, e.item!.id)
   const given = new Set<number>()
   while (inventory.free() > 0) {
     const drop = world.entities({ type: 'item', range }).find((e) => !given.has(e.id) && wanted(e))
@@ -103,106 +102,355 @@ export async function fillBuckets(count: number, keep: (p: Pos) => boolean = () 
   return inventory.count('water_bucket')
 }
 
-const CHESTS = ['chest', 'trapped_chest', 'barrel']
+// ---------- chests ----------
 
-/** Takes items from chests nearby, looking into each once. Returns what is still missing. */
-export async function fetch(items: Record<string, number>, range = 24, near?: Pos) {
-  const missing = { ...items }
-  const lacks = () => Object.keys(missing).filter((id) => missing[id] > 0)
-  for (const id of lacks()) missing[id] -= inventory.count(id)
-  if (!lacks().length) return {}
+export const CHESTS = ['chest', 'trapped_chest', 'barrel']
+/** What goes wrong on the way to one of many blocks, when the next may do. */
+const ELSEWHERE = ['NoPath', 'Unreachable', 'NoMenu', 'Stuck', 'Unsafe', 'Timeout']
+const place = (p: Pos) => `${p.x} ${p.y} ${p.z}`
+
+/** The chests nearby, nearest first; a double one once. */
+export async function chests(range = 24, near?: Pos) {
+  return (await world.find(CHESTS, { range, limit: 400, near })).filter((c) => !c.block.includes('type=right'))
+}
+
+/** Opens chests one after another and runs fn with what is in each, until it gives false. Ones it can't get to are left out. */
+export async function eachChest(all: Pos[], fn: (inside: NonNullable<ReturnType<typeof container.state>>, at: Pos) => unknown) {
   const seen = store.get('chests', {})
-  const chests = await world.find(CHESTS, { range, limit: 200, near })
-  // Ones that had something of it the last time come first.
-  const promising = (c: Pos) => (seen[`${c.x} ${c.y} ${c.z}`] ?? ['?']).some((id: string) => id === '?' || missing[id] > 0)
-  for (const chest of [...chests.filter(promising), ...chests.filter((c) => !promising(c))]) {
-    if (!lacks().length || inventory.free() < 2) break
-    if (chest.block.includes('type=right')) continue
+  for (const chest of all) {
+    let more: unknown
     try {
-      const inside = await open(chest)
-      for (const id of lacks()) if (inside.items.some((i) => i.id === id)) missing[id] -= await container.take(id, missing[id])
-      seen[`${chest.x} ${chest.y} ${chest.z}`] = [...new Set((container.state()?.items ?? []).map((i) => i.id))]
+      more = await fn(await open(chest), chest)
+      seen[place(chest)] = [...new Set((container.state()?.items ?? []).map((i) => i.id))]
     } catch (error) {
-      if (!['NoPath', 'Unreachable', 'NoMenu', 'Stuck'].includes(error.name)) throw error
+      if (!ELSEWHERE.includes(error.name)) throw error
     }
     container.close()
     await tick(2)
+    if (more === false) break
   }
   store.set('chests', seen)
-  return Object.fromEntries(lacks().map((id) => [id, missing[id]]))
 }
 
-/** Finds the steps to craft an item from what is there, or null when something is missing. */
-function plan(item: string, count: number, have: Map<string, number>, depth = 0): { id: string; count: number; table: boolean }[] | null {
-  for (const r of inventory.recipes(item).filter((r) => r.type === 'crafting')) {
-    const left = new Map(have)
-    const sets = Math.ceil(count / r.count)
-    const steps: { id: string; count: number; table: boolean }[] = []
-    const enough = r.ingredients.every(({ any, count: each }) => {
-      let need = each * sets
-      for (const id of any) {
-        const used = Math.min(need, left.get(id) ?? 0)
-        left.set(id, (left.get(id) ?? 0) - used)
-        need -= used
-      }
-      if (!need) return true
-      if (depth > 3) return false
-      for (const id of any) {
-        const before = plan(id, need, left, depth + 1)
-        if (before) return steps.push(...before)
-      }
-      return false
-    })
-    if (!enough) continue
-    have.clear()
-    left.forEach((n, id) => have.set(id, n))
-    return [...steps, { id: item, count: sets * r.count, table: r.table }]
+/** Looks into all chests nearby. Returns how much there is of each item, and in which chests. */
+export async function survey(range = 24, near?: Pos) {
+  const found: Record<string, { count: number; chests: Pos[] }> = {}
+  await eachChest(await chests(range, near), (inside, at) => {
+    for (const i of inside.items) {
+      const f = found[i.id] ??= { count: 0, chests: [] }
+      f.count += i.count
+      if (!f.chests.includes(at)) f.chests.push(at)
+    }
+  })
+  return found
+}
+
+/** Takes items from chests nearby, until the inventory has so many of each. Returns what is still missing. */
+export async function fetch(items: Record<string, number>, range = 24, near?: Pos) {
+  const lacking = () => Object.fromEntries(Object.entries(items).map(([id, n]) => [id, n - inventory.count(id)] as const).filter(([, n]) => n > 0))
+  if (!Object.keys(lacking()).length) return {}
+  const seen = store.get('chests', {})
+  // Ones that had something of it the last time come first.
+  const promising = (c: Pos) => (seen[place(c)] ?? ['?']).some((id: string) => id === '?' || id in lacking())
+  const all = await chests(range, near)
+  await eachChest([...all.filter(promising), ...all.filter((c) => !promising(c))], async (inside) => {
+    for (const [id, n] of Object.entries(lacking())) if (inside.items.some((i) => i.id === id)) await container.take(id, n)
+    return Object.keys(lacking()).length > 0 && inventory.free() > 1
+  })
+  return lacking()
+}
+
+/**
+ * Puts items into chests nearby: with their like where there is some, else where there is room. `keep` says how many of
+ * an item stay in the inventory. Returns what no chest had room for.
+ */
+export async function stash(items: Names = '*', options: { keep?: Record<string, number>; range?: number; near?: Pos } = {}) {
+  const spare = () => {
+    const out: Record<string, number> = {}
+    for (const i of inventory.items()) if (i.slot < 36 && matches(items, i.id)) out[i.id] = (out[i.id] ?? 0) + i.count
+    for (const id in out) if ((out[id] -= options.keep?.[id] ?? 0) <= 0) delete out[id]
+    return out
   }
-  return null
+  const seen = store.get('chests', {})
+  const known = (c: Pos) => (seen[place(c)] ?? []).some((id: string) => id in spare())
+  const all = await chests(options.range, options.near)
+  const roomy: Pos[] = []
+  const put = async (fits: (id: string) => boolean) => {
+    for (const [id, n] of Object.entries(spare())) if (fits(id)) await container.put(id, n)
+    return Object.keys(spare()).length > 0
+  }
+  await eachChest([...all.filter(known), ...all.filter((c) => !known(c))], async (inside, at) => {
+    const more = await put((id) => inside.items.some((i) => i.id === id))
+    if (container.state()!.items.length < inside.size) roomy.push(at)
+    return more
+  })
+  if (Object.keys(spare()).length) await eachChest(roomy, () => put(() => true))
+  return spare()
 }
 
-/** Goes to a crafting table nearby, or puts one down. Returns how to clean up. */
-export async function table(range = 16) {
-  const [near] = await world.find('crafting_table', { range, limit: 1 })
-  if (near) {
+/** Whether an item's name is one of these, with "*" for anything. */
+export function matches(names: Names, id: string) {
+  return [names].flat().some((n) => n === id || n.includes('*') && new RegExp(`^${n.replaceAll('*', '.*')}$`).test(id))
+}
+
+// ---------- making things ----------
+
+const failure = (name: string, message: string) => Object.assign(new Error(message), { name })
+
+/**
+ * Goes to a block such as a crafting_table or furnace nearby, or puts an own one down, and makes that first if it has to.
+ * `done` takes an own one away again.
+ */
+export async function station(block: string, range = 16): Promise<{ at: Pos; done: () => Promise<void> }> {
+  for (const near of await world.find(block, { range, limit: 3 })) {
     try {
       await player.goTo(near, { see: true })
-      return async () => {}
-    } catch { /* behind a wall: use an own one */ }
-  }
-  if (!inventory.count('crafting_table') && !(await make('crafting_table'))) throw new Error('no crafting table, and no wood for one')
-  const { block: feet } = player.state()
-  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1]]) {
-    const at = { x: feet.x + dx, y: feet.y, z: feet.z + dz }
-    if (world.block(at) !== 'air' || world.block({ ...at, y: at.y - 1 }) === 'air') continue
-    try {
-      await player.place(at, 'crafting_table')
-    } catch { continue }
-    return async () => {
-      await player.mine(at)
-      await pickUp('crafting_table', 4)
+      return { at: near, done: async () => {} }
+    } catch (error) {
+      if (!ELSEWHERE.includes(error.name)) throw error
     }
   }
-  throw new Error('no place for a crafting table here')
-}
-
-function steps(item: string, count: number) {
-  const have = new Map<string, number>()
-  for (const i of inventory.items()) if (i.slot < 36) have.set(i.id, (have.get(i.id) ?? 0) + i.count)
-  return plan(item, count, have)
-}
-
-/** Crafts an item, and first what it is made of. False when something is missing. */
-export async function make(item: string, count = 1) {
-  let todo = steps(item, count)
-  if (!todo) return false
-  let clean: (() => Promise<void>) | null = null
-  if (todo.some((s) => s.table)) {
-    clean = await table()
-    // The table may have taken some of the wood.
-    todo = steps(item, count)
+  if (!inventory.count(block) && !(await make(block))) throw failure('NoItem', `no ${block} here, and nothing to make one of`)
+  const { block: feet } = player.state()
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
+    const at = { x: feet.x + dx, y: feet.y, z: feet.z + dz }
+    if (!world.is(at, ['air', 'short_grass', 'tall_grass', 'snow']) || world.is({ ...at, y: at.y - 1 }, ['air', 'water', 'lava'])) continue
+    try {
+      await player.place(at, block)
+    } catch { continue }
+    return {
+      at,
+      done: async () => {
+        await player.mine(at)
+        await pickUp(block, 4)
+      },
+    }
   }
-  for (const s of todo ?? []) await inventory.craft(s.id, s.count)
-  await clean?.()
-  return !!todo
+  throw failure('Refused', `no place for a ${block} here`)
+}
+
+/** How many items one of a fuel cooks, the usual ones first. */
+const FUELS: [string, number][] = [['coal', 8], ['charcoal', 8], ['coal_block', 80], ['dried_kelp_block', 20], ['blaze_rod', 12], ['*_planks', 1.5], ['*_log', 1.5], ['stick', 0.5]]
+
+/**
+ * Cooks items in the furnaces nearby, or an own one, and waits for them. Returns how many came out.
+ * smelt('raw_iron', 32)   smelt('sand', 64, { fuel: 'charcoal' })
+ */
+export async function smelt(item: string, count: number, options: { fuel?: string; range?: number; onProgress?: (done: number) => void } = {}) {
+  const fuels = FUELS.filter(([id]) => (options.fuel ? id === options.fuel : !matches(id, item)))
+  const left = Math.min(count, inventory.count(item))
+  if (!left) throw failure('NoItem', `no ${item} to cook`)
+  const range = options.range ?? 16
+  let own: (() => Promise<void>) | null = null
+  let furnaces: Pos[] = (await world.find('furnace', { range, limit: 8 })).slice(0, Math.ceil(left / 16))
+  if (!furnaces.length) {
+    const made = await station('furnace', range)
+    furnaces = [made.at]
+    own = made.done
+  }
+  /** One turn at a furnace: takes what is ready, and gives it what it lacks. */
+  const out = new Map<Pos, number>(furnaces.map((f) => [f, 0]))
+  let waiting = left, done = 0
+  const slot = (n: number) => container.state()?.items.find((i) => i.slot === n)
+  const tend = async (at: Pos) => {
+    if (!container.state()) await open(at)
+    const ready = slot(2)
+    if (ready && out.get(at)! > 0) {
+      const got = await container.take(2)
+      done += got
+      out.set(at, out.get(at)! - got)
+      options.onProgress?.(done)
+    }
+    const cooking = slot(0)
+    if (waiting > 0 && !slot(2) && (!cooking && !out.get(at) || cooking?.id === item && out.get(at)! > 0)) {
+      const share = Math.min(waiting, 64 - (cooking?.count ?? 0), Math.ceil(left / furnaces.length))
+      const put = share > 0 ? await container.put(item, share, { slot: 0 }) : 0
+      waiting -= put
+      out.set(at, out.get(at)! + put)
+    }
+    if (!out.get(at) || slot(1) || container.state()!.burning && slot(0)!?.count <= 1) return
+    const fuel = fuels.find(([id]) => inventory.count(id) > 0)
+    if (!fuel) {
+      if (container.state()!.burning) return
+      throw failure('NoItem', 'nothing to burn in the furnace')
+    }
+    await container.put(fuel[0], Math.ceil((slot(0)?.count ?? 1) / fuel[1]), { slot: 1 })
+  }
+  try {
+    for (let idle = 0; idle < 3;) {
+      const before = done + left - waiting
+      for (const f of furnaces) {
+        await tend(f)
+        if (furnaces.length > 1) { container.close(); await tick(2) }
+      }
+      const cooking = Math.max(...out.values())
+      if (!cooking && !waiting) break
+      if (!cooking && done + left - waiting === before) break
+      idle = done + left - waiting > before ? 0 : idle + 1
+      await tick(Math.min(furnaces.length > 1 ? 400 : 100, cooking * 200) + 10)
+    }
+  } finally {
+    container.close()
+    await tick(2)
+    await own?.()
+  }
+  return done
+}
+
+/**
+ * Makes so many more of an item, and first what it is made of, at tables and furnaces nearby or own ones. False when
+ * something is missing: inventory.plan({ [item]: count }).missing says what.
+ */
+export async function make(item: string, count = 1, options: { range?: number } = {}) {
+  const goal = inventory.count(item) + count
+  let table: { at: Pos; done: () => Promise<void> } | null = null
+  try {
+    for (let i = 0; i < 200; i++) {
+      const left = goal - inventory.count(item)
+      if (left <= 0) return true
+      const have: Record<string, number> = {}
+      for (const s of inventory.items()) if (s.slot < 36 && s.id !== item) have[s.id] = (have[s.id] ?? 0) + s.count
+      // Planned again after each step, as a table or furnace on the way takes something too.
+      const { steps: [step], missing } = inventory.plan({ [item]: left }, { have })
+      if (Object.keys(missing).length || !step) return false
+      if (step.at === 'furnace') {
+        const [input] = Object.keys(step.uses)
+        if (!(await smelt(input, step.uses[input], options))) return false
+      } else if (step.at && !table) {
+        if (!inventory.count(step.at) && !(await world.find(step.at, { range: options.range ?? 16, limit: 1 })).length && !(await make(step.at))) return false
+        table = await station(step.at, options.range)
+      } else {
+        await inventory.craft(step.id, step.count)
+      }
+    }
+    return false
+  } finally {
+    await table?.done()
+  }
+}
+
+// ---------- taking away ----------
+
+/** What a fluid, air or plant leaves free. */
+export const FREE = ['air', 'cave_air', 'water', 'lava', 'short_grass', 'tall_grass', 'snow', 'fern']
+export const middle = (p: Pos) => ({ x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 })
+export const eyes = () => { const { x, y, z } = player.pos(); return { x, y: y + 1.62, z } }
+
+/**
+ * Mines blocks from the top down, such as scaffolding, and with them the pillar it stands on. `reach` goes to one of
+ * some blocks and gives false when it can't. Returns how many it could not get at.
+ */
+export async function clear(blocks: Pos[], reach: (to: Pos[]) => Promise<unknown> = (to) => player.goTo(to, { see: true, dig: blocks }).catch(() => false)) {
+  const failed = (error: any) => { if (![...ELSEWHERE, 'Refused', 'Replaced'].includes(error.name)) throw error }
+  const left = new Map(blocks.map((b) => [place(b), b]))
+  for (let failures = 0, fewest = Infinity, idle = 0; failures < 4 && idle < 8; idle++) {
+    for (const [k, b] of left) if (world.is(b, FREE)) left.delete(k)
+    if (left.size < fewest) idle = 0
+    fewest = Math.min(fewest, left.size)
+    if (!left.size) break
+    const { block: at } = player.state()
+    const eye = eyes()
+    const under = (b: Pos) => b.x === at.x && b.z === at.z && b.y < at.y
+    const near = [...left.values()].filter((b) => !under(b) && distance(middle(b), eye) < 4.7 && world.sees(b)).sort((a, b) => b.y - a.y || distance(middle(a), eye) - distance(middle(b), eye))
+    if (near.length) {
+      let mined = 0
+      for (const b of near) await player.mine(b).then(() => { mined++ }, failed)
+      if (!mined) failures++
+      continue
+    }
+    if (left.has(place({ ...at, y: at.y - 1 }))) {
+      // A few at a time, so that what is beside can be reached on the way down.
+      let y = at.y - 1
+      while (y > at.y - 3 && left.has(place({ ...at, y: y - 1 }))) y--
+      try {
+        await player.goTo({ x: at.x, y, z: at.z }, { dig: [...left.values()].filter(under), minutes: 0.5 })
+        continue
+      } catch (error) { failed(error) }
+    }
+    const top = Math.max(...[...left.values()].map((b) => b.y))
+    if (!(await reach([...left.values()].filter((b) => b.y > top - 3)))) failures++
+  }
+  return left.size
+}
+
+// ---------- everyday life ----------
+
+const METALS = ['netherite', 'diamond', 'iron', 'chainmail', 'copper', 'golden', 'leather']
+
+/** Puts on the best armor there is. Returns what it put on. */
+export function dress() {
+  const put: string[] = []
+  const rank = (id: string) => { const n = METALS.findIndex((m) => id.startsWith(m)); return n < 0 ? 5.5 : n }
+  for (const [slot, piece] of [[39, 'helmet'], [38, 'chestplate'], [37, 'leggings'], [36, 'boots']] as const) {
+    const items = inventory.items()
+    const worn = items.find((i) => i.slot === slot)
+    const [best] = items.filter((i) => i.slot < 36 && i.id.endsWith(`_${piece}`)).sort((a, b) => rank(a.id) - rank(b.id))
+    if (!best || worn && (worn.id === 'elytra' || rank(worn.id) <= rank(best.id))) continue
+    inventory.wear(best.slot)
+    put.push(best.id)
+  }
+  return put
+}
+
+/** Sleeps in a bed nearby until the morning. False when there is none, or nobody can sleep now. */
+export async function rest(range = 32) {
+  const [bed] = await world.find('*_bed', { range, limit: 1 })
+  if (!bed) return false
+  await player.goTo(bed, { see: true })
+  await player.interact(bed)
+  if (!(await until(() => player.state().sleeping, 20))) return false
+  await until(() => !player.state().sleeping, 12000)
+  return true
+}
+
+/** Fishes in water within sight until something was caught so often. Returns how often. */
+export async function fish(times: number, onCatch?: (caught: number) => void) {
+  const near = async () => (await world.find('water[level=0]', { range: 12, limit: 200, visible: true })).filter((w) => w.distance > 3 && world.is({ ...w, y: w.y + 1 }, 'air'))
+  let caught = 0
+  for (let failures = 0; caught < times && failures < 5;) {
+    const [water] = await near()
+    if (!water) throw failure('NoPath', 'no water to fish in from here')
+    player.hold('fishing_rod')
+    // The float flies in a curve, so it is aimed above.
+    await player.look({ x: water.x + 0.5, y: water.y + 1 + water.distance * 0.15, z: water.z + 0.5 })
+    await player.use()
+    if (!(await until(() => player.state().fishing?.water, 40))) {
+      failures++
+      if (player.state().fishing) await player.use()
+      await tick(10)
+      continue
+    }
+    const bite = await until(() => { const f = player.state().fishing; return !f || f.bite }, 1200)
+    if (player.state().fishing) await player.use()
+    if (bite) { caught++; failures = 0; onCatch?.(caught) } else failures++
+    await tick(12)
+  }
+  return caught
+}
+
+/**
+ * Steers what it rides, a boat or a horse, straight to a place, without looking for a way around things. False when it
+ * gets stuck or falls off.
+ */
+export async function ride(to: { x: number; z: number }, options: { reach?: number; minutes?: number } = {}) {
+  let best = Infinity, since = 0
+  for (let i = 0; i < (options.minutes ?? 5) * 1200; i++) {
+    const { x, z, riding } = player.state()
+    if (!riding) return false
+    const left = Math.hypot(to.x + 0.5 - x, to.z + 0.5 - z)
+    if (left <= (options.reach ?? 3)) return true
+    if (left < best - 0.5) { best = left; since = i }
+    if (i - since > 100) return false
+    const wanted = (Math.atan2(to.z + 0.5 - z, to.x + 0.5 - x) * 180) / Math.PI - 90
+    const boat = /boat|raft/.test(riding.type)
+    const off = ((wanted - (boat ? riding.yaw! : player.state().yaw)) % 360 + 540) % 360 - 180
+    if (!boat) {
+      if (Math.abs(off) > 3) player.look({ yaw: wanted, pitch: 10 }).catch(() => {})
+      await player.press('forward')
+      continue
+    }
+    const keys = [Math.abs(off) < 60 ? 'forward' : '', off > 4 ? 'right' : off < -4 ? 'left' : ''].filter(Boolean)
+    await player.press(keys.length ? keys : ['forward'])
+  }
+  return false
 }

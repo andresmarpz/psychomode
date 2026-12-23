@@ -4,14 +4,11 @@
 // @param clear choice(ask|yes|no) ask Dig away what is in the way
 // @param chests number 24 Take materials from chests this near; 0 for none
 // @param craft boolean true Craft what is missing
-import { FILLERS, distance, fetch, fillBuckets, make, pickUp } from './lib.ts'
+import { FILLERS, FREE, clear as mine, distance, fetch, fillBuckets, make, pickUp } from './lib.ts'
 
 type Block = Pos & { block: string; kind: string; item?: string }
-const FREE = ['air', 'cave_air', 'water', 'lava', 'short_grass', 'tall_grass', 'snow', 'fern']
 const LOST = ['NoPath', 'Stuck', 'Unreachable', 'Refused', 'Timeout', 'Replaced', 'Unsafe']
 const key = (p: Pos) => `${p.x} ${p.y} ${p.z}`
-const middle = (p: Pos) => ({ x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 })
-const eyes = () => { const { x, y, z } = player.pos(); return { x, y: y + 1.6, z } }
 
 async function source() {
   if (args.file) return { file: args.file, at: args.at ?? player.state().block }
@@ -114,43 +111,7 @@ function around() {
   return out
 }
 
-// ---------- taking away ----------
-
-/** Mines blocks from the top down, and with them the pillar it stands on. Returns how many it could not get at. */
-async function clear(blocks: Pos[]) {
-  const left = new Map(blocks.map((b) => [key(b), b]))
-  for (let failures = 0, fewest = Infinity, idle = 0; failures < 4 && idle < 8; idle++) {
-    for (const [k, b] of left) if (world.is(b, FREE)) left.delete(k)
-    if (left.size < fewest) idle = 0
-    fewest = Math.min(fewest, left.size)
-    if (!left.size) break
-    const { block: at } = player.state()
-    const eye = eyes()
-    const under = (b: Pos) => b.x === at.x && b.z === at.z && b.y < at.y
-    const near = [...left.values()].filter((b) => !under(b) && distance(middle(b), eye) < 4.7 && world.sees(b)).sort((a, b) => b.y - a.y || distance(middle(a), eye) - distance(middle(b), eye))
-    if (near.length) {
-      let mined = 0
-      for (const b of near) await player.mine(b).then(() => { mined++ }, (error) => { if (!LOST.includes(error.name)) throw error })
-      if (!mined) failures++
-      continue
-    }
-    const below = [...left.values()].filter(under)
-    if (left.has(key({ ...at, y: at.y - 1 }))) {
-      // A few at a time, so that what is beside can be reached on the way down.
-      let y = at.y - 1
-      while (y > at.y - 3 && left.has(key({ ...at, y: y - 1 }))) y--
-      try {
-        await player.goTo({ x: at.x, y, z: at.z }, { dig: below, minutes: 0.5 })
-        continue
-      } catch (error) {
-        if (!LOST.includes(error.name)) throw error
-      }
-    }
-    const top = Math.max(...[...left.values()].map((b) => b.y))
-    if (!(await reach([...left.values()].filter((b) => b.y > top - 3), { see: true }))) failures++
-  }
-  return left.size
-}
+const clear = (blocks: Pos[]) => mine(blocks, (to) => reach(to, { see: true }))
 
 // ---------- materials ----------
 
@@ -251,16 +212,16 @@ async function build(fluid: 'water' | 'lava' | null) {
     const query = { extra: false, fluid: !!fluid, near, limit: 400 }
     // Never up without enough to get down and across again.
     if (more && inventory.count(spare) < 16 && inventory.count(FILLERS) < 40) more = await moreBlocks(false)
-    const mine = (b: Block) => !given.has(key(b)) && (!fluid || b.block === fluid)
+    const open = (b: Block) => !given.has(key(b)) && (!fluid || b.block === fluid)
     const all = schematic.todo(plan, { ...query, ready: true })
     show(schematic.todo(plan, { limit: 1, extra: false }).left)
-    const wrong = all.blocks.filter((b) => b.kind === 'wrong' && mine(b))
+    const wrong = all.blocks.filter((b) => b.kind === 'wrong' && open(b))
     if (wrong.length) {
       await clear(wrong)
       for (const b of wrong) if (!world.is(b, FREE)) given.add(key(b))
       continue
     }
-    const ready = schematic.todo(plan, query).blocks.filter(mine)
+    const ready = schematic.todo(plan, query).blocks.filter(open)
     if (!ready.length) {
       if (!given.size || !since || ++rounds > 3) {
         for (const k of given) console.warn(`could not place ${k}`)
@@ -271,7 +232,7 @@ async function build(fluid: 'water' | 'lava' | null) {
       failures.clear()
       continue
     }
-    if (!all.blocks.some(mine)) {
+    if (!all.blocks.some(open)) {
       if (!(await hold(ready))) given.add(key(ready[0]))
       continue
     }

@@ -1,6 +1,8 @@
 package dev.psychomode.act;
 
 import dev.psychomode.engine.ScriptError;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -209,6 +211,42 @@ public final class Hands {
 			if (p.containerMenu instanceof MerchantMenu m && m.getOffers().isEmpty()) return false;
 			if (filled < 0) filled = age;
 			return age >= filled + 2;
+		}
+	}
+
+	/** Writes on a sign. */
+	public static final class Write extends Action {
+		private final Interact open;
+		private final List<String> lines;
+		private int since = -1;
+
+		public Write(BlockPos pos, List<String> lines) {
+			super(HANDS);
+			this.open = new Interact(pos, null, false, null);
+			this.lines = lines;
+		}
+
+		@Override
+		protected boolean tick(LocalPlayer p) {
+			if (since < 0) {
+				adopt(open);
+				body.signs = 0;
+				if (runChild(open, p)) since = age;
+				return false;
+			}
+			if (MC.gui.screen() instanceof AbstractSignEditScreen s) {
+				int i = 0;
+				for (var w : s.children()) if (w instanceof EditBox line && i < 4) line.setValue(i < lines.size() ? lines.get(i++) : "");
+				s.onClose();
+				return true;
+			}
+			if (age > since + 30) throw new ScriptError("Refused", "that sign can't be written on");
+			return false;
+		}
+
+		@Override
+		protected void ended() {
+			body.camera.free(open);
 		}
 	}
 

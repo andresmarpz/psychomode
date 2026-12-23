@@ -131,6 +131,7 @@ public final class Scripts implements Engine.Host {
 		if (Minecraft.getInstance().level == null) throw new ScriptError("NoWorld", "scripts run in a world; join one first");
 		if (f.internals()) Internals.allow(f.name(), true);
 		for (Run r = parent; r != null; r = r.parent) if (r.script.equals(f.id())) throw new ScriptError(f.name() + " waits for this script, so it can't be called by it");
+		dev.psychomode.act.Recipes.load(Minecraft.getInstance().player);
 		Run old = last.get(f.id());
 		if (old != null) stop(old);
 		Run run = new Run(f.id(), f.name(), f.background(), f.internals(), args, parent);

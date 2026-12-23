@@ -60,6 +60,12 @@ interface Events {
   item: { id: string; count: number; total: number }
   /** A menu opened or closed. */
   menu: { open: boolean }
+  /** The text above the hotbar. */
+  actionbar: { text: string }
+  /** The player pressed a key while no screen was open: "g", "f6", "left.shift". */
+  key: { key: string }
+  /** A block near enough to be loaded changed. */
+  block: Pos & { block: string; before: string }
 }
 /** Calls fn for each event of a type, one at a time. Other types are what scripts.send sends. The result stops it. */
 declare function on<K extends keyof Events>(type: K, fn: (event: Events[K]) => unknown): () => void
@@ -69,7 +75,19 @@ declare function next<K extends keyof Events>(type: K, ticks?: number): Promise<
 
 // ---------- player ----------
 
-interface Item { id: string; count: number; durability?: number; name?: string; enchantments?: Record<string, number> }
+interface Item {
+  id: string
+  count: number
+  /** What is left of it. */
+  durability?: number
+  /** Given in an anvil. */
+  name?: string
+  enchantments?: Record<string, number>
+  /** Such as "strong_healing". */
+  potion?: string
+  /** In a shulker box or a bundle. */
+  contents?: Item[]
+}
 interface Entity extends Pos {
   /** For the calls below; changes when it is loaded again, unlike uuid. */
   id: number
@@ -78,14 +96,22 @@ interface Entity extends Pos {
   distance: number
   height: number
   hostile: boolean
+  /** Blocks in a tick. */
+  motion: Pos
   name?: string
   health?: number
   baby?: boolean
   held?: Item
   /** Of pets. */
   tame?: boolean
-  /** Of a dropped item. */
+  /** Of a dropped item or in a frame. */
   item?: Item
+  /** Of a sheep. */
+  color?: string
+  sheared?: boolean
+  /** Of what can be ridden: which way it points, and the ids of who sits on it. */
+  yaw?: number
+  riders?: number[]
   /** Of a creeper: about to explode. */
   fuse?: boolean
   /** Of a villager. */
@@ -98,7 +124,12 @@ declare const player: {
     x: number; y: number; z: number; yaw: number; pitch: number; block: Pos; speed: number
     health: number; maxHealth: number; food: number; air: number; armor: number; level: number
     onGround: boolean; inWater: boolean; inLava: boolean; onFire: boolean; sneaking: boolean; sprinting: boolean
-    using: boolean; riding: boolean; dead: boolean; slot: number; held: Item | null; offhand: Item | null
+    using: boolean; sleeping: boolean; gliding: boolean; flying: boolean; dead: boolean; motion: Pos
+    /** A boat, horse or the like. player.press('sneak') gets off, and steers with the movement keys. */
+    riding: Entity | null
+    /** The float of the fishing rod; `bite` is when to pull it in with player.use(). */
+    fishing: (Pos & { bite: boolean; water: boolean }) | null
+    slot: number; held: Item | null; offhand: Item | null
     mode: 'survival' | 'creative' | 'adventure' | 'spectator'; dimension: string; name: string
     effects: { id: string; level: number; ticks: number }[]
     /** How charged the weapon is, from 0 to 1. */
@@ -172,17 +203,21 @@ declare const player: {
    * "bucket" takes up a source of water or lava.
    */
   interact(at: At | Entity | number, options?: { menu?: boolean; item?: string }): Promise<true>
+  /** Writes up to 4 lines on the side of a sign that it stands at. */
+  write(at: At, lines: string[]): Promise<true>
   /** Hits an entity within reach once the weapon is charged; false when it is already dead. */
   attack(entity: Entity | number, options?: { charge?: boolean }): Promise<boolean>
   /** Clicks the use button, or holds it for some ticks: 20 draw a bow fully. -1 holds it until the item is used up. */
   use(options?: { item?: string; ticks?: number }): Promise<boolean>
   /** Eats that, or the food that wastes least; false when there is none or it is not hungry. */
   eat(item?: string): Promise<boolean>
-  /** Takes an item into the hand, or selects a hotbar slot from 0 to 8. Fails with NoItem. */
+  /** Takes an item into the hand, or what is in a slot from 0 to 35. Fails with NoItem. */
   hold(item: Names | number): true
   chat(text: string): void
   command(command: string): void
   respawn(): void
+  /** Gets out of bed. player.interact with a bed goes into it. */
+  wake(): void
 }
 
 /**
@@ -195,6 +230,16 @@ declare function withBody<T>(fn: () => T | Promise<T>, options?: { priority?: nu
 
 // ---------- items ----------
 
+interface Recipe {
+  id: string
+  count: number
+  /** The block it is made at, such as crafting_table, furnace or stonecutter; null in the inventory. */
+  at: string | null
+  /** How long a furnace takes. */
+  ticks: number
+  ingredients: { any: string[]; count: number }[]
+}
+
 declare const inventory: {
   /** Slots 0-8 are the hotbar, 9-35 the rest, 36-39 boots to helmet, 40 the other hand. */
   items(): (Item & { slot: number })[]
@@ -204,12 +249,32 @@ declare const inventory: {
   free(): number
   /** Swaps a slot with a hotbar slot, or with 40, the other hand. */
   swap(slot: number, hotbar: number): void
-  /** Throws items away; all when no count is given. Returns how many. */
-  drop(item: Names, count?: number): number
+  /** Puts on armor, or an item from a slot, in place of what is worn there. */
+  wear(item: Names | number): void
+  /** Throws items away, or what is in a slot; all when no count is given. Returns how many. */
+  drop(item: Names | number, count?: number): number
   /** Crafts at least so many, at a crafting table within reach if it takes one. Returns how many it made. */
   craft(item: Names, count?: number): Promise<number>
-  /** The recipes the recipe book has for an item. */
-  recipes(item: Names): { id: string; count: number; type: 'crafting' | 'smelting' | 'stonecutting' | 'other'; table: boolean; ingredients: { any: string[]; count: number }[] }[]
+  /** All recipes for an item, also ones the recipe book does not have yet. */
+  recipes(item: Names): Recipe[]
+  /**
+   * The steps to make items from what is in the inventory, or from `have`, through everything they are made of. They go
+   * once what is `missing` is there too: that is what to find, such as logs for a chest. `left` is what remains in the
+   * end. `at` are the blocks it may use, better ones first: crafting_table and furnace when left out.
+   */
+  plan(items: Record<string, number>, options?: { have?: Record<string, number>; at?: string[] }): {
+    steps: { id: string; count: number; at: string | null; ticks: number; uses: Record<string, number> }[]
+    missing: Record<string, number>
+    left: Record<string, number>
+  }
+  /** What is known of an item without having it. `food` is how much it fills, `worn` where it is put on. */
+  about(item: string): { id: string; name: string; stack: number; durability?: number; food?: number; fuel?: true; block?: string; worn?: string; tags: string[] }
+  /** The text of a book in a slot; null when there is none. */
+  read(slot: number): { title: string | null; author: string | null; pages: string[] } | null
+  /** Writes a book and quill in the hotbar, and signs it when there is a title. */
+  write(slot: number, pages: string[], title?: string): void
+  /** Only in creative mode: puts any item in a slot, or empties it. */
+  create(slot: number, item?: string, count?: number): void
 }
 
 interface Trade { index: number; cost: Item; cost2: Item | null; result: Item; uses: number; maxUses: number; soldOut: boolean }
@@ -217,11 +282,28 @@ interface Trade { index: number; cost: Item; cost2: Item | null; result: Item; u
 /** The menu that is open: a chest, a furnace, a villager. Open one with player.interact(at, { menu: true }). */
 declare const container: {
   /** Its own slots, without the player's. Null when none is open. */
-  state(): { type: string; title: string; size: number; items: (Item & { slot: number })[]; trades?: Trade[]; level?: number; xp?: number } | null
-  /** Moves items out of it; all when no count is given. Returns how many. */
-  take(item: Names, count?: number): Promise<number>
-  /** Moves items into it, to a certain slot if asked: a furnace has 0 for what is cooked and 1 for fuel. */
-  put(item: Names, count?: number, options?: { slot?: number }): Promise<number>
+  state(): { type: string; title: string; size: number; items: (Item & { slot: number })[]; trades?: Trade[]; level?: number; xp?: number
+    /** Of a furnace or brewing stand, from 0 to 1. */
+    progress?: number
+    burning?: boolean
+    /** Of a brewing stand: how often it can still brew. */
+    fuel?: number
+    /** Of an anvil, in levels. */
+    cost?: number
+    /** For container.button: what a stonecutter makes, or the levels an enchantment costs and the one it shows. */
+    choices?: string[] | { cost: number; enchantment: string | null; level: number }[]
+  } | null
+  /** Moves items out of it, or what is in one of its slots; all when no count is given. Returns how many. */
+  take(item: Names | number, count?: number): Promise<number>
+  /**
+   * Moves items into it, or what is in a slot of the inventory; to a certain slot if asked. Slots: a furnace has 0 for
+   * what is cooked, 1 for fuel and 2 for the result; an anvil 0 and 1, result 2; a smithing table 0 to 2, result 3; an
+   * enchanting table 0 for the item, 1 for lapis; a stonecutter 0, result 1; a brewing stand 0 to 2 for bottles, 3 for
+   * the ingredient, 4 for blaze powder.
+   */
+  put(item: Names | number, count?: number, options?: { slot?: number }): Promise<number>
+  /** The name an anvil gives; take slot 2 then. */
+  rename(name: string): void
   /** Buys from a villager, by the index of the trade. Returns how often it could. */
   trade(index: number, times?: number): Promise<number>
   click(slot: number, options?: { button?: number; mode?: 'pickup' | 'quick_move' | 'swap' | 'throw' | 'pickup_all' }): void
@@ -254,6 +336,14 @@ declare const world: {
   loaded(at: At): boolean
   light(at: At): { block: number; sky: number }
   biome(at: At): string
+  /** `server` is its address, or null in a single-player world. */
+  info(): { server: string | null; difficulty: 'peaceful' | 'easy' | 'normal' | 'hard'; minY: number; maxY: number }
+  /** The height just above the highest block or water at a place. */
+  height(x: number, z: number): number
+  /** The first block on the line between two points, and where it is hit; null when nothing is in between. */
+  ray(from: At, to: At, options?: { fluids?: boolean }): (Pos & { block: string; face: string; point: Pos }) | null
+  /** What is written on a sign; null when there is none. */
+  sign(at: At): { front: string[]; back: string[] } | null
   time(): { time: number; day: number; dark: boolean; raining: boolean; thundering: boolean }
   /** The names of everybody online. */
   players(): string[]
@@ -309,6 +399,12 @@ declare const ui: {
   highlight(what: At | At[] | Entity, options?: { color?: string; seconds?: number; label?: string; through?: boolean }): void
   /** Removes this script's highlights. */
   clear(): void
+  /** What the server shows on the screen. */
+  hud(): {
+    title: string | null; subtitle: string | null; actionbar: string | null
+    bosses: { name: string; progress: number }[]
+    sidebar: { title: string; lines: { text: string; score: number }[] } | null
+  }
   /** Asks the player and returns their answer, or null when they close the question. */
   ask(question: string, answers?: string[]): Promise<string | null>
 }

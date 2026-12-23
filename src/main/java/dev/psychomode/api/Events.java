@@ -1,13 +1,16 @@
 package dev.psychomode.api;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import dev.psychomode.act.Items;
 import dev.psychomode.engine.Engine;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -30,6 +33,7 @@ public final class Events {
 		ClientReceiveMessageEvents.CHAT.register((message, signed, sender, type, time) -> chat(message.getString(), sender == null ? null : sender.name()));
 		ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
 			if (!overlay) chat(message.getString(), null);
+			else Minecraft.getInstance().execute(() -> emit("actionbar", () -> map("text", message.getString())));
 		});
 	}
 
@@ -39,6 +43,21 @@ public final class Events {
 
 	static void emit(String type, Supplier<Object> value) {
 		if (Engine.ready() && Engine.wants(type)) Engine.event(0, type, value.get());
+	}
+
+	/** The player pressed a key, with no screen open. */
+	public static void key(InputConstants.Key key) {
+		emit("key", () -> map("key", key.getName().replaceFirst("^key\\.(keyboard|mouse)\\.", "")));
+	}
+
+	public static void block(BlockPos pos, BlockState before, BlockState now) {
+		if (before == now) return;
+		emit("block", () -> {
+			Map<String, Object> out = Args.at(pos);
+			out.put("block", Blocks.text(now));
+			out.put("before", Blocks.text(before));
+			return out;
+		});
 	}
 
 	/** An event one script sends to all. */

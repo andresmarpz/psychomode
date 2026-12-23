@@ -12,6 +12,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
 import net.minecraft.world.effect.MobEffectInstance;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.world.item.ItemStack;
@@ -106,6 +107,10 @@ final class PlayerApi {
 			Integer e = a.entity(0);
 			return start(a, new Hands.Interact(e == null ? a.block(0) : null, e, o.flag("menu", false), o.get("item")));
 		});
+		later("player.write", a -> {
+			if (!(a.get(1) instanceof List<?> lines) || lines.size() > 4) throw a.bad(1, "a list of up to 4 lines");
+			return start(a, new Hands.Write(a.block(0), lines.stream().map(String::valueOf).toList()));
+		});
 		later("player.attack", a -> start(a, new Hands.Attack(a.someEntity(0), a.options(1).flag("charge", true))));
 		later("player.use", a -> {
 			Args.Options o = a.options(0);
@@ -121,9 +126,17 @@ final class PlayerApi {
 			return start(a, new Hands.Use(item, -1));
 		});
 		now("player.hold", a -> {
-			if (a.get(0) instanceof Number n) player().getInventory().setSelectedSlot(Math.clamp(n.intValue(), 0, 8));
+			if (a.get(0) instanceof Number n) {
+				if (n.intValue() < 0 || n.intValue() > 35) throw a.bad(0, "an item, or a slot from 0 to 35");
+				Items.hold(player(), n.intValue());
+			}
 			else Items.hold(player(), a.name(0));
 			return true;
+		});
+		now("player.wake", a -> {
+			LocalPlayer p = player();
+			if (p.isSleeping()) p.connection.send(new ServerboundPlayerCommandPacket(p, ServerboundPlayerCommandPacket.Action.STOP_SLEEPING));
+			return null;
 		});
 		now("player.chat", a -> {
 			player().connection.sendChat(a.text(0));
@@ -182,7 +195,8 @@ final class PlayerApi {
 		return map("x", p.getX(), "y", p.getY(), "z", p.getZ(), "yaw", (double) net.minecraft.util.Mth.wrapDegrees(p.getYRot()), "pitch", p.getXRot(),
 			"block", Args.at(Walk.cell(p)), "speed", v.length(), "health", p.getHealth(), "maxHealth", p.getMaxHealth(), "food", p.getFoodData().getFoodLevel(),
 			"air", p.getAirSupply(), "armor", p.getArmorValue(), "level", p.experienceLevel, "onGround", p.onGround(), "inWater", p.isInWater(), "inLava", p.isInLava(),
-			"onFire", p.isOnFire(), "sneaking", p.isShiftKeyDown(), "sprinting", p.isSprinting(), "using", p.isUsingItem(), "riding", p.isPassenger(),
+			"onFire", p.isOnFire(), "sneaking", p.isShiftKeyDown(), "sprinting", p.isSprinting(), "using", p.isUsingItem(), "sleeping", p.isSleeping(), "gliding", p.isFallFlying(), "flying", p.getAbilities().flying, "motion", pos(v),
+			"riding", p.getVehicle() == null ? null : WorldApi.entity(p, p.getVehicle()), "fishing", p.fishing == null ? null : map("x", p.fishing.getX(), "y", p.fishing.getY(), "z", p.fishing.getZ(), "bite", p.fishing.biting, "water", p.fishing.isInWater()),
 			"dead", p.isDeadOrDying(), "slot", p.getInventory().getSelectedSlot(), "held", ItemsApi.item(p.getMainHandItem()), "offhand", ItemsApi.item(p.getOffhandItem()),
 			"mode", Minecraft.getInstance().gameMode.getPlayerMode().getName(), "dimension", Items.shorten(p.level().dimension().identifier()),
 			"name", p.getName().getString(), "effects", effects, "attack", p.getAttackStrengthScale(0), "paused", Psychomode.scripts().paused());
