@@ -6,6 +6,7 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -34,6 +35,7 @@ public final class Handles {
 	private final Calls calls;
 	private final Int2ObjectOpenHashMap<Object> objects = new Int2ObjectOpenHashMap<>();
 	private final Map<Object, Integer> numbers = new IdentityHashMap<>();
+	private final Int2ObjectOpenHashMap<ParameterizedType> generics = new Int2ObjectOpenHashMap<>();
 	private final Map<Class<?>, Members.Type> types = new HashMap<>();
 	private final Map<List<Object>, Object> proxies = new HashMap<>();
 	private int last;
@@ -48,6 +50,7 @@ public final class Handles {
 		closed = true;
 		objects.clear();
 		numbers.clear();
+		generics.clear();
 		proxies.clear();
 	}
 
@@ -90,6 +93,20 @@ public final class Handles {
 		return out;
 	}
 
+	public Object get(Object id, String name) {
+		Object o = object(id);
+		Members m = Members.of(o);
+		Object out = give(m.get(o, name));
+		// What an event wants for its T is only written where the event is.
+		if (out instanceof Map<?, ?> held && m.generic(name) instanceof ParameterizedType p) generics.put((int) held.get("$java"), p);
+		return out;
+	}
+
+	public Object call(Object id, String name, List<?> args) throws Throwable {
+		Object o = object(id);
+		return give(Members.of(o).call(o, generics.get(((Number) id).intValue()), name, take(args)));
+	}
+
 	public int last() {
 		return last;
 	}
@@ -97,6 +114,7 @@ public final class Handles {
 	public void release(int id) {
 		Object o = objects.remove(id);
 		if (o != null) numbers.remove(o);
+		generics.remove(id);
 	}
 
 	/** Lets go of all that came after a number, but some; returns which. */

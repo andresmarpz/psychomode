@@ -3,9 +3,10 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
+use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use psychoscript::{
@@ -48,30 +49,51 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 // ---------- waking ----------
 
-/// Set when a script can go on. The engine sleeps on it only for a script that is computing on its worker.
-#[derive(Default)]
+#[derive(Clone, Copy, PartialEq)]
+enum Ring {
+    Home,
+    /// By the script's worker thread: it computes there, and wants something from the game or is done.
+    Worker,
+}
+
+/// Rung when a script can go on. The engine sleeps on it only for a script that is computing on its worker.
 struct Bell {
-    rung: Mutex<bool>,
+    home: ThreadId,
+    rung: Mutex<Option<Ring>>,
     ring: Condvar,
 }
 
 impl Bell {
-    fn take(&self) -> bool {
-        std::mem::take(&mut *lock(&self.rung))
+    fn take(&self) -> Option<Ring> {
+        lock(&self.rung).take()
     }
-    fn wait(&self, longest: Duration) -> bool {
+    fn wait(&self, longest: Duration) -> Option<Ring> {
+        // A loop full of game calls answers within microseconds, sooner than a sleeping thread wakes up.
+        let start = Instant::now();
+        while start.elapsed() < longest.min(Duration::from_micros(40)) {
+            if let Some(ring) = self.take() {
+                return Some(ring);
+            }
+            std::hint::spin_loop();
+        }
         let rung = lock(&self.rung);
         let (mut rung, _) = self
             .ring
-            .wait_timeout_while(rung, longest, |r| !*r)
+            .wait_timeout_while(rung, longest, |r| r.is_none())
             .unwrap_or_else(PoisonError::into_inner);
-        std::mem::take(&mut *rung)
+        rung.take()
     }
 }
 
 impl Wake for Bell {
     fn wake(self: Arc<Self>) {
-        *lock(&self.rung) = true;
+        let mut rung = lock(&self.rung);
+        if thread::current().id() != self.home {
+            *rung = Some(Ring::Worker);
+        } else if rung.is_none() {
+            *rung = Some(Ring::Home);
+        }
+        drop(rung);
         self.ring.notify_one();
     }
 }
@@ -93,19 +115,11 @@ impl Slot {
     }
 }
 
-/// Waits for a slot. Counted in `Shared::waiting`, so the engine knows a script that waits from one that computes.
+/// Waits for a slot.
 struct Wait {
     slot: Arc<Slot>,
-    shared: Arc<Shared>,
     /// The game's call behind it, to cancel when the script stops waiting.
     call: Option<(u64, Arc<Calls>)>,
-}
-
-impl Wait {
-    fn new(shared: &Arc<Shared>, slot: Arc<Slot>, call: Option<(u64, Arc<Calls>)>) -> Self {
-        shared.waiting.fetch_add(1, Ordering::Relaxed);
-        Wait { slot, shared: shared.clone(), call }
-    }
 }
 
 impl Future for Wait {
@@ -124,7 +138,6 @@ impl Future for Wait {
 
 impl Drop for Wait {
     fn drop(&mut self) {
-        self.shared.waiting.fetch_sub(1, Ordering::Relaxed);
         if let Some((id, calls)) = self.call.take()
             && lock(&calls.open).remove(&id).is_some()
         {
@@ -164,7 +177,6 @@ impl Events {
 #[derive(Default)]
 struct Shared {
     ticks: AtomicU64,
-    waiting: AtomicUsize,
     paused: AtomicBool,
     tick_waiters: Mutex<Vec<(u64, Arc<Slot>)>>,
     frame_waiters: Mutex<Vec<Arc<Slot>>>,
@@ -184,6 +196,9 @@ struct Script {
 
 /// The JavaScript every script starts with; the second builds on the first.
 const PRELUDE: [(&str, &str); 2] = [("psychomode", include_str!("prelude.js")), ("java", include_str!("java.js"))];
+
+/// PsychoScript moves a script that computes this long to a worker thread.
+const MOVES_AFTER: Duration = Duration::from_millis(1);
 
 /// Computing this long without awaiting anything means the script is stuck.
 const STUCK_MS: u64 = 20_000;
@@ -290,16 +305,15 @@ fn builtins(cb: Callbacks, id: u64, shared: Arc<Shared>) -> Vec<(String, HostVal
         let n = args.first().and_then(HostValue::as_f64).unwrap_or(1.0).max(1.0) as u64;
         let slot = Arc::new(Slot::default());
         lock(&s.tick_waiters).push((s.ticks.load(Ordering::Relaxed) + n, slot.clone()));
-        Wait::new(&s, slot, None)
+        Wait { slot, call: None }
     });
     let s = shared.clone();
     let frame = HostFunction::new_async(move |_, _| {
         let slot = Arc::new(Slot::default());
         lock(&s.frame_waiters).push(slot.clone());
-        Wait::new(&s, slot, None)
+        Wait { slot, call: None }
     });
-    let s = shared.clone();
-    let forever = HostFunction::new_async(move |_, _| Wait::new(&s, Arc::new(Slot::default()), None));
+    let forever = HostFunction::new_async(|_, _| Wait { slot: Arc::default(), call: None });
     let s = shared.clone();
     let ticks = HostFunction::new(move |_, _| HostValue::Number(s.ticks.load(Ordering::Relaxed) as f64));
     let s = shared.clone();
@@ -317,7 +331,7 @@ fn builtins(cb: Callbacks, id: u64, shared: Arc<Shared>) -> Vec<(String, HostVal
         e.waiter = Some(slot.clone());
         e.flush();
         drop(events);
-        Wait::new(&shared, slot, None)
+        Wait { slot, call: None }
     });
     let logger = |level: u32| {
         HostValue::Function(HostFunction::new(move |args, _| {
@@ -361,12 +375,12 @@ impl Engine {
                 for (index, (is_async, path)) in functions.iter().enumerate() {
                     let (function, name) = (index as u32, path.rsplit('.').next().unwrap_or(path).to_owned());
                     let f = if *is_async {
-                        let (calls, own) = (calls.clone(), own.clone());
+                        let calls = calls.clone();
                         HostFunction::new_async(move |args, _| {
                             let call = calls.next.fetch_add(1, Ordering::Relaxed) + 1;
                             let slot = Arc::new(Slot::default());
                             lock(&calls.open).insert(call, slot.clone());
-                            let wait = Wait::new(&own, slot.clone(), Some((call, calls.clone())));
+                            let wait = Wait { slot: slot.clone(), call: Some((call, calls.clone())) };
                             if let Some(done) = call_game(&callbacks, id, function, call, &args) {
                                 lock(&calls.open).remove(&call);
                                 slot.fill(done);
@@ -431,8 +445,7 @@ impl Engine {
             }
             Err(d) => Box::pin(async move { Ok(failed(d)) }),
         };
-        let bell = Arc::new(Bell::default());
-        bell.clone().wake();
+        let bell = Arc::new(Bell { home: thread::current().id(), rung: Mutex::new(Some(Ring::Home)), ring: Condvar::new() });
         e.scripts.borrow_mut().insert(id, Script { future: Some(future), bell, shared });
         id
     }
@@ -517,20 +530,25 @@ impl Engine {
         let mut cx = Context::from_waker(&waker);
         let mut done = None;
         let mut rung = bell.take();
-        while rung {
+        while let Some(ring) = rung {
+            let started = Instant::now();
             if let Poll::Ready(outcome) = future.as_mut().poll(&mut cx) {
                 done = Some(outcome);
                 break;
             }
             // Stopped or paused from inside a host call.
             let gone = e.scripts.borrow().get(&id).is_none_or(|s| s.shared.paused.load(Ordering::Relaxed));
-            let left = deadline.saturating_duration_since(Instant::now());
+            let now = Instant::now();
+            let left = deadline.saturating_duration_since(now);
             if gone || left.is_zero() {
                 break;
             }
-            rung = bell.take()
-                || (shared.waiting.load(Ordering::Relaxed) == 0
-                    && bell.wait(left.min(Duration::from_micros(500))));
+            // On its worker, or just moved there, it may soon want something again.
+            let computes = ring == Ring::Worker || now - started >= MOVES_AFTER;
+            rung = match bell.take() {
+                None if computes => bell.wait(left.min(Duration::from_micros(500))),
+                next => next,
+            };
         }
         match done {
             None => match e.scripts.borrow_mut().get_mut(&id) {

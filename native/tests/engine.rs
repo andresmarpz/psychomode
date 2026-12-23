@@ -182,6 +182,21 @@ fn a_long_computation_goes_on_beside_the_game() {
     assert!(longest < Duration::from_millis(15), "{longest:?}");
 }
 
+/// As in the game: 60 frames and 20 ticks a second, each with its budget. A listener must not slow the loop down.
+#[test]
+fn many_calls_in_one_go_are_quick_beside_a_listener() {
+    let e = engine();
+    e.start("a.ts", "on('chat', () => {}); let n = 0; for (let i = 0; i < 20000; i++) n = math2.add(n, 1); console.log(n)", &[]);
+    let mut pumps = 0;
+    while exits().is_empty() && logs().is_empty() && pumps < 2000 {
+        e.pump(if pumps % 4 == 0 { Pump::Tick } else { Pump::Frame }, if pumps % 4 == 0 { 4000 } else { 1000 });
+        std::thread::sleep(Duration::from_millis(1));
+        pumps += 1;
+    }
+    assert_eq!(logs(), ["20000"]);
+    assert!(pumps < 600, "{pumps} pumps");
+}
+
 #[test]
 fn scripts_import_each_other_and_compile_errors_are_reported() {
     let dir = std::env::temp_dir().join(format!("psychomode-test-{}", std::process::id()));

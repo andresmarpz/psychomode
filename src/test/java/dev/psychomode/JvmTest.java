@@ -92,13 +92,36 @@ class JvmTest {
 		}
 	}
 
+	private interface Hear {
+		void hear(String text);
+	}
+
+	private interface Topic<T> {
+		void register(T listener);
+	}
+
+	private static final class Loud<X> implements Topic<X> {
+		X last;
+
+		@Override
+		public void register(X listener) {
+			last = listener;
+		}
+	}
+
+	@SuppressWarnings("unused")
+	private static final class Topics {
+		static final Loud<Hear> LOUD = new Loud<>();
+		static final Topic<Hear> TOPIC = LOUD;
+	}
+
 	private final List<List<?>> calls = new ArrayList<>();
 	private final Handles handles = new Handles((f, args) -> calls.add(List.of(f, args)));
 	private final Thing thing = new Thing("one");
 
 	private Object call(Object on, String method, Object... args) {
 		try {
-			return Members.of(on).call(on, method, handles.take(java.util.Arrays.asList(args)));
+			return Members.of(on).call(on, null, method, handles.take(java.util.Arrays.asList(args)));
 		} catch (RuntimeException e) {
 			throw e;
 		} catch (Throwable t) {
@@ -203,6 +226,18 @@ class JvmTest {
 		handles.close();
 		listener.accept("late");
 		assertEquals(2, calls.size(), "nothing is called after the end");
+	}
+
+	/** Fabric's events are of a class that knows its listeners only as T. */
+	@Test
+	void aFunctionBecomesWhatTheEventWants() throws Throwable {
+		Object topics = ((Map<?, ?>) handles.type(Topics.class)).get("$java");
+		Object topic = ((Map<?, ?>) handles.get(topics, "TOPIC")).get("$java");
+		handles.call(topic, "register", List.of(Map.of("$function", 5.0)));
+		Topics.LOUD.last.hear("news");
+		assertEquals(List.of(List.of(5, List.of("news"))), calls);
+		Object nobodyKnows = ((Map<?, ?>) handles.give(new Loud<Hear>())).get("$java");
+		assertTrue(assertThrows(ScriptError.class, () -> handles.call(nobodyKnows, "register", List.of(Map.of("$function", 5.0)))).getMessage().contains("java.callback"));
 	}
 
 	@Test

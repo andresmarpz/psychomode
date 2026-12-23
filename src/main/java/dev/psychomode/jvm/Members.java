@@ -9,6 +9,8 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.TypeVariable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -20,6 +22,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /** The members of a class by name, private and inherited ones too: of its objects, or the static ones of the class itself. */
 public final class Members {
@@ -168,6 +171,34 @@ public final class Members {
 		}
 	}
 
+	/** What stands in the brackets of a field's type, as in {@code Event<Join>}; null when there is nothing. */
+	public ParameterizedType generic(String name) {
+		return find(name) instanceof Field f && f.getGenericType() instanceof ParameterizedType p ? p : null;
+	}
+
+	/** The classes of the parameters, where the brackets of the object's type are known also those in place of a T. */
+	private static Class<?>[] types(Executable e, ParameterizedType known) {
+		Class<?>[] out = e.getParameterTypes();
+		java.lang.reflect.Type[] generic = e.getGenericParameterTypes();
+		if (known == null || generic.length != out.length) return out;
+		for (int i = 0; i < out.length; i++) if (generic[i] instanceof TypeVariable<?> v && meant(e.getDeclaringClass(), v, known) instanceof Class<?> c) out[i] = c;
+		return out;
+	}
+
+	private static Class<?> meant(Class<?> in, TypeVariable<?> v, ParameterizedType known) {
+		if (in == known.getRawType()) {
+			int i = List.of(in.getTypeParameters()).indexOf(v);
+			return i < 0 ? null : known.getActualTypeArguments()[i] instanceof Class<?> c ? c : known.getActualTypeArguments()[i] instanceof ParameterizedType p ? (Class<?>) p.getRawType() : null;
+		}
+		for (java.lang.reflect.Type up : Stream.concat(Stream.ofNullable(in.getGenericSuperclass()), Arrays.stream(in.getGenericInterfaces())).toList()) {
+			if (!(up instanceof ParameterizedType p)) continue;
+			int i = List.of(p.getActualTypeArguments()).indexOf(v);
+			Class<?> found = i < 0 ? null : meant((Class<?>) p.getRawType(), ((Class<?>) p.getRawType()).getTypeParameters()[i], known);
+			if (found != null) return found;
+		}
+		return null;
+	}
+
 	public void set(Object object, String name, Object value) {
 		if (!(field(name) instanceof Field f)) throw unknown(name);
 		if (Convert.cost(f.getType(), value) < 0) throw new ScriptError("TypeError", type.getSimpleName() + "." + name + " is of type " + f.getType().getSimpleName() + ", which " + Convert.show(value) + " is not");
@@ -178,11 +209,11 @@ public final class Members {
 		}
 	}
 
-	/** Calls a method, or a constructor by the name {@code new}. */
-	public Object call(Object object, String name, List<?> args) throws Throwable {
+	/** Calls a method, or a constructor by the name {@code new}; {@code known} is what {@link #generic} said where the object came from. */
+	public Object call(Object object, ParameterizedType known, String name, List<?> args) throws Throwable {
 		if (!(find(name) instanceof Executable[] all)) throw unknown(name);
-		Executable e = choose(name, all, args);
-		Object[] given = Convert.arguments(e, args);
+		Executable e = choose(name, all, known, args);
+		Object[] given = Convert.arguments(types(e, known), e.isVarArgs(), args);
 		try {
 			return e instanceof Constructor<?> c ? c.newInstance(given) : ((Method) e).invoke(object instanceof Type ? null : object, given);
 		} catch (InvocationTargetException x) {
@@ -192,11 +223,11 @@ public final class Members {
 		}
 	}
 
-	private Executable choose(String name, Executable[] all, List<?> args) {
+	private Executable choose(String name, Executable[] all, ParameterizedType known, List<?> args) {
 		Executable best = null, other = null;
 		int least = Integer.MAX_VALUE;
 		for (Executable e : all) {
-			int cost = Convert.cost(e, args);
+			int cost = Convert.cost(types(e, known), e.isVarArgs(), args);
 			if (cost < 0 || cost > least) continue;
 			if (cost == least && best != null) {
 				if (closer(best, e)) continue;
@@ -210,7 +241,8 @@ public final class Members {
 		if (best != null && other == null) return best;
 		String given = args.stream().map(Convert::show).collect(Collectors.joining(", "));
 		if (best != null) throw new ScriptError("TypeError", name + "(" + given + ") may be " + show(best) + " or " + show(other) + "; choose with [\"" + name + types(best) + "\"](...)");
-		throw new ScriptError("TypeError", type.getSimpleName() + " has no " + name + "(" + given + "), but " + Arrays.stream(all).map(Members::show).limit(12).collect(Collectors.joining("; ")));
+		throw new ScriptError("TypeError", type.getSimpleName() + " has no " + name + "(" + given + "), but " + Arrays.stream(all).map(Members::show).limit(12).collect(Collectors.joining("; "))
+			+ (args.stream().anyMatch(Convert.Callback.class::isInstance) ? ". A function needs an interface to stand for: java.callback(type, fn)" : ""));
 	}
 
 	/** Whether everything the first takes, the second takes too. */

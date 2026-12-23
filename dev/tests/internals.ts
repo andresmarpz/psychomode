@@ -14,7 +14,7 @@ const mc = java.type('net.minecraft.client.Minecraft').getInstance()
 await check('the player, both ways', () => Math.abs(mc.player.getX() - player.pos().x) < 0.01 && mc.player.getHealth() === player.state().health)
 await check('the same object is itself', () => mc.player === mc.player && mc.player.equals(mc.player))
 await check('a private field', () => typeof java.get(mc, 'rightClickDelay') === 'number')
-await check('fields can be set', () => { const { options } = mc; const before = options.hideGui; return before === undefined || typeof before === 'boolean' })
+await check('fields can be set', () => { java.set(mc, 'rightClickDelay', 1); return java.get(mc, 'rightClickDelay') === 1 })
 await check('a class, its constructor and a position', () => { const b = java.type('net.minecraft.core.BlockPos').new(1, 2, 3); return b.getY() === 2 && b.above().getY() === 3 && `${b}`.includes('y=2') })
 await check('{ x, y, z } is a BlockPos', () => `${mc.level.getBlockState(player.state().block)}`.startsWith('Block{'))
 await check('text is an Identifier', () => { const items = java.type('net.minecraft.core.registries.BuiltInRegistries').ITEM; return `${items.getKey(items.getValue('minecraft:stone'))}` === 'minecraft:stone' })
@@ -28,7 +28,7 @@ await check('an exception has its name', async () => { const e = await error(() 
 await check('a function as a listener', async () => {
   let heard = ''
   java.type('net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents').GAME.register((message: any) => { heard = message.getString() })
-  player.command('say hello from a script')
+  player.command('tellraw @s "hello from the server"')
   return await until(() => heard.includes('hello'), 40) === true || heard
 })
 await check('the server of the world, on its thread', async () => { const server = mc.getSingleplayerServer(); return await java.run(server, server, 'isSameThread') })

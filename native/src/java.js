@@ -62,7 +62,7 @@ const write = function (key, value, computed) {
 
 // Without the names every object of the language has, which Java uses too (valueOf).
 const stand = Object.assign(Object.create(null), {
-  toString() { return __jvm.text(this.$java) },
+  toString(...args) { return args.length ? wrap(__jvm.call(this.$java, "toString", args.map(give))) : __jvm.text(this.$java) },
   toJSON() { return __jvm.text(this.$java) },
   [Symbol.iterator]() { return java.list(this)[Symbol.iterator]() },
 })

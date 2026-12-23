@@ -3,7 +3,6 @@ package dev.psychomode.jvm;
 import dev.psychomode.engine.ScriptError;
 
 import java.lang.reflect.Array;
-import java.lang.reflect.Executable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -93,10 +92,9 @@ public final class Convert {
 	}
 
 	/** How far a call's arguments are from the parameters, all together. */
-	static int cost(Executable e, List<?> args) {
-		Class<?>[] types = e.getParameterTypes();
+	static int cost(Class<?>[] types, boolean varArgs, List<?> args) {
 		int direct = types.length == args.size() ? sum(types, args, args.size()) : NO;
-		if (direct >= 0 || !e.isVarArgs() || args.size() < types.length - 1) return direct;
+		if (direct >= 0 || !varArgs || args.size() < types.length - 1) return direct;
 		int first = sum(types, args, types.length - 1);
 		if (first < 0) return NO;
 		int rest = 10;
@@ -120,10 +118,9 @@ public final class Convert {
 	}
 
 	/** The arguments for a call whose cost is not below 0. */
-	static Object[] arguments(Executable e, List<?> args) {
-		Class<?>[] types = e.getParameterTypes();
+	static Object[] arguments(Class<?>[] types, boolean varArgs, List<?> args) {
 		Object[] out = new Object[types.length];
-		boolean spread = e.isVarArgs() && (types.length != args.size() || sum(types, args, types.length) < 0);
+		boolean spread = varArgs && (types.length != args.size() || sum(types, args, types.length) < 0);
 		int n = spread ? types.length - 1 : types.length;
 		for (int i = 0; i < n; i++) out[i] = to(types[i], args.get(i));
 		if (spread) out[n] = to(types[n], args.subList(n, args.size()));

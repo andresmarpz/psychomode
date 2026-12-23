@@ -92,19 +92,13 @@ public final class Internals {
 		java("type", (a, h) -> h.type(load(a.text(0))));
 		java("member", (a, h) -> Members.byId((int) a.num(0)).method(a.text(1)));
 		java("has", (a, h) -> Members.byId((int) a.num(0)).has(a.text(1)));
-		java("get", (a, h) -> {
-			Object o = h.object(a.get(0));
-			return h.give(Members.of(o).get(o, a.text(1)));
-		});
+		java("get", (a, h) -> h.get(a.get(0), a.text(1)));
 		java("set", (a, h) -> {
 			Object o = h.object(a.get(0));
 			Members.of(o).set(o, a.text(1), h.take(a.get(2)));
 			return null;
 		});
-		java("call", (a, h) -> {
-			Object o = h.object(a.get(0));
-			return h.give(Members.of(o).call(o, a.text(1), h.take((List<?>) a.get(2))));
-		});
+		java("call", (a, h) -> h.call(a.get(0), a.text(1), (List<?>) a.get(2)));
 		java("index", (a, h) -> h.give(h.index(h.object(a.get(0)), (int) a.num(1))));
 		java("setIndex", (a, h) -> {
 			h.setIndex(h.object(a.get(0)), (int) a.num(1), h.take(a.get(2)));
@@ -138,7 +132,7 @@ public final class Internals {
 			if (b.has(0) && !(h.object(b.get(0)) instanceof Executor)) throw new ScriptError("TypeError", "java.run: the first argument must be an Executor, such as the server of a single-player world, or null");
 			return Api.work(b, b.has(0) ? (Executor) h.object(b.get(0)) : null, () -> {
 				try {
-					return Members.of(o).call(o, name, args);
+					return Members.of(o).call(o, null, name, args);
 				} catch (Throwable t) {
 					throw told(t);
 				}
