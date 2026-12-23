@@ -153,21 +153,20 @@ public final class UiApi {
 		});
 		now("memory.failed", a -> {
 			BlockPos at = a.block(0);
-			return Failures.note(memory(), dimension(a), at.getX(), at.getY(), at.getZ(), a.text(1), a.text(2), System.currentTimeMillis() / 1000);
+			return Failures.note(memory(), dimension(a, 0), at.getX(), at.getY(), at.getZ(), a.text(1), a.text(2), System.currentTimeMillis() / 1000);
 		});
 		now("memory.failure", a -> {
 			BlockPos at = a.block(0);
-			return Failures.ask(memory(), dimension(a), at.getX(), at.getY(), at.getZ(), a.text(1), System.currentTimeMillis() / 1000);
+			return Failures.ask(memory(), dimension(a, 0), at.getX(), at.getY(), at.getZ(), a.text(1), System.currentTimeMillis() / 1000);
 		});
 		now("memory.worked", a -> {
 			BlockPos at = a.block(0);
-			Failures.forget(memory(), dimension(a), at.getX(), at.getY(), at.getZ(), a.text(1));
+			Failures.forget(memory(), dimension(a, 0), at.getX(), at.getY(), at.getZ(), a.text(1));
 			return null;
 		});
 		now("places.set", a -> {
 			// What places.get gives can be put under another name, also from another dimension.
-			String there = a.get(1) instanceof Map<?, ?> m && m.get("dimension") instanceof String d ? d : null;
-			return setPlace(a.text(0), a.has(1) ? a.block(1) : player().blockPosition(), there);
+			return setPlace(a.text(0), a.has(1) ? a.block(1) : player().blockPosition(), dimension(a, 1));
 		});
 		now("places.get", a -> places().get(a.text(0)));
 		now("places.list", a -> places().list());
@@ -314,8 +313,16 @@ public final class UiApi {
 	}
 
 	/** The one that a position names, as those of places and chests do, or else where the player is. */
-	private static String dimension(Args a) {
-		return a.get(0) instanceof Map<?, ?> m && m.get("dimension") instanceof String d ? d : Items.shorten(player().level().dimension().identifier());
+	private static String dimension(Args a, int i) {
+		if (!(a.get(i) instanceof Map<?, ?> m) || !(m.get("dimension") instanceof String d)) return here();
+		// One dimension has one name, or what is noted under one is not found under the other.
+		Identifier id = Identifier.tryParse(d);
+		if (id == null || id.getPath().isEmpty()) throw new ScriptError("TypeError", "\"" + d + "\" is no dimension; they are called \"overworld\", \"the_nether\" and \"the_end\"");
+		return Items.shorten(id);
+	}
+
+	private static String here() {
+		return Items.shorten(player().level().dimension().identifier());
 	}
 
 	public static Places places() {
@@ -324,8 +331,7 @@ public final class UiApi {
 
 	/** @param dimension null for the one that the player is in */
 	public static Map<String, Object> setPlace(String name, BlockPos at, String dimension) {
-		String here = Items.shorten(player().level().dimension().identifier());
-		return places().set(name, dimension == null ? here : dimension, at.getX(), at.getY(), at.getZ(), System.currentTimeMillis() / 1000);
+		return places().set(name, dimension == null ? here() : dimension, at.getX(), at.getY(), at.getZ(), System.currentTimeMillis() / 1000);
 	}
 
 	/** Reads the memory while the world is still loading, where it holds up nothing. */

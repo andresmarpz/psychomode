@@ -37,6 +37,14 @@ await check('what failed at a place is known until it works', () => {
   memory.worked(at, 'test')
   return none === null && times === 2 && why === 'still no way' && known?.times === 2 && there === null && memory.failure(at, 'test') === null || [none, times, why, known, there]
 })
+await check('a dimension is the same with and without minecraft:', async () => {
+  const at = { x: 201, y: 101, z: 201 }, long = { ...at, dimension: 'minecraft:the_nether' }, short = { ...at, dimension: 'the_nether' }
+  memory.failed(long, 'test', 'no way')
+  const known = memory.failure(short, 'test')?.why, place = places.set('test hell', long).dimension
+  memory.worked(short, 'test')
+  const gone = memory.failure(long, 'test'), wrong = await error(() => memory.failed({ ...at, dimension: 'The Nether' }, 'test', ''))
+  return known === 'no way' && place === 'the_nether' && gone === null && wrong.includes('is no dimension') || [known, place, gone, wrong]
+})
 for (const p of places.list()) if (p.name.startsWith('test ')) places.forget(p.name)
 memory.set('areas', marked)
 done()
