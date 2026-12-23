@@ -5,8 +5,8 @@ import { fish, fly, rest, ride } from './lib.ts'
 
 await arena({ iron_sword: 1, lapis_lazuli: 10, writable_book: 1, oak_sign: 1, stone: 4 })
 command('xp set @s 40 levels', 'give @s potion[potion_contents="strong_healing"]', 'give @s shulker_box[container=[{slot:0,item:{id:"stone",count:5}}]]')
-await tick(5)
 const item = (id: string) => inventory.items().find((i) => i.id === id)
+await until(() => item('potion') && item('shulker_box') && player.state().level === 40, 60)
 await check('a potion and a filled box', () => item('potion')?.potion === 'strong_healing' && item('shulker_box')?.contents?.[0].count === 5 || inventory.items())
 await check('about an item', () => { const a = inventory.about('coal'); const b = inventory.about('iron_helmet'); return a.fuel === true && a.stack === 64 && b.worn === 'head' && b.durability === 165 && inventory.about('bread').food === 5 || [a, b] })
 await check('no such item', async () => { const e = await error(() => inventory.about('nothing')); return e.startsWith('NoItem') || e })
@@ -30,9 +30,10 @@ await check('enchants it', async () => {
   await until(() => (container.state()!.choices![0] as any).cost > 0, 20)
   const choice = container.state()!.choices![0] as any
   container.button(0)
-  await tick(5)
+  await until(() => container.state()!.items.some((i) => i.slot === 0 && i.enchantments), 60)
   await container.take(0)
   container.close()
+  await until(() => item('iron_sword')?.enchantments, 60)
   return choice.enchantment in (item('iron_sword')!.enchantments ?? {}) || [choice, item('iron_sword')]
 })
 await check('cuts stone', async () => {
@@ -68,7 +69,8 @@ await check('what the server shows', async () => {
   let bar = ''
   on('actionbar', (e) => { bar = e.text })
   command('title @s actionbar "low"')
-  await tick(8)
+  // The bar takes a moment to fill.
+  await until(() => { const h = ui.hud(); return h.bosses[0]?.progress > 0.4 && h.sidebar && h.title && h.actionbar === 'low' }, 60)
   const h = ui.hud()
   command('bossbar remove test', 'scoreboard objectives remove t')
   return h.bosses[0]?.name === 'Big One' && h.bosses[0].progress > 0.4 && h.sidebar?.title === 'Points' && h.sidebar.lines[0].text === 'Bob' && h.sidebar.lines[0].score === 7 && h.title === 'Hey' && h.actionbar === 'low' || h

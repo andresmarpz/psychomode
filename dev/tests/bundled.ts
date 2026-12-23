@@ -76,7 +76,8 @@ villager(',Offers:{Recipes:[{buy:{id:"emerald",count:9},buyB:{id:"book",count:1}
 await tick(10)
 await check('keeps a librarian who has the book', async () => {
   const t = await scripts.call('librarian', { rolls: 5 })
-  await tick(5)
+  // What was left of the payment comes back when the menu closes.
+  await until(() => inventory.count('emerald') === 55, 60)
   return t?.cost.count === 9 && inventory.count('enchanted_book') === 1 && inventory.count('emerald') === 55 || [t, inventory.items()]
 })
 await arena({ emerald: 64, book: 4, iron_axe: 1 })
