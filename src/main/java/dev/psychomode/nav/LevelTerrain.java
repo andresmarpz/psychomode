@@ -88,8 +88,8 @@ public final class LevelTerrain implements Terrain {
 		VoxelShape shape = s.getCollisionShape(level, pos);
 		double top = shape.isEmpty() ? 0 : rest(shape);
 		if (top <= 0.2) {
-			// Water that runs down over nothing holds nobody up, and its current carries one off.
-			if (fluid.is(FluidTags.WATER) && (fluid.isSource() || holds(pos.below()))) return new Cell(Kind.WATER, 0, -1, false);
+			// Water that runs down over nothing holds nobody up, carries one off and drowns who stays in it.
+			if (fluid.is(FluidTags.WATER)) return new Cell(fluid.isSource() || holds(pos.below()) ? Kind.WATER : Kind.DANGER, 0, -1, false);
 			return new Cell(s.canBeReplaced() && top == 0 ? Kind.AIR : Kind.OPEN, (float) top, ticks(s), false);
 		}
 		boolean stays = s.getBlock() instanceof DoorBlock || s.hasBlockEntity() || !fluid.isEmpty() || s.is(Blocks.ICE);

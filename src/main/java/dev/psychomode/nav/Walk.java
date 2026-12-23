@@ -48,7 +48,7 @@ public final class Walk extends Action {
 	 * be placed. {@code reach} is below 0 when it did not say.
 	 */
 	public record Order(List<BlockPos> targets, List<Placing.Want> wants, boolean anyHeight, Integer entity, double reach, boolean see, boolean exact,
-		boolean sprint, Predicate<BlockState> dig, LongSet digAt, Predicate<ItemStack> blocks, double minutes) {}
+		boolean sprint, Predicate<BlockState> dig, LongSet digAt, Predicate<ItemStack> blocks, LongSet avoid, double minutes) {}
 
 	private final Order order;
 	private List<Planner.Step> path = List.of();
@@ -168,7 +168,7 @@ public final class Walk extends Action {
 		planning = CompletableFuture.supplyAsync(() -> {
 			for (int i = 0; ; i++) {
 				try {
-					return new Planner(t, order.dig != null, blocks, order.dig != null || blocks > 0 ? 150_000 : 250_000).deepest(deepest).find(s.getX(), s.getY(), s.getZ(), goal);
+					return new Planner(t, order.dig != null, blocks, order.dig != null || blocks > 0 ? 150_000 : 250_000).deepest(deepest).avoid(order.avoid).find(s.getX(), s.getY(), s.getZ(), goal);
 				} catch (RuntimeException e) {
 					// A chunk changed while it was read.
 					if (i == 2) throw e;

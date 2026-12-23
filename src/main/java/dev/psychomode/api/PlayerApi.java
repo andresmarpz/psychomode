@@ -61,7 +61,7 @@ final class PlayerApi {
 			return start(a, new Hands.Look(block ? at.add(0.5, 0.5, 0.5) : at, null, 0, 0));
 		});
 		later("player.goTo", a -> {
-			Args.Options o = a.options(1, "reach", "see", "build", "exact", "sprint", "dig", "place", "minutes");
+			Args.Options o = a.options(1, "reach", "see", "build", "exact", "sprint", "dig", "place", "avoid", "minutes");
 			Integer entity = a.entity(0);
 			boolean anyHeight = entity == null && a.get(0) instanceof Map<?, ?> m && m.get("y") == null && m.get("x") instanceof Number && m.get("z") instanceof Number;
 			List<BlockPos> targets = List.of();
@@ -84,8 +84,13 @@ final class PlayerApi {
 			} else if (dig != null && !Boolean.FALSE.equals(dig)) {
 				digs = Boolean.TRUE.equals(dig) ? s -> true : Blocks.matching(dig);
 			}
+			LongOpenHashSet avoid = null;
+			if (o.get("avoid") instanceof List<?> l) {
+				avoid = new LongOpenHashSet();
+				for (Object at : l) if (Args.point(at) instanceof Vec3 v) avoid.add(BlockPos.containing(v).asLong());
+			}
 			return start(a, new Walk(new Walk.Order(targets, wants, anyHeight, entity, o.num("reach", -1), o.flag("see", false), o.flag("exact", false),
-				o.flag("sprint", true), digs, digAt, blocks, o.num("minutes", 10))));
+				o.flag("sprint", true), digs, digAt, blocks, avoid, o.num("minutes", 10))));
 		});
 		later("player.press", a -> {
 			List<String> keys = a.get(0) instanceof String s ? List.of(s.split("[+ ]+")) : a.get(0) instanceof List<?> l ? l.stream().map(String::valueOf).toList() : null;

@@ -82,6 +82,58 @@ public final class Sight {
 		return true;
 	}
 
+	/** Whether the player hangs in water that runs down over nothing, or stands under it with the head in it. */
+	static boolean inWaterfall(LocalPlayer p) {
+		if (!p.isInWater() || p.getAbilities().flying) return false;
+		BlockPos feet = p.blockPosition(), below = feet.below();
+		if (!runs(p, feet)) return false;
+		if (runs(p, feet.above())) return true;
+		BlockState under = p.level().getBlockState(below);
+		return !p.onGround() && !still(under) && under.getCollisionShape(p.level(), below).isEmpty();
+	}
+
+	private static boolean runs(LocalPlayer p, BlockPos at) {
+		var fluid = p.level().getFluidState(at);
+		return fluid.is(FluidTags.WATER) && !fluid.isSource();
+	}
+
+	/** The middle of a place next to the waterfall with air for the head and a floor not far down, or null. */
+	static Vec3 besideWaterfall(LocalPlayer p) {
+		BlockPos feet = p.blockPosition();
+		Vec3 best = null;
+		for (Direction d : Direction.Plane.HORIZONTAL) {
+			BlockPos at = feet.relative(d);
+			// At the bottom the water runs on over the floor, but no longer over the head.
+			boolean shallow = runs(p, at) && p.level().getBlockState(at).getCollisionShape(p.level(), at).isEmpty() && !p.level().getBlockState(at.below()).getCollisionShape(p.level(), at.below()).isEmpty();
+			if (!clear(p, at) && !shallow || !clear(p, at.above())) continue;
+			for (int down = 1; down <= 3; down++) {
+				BlockPos floor = at.below(down);
+				if (clear(p, floor)) continue;
+				Vec3 middle = Vec3.atBottomCenterOf(at);
+				boolean holds = p.level().getFluidState(floor).isEmpty();
+				if (holds && (best == null || middle.distanceToSqr(p.position()) < best.distanceToSqr(p.position()))) best = middle;
+				break;
+			}
+		}
+		return best;
+	}
+
+	private static boolean clear(LocalPlayer p, BlockPos at) {
+		BlockState s = p.level().getBlockState(at);
+		return s.getFluidState().isEmpty() && s.getCollisionShape(p.level(), at).isEmpty();
+	}
+
+	/** Whether lava is what the water would carry the player down to. */
+	static boolean lavaBelow(LocalPlayer p) {
+		BlockPos.MutableBlockPos at = p.blockPosition().mutable();
+		for (int i = 0; i < 64; i++) {
+			BlockState s = p.level().getBlockState(at.move(Direction.DOWN));
+			if (s.getFluidState().is(FluidTags.LAVA)) return true;
+			if (still(s) || !s.getCollisionShape(p.level(), at).isEmpty()) return false;
+		}
+		return false;
+	}
+
 	/** Water that catches a fall; what runs down an edge may end in the air. */
 	private static boolean still(BlockState s) {
 		return s.getFluidState().is(FluidTags.WATER) && s.getFluidState().isSource();

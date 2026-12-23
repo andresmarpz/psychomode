@@ -25,6 +25,16 @@ for (const [x, z] of [[198, 206], [206, 206], [206, 201], [202, 206]]) {
 await check('builds in it', async () => { const r = await player.build([at(202, 116, 205), at(203, 116, 206)].map((b) => ({ ...b, block: 'cobblestone' })), { patience: 6 }); await tick(20); return r.left === 0 && player.pos().y > 115.9 || [r, here()] })
 command('fill 198 116 200 206 116 206 air')
 
+// One column of water that falls 24 blocks, and nothing to stand on beside it.
+await arena({ dirt: 32 })
+const inFall = async () => { command('effect give @s instant_health 1 10', 'tp @s 200.5 115 200.5'); await tick(10); return player.pos().y > 105 && player.state().inWater }
+command('fill 199 125 199 201 125 201 stone', 'setblock 200 125 200 water')
+await until(() => world.is(at(200, 101, 200), 'water'), 400)
+await check('gets out of a waterfall', async () => { const was = await inFall(); await player.goTo(at(206, 101, 206), { place: 'dirt', minutes: 0.6 }); return was && hp() === 20 && player.pos().y === 101 || [was, here()] })
+await check('and also while it only waits', async () => { const was = await inFall(); await tick(400); return was && hp() === 20 && player.pos().y < 103 || [was, here()] })
+command('fill 199 125 199 201 125 201 air')
+await tick(100)
+
 await arena({ diamond_pickaxe: 1, dirt: 10 })
 command('fill 200 101 200 200 109 200 stone', 'tp @s 200.5 110 200.5')
 await settled()
@@ -44,6 +54,10 @@ await check('goes on to a floor it has to put up', async () => {
   const { x, y, z } = player.state().block
   return `${x} ${y} ${z}` === '201 105 201' || here()
 })
+
+await arena()
+command('fill 199 101 199 201 110 201 glass', 'fill 200 101 200 200 110 200 water', 'tp @s 200.5 101 200.5')
+await check('comes up for air while it waits', async () => { await player.look({ yaw: 0 }); await tick(420); return hp() === 20 || here() })
 
 await arena({ stone: 16 })
 command('fill 199 101 199 201 101 201 hopper', 'tp @s 200.5 102 200.5')

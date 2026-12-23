@@ -7,6 +7,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -146,6 +147,7 @@ public final class Body {
 			return;
 		}
 		coasting = 12;
+		recent = turns.holder();
 		keys.clear();
 		for (Action a : turns.actions()) {
 			// One before it may have ended it.
@@ -174,7 +176,7 @@ public final class Body {
 				turns.end(a, e);
 			}
 		}
-		if (p != null && !keys.walks() && Sight.slidesOff(p)) keys.sneak();
+		if (p != null) reflexes(p, !keys.walks());
 		keys.apply();
 		turns.settle();
 		if (turns.holder() == null) coast(p);
@@ -258,10 +260,36 @@ public final class Body {
 
 	/** Lets go of everything, but not while the last steps would still carry it over an edge. */
 	private void coast(LocalPlayer p) {
-		if (coasting == 0) return;
+		// A script that waits between two actions still looks after the body, unless the player moves it.
+		boolean waits = recent != null && recent.alive() && p != null && !p.isDeadOrDying() && MC.gui.screen() == null && !keys.playerMoves();
+		if (coasting == 0 && !waits && !reflex) return;
+		boolean before = reflex;
+		reflex = false;
 		keys.clear();
-		if (--coasting > 0 && p != null && Sight.slidesOff(p)) keys.sneak();
-		keys.apply();
+		if (p != null && (coasting > 1 || waits)) reflex = reflexes(p, true);
+		if (coasting > 0 || before || reflex) keys.apply();
+		if (coasting > 0) coasting--;
+	}
+
+	/** The script that moved last. */
+	private Run recent;
+	private boolean reflex;
+
+	/** Not over an edge, out of a waterfall, and up for air, whatever else it is busy with. True when something had to be done. */
+	private boolean reflexes(LocalPlayer p, boolean stands) {
+		if (Sight.inWaterfall(p)) {
+			// Swimming only keeps it hanging in there until it drowns: aside where there is a floor, or else down with the water.
+			keys.clear();
+			Vec3 out = Sight.besideWaterfall(p);
+			if (out != null) keys.walk(p, out.x - p.getX(), out.z - p.getZ());
+			else if (Sight.lavaBelow(p)) keys.jump();
+			else keys.sneak();
+			return true;
+		}
+		boolean slides = stands && Sight.slidesOff(p), breath = p.isUnderWater() && p.getAirSupply() < p.getMaxAirSupply() / 2;
+		if (slides) keys.sneak();
+		if (breath) keys.jump();
+		return slides || breath;
 	}
 
 	public void frame(LocalPlayer p, float partial, double dt) {
