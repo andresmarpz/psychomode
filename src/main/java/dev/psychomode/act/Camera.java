@@ -6,8 +6,8 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Turns the head as a hand on a mouse does: each frame, speeding up and slowing down (a critically damped spring), by
- * the same call the mouse uses. The target may move, and may change at any time, without a jerk.
+ * Turns the head as a hand on a mouse does: each frame, speeding up and slowing down ({@link Wrist}), by the same call the
+ * mouse uses. The target may move, and may change at any time, without a jerk.
  */
 public final class Camera {
 	private Action owner;
@@ -15,8 +15,9 @@ public final class Camera {
 	private Vec3 point;
 	private float yaw;
 	private float pitch;
-	private double yawSpeed;
-	private double pitchSpeed;
+	private final Wrist wrist = new Wrist();
+	/** Of the last frame. After a pause, a menu or the player's own mouse no speed is left. */
+	private long moved;
 
 	/** Looks at a point until {@link #free}; a lower priority than the current owner's is ignored. */
 	public boolean aim(Action by, int priority, Vec3 at) {
@@ -40,13 +41,20 @@ public final class Camera {
 		return true;
 	}
 
+	/** The view then comes to rest by itself. */
 	public void free(Action by) {
 		if (owner == by) owner = null;
 	}
 
+	/** Whoever had it: the view comes to rest by itself. */
+	public void rest() {
+		owner = null;
+	}
+
+	/** At once, for the player's own mouse. */
 	public void stop() {
 		owner = null;
-		yawSpeed = pitchSpeed = 0;
+		wrist.stop();
 	}
 
 	public boolean active() {
@@ -80,24 +88,20 @@ public final class Camera {
 
 	/** One frame of {@code dt} seconds. */
 	public void frame(LocalPlayer p, float partial, double dt) {
-		if (owner == null || dt <= 0) return;
+		long now = System.nanoTime();
+		if (now - moved > 250_000_000) wrist.stop();
+		moved = now;
+		if (owner == null && wrist.speed() == 0 || dt <= 0) return;
 		dt = Math.min(dt, 0.1);
-		float[] t = target(p, partial);
-		double w = Config.get().cameraSpeed;
-		double dYaw = step(Mth.wrapDegrees(t[0] - p.getYRot()), w, dt, true);
-		double dPitch = step(Math.clamp(t[1], -90f, 90f) - p.getXRot(), w, dt, false);
-		p.turn(dYaw / 0.15, dPitch / 0.15);
-	}
-
-	/** The exact motion of the spring over {@code dt}, so it is the same at any frame rate. */
-	private double step(double error, double w, double dt, boolean isYaw) {
-		double v = isYaw ? yawSpeed : pitchSpeed;
-		double decay = Math.exp(-w * dt);
-		double b = w * error - v;
-		double moved = error - (error + b * dt) * decay;
-		double speed = (v + w * b * dt) * decay;
-		if (isYaw) yawSpeed = speed;
-		else pitchSpeed = speed;
-		return moved;
+		double speed = Config.get().cameraSpeed;
+		// Near the zenith the picture turns less than the yaw does.
+		double flat = Math.max(0.25, Math.cos(Math.toRadians(p.getXRot())));
+		double[] by;
+		if (owner == null) by = wrist.rest(dt, speed);
+		else {
+			float[] t = target(p, partial);
+			by = wrist.towards(Mth.wrapDegrees(t[0] - p.getYRot()) * flat, Math.clamp(t[1], -90f, 90f) - p.getXRot(), dt, speed);
+		}
+		p.turn(by[0] / flat / 0.15, by[1] / 0.15);
 	}
 }

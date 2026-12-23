@@ -93,12 +93,16 @@ public final class Body {
 	/** The player has the controls: everything stands still until this is called with false. */
 	public void pause(boolean paused) {
 		this.paused = paused;
-		if (paused) letGo();
+		if (!paused) return;
+		letGo();
+		// The mouse is theirs at once.
+		camera.stop();
 	}
 
+	/** Nobody has it any more. The view comes to rest by itself, as it does after each action. */
 	private void letGo() {
 		keys.release();
-		camera.stop();
+		camera.rest();
 	}
 
 	// ---------- who holds it ----------

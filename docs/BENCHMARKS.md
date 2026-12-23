@@ -37,7 +37,9 @@ What a watcher sees, measured in each frame by `dev/bench/motion.ts`, at 1x in a
 | Date | Commit | Job | Runs | Seconds | Fastest | Hardest | Jumps | Back | Lock | Short keys | Stops |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 2026-12-23 | `aea811c` | Walk with turns, steps and a gap | 3 | 22.7 to 22.9 | 1324 | 39 to 44 | 6, 7, 6 | 10, 10, 11 | 0 % | 19, 18, 19 of 52 | 2, 3, 1 |
+| 2026-12-23 | `ffe1c3c`, softer turning | Walk with turns, steps and a gap | 3 | 22.9 to 25.3 | 720 | 10 to 15 | 0, 0, 0 | 13, 12, 12 | 0 % | 17, 16, 15 of 47 to 49 | 1, 1, 2 |
 | 2026-12-23 | `aea811c` | Wall, 8 by 4 | 3 | 15.3 to 17.0 | 1471 | 43 to 47 | 16, 17, 16 | 20, 17, 22 | 0 % | 14, 12, 14 of 30 | 4, 4, 4 |
+| 2026-12-23 | `ffe1c3c`, softer turning | Wall, 8 by 4 | 3 | 14.0 | 720 | 10 to 12 | 0, 0, 0 | 17, 18, 19 | 0 % | 11, 11, 11 of 29 | 4, 4, 4 |
 | 2026-12-23 | `aea811c` | Gather 9 logs | 3 | 14.8 to 15.6 | 1039 | 24 to 31 | 6, 5, 2 | 1, 1, 0 | 0 % | 1, 3, 2 of 13 | 0, 0, 0 |
 | 2026-12-23 | `aea811c` | Organise 6 chests | 3 | 18.0 to 18.5 | 1344 | 39 to 44 | 17, 17, 17 | 0, 0, 0 | 0 % | 7, 8, 6 of 37 | 0, 0, 0 |
 | 2026-12-23 | `aea811c` | Guard, two zombies, 9 health | 6 | 5.5 to 5.8 | 857 | 20 to 26 | 3, 2, 2, 1, 7, 3 | 9, 8, 9, 12, 7, 11 | 0 to 8 % | all of 2 to 4 | 1, 1, 1, 2, 1, 3 |
