@@ -48,9 +48,9 @@ async function standIn() {
   return { asked, url: `http://127.0.0.1:${server.address().port}/v1`, close: () => { server.closeAllConnections(); server.close() } }
 }
 
-/** @param at an empty folder for it; `mcp` its MCP servers; `folders` the names of the projects it has */
-export async function start(at, mcp, folders = ['one']) {
-  rmSync(at, { recursive: true, force: true })
+/** @param at an empty folder for it; `mcp` its MCP servers; `folders` the names of the projects it has; `keep`: it goes on with what is there */
+export async function start(at, mcp, folders = ['one'], keep = false) {
+  if (!keep) rmSync(at, { recursive: true, force: true })
   const model = await standIn(), port = await freePort()
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/OPENCODE|RUNE|XDG|CLAUDE|ANTHROPIC|OPENAI|_KEY$|TOKEN/i.test(k)))
   for (const k of ['CONFIG', 'DATA', 'STATE', 'CACHE']) mkdirSync((env[`XDG_${k}_HOME`] = join(at, k.toLowerCase())), { recursive: true })

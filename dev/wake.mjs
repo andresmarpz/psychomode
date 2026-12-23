@@ -30,7 +30,8 @@ async function setting(on) {
   if (r?.result !== on) throw new Error(`the setting is ${JSON.stringify(r)}`)
 }
 
-const oc = await start(join(tmpdir(), 'opencode', `wake-${process.pid}`), { psychomode: { type: 'local', command: [proxy] } }, ['one', 'two'])
+const open = (keep) => start(join(tmpdir(), 'opencode', `wake-${process.pid}`), { psychomode: { type: 'local', command: [proxy] } }, ['one', 'two'], keep)
+let oc = await open(false)
 const woken = () => oc.asked.filter((q) => q.user.startsWith('WOKEN') && q.answer === undefined)
 /** Starts a script that fails after a while, as an agent that does not wait or one that does. */
 const fail = (text, wait, folder) => oc.code(`return await tools.psychomode.run({ name: 'faller', wait: ${wait}, code: ${JSON.stringify(`// @background\nawait tick(20)\nthrow new Error('${text}')`)} })`, folder)
@@ -116,6 +117,15 @@ try {
   await check('and a death, together with what it did to the script', async () => {
     const e = await next(() => begin('walker', "await tick(20)\nplayer.command('kill @s')\nawait tick(5)\nawait player.goTo({ x: 300, y: 100, z: 300 })"))
     return e[0]?.kind === 'death' && e[0].script === 'Walker' && /^the character died at -?\d+ -?\d+ -?\d+$/.test(e[0].text) || e
+  })
+  await check('what happened while OpenCode was closed comes when it is open again', async () => {
+    await oc.stop()
+    await tool('run', { name: 'faller', wait: 0, code: "// @background\nawait tick(20)\nthrow new Error('while nobody looked')" })
+    await sleep(8000)
+    oc = await open(true)
+    await until(() => woken().length, 120)
+    await sleep(6000)
+    return woken().length === 1 && woken()[0].user.includes('while nobody looked') || woken()
   })
 } finally {
   await setting(false).catch(() => {})
