@@ -77,6 +77,46 @@ try {
     await sleep(9000)
     return r.state === 'failed' && woken().length === before || [r, woken().slice(before)]
   })
+  /** What the next event has, once everything has gone quiet. The most a minute allows are three, so it may take that long. */
+  const next = async (what, folder) => {
+    const before = woken().length
+    await what()
+    if (!await until(() => woken().length > before, 75)) return 'nothing came'
+    await sleep(6000)
+    const m = woken().slice(before).map((q) => JSON.parse(q.user.match(/```json\n(.*)\n```/s)[1]).data.events)
+    return m.length === 1 ? m[0] : m
+  }
+  const begin = (name, code) => oc.code(`return await tools.psychomode.run({ name: '${name}', wait: 0, code: ${JSON.stringify(code)} })`)
+  const set = async (code) => { const { structuredContent: r } = await tool('run', { name: 'setting', wait: 10, code: `// @internals\n// @background\n${code}\ntrue` }); if (r?.result !== true) throw new Error(JSON.stringify(r)) }
+  await check('a question nobody hears does, and its answer goes on', async () => {
+    const e = await next(() => begin('asker', "// @background\nawait tick(20)\nawait agent.ask('Which way?', { seconds: 100, otherwise: 'none', data: { n: 1 } })"))
+    const id = e[0]?.text?.match(/^question (\d+), open for 100 s: Which way\? \{"n":1\}$/)?.[1]
+    if (e.length !== 1 || e[0].kind !== 'question' || !id) return e
+    const r = await oc.code(`return await tools.psychomode.answer({ question: ${id}, answer: 'left', wait: 5 })`)
+    return r.state === 'done' && r.result === 'left' || r
+  })
+  await check('a question that was answered in time by itself does not', async () => {
+    const before = woken().length
+    await begin('asker', "// @background\nawait tick(20)\nawait agent.ask('And now?', { seconds: 1, otherwise: 'none' })")
+    await sleep(9000)
+    return woken().length === before || woken().slice(before)
+  })
+  await check('so does a script that gets nowhere, once, and one with no progress to tell does not', async () => {
+    await set("java.type('dev.psychomode.agent.Progress').stuck = 6000")
+    const e = await next(async () => { await begin('waiter', '// @background\nawait forever()'); await begin('worker', "// @background\nui.status('0 of 9', 0)\nfor (let i = 0; ; i++) { ui.status('looking ' + i, 0); await tick(10) }") })
+    await sleep(15000)
+    return e.length === 1 && e[0].kind === 'stuck' && e[0].script === 'Worker' && /^no progress for \d+ s, at 0 %: looking/.test(e[0].text) || e
+  })
+  await tool('stop', {})
+  await check('and the end of a long job, with what it gave', async () => {
+    await set("java.type('dev.psychomode.agent.Wake').worth = 1500")
+    const e = await next(() => begin('builder', '// @background\nawait tick(60);\n({ placed: 24 })'))
+    return e.length === 1 && e[0].kind === 'finished' && /^after \d+ s: \{"placed":24\}$/.test(e[0].text) || e
+  })
+  await check('and a death, together with what it did to the script', async () => {
+    const e = await next(() => begin('walker', "await tick(20)\nplayer.command('kill @s')\nawait tick(5)\nawait player.goTo({ x: 300, y: 100, z: 300 })"))
+    return e[0]?.kind === 'death' && e[0].script === 'Walker' && /^the character died at -?\d+ -?\d+ -?\d+$/.test(e[0].text) || e
+  })
 } finally {
   await setting(false).catch(() => {})
   await oc.stop()

@@ -101,8 +101,7 @@ class WakeTest {
 		wake.happened(Kind.FAILED, "gather", "no way", 101);
 		later(5);
 		assertNull(ask("a"));
-		wake.happened(Kind.FINISHED, "gather", "done", 102);
-		wake.known(102);
+		wake.well("gather");
 		wake.happened(Kind.FAILED, "gather", "no way", 103);
 		later(5);
 		assertEquals(1, ask("a").size());

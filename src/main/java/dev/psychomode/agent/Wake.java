@@ -3,6 +3,8 @@ package dev.psychomode.agent;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.psychomode.Config;
+import dev.psychomode.Psychomode;
+import dev.psychomode.script.Run;
 
 import java.time.Instant;
 import java.util.ArrayDeque;
@@ -42,6 +44,21 @@ public final class Wake {
 	/** Something happened in this game. While the player has it turned off nothing is even noted. */
 	public static void tell(Kind kind, String script, String text, Object of) {
 		if (Config.get().agents && Config.get().wake) GAME.happened(kind, script, text, of);
+	}
+
+	/** The character died while a script of an agent had it. When the player plays, they know. */
+	public static void died(String where) {
+		if (Psychomode.scripts().paused()) return;
+		Psychomode.scripts().alive().stream().filter(r -> r.agents).findFirst().ifPresent(r -> tell(Kind.DEATH, r.name, "the character died at " + where, r));
+	}
+
+	/** So long a script has to run for its end to be worth a turn, in milliseconds. */
+	public static long worth = 2 * 60_000;
+
+	/** A script of an agent has ended well. */
+	public static void ended(Run run) {
+		GAME.well(run.name);
+		if (run.ended - run.started >= worth) tell(Kind.FINISHED, run.name, "after " + (run.ended - run.started) / 1000 + " s: " + Report.tree(run.result), run);
 	}
 
 	/** Waits up to so many seconds for something to tell a watch. */
@@ -116,7 +133,6 @@ public final class Wake {
 	public synchronized void happened(Kind kind, String script, String text, Object of) {
 		long now = clock.getAsLong();
 		String cut = text.length() > TEXT ? text.substring(0, TEXT) + "…" : text;
-		if (kind == Kind.FINISHED) failures.remove(script);
 		if (kind == Kind.FAILED) {
 			// A script that is started again and again and fails the same way is one event, until something changes.
 			Event before = failures.get(script);
@@ -129,6 +145,11 @@ public final class Wake {
 		if (kind == Kind.FAILED) failures.put(script, e);
 		events.addLast(e);
 		if (events.size() > KEPT) events.removeFirst();
+	}
+
+	/** A script ended well, so when it fails again that is something new. */
+	public synchronized void well(String script) {
+		failures.remove(script);
 	}
 
 	/** An agent knows of it, or it does not matter any more. */

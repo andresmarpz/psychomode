@@ -256,6 +256,7 @@ final class Tools {
 		// They wake an agent once, but are told as long as they are open.
 		for (var q : open) {
 			told.questions.add(q.id());
+			Wake.GAME.known(q.id());
 			JsonObject question = new JsonObject();
 			question.addProperty("id", q.id());
 			question.addProperty("seconds", Math.max(0, (q.until() - System.currentTimeMillis()) / 1000));
@@ -264,10 +265,8 @@ final class Tools {
 			questions.add(question);
 		}
 		out.add("questions", questions);
-		if (!run.alive()) {
-			told.ends.add(run);
-			Wake.GAME.known(run);
-		}
+		if (!run.alive()) told.ends.add(run);
+		Wake.GAME.known(run);
 		if (run.state() == Run.State.DONE) Report.result(out, run.result, told.blocks.contains(run));
 		if (run.state() == Run.State.FAILED) {
 			JsonObject error = new JsonObject();

@@ -26,6 +26,9 @@ public abstract class Questions<R> {
 
 	protected abstract void resolve(long call, Object answer);
 
+	/** It is not open any more, whatever the reason. */
+	protected void closed(int id) {}
+
 	public final Question<R> ask(R run, long call, String text, Object data, Object otherwise, long until) {
 		if (open.values().stream().filter(o -> o.run == run).count() >= MOST) throw new ScriptError("TooMany", "this script has " + MOST + " open questions; wait for their answers with await");
 		Question<R> q = new Question<>(++last, run, call, text, data, otherwise, until);
@@ -65,6 +68,7 @@ public abstract class Questions<R> {
 		open.remove(q.id);
 		ended.put(q.id, why);
 		ended.remove(q.id - 200);
+		closed(q.id);
 	}
 
 	public final List<Question<R>> open() {

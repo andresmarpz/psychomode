@@ -2,6 +2,7 @@ package dev.psychomode;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.psychomode.act.Body;
+import dev.psychomode.agent.Progress;
 import dev.psychomode.agent.Bridge;
 import dev.psychomode.api.AgentApi;
 import dev.psychomode.api.Events;
@@ -144,6 +145,7 @@ public final class Psychomode implements ClientModInitializer {
 		if (scripts.alive().isEmpty()) return;
 		AgentApi.questions().tick(System.currentTimeMillis());
 		Events.tick(mc.player);
+		Progress.tick();
 		Engine.pump(false, TICK_BUDGET);
 	}
 

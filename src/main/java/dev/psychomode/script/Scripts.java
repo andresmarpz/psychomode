@@ -295,6 +295,7 @@ public final class Scripts implements Engine.Host {
 		if (run == null) return;
 		run.result = Internals.readable(run, value);
 		run.end(ok ? Run.State.DONE : Run.State.FAILED);
+		if (ok && run.agents) Wake.ended(run);
 		if (!ok) {
 			run.error = describe(value);
 			run.log(2, run.error);

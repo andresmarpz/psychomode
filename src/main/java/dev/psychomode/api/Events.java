@@ -89,7 +89,9 @@ public final class Events {
 		if (p.isDeadOrDying() && !dead) {
 			emit("death", () -> PlayerApi.pos(p.position()));
 			BlockPos at = p.blockPosition();
-			Psychomode.scripts().news("the character died at " + at.getX() + " " + at.getY() + " " + at.getZ());
+			String where = at.getX() + " " + at.getY() + " " + at.getZ();
+			Psychomode.scripts().news("the character died at " + where);
+			dev.psychomode.agent.Wake.died(where);
 		}
 		dead = p.isDeadOrDying();
 		if (p.containerMenu != menu) {

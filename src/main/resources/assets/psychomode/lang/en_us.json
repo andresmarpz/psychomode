@@ -40,7 +40,7 @@
   "psychomode.settings.agents": "AI Agents",
   "psychomode.settings.agents.help": "Lets AI agents on this computer that you have set up write and run scripts.",
   "psychomode.settings.wake": "Wake Agents",
-  "psychomode.settings.wake.help": "Lets a question, a death or a script that failed, is stuck or has finished a long job start an AI agent when none is waiting. Your agent's app has to be set up for it. Each time costs a turn of its model; at most 3 a minute and 20 an hour.",
+  "psychomode.settings.wake.help": "Starts an AI agent when a script has a question for one, or when a script that an agent started dies, fails, is stuck or ends a long job, and no agent is waiting for it. Your agent's app has to be set up for it. Each time costs a turn of its model; at most 3 a minute and 20 an hour.",
   "psychomode.settings.internals": "Script Internals",
   "psychomode.settings.internals.help": "Lets scripts marked \"Internals\" use all of Minecraft and Java, as a mod does. The others reach only the game, whatever this says.",
   "psychomode.settings.internals.confirm": "Allow script internals?",

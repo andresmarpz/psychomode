@@ -7,6 +7,7 @@ import com.google.gson.JsonSerializer;
 import dev.psychomode.Config;
 import dev.psychomode.Psychomode;
 import dev.psychomode.agent.Questions;
+import dev.psychomode.agent.Wake;
 import dev.psychomode.engine.Engine;
 import dev.psychomode.engine.ScriptError;
 import dev.psychomode.script.Run;
@@ -26,6 +27,11 @@ public final class AgentApi {
 		protected void resolve(long call, Object answer) {
 			Engine.resolve(call, answer);
 		}
+
+		@Override
+		protected void closed(int id) {
+			Wake.GAME.known(id);
+		}
 	};
 
 	public static Questions<Run> questions() {
@@ -44,6 +50,7 @@ public final class AgentApi {
 			long wait = (long) (Math.clamp(o.num("seconds", 0), 0, LONGEST) * 1000);
 			var q = QUESTIONS.ask(a.run(), a.call(), text, o.get("data"), o.get("otherwise"), System.currentTimeMillis() + wait);
 			Psychomode.scripts().log(a.run().id(), 0, "asks (question " + q.id() + "): " + with(text, q.data()));
+			Wake.tell(Wake.Kind.QUESTION, a.run().root().name, "question " + q.id() + ", open for " + wait / 1000 + " s: " + with(text, q.data()), q.id());
 			return Engine.PENDING;
 		});
 		now("agent.tell", a -> {
