@@ -1,16 +1,19 @@
 # Builds the native parts for each system, then one jar with all of them, then tries that jar on each system.
-# The repository is private, so minutes cost money: a native part is built only when its sources changed, and macOS,
-# which costs the most, only in a run started by hand. The game never runs here.
+# The repository is private, so minutes cost money: a native part is built only when its sources changed. A push builds
+# for Linux only, as Windows is built and tested on the computers the mod is written on; Windows follows once a day and in
+# runs started by hand, macOS, which costs the most, only by hand and when asked for. The game never runs here.
 name: CI
 
 on:
   push:
     branches: [main, release]
-    paths-ignore: ['docs/**', '*.md', 'dev/bench/**']
+    paths-ignore: ['docs/**', '**.md', 'dev/bench/**']
+  schedule:
+    - cron: '23 4 * * *'
   workflow_dispatch:
     inputs:
       macos:
-        description: Build for macOS too (costs ten times as much)
+        description: Build for macOS too, which costs the most
         type: boolean
         default: false
 
@@ -18,7 +21,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # A push doesn't stop the daily run or one started by hand.
+  group: ci-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 env:
@@ -27,22 +31,35 @@ env:
   MACOSX_DEPLOYMENT_TARGET: '11.0'
 
 jobs:
+  # The daily run ends here when nothing was committed since the last one.
+  changed:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      commits: ${{ steps.look.outputs.commits }}
+    steps:
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          since=$(date -u -d '25 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          commits=$(gh api "repos/$GITHUB_REPOSITORY/commits?since=$since&per_page=1" --jq length)
+          echo "commits=$commits" >> "$GITHUB_OUTPUT"
+
   native:
     name: native ${{ matrix.platform }}
+    needs: changed
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.changed.outputs.commits == '1') }}
     strategy:
       fail-fast: false
       matrix:
         # Linux on an old system, as the library needs at least the C library it was built with.
         include: >-
-          ${{ fromJSON(inputs.macos && '[
-            { "platform": "linux-x86_64", "runner": "ubuntu-22.04", "target": "x86_64-unknown-linux-gnu", "engine": "libpsychomode.so", "proxy": "psychomode-mcp", "minutes": 60 },
-            { "platform": "windows-x86_64", "runner": "windows-2025", "target": "x86_64-pc-windows-msvc", "engine": "psychomode.dll", "proxy": "psychomode-mcp.exe", "minutes": 60 },
-            { "platform": "macos-aarch64", "runner": "macos-15", "target": "aarch64-apple-darwin", "engine": "libpsychomode.dylib", "proxy": "psychomode-mcp", "minutes": 30 },
-            { "platform": "macos-x86_64", "runner": "macos-15", "target": "x86_64-apple-darwin", "engine": "libpsychomode.dylib", "proxy": "psychomode-mcp", "minutes": 30 }
-          ]' || '[
-            { "platform": "linux-x86_64", "runner": "ubuntu-22.04", "target": "x86_64-unknown-linux-gnu", "engine": "libpsychomode.so", "proxy": "psychomode-mcp", "minutes": 60 },
-            { "platform": "windows-x86_64", "runner": "windows-2025", "target": "x86_64-pc-windows-msvc", "engine": "psychomode.dll", "proxy": "psychomode-mcp.exe", "minutes": 60 }
-          ]') }}
+          ${{ fromJSON(format('[{0}{1}{2}]',
+          '{ "platform": "linux-x86_64", "runner": "ubuntu-22.04", "target": "x86_64-unknown-linux-gnu", "engine": "libpsychomode.so", "proxy": "psychomode-mcp", "minutes": 60 }',
+          github.event_name != 'push' && ', { "platform": "windows-x86_64", "runner": "windows-2025", "target": "x86_64-pc-windows-msvc", "engine": "psychomode.dll", "proxy": "psychomode-mcp.exe", "minutes": 60 }' || '',
+          inputs.macos && ', { "platform": "macos-aarch64", "runner": "macos-15", "target": "aarch64-apple-darwin", "engine": "libpsychomode.dylib", "proxy": "psychomode-mcp", "minutes": 30 }, { "platform": "macos-x86_64", "runner": "macos-15", "target": "x86_64-apple-darwin", "engine": "libpsychomode.dylib", "proxy": "psychomode-mcp", "minutes": 30 }' || '')) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.minutes }}
     defaults:
@@ -66,6 +83,7 @@ jobs:
             native/target
             native/mcp/target
           key: cargo-${{ matrix.platform }}-${{ env.RUST }}-${{ hashFiles('native/Cargo.lock', 'native/mcp/Cargo.lock') }}
+          restore-keys: cargo-${{ matrix.platform }}-${{ env.RUST }}-${{ hashFiles('native/Cargo.lock', 'native/mcp/Cargo.lock') }}-part-
       - if: steps.built.outputs.cache-hit != 'true'
         run: |
           rustup toolchain install "$RUST" --profile minimal --target ${{ matrix.target }}
@@ -90,7 +108,7 @@ jobs:
           cp native/target/${{ matrix.target }}/release/${{ matrix.engine }} native/mcp/target/${{ matrix.target }}/release/${{ matrix.proxy }} dist/${{ matrix.platform }}/
           ls -l dist/${{ matrix.platform }}
       # Also after a failed test, or the next try compiles all of it again.
-      - if: always() && steps.built.outputs.cache-hit != 'true' && steps.compiled.outputs.cache-hit != 'true'
+      - if: ${{ !cancelled() && steps.compiled.outcome == 'success' && steps.compiled.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: |
@@ -99,6 +117,16 @@ jobs:
             native/target
             native/mcp/target
           key: ${{ steps.compiled.outputs.cache-primary-key }}
+      # A newer push stopped it: the next run goes on from here. Under a name of its own, as a cache can't be replaced.
+      - if: ${{ cancelled() && steps.compiled.outcome == 'success' && steps.compiled.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/target
+            native/mcp/target
+          key: ${{ steps.compiled.outputs.cache-primary-key }}-part-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@v7
         with:
           name: native-${{ matrix.platform }}
@@ -108,6 +136,8 @@ jobs:
 
   jar:
     needs: native
+    # Said outright, as a skipped "changed" would skip this too.
+    if: ${{ !cancelled() && needs.native.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -146,10 +176,11 @@ jobs:
   try:
     name: try on ${{ matrix.runner }}
     needs: jar
+    if: ${{ !cancelled() && needs.jar.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON(inputs.macos && '["ubuntu-22.04", "windows-2025", "macos-15", "macos-15-intel"]' || '["ubuntu-22.04", "windows-2025"]') }}
+        runner: ${{ fromJSON(format('["ubuntu-22.04"{0}{1}]', github.event_name != 'push' && ', "windows-2025"' || '', inputs.macos && ', "macos-15", "macos-15-intel"' || '')) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     steps:
