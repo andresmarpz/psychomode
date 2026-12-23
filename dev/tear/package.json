@@ -1,0 +1,12 @@
+{
+  "name": "psychomode-tear",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node run.mjs"
+  },
+  "devDependencies": {
+    "@anomaly/tear": "^0.4.0",
+    "bun": "^1.5.0"
+  }
+}

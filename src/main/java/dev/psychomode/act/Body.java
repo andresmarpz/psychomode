@@ -8,46 +8,60 @@ import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen;
 import net.minecraft.client.player.LocalPlayer;
 
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Deque;
-import java.util.Iterator;
-import java.util.List;
-
-/**
- * The character, shared by all scripts. One script holds it at a time: by {@code body.take}, or for as long as an
- * action of its runs. A script with a higher priority interrupts one with a lower: that one stands still until the
- * character is back. Scripts that wait for one another, by {@code scripts.call}, hold it together.
- */
+/** The character, shared by all scripts; {@link Turns} says whose it is. */
 public final class Body {
 	public final Keys keys = new Keys();
 	public final Camera camera = new Camera();
 
-	private static final class Hold {
-		final Run run;
-		final int priority;
-		/** Who has taken it by {@code body.take}, once for each time; empty when only actions hold it. */
-		final List<Run> taken = new ArrayList<>();
-		final List<Action> actions = new ArrayList<>();
-
-		Hold(Run run, int priority) {
-			this.run = run.root();
-			this.priority = priority;
-		}
-
-		boolean by(Run other) {
-			return run == other.root();
-		}
-	}
-
-	private record Taking(Run run, int priority, long call) {}
-
 	private static final Minecraft MC = Minecraft.getInstance();
 
-	private Hold holder;
-	private final Deque<Hold> interrupted = new ArrayDeque<>();
-	private final List<Taking> taking = new ArrayList<>();
-	private final List<Action> waiting = new ArrayList<>();
+	private final Turns<Run, Action> turns = new Turns<>() {
+		@Override
+		protected Run root(Run run) {
+			return run.root();
+		}
+
+		@Override
+		protected Run run(Action action) {
+			return action.run;
+		}
+
+		@Override
+		protected long call(Action action) {
+			return action.call;
+		}
+
+		@Override
+		protected int uses(Action action) {
+			return action.uses;
+		}
+
+		@Override
+		protected void still(Run root, boolean still) {
+			root.hold(still);
+		}
+
+		@Override
+		protected void resolve(long call, Object result) {
+			Engine.resolve(call, result);
+		}
+
+		@Override
+		protected void begun(Action action) {
+			if (MC.player != null) action.begun(MC.player);
+		}
+
+		@Override
+		protected void ended(Action action) {
+			camera.free(action);
+			action.ended();
+		}
+
+		@Override
+		protected void letGo() {
+			Body.this.letGo();
+		}
+	};
 	private boolean paused;
 	private boolean blocked;
 	/** Ticks in which a sign a script has placed may ask for its text; it stays empty. */
@@ -55,7 +69,7 @@ public final class Body {
 
 	/** Whether a script is moving the character right now. */
 	public boolean active() {
-		return holder != null && !paused && !holder.actions.isEmpty();
+		return !paused && !turns.actions().isEmpty();
 	}
 
 	/** The holder waits for the player to close a screen. */
@@ -65,12 +79,11 @@ public final class Body {
 
 	/** What a script's hands and legs are doing, or an empty text. */
 	public String doing(Run run) {
-		if (holder == null || !holder.by(run)) return "";
-		return holder.actions.stream().filter(a -> a.run == run).map(Action::toString).collect(java.util.stream.Collectors.joining(", "));
+		return turns.actions().stream().filter(a -> a.run == run).map(Action::toString).collect(java.util.stream.Collectors.joining(", "));
 	}
 
 	public Run holder() {
-		return holder == null ? null : holder.run;
+		return turns.holder();
 	}
 
 	/** The player has the controls: everything stands still until this is called with false. */
@@ -87,49 +100,11 @@ public final class Body {
 	// ---------- who holds it ----------
 
 	public Object take(Run run, int priority, long call) {
-		if (holder != null && holder.by(run)) {
-			holder.taken.add(run);
-			return true;
-		}
-		if (holder == null || priority > holder.priority) {
-			if (holder != null) interrupt();
-			holder = new Hold(run, priority);
-			holder.taken.add(run);
-			return true;
-		}
-		taking.add(new Taking(run, priority, call));
-		return Engine.PENDING;
-	}
-
-	private void interrupt() {
-		letGo();
-		interrupted.push(holder);
-		holder.run.hold(true);
+		return turns.take(run, priority, call);
 	}
 
 	public void free(Run run) {
-		if (holder != null && holder.taken.remove(run)) settle();
-	}
-
-	/** Passes the character on when its holder is done with it. */
-	private void settle() {
-		if (holder != null && (!holder.taken.isEmpty() || !holder.actions.isEmpty())) return;
-		if (holder != null) letGo();
-		holder = null;
-		Taking best = null;
-		for (Taking t : taking) if (best == null || t.priority > best.priority) best = t;
-		if (!interrupted.isEmpty() && (best == null || best.priority <= interrupted.peek().priority)) {
-			holder = interrupted.pop();
-			holder.run.hold(false);
-		} else if (best != null) {
-			taking.remove(best);
-			holder = new Hold(best.run, best.priority);
-			holder.taken.add(best.run);
-			Engine.resolve(best.call, true);
-		} else if (!waiting.isEmpty()) {
-			Action first = waiting.removeFirst();
-			start(first.run, first.call, first);
-		}
+		turns.free(run);
 	}
 
 	/** Starts an action, now or when the character is free. */
@@ -137,67 +112,17 @@ public final class Body {
 		action.run = run;
 		action.call = call;
 		action.body = this;
-		if (holder == null) holder = new Hold(run, 0);
-		if (!holder.by(run)) {
-			waiting.add(action);
-			return Engine.PENDING;
-		}
-		for (Action other : List.copyOf(holder.actions)) {
-			if ((other.uses & action.uses) != 0) end(other, new ScriptError("Replaced", "replaced by a newer action"));
-		}
-		holder.actions.add(action);
-		if (MC.player != null) action.begun(MC.player);
-		return Engine.PENDING;
-	}
-
-	private void end(Action action, Object result) {
-		if (holder == null || !holder.actions.remove(action)) return;
-		camera.free(action);
-		action.ended();
-		Engine.resolve(action.call, result);
+		return turns.start(action);
 	}
 
 	/** The script stopped waiting for this call. */
 	public void cancel(long call) {
-		taking.removeIf(t -> t.call == call);
-		waiting.removeIf(a -> a.call == call);
-		if (holder != null) drop(holder, call);
-		interrupted.forEach(h -> drop(h, call));
-	}
-
-	private void drop(Hold hold, long call) {
-		for (Iterator<Action> it = hold.actions.iterator(); it.hasNext();) {
-			Action a = it.next();
-			if (a.call == call) {
-				it.remove();
-				camera.free(a);
-				a.ended();
-			}
-		}
+		turns.cancel(call);
 	}
 
 	/** The script ended: whatever it held is free. */
 	public void forget(Run run) {
-		taking.removeIf(t -> t.run == run);
-		waiting.removeIf(a -> a.run == run);
-		interrupted.removeIf(h -> {
-			forget(h, run);
-			return h.run == run;
-		});
-		if (holder != null && holder.by(run)) {
-			forget(holder, run);
-			settle();
-		}
-	}
-
-	private void forget(Hold hold, Run run) {
-		hold.taken.removeIf(r -> r == run);
-		hold.actions.removeIf(a -> {
-			if (a.run != run) return false;
-			camera.free(a);
-			a.ended();
-			return true;
-		});
+		turns.forget(run);
 	}
 
 	// ---------- time ----------
@@ -212,21 +137,21 @@ public final class Body {
 		watchMenu(p);
 		blocked = false;
 		if (paused) return;
-		if (holder == null) {
+		if (turns.holder() == null) {
 			coast(p);
 			return;
 		}
 		coasting = 12;
 		keys.clear();
-		Hold current = holder;
-		for (Action a : List.copyOf(current.actions)) {
-			if (holder != current || !current.actions.contains(a)) continue;
+		for (Action a : turns.actions()) {
+			// One before it may have ended it.
+			if (!turns.runs(a)) continue;
 			if (p == null) {
-				end(a, new ScriptError("NoWorld", "not in a world"));
+				turns.end(a, new ScriptError("NoWorld", "not in a world"));
 				continue;
 			}
 			if (p.isDeadOrDying()) {
-				end(a, new ScriptError("Died", "the character died"));
+				turns.end(a, new ScriptError("Died", "the character died"));
 				continue;
 			}
 			if (a.blockedByScreen()) {
@@ -237,20 +162,18 @@ public final class Body {
 			try {
 				boolean done = a.tick(p);
 				a.age++;
-				if (done) end(a, a.value);
+				if (done) turns.end(a, a.value);
 			} catch (ScriptError e) {
-				end(a, e);
+				turns.end(a, e);
 			} catch (RuntimeException e) {
 				dev.psychomode.Psychomode.LOG.error("an action failed", e);
-				end(a, e);
+				turns.end(a, e);
 			}
 		}
-		if (holder == current) {
-			if (p != null && !keys.walks() && Sight.slidesOff(p)) keys.sneak();
-			keys.apply();
-		}
-		settle();
-		if (holder == null) coast(p);
+		if (p != null && !keys.walks() && Sight.slidesOff(p)) keys.sneak();
+		keys.apply();
+		turns.settle();
+		if (turns.holder() == null) coast(p);
 	}
 
 	/** Ticks in which a menu that opens is there because a script clicked. */

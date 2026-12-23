@@ -2,17 +2,9 @@
 
 What comes next, in order. A finished item is deleted here; the git log has it.
 
-## 2. Complete
-
-Go through `api.d.ts` as the writer of any automation would. Candidates to check: armour, sleeping, riding, boats,
-elytra, fishing, anvil, enchanting, smithing, brewing, signs and books, raycasts, scoreboard and boss bars. What only one
-bundled script can do now, but many need, goes to `lib.ts`: scaffolding, taking down, stocking up.
-
 ## 3. Right
 
-- A way down from a height without blocks, and no way for a script to fall to its death.
 - The schematic builder finishes several different builds of 1000 blocks and more.
-- Tested end to end: guard, wall, gather, librarian, highlights, commands, autostart, errors in the panel, the Node proxy.
 - Native libraries for Linux and macOS.
 
 ## 4. Agents in the loop
@@ -62,9 +54,10 @@ themselves. While the player has the controls, an answer or an order changes wha
 
 ## 5. Verified
 
-With [Tear](https://github.com/anomalyco/tear): the wire format from both sides, the planner's promises (no lava, no
-deep fall, nothing dug that holds the body, each step possible), and who holds the character. Also that each question of
-a script ends exactly once: by an answer, in time by `otherwise`, or with the script.
+With [Tear](https://github.com/anomalyco/tear), in `dev/tear` and `native/tests/wire.rs`: the wire format in Rust, that
+every way the planner finds can be walked, and who holds the character. Still to do: the wire format through Java and the
+engine together, and that each question of a script ends exactly once: by an answer, in time by `otherwise`, or with the
+script.
 
 ## 6. Polished
 

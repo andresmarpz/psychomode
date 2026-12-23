@@ -20,3 +20,6 @@ Thumbs.db
 .env
 agent.json
 logs/
+
+# failures that Tear found, to try first the next time
+.tear-failures/

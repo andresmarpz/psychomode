@@ -49,7 +49,42 @@ public final class Planner {
 	private static final long LOOK_ON = 60_000_000;
 	private static final int[][] SIDES = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
 
-	private final Terrain t;
+	/** The world as it will be at the node that is expanded: with what its way digs and places before it. */
+	private final class View implements Terrain {
+		final Terrain world;
+		final Long2ObjectOpenHashMap<Cell> changed = new Long2ObjectOpenHashMap<>();
+
+		View(Terrain world) {
+			this.world = world;
+		}
+
+		@Override
+		public Cell cell(int x, int y, int z) {
+			Cell now = changed.isEmpty() ? null : changed.get(key(x, y, z));
+			return now != null ? now : world.cell(x, y, z);
+		}
+
+		void at(Node n) {
+			if (!changed.isEmpty()) changed.clear();
+			// The last change comes first, and counts.
+			for (Node w = n.worked; w != null; w = w.from.worked) {
+				if (Math.abs(w.x - n.x) > NEAR || Math.abs(w.z - n.z) > NEAR) continue;
+				if (w.move == Move.PILLAR || w.move == Move.BRIDGE) changed.putIfAbsent(key(w.x, w.y - 1, w.z), PLACED);
+				for (long[] d : w.dig) {
+					int x = (int) d[0], y = (int) d[1], z = (int) d[2];
+					if (world.cell(x, y, z).open()) continue;
+					changed.putIfAbsent(key(x, y, z), DUG);
+					for (int k = 1; world.cell(x, y + k, z).falls(); k++) changed.putIfAbsent(key(x, y + k, z), DUG);
+				}
+			}
+		}
+	}
+
+	private static final Cell DUG = new Cell(Kind.AIR, 0, -1, false), PLACED = new Cell(Kind.SOLID, 1, -1, false);
+	/** How far from the feet a step looks, and digs. */
+	private static final int NEAR = 4;
+
+	private final View t;
 	private final boolean dig;
 	private final int blocks;
 	private final int most;
@@ -63,8 +98,8 @@ public final class Planner {
 		Move move;
 		List<long[]> dig = List.of();
 		int used;
-		/** Whether anything is dug or placed on the way here. */
-		boolean works;
+		/** The last node on the way here, or this one, where something is dug or placed; null when nothing is. */
+		Node worked;
 		boolean done;
 
 		Node(int x, int y, int z) {
@@ -94,7 +129,7 @@ public final class Planner {
 
 	/** @param blocks how many blocks it may place on the way */
 	public Planner(Terrain terrain, boolean dig, int blocks, int most) {
-		this.t = terrain;
+		this.t = new View(terrain);
 		this.dig = dig;
 		this.blocks = blocks;
 		this.most = most;
@@ -137,7 +172,8 @@ public final class Planner {
 				price = (n.cost + STOP) / worth;
 			}
 			// Part of a way must not be work for nothing.
-			if (n.left < nearest.left && !n.works) nearest = n;
+			if (n.left < nearest.left && n.worked == null) nearest = n;
+			t.at(n);
 			expand(n);
 		}
 		if (best != null) return new Path(steps(best), true);
@@ -168,7 +204,7 @@ public final class Planner {
 		n.move = move;
 		n.dig = dig;
 		n.used = from.used + used;
-		n.works = from.works || used > 0 || !dig.isEmpty();
+		n.worked = used > 0 || !dig.isEmpty() ? n : from.worked;
 		// Greedy: a way a little longer, found several times sooner. More so where every block of air may be a way.
 		open.add(new Entry(n, total, total + n.left * (blocks > 0 || this.dig ? 1.5 : 1.1)));
 	}
@@ -188,10 +224,9 @@ public final class Planner {
 	private void expand(Node n) {
 		int x = n.x, y = n.y, z = n.z;
 		Cell feet = c(x, y, z);
-		boolean placed = n.move == Move.PILLAR || n.move == Move.BRIDGE;
-		boolean grounded = placed || t.grounded(x, y, z);
+		boolean grounded = t.grounded(x, y, z);
 		boolean swims = feet.kind() == Kind.WATER, climbs = feet.kind() == Kind.CLIMB;
-		double floor = placed ? 0 : t.floor(x, y, z);
+		double floor = t.floor(x, y, z);
 		boolean headroom = c(x, y + 2, z).open();
 		boolean[] flat = new boolean[4];
 
@@ -219,7 +254,7 @@ public final class Planner {
 			}
 			if (dig && !swims) tunnel(n, hx, hz, free, grounded, climbs, side);
 		}
-		if (dig && grounded && !placed && c(x, y - 1, z).solid()) down(n);
+		if (dig && grounded && c(x, y - 1, z).solid()) down(n);
 		// Corners may only be cut when both sides are free.
 		for (int i = 0; i < 4; i++) {
 			int k = (i + 1) & 3;

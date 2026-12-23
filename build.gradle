@@ -66,3 +66,13 @@ test {
     useJUnitPlatform()
     testLogging { events 'passed', 'failed'; exceptionFormat = 'full' }
 }
+
+// Where the classes for dev/tear are, as java's arguments.
+tasks.register('tearHost') {
+    dependsOn 'testClasses'
+    def path = sourceSets.test.runtimeClasspath
+    def out = layout.buildDirectory.file('tear.classpath')
+    inputs.files path
+    outputs.file out
+    doLast { out.get().asFile.text = '-cp "' + path.asPath.replace('\\', '/') + '"' }
+}
