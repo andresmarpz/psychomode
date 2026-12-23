@@ -111,6 +111,7 @@ public final class DevWorld implements ClientModInitializer {
 			return true;
 		}));
 		ClientTickEvents.END_CLIENT_TICK.register(Checkpoints::tick);
+		ClientTickEvents.END_CLIENT_TICK.register(mc -> Cost.tick());
 		String wish = System.getProperty("psychomode.world");
 		if (wish == null) return;
 		ClientTickEvents.END_CLIENT_TICK.register(mc -> {

@@ -10,6 +10,11 @@ declare const psychomodeDev: {
   /** Takes some milliseconds and gives them back. */
   slow(ms: number): Promise<number>
   never(): Promise<never>
+  /**
+   * Measures what the mod costs the game for some ticks, a second from now, under a name. Gives what was measured before:
+   * for each part how often it ran, and its times in microseconds.
+   */
+  cost(name?: string, ticks?: number): Record<string, Record<string, { n: number; mean?: number; median?: number; p99?: number; second?: number; worst?: number }>>
   /** Whether the last call of never was given up. */
   cancelled(): boolean
 }

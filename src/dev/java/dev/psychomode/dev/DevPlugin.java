@@ -58,6 +58,10 @@ public final class DevPlugin implements ScriptPlugin {
 			return c.num(0);
 		}, CompletableFuture.delayedExecutor((long) c.num(0), TimeUnit.MILLISECONDS)));
 		registry.later("never", c -> waiting = new CompletableFuture<>());
+		registry.now("cost", c -> {
+			if (c.has(0)) Cost.measure(c.text(0), (int) c.num(1));
+			return Cost.done();
+		});
 		registry.now("cancelled", c -> waiting != null && waiting.isCancelled());
 	}
 }
