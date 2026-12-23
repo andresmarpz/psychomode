@@ -38,7 +38,7 @@ await check('stashes with their like, and keeps some', async () => {
   const s = await survey()
   return !Object.keys(left).length && inventory.count('iron_ingot') === 10 && inventory.count('dirt') === 0 && s.dirt.chests.length === 1 && s.dirt.count === 84 && s.bread.count === 5 || [left, s]
 })
-await check('and what was put in and taken out since', async () => { const all: any[] = []; for (const { x, y, z } of await chests(12)) all.push(await scripts.call('test/known', { x, y, z })); const n = (id: string) => all.reduce((n, c) => n + (c?.items[id] ?? 0), 0); return n('dirt') === 84 && n('iron_ingot') === 60 && n('bread') === 5 || all })
+await check('and what was put in and taken out since', async () => { const all: any[] = []; for (const { x, y, z } of await chests(12, { x: 200, y: 101, z: 200 })) all.push(await scripts.call('test/known', { x, y, z })); const n = (id: string) => all.reduce((n, c) => n + (c?.items[id] ?? 0), 0); return n('dirt') === 84 && n('iron_ingot') === 60 && n('bread') === 5 || all })
 
 await arena({ iron_helmet: 1, diamond_helmet: 1, leather_boots: 1 })
 await check('puts on the best armor', () => { const put = dress(); return put.join() === 'diamond_helmet,leather_boots' && inventory.items().some((i) => i.slot === 39 && i.id === 'diamond_helmet') && inventory.count('iron_helmet') === 1 || put })
