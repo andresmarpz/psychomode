@@ -7,7 +7,8 @@
 //! The C ABI (`ps_*`) is called from Java on the client thread only. Values cross as `wire` bytes.
 
 mod engine;
-mod wire;
+#[doc(hidden)]
+pub mod wire;
 
 pub use engine::{Callbacks, Engine, Pump};
 

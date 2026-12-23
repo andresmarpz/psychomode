@@ -102,6 +102,9 @@ pub fn put_data(out: &mut Vec<u8>, v: &Data) {
     }
 }
 
+/// As deep as lists and objects may be in one another; more would run out of stack, and end the game.
+const DEEPEST: usize = 256;
+
 struct Reader<'a>(&'a [u8]);
 
 impl<'a> Reader<'a> {
@@ -117,7 +120,10 @@ impl<'a> Reader<'a> {
         let n = self.count()?;
         Some(String::from_utf8_lossy(self.take(n)?).into_owned())
     }
-    fn value(&mut self) -> Option<HostResult> {
+    fn value(&mut self, depth: usize) -> Option<HostResult> {
+        if depth > DEEPEST {
+            return None;
+        }
         Some(Ok(match self.take(1)?[0] {
             0 => HostValue::Undefined,
             1 => HostValue::Null,
@@ -129,7 +135,7 @@ impl<'a> Reader<'a> {
                 let n = self.count()?;
                 let mut items = Vec::with_capacity(n.min(self.0.len()));
                 for _ in 0..n {
-                    items.push(Some(self.value()?.ok()?));
+                    items.push(Some(self.value(depth + 1)?.ok()?));
                 }
                 HostValue::Array(items)
             }
@@ -138,7 +144,7 @@ impl<'a> Reader<'a> {
                 let mut fields = Vec::with_capacity(n.min(self.0.len()));
                 for _ in 0..n {
                     let key = self.text()?;
-                    fields.push((key.into(), self.value()?.ok()?));
+                    fields.push((key.into(), self.value(depth + 1)?.ok()?));
                 }
                 HostValue::Object(fields)
             }
@@ -169,7 +175,7 @@ impl<'a> Reader<'a> {
 /// A value the game sent, or what it throws.
 pub fn read(bytes: &[u8]) -> HostResult {
     Reader(bytes)
-        .value()
+        .value(0)
         .unwrap_or_else(|| Err(HostError::located("Error", "the game sent a malformed value")))
 }
 

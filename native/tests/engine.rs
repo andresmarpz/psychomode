@@ -247,3 +247,24 @@ fn speed() {
     pump(&e, 1000);
     println!("50 waiting scripts: {:?} per tick", start.elapsed() / 1000);
 }
+
+/// A list in a list, and so on, as an argument, a result and in the log: whatever comes of it, the game goes on.
+#[test]
+fn endless_nesting_does_not_end_the_game() {
+    let e = engine();
+    let deep = "let a: any = []; for (let i = 0; i < 200000; i++) a = [a];";
+    for (i, end) in ["try { math2.add(a, 1) } catch {}", "a", "console.log(a)", "throw a", "throw { message: a }"].iter().enumerate() {
+        e.start("deep.ts", &format!("{deep} {end}"), &[]);
+        for _ in 0..2000 {
+            pump(&e, 1);
+            if exits().len() > i {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(exits().len(), i + 1, "{end}");
+    }
+    e.start("after.ts", "console.log(math2.add(1, 2))", &[]);
+    pump(&e, 3);
+    assert_eq!(logs().last().unwrap(), "3");
+}
