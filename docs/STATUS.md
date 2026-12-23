@@ -81,6 +81,8 @@ The jar built from `6d67817` has no classes of the test game in it.
   close the second one: 24 of 24 times at 700 ms (`server/menus`), never at 300. Esc frees it.
 - `ways`, "climbs with blocks": `goTo` with `see` counts as arrived where `world.sees` sees none of the blocks, so `clear`
   gives up without a step; 3 of 15 times at 4x.
+- `takeover`, "H gives the controls back, and it goes on": once, after the space key, it was not paused any more but did not
+  move in the 10 ticks measured; the other five keys passed. Cause unknown.
 - In a brand-new test world the first full run can fail with deaths; the second passes.
 - `edges`: the first leaps failed with `NoPath` once, right after a farm had stood in the same world.
 - `builder`, "builds a hut": stops at 170 of 174. It puts furniture down before the floor under it, has nothing to click on
