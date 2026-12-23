@@ -2,7 +2,7 @@
 // @description Builds a schematic block by block, with scaffolding that it takes away again.
 // @param file text "" File in the schematics folder; empty for Litematica's
 // @param clear choice(ask|yes|no) ask Dig away what is in the way
-// @param chests number 24 Take materials from chests this near; 0 for none
+// @param chests number 0 Take materials from every chest this near, whoever's it is; 0 for none
 // @param craft boolean true Craft what is missing
 import { FILLERS, FREE, clear as mine, distance, fetch, fillBuckets, make, pickUp } from './lib.ts'
 
@@ -70,6 +70,9 @@ function remember(blocks: Pos[]) {
 let hungry = true, lost = 0
 /** Blocks that were there before, where the schematic has none. */
 const foreign = new Set<string>()
+/** Blocks that were there before in the place of others, and stay. */
+const kept = new Set<string>()
+const HOLDS_THINGS = ['*chest', 'barrel', '*shulker_box', 'hopper', 'dispenser', 'dropper', '*furnace', 'smoker', 'brewing_stand', 'crafter']
 /** Has to stay, or a block of the schematic breaks or falls. */
 const supports = new Map(plan.supports.map((p) => [key(p), p]))
 const standing = () => [...helpers.values()].filter((p) => world.is(p, FILLERS) && !supports.has(key(p)) && (schematic.block(plan, p) ?? 'air') === 'air')
@@ -241,7 +244,7 @@ async function build(fluid: 'water' | 'lava' | null) {
     const query = { extra: false, fluid: !!fluid, near, limit: 400 }
     // Never up without enough to get down and across again.
     if (more && inventory.count(spare) < 16 && inventory.count(FILLERS) < 40) more = await moreBlocks(false)
-    const open = (b: Block) => !given.has(key(b)) && (!fluid || b.block === fluid)
+    const open = (b: Block) => !given.has(key(b)) && !kept.has(key(b)) && (!fluid || b.block === fluid)
     const all = schematic.todo(plan, { ...query, ready: true })
     show(schematic.todo(plan, { limit: 1, extra: false }).left)
     const wrong = all.blocks.filter((b) => b.kind === 'wrong' && open(b))
@@ -307,15 +310,21 @@ async function build(fluid: 'water' | 'lava' | null) {
 
 async function answer(blocks: number) {
   if (args.clear !== 'ask') return args.clear === 'yes'
-  return (await ui.ask(`${blocks} blocks are where the schematic has air. Should they be dug away?`, ['Dig them away', 'Leave them'])) === 'Dig them away'
+  return (await ui.ask(`${blocks} blocks are in the way of the schematic. Should they be dug away?`, ['Dig them away', 'Leave them'])) === 'Dig them away'
 }
 
-const extra = schematic.todo(plan, { limit: 100000 }).blocks.filter((b) => b.kind === 'extra' && !helpers.has(key(b)) && !supports.has(key(b)))
-if (extra.length && await answer(extra.length)) {
+/** All that stands where the schematic has air or another block. What holds things is never dug away. */
+const before = schematic.todo(plan, { limit: 100000 }).blocks.filter((b) => b.kind !== 'missing' && !helpers.has(key(b)) && !supports.has(key(b)))
+const inTheWay = before.filter((b) => !world.is(b, HOLDS_THINGS))
+if (inTheWay.length && await answer(inTheWay.length)) {
   show(plan.blocks, 'clearing')
-  await clear(extra)
+  await clear(inTheWay)
 }
-for (const b of extra) if (!world.is(b, FREE)) foreign.add(key(b))
+for (const b of before) if (!world.is(b, FREE)) {
+  foreign.add(key(b))
+  if (b.kind === 'wrong') kept.add(key(b))
+}
+if (kept.size) console.warn(`left ${kept.size} blocks that stand where the schematic has others`)
 if (inventory.count(spare) < 128) await stock(192, spare)
 await build(null)
 await build('water')
@@ -330,7 +339,7 @@ if (scaffold.length) {
 if (!standing().length) store.set(memory)
 const { left } = schematic.todo(plan, { limit: 1, extra: false })
 show(left)
-const kept = plan.supports.filter((p) => world.is(p, FILLERS)).length
-if (kept) console.log(`left ${kept} blocks standing that the schematic does not have, as others would break without them`)
-ui.toast('Schematic builder', (left ? `Done but for ${left} blocks` : 'Done') + (kept ? `, with ${kept} supports` : ''))
+const held = plan.supports.filter((p) => world.is(p, FILLERS)).length
+if (held) console.log(`left ${held} blocks standing that the schematic does not have, as others would break without them`)
+ui.toast('Schematic builder', (left ? `Done but for ${left} blocks` : 'Done') + (held ? `, with ${held} supports` : ''))
 left
