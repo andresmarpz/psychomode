@@ -17,14 +17,14 @@ function base(chests: Record<string, number>[], extra: { table?: boolean } = {})
   for (const x of [45, 48, 51]) g.fill({ x, y: 1, z: 5 }, { x, y: 5, z: 5 }, 'oak_log')
   g.memory.areas = [area('store', 'storage', [-1, 0, -1], [15, 4, 10]), area('quarry', 'gather', [28, 0, -2], [55, 8, 22])]
   g.me = { x: 6.5, y: 1, z: 5.5 }
-  g.give('iron_axe', 1); g.give('bread', 12); g.give('emerald', 5)
+  g.give('iron_axe', 1); g.give('bread', 12); g.give('emerald', 5); g.give('torch', 4)
   return g
 }
 const tail = (g: Game) => g.log.slice(-40).join('\n')
 /** The player's own things are still there, nothing lies around, and nothing temporary stands. */
 function clean(g: Game) {
-  assert.equal(g.count('iron_axe'), 1, tail(g)); assert.equal(g.count('bread'), 12, tail(g)); assert.equal(g.count('emerald'), 5, tail(g))
-  assert.equal(g.inventory.filter(Boolean).length, 3, `carries ${JSON.stringify(g.inventory.filter(Boolean))}\n${tail(g)}`)
+  assert.equal(g.count('iron_axe'), 1, tail(g)); assert.equal(g.count('bread'), 12, tail(g)); assert.equal(g.count('emerald'), 5, tail(g)); assert.equal(g.count('torch'), 4, tail(g))
+  assert.equal(g.inventory.filter(Boolean).length, 4, `carries ${JSON.stringify(g.inventory.filter(Boolean))}\n${tail(g)}`)
   // A block that breaks as the script is stopped is left in the quarry.
   assert.deepEqual(g.drops.filter((d) => d.x < 20), [], tail(g))
   assert.equal([...g.boxes.values()].filter((b) => b.type === 'furnace').length, 2, tail(g))

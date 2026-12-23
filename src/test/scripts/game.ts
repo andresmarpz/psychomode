@@ -232,13 +232,14 @@ export class Game {
           game.opened++
           return true
         }),
-        mine: (at: Pos) => game.takes(10, () => {
-          const p = whole(at), id = game.at(p).split('[')[0], b = game.boxes.get(key(p))
+        mine: (at: Pos, o: { drop?: boolean } = {}) => game.takes(10, () => {
+          const p = whole(at), id = game.at(p).split('[')[0], b = game.boxes.get(key(p)), hard = /stone|furnace|_ore$/.test(id) && !game.count('*_pickaxe')
           if (!game.near(p)) throw error('Unreachable')
+          if (hard && o.drop) throw error('NoTool')
           game.set(p.x, p.y, p.z, 'air')
           game.touched.add(key(p))
           game.boxes.delete(key(p))
-          for (const s of [{ id: DROPS[id] ?? id, count: 1 }, ...(b?.slots ?? [])]) if (s) game.drops.push({ ...p, id: game.next++, item: s })
+          for (const s of [hard ? null : { id: DROPS[id] ?? id, count: 1 }, ...(b?.slots ?? [])]) if (s) game.drops.push({ ...p, id: game.next++, item: s })
           return id
         }),
         place,

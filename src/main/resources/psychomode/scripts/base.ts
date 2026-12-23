@@ -416,7 +416,7 @@ async function empty(from: Oven[]) {
 const burns = (id: string) => FUELS[id] ?? (id.endsWith('_planks') ? 1.5 : 0)
 
 /** Fills free furnaces with what a step cooks, as far as it is there. Returns how many things cook now. */
-async function cook(step: Step, there: Count, free: Pos[]) {
+async function cook(step: Step, there: Count, free: Pos[], all: number, have: Count) {
   const fuel = Object.keys(step.uses).filter(burns).sort((a, b) => burns(b) - burns(a)).find((f) => there[f] > 0)
   // Something that is cooked and burnt, such as logs, can only be told apart by what it gives.
   const raw = Object.keys(step.uses).filter((id) => id !== fuel && !burns(id) && there[id] > 0)
@@ -424,7 +424,9 @@ async function cook(step: Step, there: Count, free: Pos[]) {
   const id = raw[0], each = burns(fuel)
   // As many as a fuel cooks to the end: two planks do three.
   const unit = each === 1.5 ? 3 : each > 16 ? 8 : each
-  let n = Math.min(step.uses[id], there[id], free.length * Math.floor(64 / unit) * unit, Math.max(1, inventory.free() - 2) * stackOf(id), Math.floor(there[fuel] * each))
+  // Not all of it into the one that happens to be free: the others are soon.
+  const most = Math.min(Math.floor(64 / unit), Math.ceil(step.uses[id] / unit / all)) * unit
+  let n = Math.min(step.uses[id], there[id], free.length * most, Math.max(1, inventory.free() - 2) * stackOf(id), Math.floor(there[fuel] * each))
   if (n <= 0) return 0
   // The same for each furnace, so that all are done together; what is over goes to the one with the least.
   const units = Math.floor(n / unit), used = Math.min(free.length, Math.ceil(n / unit)), parts: number[] = []
@@ -438,7 +440,6 @@ async function cook(step: Step, there: Count, free: Pos[]) {
     return part > 0
   }))
   n = parts.reduce((a, b) => a + b, 0)
-  const have = carried()
   await take({ [id]: n - (have[id] ?? 0), [fuel]: fuels - (have[fuel] ?? 0) })
   let cooks = 0
   const failed = await visit(free, async (o) => {
@@ -537,12 +538,14 @@ async function takeDown(block?: string) {
     if (block && h.block !== block) continue
     if (world.is(h, h.block)) {
       await player.goTo(h, { see: true })
-      await player.mine(h)
+      await player.mine(h, { drop: true })
       await tick(3)
     }
-    if (world.entities({ type: 'item', range: 32 }).some((e) => e.item!.id === h.block && distance(e, h) < 5)) {
+    // With what was still in it.
+    const mine = (e: Entity) => e.item!.id === h.block || burns(e.item!.id) > 0
+    if (world.entities({ type: 'item', range: 32 }).some((e) => mine(e) && distance(e, h) < 5)) {
       await player.goTo(h, { reach: 2 })
-      await pickUp(h.block, 6)
+      await pickUp([h.block, ...Object.keys(FUELS), '*_planks'], 6)
     }
     keep(helpers().filter((o) => key(o) !== key(h)))
   }
@@ -610,7 +613,13 @@ export class Getter {
     return this.plan()
   }
 
-  private have = () => plus(stock(), carried(), inOvens())
+  /** What is carried and may be used: of what the player had only what is needed itself, and that not to make other things. */
+  private held() {
+    const goods = this.job.goods(), needs = this.needs(), own = this.job.own(), out = { ...goods }
+    for (const id in own) if (needs[id]) add(out, id, Math.min(own[id], needs[id]))
+    return out
+  }
+  private have = () => plus(stock(), this.held(), inOvens())
   plan = (): Promise<Plan> => plan(this.needs(), this.have(), sources(this.ways), () => tick())
 
   private progress(needs: Count) {
@@ -636,7 +645,7 @@ export class Getter {
   /** Crafts what can be crafted from what is there, a load of it. False when that is nothing. */
   private async craft(p: Plan, needs: Count) {
     if (!this.ways.craft) return false
-    const have = plus(stock(), carried()), stack = stackOf
+    const have = plus(stock(), this.held()), stack = stackOf
     const lacking = minus(minus(needs, have), inOvens())
     // What is cooked may have to be crafted first, and what it is cooked with.
     const cooked = plus(...p.steps.filter((s) => s.do === 'smelt').map((s) => s.uses)), over = minus(have, needs)
@@ -661,7 +670,7 @@ export class Getter {
     if (!part?.steps.length) return false
     const tables = part.steps.some((s) => s.table)
     this.say(`crafting ${list(now_, 2)}`)
-    await take(minus(part.take, carried()))
+    await take(minus(part.take, this.job.goods()))
     await tick(3)
     const clean = tables ? await workbench() : null
     for (const s of part.steps) {
@@ -681,7 +690,7 @@ export class Getter {
   private async smelt(p: Plan, needs: Count) {
     const steps = p.steps.filter((s) => s.do === 'smelt')
     if (!steps.length) return false
-    const busy = new Set(cooking().map(key)), there = minus(plus(stock(), carried()), needs)
+    const busy = new Set(cooking().map(key)), there = minus(plus(stock(), this.held()), needs)
     let all = await ovens()
     const more = Math.min(this.ways.furnaces - standing('furnace').length, Math.floor(steps.reduce((n, s) => n + s.count, 0) / 16) - all.length)
     if (more > 0 && (await this.furnaces(more, there))) all = await ovens()
@@ -689,7 +698,7 @@ export class Getter {
     if (!free.length) return false
     for (const s of steps) {
       this.say(`smelting ${words(s.id)}`)
-      if (await cook(s, there, free)) return true
+      if (await cook(s, there, free, all.length, this.job.goods())) return true
     }
     return false
   }
@@ -699,7 +708,7 @@ export class Getter {
     const p = await plan({ furnace: count }, there, sources({ craft: true })), n = count - (p.short.furnace ?? 0)
     if (n <= 0) return false
     this.say(`putting up ${n} more furnaces`)
-    await take(minus(p.take, carried()))
+    await take(minus(p.take, this.job.goods()))
     if (p.steps.length) {
       const clean = await workbench()
       await tick(3)
@@ -733,6 +742,9 @@ export class Getter {
         spent.add(`gather ${s.id}`)
         return true
       }
+      // Worth it for more than a few, but it also goes without.
+      if (s.count >= 20 && EARTH.includes(s.id)) await this.tool('wooden_shovel')
+      if (s.count >= 12 && /_(log|stem)$/.test(s.id)) await this.tool('wooden_axe')
       const count = Math.min(s.count, (inventory.free() - 2) * stackOf(s.id))
       if (count <= 0) return false
       const got = await dig(s.id, count, (n) => this.say(`gathering ${n} of ${s.count} ${words(s.id)}`))
@@ -748,7 +760,7 @@ export class Getter {
   /** Brings a load of what lies in other chests to where it should be. */
   private async bring(needs: Count) {
     if (!this.into) return false
-    const there = stock(this.into), rest = minus(needs, plus(there, carried())), elsewhere: Count = {}
+    const there = stock(this.into), rest = minus(needs, plus(there, this.held())), elsewhere: Count = {}
     for (const c of reachable()) if (!within(this.into)(c)) for (const id in c.items) if (rest[id]) add(elsewhere, id, c.items[id])
     const some: Count = {}
     for (const id in elsewhere) some[id] = Math.min(rest[id], elsewhere[id])
@@ -782,16 +794,20 @@ export class Getter {
         else if (await this.craft(p, needs) || await this.smelt(p, needs) || await this.gather(p) || await this.bring(needs)) {
           // One thing is done; the world is looked at again.
         } else if (ready.length) await this.empty(ready)
-        else if (total(goods) && !cooking().length) await this.store()
         else if (cooking().length) {
           const [next_] = cooking().sort((a, b) => a.since + a.count * 10 - b.since - b.count * 10)
           this.say(`waiting for ${words(next_.id)} to be done`)
           await until(() => done(next_), 200)
           await tick()
         } else if (helpers().length) {
+          if (standing('furnace').length && !(await this.tool('wooden_pickaxe'))) {
+            this.job.warn('the extra furnaces stay, as there is nothing to make a pickaxe of')
+            keep(helpers().filter((h) => h.block !== 'furnace'))
+          }
           this.say('taking the furnaces down again')
           await takeDown()
-        } else return p
+        } else if (total(goods)) await this.store()
+        else return p
         failures = 0
       } catch (error) {
         if (this.job.dead()) continue
@@ -869,6 +885,8 @@ export class Job {
     return minus(have, own)
   }
 
+  own = () => this.record.own
+
   /** Whether it died and was not back there yet. */
   dead = () => !!this.record.died || player.state().dead
 
@@ -885,7 +903,12 @@ export class Job {
     try {
       if (player.state().dimension !== at.dimension) throw fail('NoPath', '')
       await player.goTo(at, { reach: 3, minutes: 4 })
-      await pickUp('*', 10)
+      // Some can't be picked up at once, and some lie where another was in the way.
+      for (let i = 0; i < 3; i++) {
+        await pickUp('*', 10)
+        if (!world.entities({ type: 'item', range: 10 }).length) break
+        await tick(15)
+      }
     } catch (error) {
       if (!LOST.includes(error.name)) throw error
       this.warn(`could not get back to ${Math.round(at.x)} ${Math.round(at.y)} ${Math.round(at.z)}, where the things are`)
