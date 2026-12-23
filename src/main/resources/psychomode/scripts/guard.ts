@@ -38,17 +38,41 @@ function awayFrom(all: Entity[]) {
   return Math.atan2(z, x)
 }
 
-/** The keys for a step away from them without turning around, where there is ground to step on. */
+/** The keys that go in a direction, whichever way it looks. */
+function keysTo(angle: number, yaw: number) {
+  const side = Math.round(((((angle * 180) / Math.PI - 90 - yaw) % 360) + 360) / 45) % 8
+  return [['forward'], ['forward', 'right'], ['right'], ['back', 'right'], ['back'], ['back', 'left'], ['left'], ['forward', 'left']][side]
+}
+
+/** How far a hit can throw it: a deep hole that near behind it is as bad as one right there. A wall in between holds it. */
+function thrownDown(x: number, y: number, z: number, angle: number) {
+  const h = Math.floor(y + 0.5)
+  for (const d of [0.8, 1.6, 2.4, 3.2]) {
+    const at = (down: number) => ({ x: Math.floor(x + Math.cos(angle) * d), y: h - down, z: Math.floor(z + Math.sin(angle) * d) })
+    if (!world.is(at(0), FREE)) return false
+    if ([1, 2, 3, 4].every((down) => world.is(at(down), FALLS))) return true
+  }
+  return false
+}
+
+/** The keys for a step away from them without turning around, where there is ground to step on and to be thrown to. */
 function stepBack(all: Entity[]) {
   const { x, y, z, yaw } = player.state()
   const away = awayFrom(all)
   for (const turn of [0, 0.6, -0.6, 1.2, -1.2, 1.7, -1.7]) {
     const a = away + turn
-    if (![0.8, 1.6].every((d) => ground(Math.floor(x + Math.cos(a) * d), y, Math.floor(z + Math.sin(a) * d), [0, -1]) !== undefined)) continue
-    const side = Math.round(((((a * 180) / Math.PI - 90 - yaw) % 360) + 360) / 45) % 8
-    return [['forward'], ['forward', 'right'], ['right'], ['back', 'right'], ['back'], ['back', 'left'], ['left'], ['forward', 'left']][side]
+    if (![0.8, 1.6].every((d) => ground(Math.floor(x + Math.cos(a) * d), y, Math.floor(z + Math.sin(a) * d), [0, -1]) !== undefined) || thrownDown(x, y, z, a)) continue
+    return keysTo(a, yaw)
   }
   return null
+}
+
+/** The keys for a step straight up to one, where the ground is open. */
+function stepUp(foe: Entity) {
+  const { x, y, z, yaw } = player.state(), a = Math.atan2(foe.z - z, foe.x - x)
+  if (![0.8, 1.6].every((d) => ground(Math.floor(x + Math.cos(a) * d), y, Math.floor(z + Math.sin(a) * d), [0, -1]) !== undefined)) return null
+  const keys = keysTo(a, yaw)
+  return keys[0] === 'forward' ? [...keys, 'sprint'] : keys
 }
 
 /** Runs off from them, until they are far enough or so many ticks have passed. */
@@ -97,9 +121,13 @@ async function shoot(target: Entity) {
   await drawn
 }
 
+/** How near one has to be to be struck, from feet to feet. */
+const REACH = 3.2
+
 async function fight() {
   const weapon = inventory.count('*_sword') ? '*_sword' : inventory.count('*_axe') ? '*_axe' : null
-  let striking = false
+  /** Whom it is striking at, or 0. */
+  let striking = 0
   // It stops when nothing is near any more, and never follows far.
   for (let calm = 0; calm < 10;) {
     const me = player.state()
@@ -141,16 +169,26 @@ async function fight() {
       continue
     }
     if (weapon) player.hold(weapon)
-    if (foe.distance < 4 && !striking) {
-      striking = true
-      player.attack(foe).catch(() => { /* it moved out of reach */ }).finally(() => { striking = false })
+    // One that was thrown back is out of reach for a while: whoever stands here meanwhile gets the next strike.
+    const struck = all.find((e) => e.id === striking)
+    if (foe.distance < 4 && (!striking || foe.distance < REACH && (struck?.distance ?? 99) > REACH)) {
+      const { id } = foe
+      striking = id
+      player.attack(foe).catch(() => { /* it moved out of reach, or another came nearer */ }).finally(() => { if (striking === id) striking = 0 })
     } else if (!striking) {
       player.look(foe).catch(() => {})
     }
     // The arm reaches further than theirs: a step back while the weapon charges, and up to those that shoot.
     const back = close.some((e) => e.distance < (e.type === 'creeper' ? 3.4 : 2.5)) ? stepBack(close) : null
     if (back) await player.press(back, 2)
-    else if (SHOOTERS.includes(foe.type) && foe.distance > 2.5) await player.goTo(foe, { reach: 2, minutes: 0.02 }).catch(() => {})
+    else if (SHOOTERS.includes(foe.type) && foe.distance > 2.5) {
+      // It backs off as fast as one walks: a way that is planned anew every second stops each time, and never gets there.
+      const up = stepUp(foe)
+      if (up) {
+        player.press(up, 3).catch(() => { /* the next step takes over */ })
+        await tick()
+      } else await player.goTo(foe, { reach: 2, minutes: 0.02 }).catch(() => {})
+    }
     else await tick()
   }
 }

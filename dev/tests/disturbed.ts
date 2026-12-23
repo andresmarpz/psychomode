@@ -98,6 +98,38 @@ await check('a lectern of its own is closed when the hands are needed', async ()
   container.close()
   return open?.type === 'lectern' && open.script && said === 'done' || [open, said]
 })
+/** A fight of the guard at 9 health, too hungry to sprint: how it ended, how long it took, and how long the weapon was ready beside a foe. */
+async function fight(...foes: string[]) {
+  scripts.stop('guard')
+  await arena({ iron_sword: 1, bread: 8 })
+  command('gamerule spawn_mobs false', 'difficulty normal', 'time set midnight', 'effect give @s hunger 20 200')
+  if (!(await until(() => player.state().food <= 6, 300))) throw new Error('it did not get hungry')
+  command('effect clear @s', 'damage @s 11')
+  await settled()
+  scripts.run('guard')
+  await tick(5)
+  command(...foes.map((f) => `summon ${f}`))
+  const near = () => world.entities({ hostile: true, range: 40 })
+  if (!(await until(() => near().length >= foes.length, 100))) throw new Error('they did not come')
+  const from = clock()
+  let idle = 0, worst = 0
+  while (near().length && !player.state().dead && clock() - from < 600) {
+    idle = player.state().attack >= 0.95 && near()[0]?.distance < 3 ? idle + 1 : 0
+    worst = Math.max(worst, idle)
+    await tick()
+  }
+  scripts.stop('guard')
+  return { won: !player.state().dead && !near().length, took: clock() - from, worst }
+}
+await check('the guard strikes whoever is in reach, not only the one it began with', async () => {
+  const fights: Awaited<ReturnType<typeof fight>>[] = []
+  for (let i = 0; i < 3; i++) fights.push(await fight('zombie 203 101 203', 'zombie 197 101 204'))
+  return fights.every((f) => f.won && f.worst <= 10) || fights
+})
+await check('and gets to a skeleton that backs off', async () => {
+  const f = await fight('skeleton 206 101 206')
+  return f.won && f.took < 100 || f
+})
 await check('a background script that has moved leaves a diver alone', async () => {
   await arena()
   scripts.run('test/borrows')
