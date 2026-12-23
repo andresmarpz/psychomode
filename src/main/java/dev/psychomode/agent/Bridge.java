@@ -35,7 +35,7 @@ public final class Bridge {
 	private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create();
 	private static final int MOST = 4 << 20;
 	/** The ports tried when the first is taken, by another game for one. */
-	private static final int PORTS = 10;
+	private static final int PORTS = 10, USUAL = 25599, LAST = 65535;
 
 	private static HttpServer server;
 	private static ExecutorService threads;
@@ -49,13 +49,8 @@ public final class Bridge {
 		if (server != null) return;
 		try {
 			token = token();
-			for (int i = 0; server == null; i++) {
-				try {
-					server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), Config.get().agentPort + i), 0);
-				} catch (BindException e) {
-					if (i == PORTS - 1) throw e;
-				}
-			}
+			server = open(Config.get().agentPort);
+
 			threads = Executors.newCachedThreadPool(r -> {
 				Thread t = new Thread(r, "Psychomode agent");
 				t.setDaemon(true);
@@ -71,16 +66,28 @@ public final class Bridge {
 			Files.createDirectories(file().getParent());
 			Files.writeString(file(), GSON.toJson(o));
 			Psychomode.LOG.info("agents can connect at {}", url);
-		} catch (IOException e) {
-			server = null;
+		} catch (IOException | RuntimeException e) {
+			stop();
 			Psychomode.LOG.warn("agents can't connect", e);
+		}
+	}
+
+	/** At this port or one of the next. It is written by hand in the settings, so it may be none at all. */
+	public static HttpServer open(int port) throws IOException {
+		int first = port < 1 || port > LAST ? USUAL : Math.min(port, LAST - PORTS + 1);
+		for (int i = 0; ; i++) {
+			try {
+				return HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), first + i), 0);
+			} catch (BindException e) {
+				if (i == PORTS - 1) throw e;
+			}
 		}
 	}
 
 	public static synchronized void stop() {
 		if (server == null) return;
 		server.stop(0);
-		threads.shutdownNow();
+		if (threads != null) threads.shutdownNow();
 		server = null;
 	}
 
