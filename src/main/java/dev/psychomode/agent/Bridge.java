@@ -169,7 +169,8 @@ public final class Bridge {
 				try {
 					out.add("result", Wake.await(params));
 				} catch (InterruptedException e) {
-					throw new IllegalStateException("the game is closing", e);
+					// The game is closing, which the program sees by itself.
+					out.add("result", new JsonObject());
 				}
 			}
 			default -> {
