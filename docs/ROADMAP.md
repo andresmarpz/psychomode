@@ -4,7 +4,13 @@ What comes next, in order. A finished item is deleted here; the git log has it.
 
 ## 3. Right
 
-- The schematic builder finishes several different builds of 1000 blocks and more.
+- The schematic builder finishes several different builds of 1000 blocks and more, compared block by block. It keeps one
+  pillar per side instead of building a new one at each climb.
+- `gather` keeps away from builds: it respects areas, or asks before it breaks blocks near what looks built.
+- A limit for `player.chat` and `player.command`, before any agent plays where other people are.
+- Movement, taking over and the jobs on a local server with added delay, then beside the user's mods, before the Realm.
+- Tests wait for the effect of a command instead of a fixed number of ticks, so that `things` and `ways` pass every
+  time; `dev/game.mjs test` stops when a `save` is refused.
 - Native libraries for Linux and macOS.
 
 ## 4. Agents in the loop
@@ -14,7 +20,8 @@ can't: a new target, another plan, better code. Today it can only start a script
 script can't reach the agent, `status` returns only when the script ends or the time is up, and a running script gets
 new orders only when the agent runs a second one that calls `scripts.send`.
 
-In this order; the first three make the loop, the others make it better:
+In this order; the first three make the loop, the others make it better. Items 1 to 3 and the history of runs are
+written on the branch `agents-loop`, but have never run.
 
 1. **A script asks the agent.** `agent.ask(question, data?, { otherwise, seconds })` gives the agent's answer, or
    `otherwise` when none came in time. Both options are required, so a script never stands around because nobody
@@ -34,9 +41,11 @@ In this order; the first three make the loop, the others make it better:
    script. The chests that `lib.ts` remembers move there. Everything in it can be out of date, so it has its time, and
    scripts look again before they rely on it. Only what the player could have seen: no ores behind walls.
 5. **Events that wake an agent.** A question, a death, a script that failed or is stuck, or the end of a long job starts
-   an agent that no session is waiting with. OpenCode's automations take events from MCP servers that push them; how such
-   a server announces and sends them has to be found out first. The Node proxy may be the better place for it, as it
-   outlives the game. Never more than a few in a minute, however bad things go.
+   an agent that no session is waiting with. OpenCode's automations take events from MCP servers that push them. This
+   looks like MCP's Events extension (`io.modelcontextprotocol/events`, protocol 2026-07-28, announced through
+   `server/discover`; over stdio `events/stream` with `notifications/events/*`); read OpenCode's sources before relying
+   on it. The agent proxy, `psychomode-mcp.exe`, may be the better place for it, as it outlives the game. Never more than
+   a few in a minute, however bad things go. Events are numbered, so an agent can ask for all since the last it saw.
 
 What this is for is getting better at a job: a script reports a measure of its own, such as blocks a minute, deaths or
 what is left, the agent changes its parameters or its code, runs it again and keeps the better one with `save`. The mod

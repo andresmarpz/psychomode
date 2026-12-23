@@ -1,41 +1,87 @@
 # Status
 
-The baseline of 2026-12-23: `main` with type checking of scripts merged. Update this file when a branch lands.
+What `main` can do, what fails, and why it is built so. Update this file when a branch lands; branches that have not
+landed are in `docs/handoff/`.
 
 ## In the build
 
+"Live" means `node dev/game.mjs test` in the hidden single-player test game.
+
 | Part | State |
 |---|---|
-| Panel, overlay, taking over, commands, walking, digging, edges | Live tests pass in single-player |
-| Guard, gather, wall, librarian roller | Live tests pass; gather and librarian know no owners |
-| Materials, organise chests, areas, find, jobs | Passed live at `3cebf94`, not run again since |
-| Type checking of scripts, agent proxy without Node | Live tests pass; not tried with a real agent program |
+| Panel, overlay, taking over, commands, walking, digging, edges | Live tests pass |
+| Guard, gather, wall, librarian roller | Live tests pass; gather and librarian know no owners. Guard won 18 of 18 test fights, against the mobs in the tests |
+| Internals, plugins, `scripts.call`, crafting, smelting, containers, signs, books | Live tests pass; `making` and `things` not run again since the planner and `Turns` changed |
+| Materials, organise chests, areas, find, jobs | Passed live before the newer guard, planner and `Turns`; not run again since |
+| Type checking of scripts, the Rust agent proxy | Live tests pass; not tried with a real agent program |
+| Wire format, planner, who holds the character | Tear properties pass; each caught a planted bug, and two real bugs were found this way |
 | Schematic builder | **Has never finished a schematic.** Best: 140 of 149 blocks, then it drowned |
 
-Nothing has been tested on a server, on a Realm, with lag or with other players near.
+Not verified anywhere: a server, a Realm, lag, other players near, claims or anti-cheat, the jar in a real `.minecraft`
+with a real agent program, antivirus reactions to the unsigned `psychomode-mcp.exe`, the cost per tick and frame (the type
+check runs on its own thread), and that the release jar has no dev classes (checked once, early). The jar has natives for
+Windows x64 only: on Linux and macOS scripts can't run.
 
 ## With other people's builds around
 
-- `gather` breaks every matching block in range, a log house too.
-- `schematic` asks before it digs, never digs away what was there and holds things, and leaves chests alone unless
-  `chests` is set. It can still fall or drown, and takes water from ponds near it.
-- `organise` and `materials` use every chest in a `storage` area, whoever's it is. Mark areas tightly.
+- `gather` breaks every matching block within 48 blocks, a log house too. It ignores areas.
+- `schematic` asks before it digs, never digs what holds things, and takes from chests only when `chests` is set (0 by
+  default). It can still fall or drown, scoops water sources within 48 to 64 blocks (a friend's pond too), and leaves its
+  scaffolding when stopped and its supports on purpose. Nothing handles water freezing in cold biomes.
+- `goTo` with `place` puts dirt or cobblestone wherever the way needs it; with `dig: true` it digs through anything.
+  Agents can write such scripts.
+- `organise` and `materials` use every chest in a `storage` area, whoever's it is; `materials` digs away layers in a
+  `gather` area and puts up furnaces and tables for a while. Mark areas tightly and use `keep out`.
 - `librarian` breaks lecterns; an untraded librarian loses its offers.
+- `guard` runs in the background and attacks hostile mobs. PvP was never tested.
+- After a death the items lie where it died; jobs go back for them up to 3 times.
+
+## On a server
+
 - `player.chat` and `player.command` have no limit: no unattended agent on a server.
+- Agents are on by default: the server listens on 127.0.0.1 from port 25599 and wants the token in `agent.json`. Any
+  program that can read that file can play the character.
+- Text from other players (chat, signs, item names, books) reaches agents. That it stays data and never becomes an order
+  is a convention for scripts and models, not something the mod enforces.
+- Scripts press the game's own inputs, but turn, click and place steadily (`placesPerSecond`, 8 by default, up to 20) and
+  move items in menus fast. A server or a watching friend may take that for automation. Nothing hides.
+- Taking over works within 3 ticks in single-player; placing and menus assume quick answers, and a block the server takes
+  back counts as refused after 10 tries.
+- An option with an unknown name throws, so a script with a misspelt option stops where it is.
 
 ## Known failures
 
-- `things`, "sleeps through the night": fails often, on older commits too.
+- `things`, "sleeps through the night": fails often, on older commits too. Cause not looked into.
 - `ways`, "climbs with blocks and comes back": now and then 8 blocks stay.
-- `things`: boat, fishing and elytra fail now and then; they wait fixed ticks for the server.
+- `things`: boat, fishing and elytra fail now and then; they wait fixed ticks for the server instead of for the effect.
+- In a brand-new test world the first full run can fail with deaths; the second passes.
+- `edges`: the first leaps failed with `NoPath` once, right after a farm had stood in the same world.
+- Builder: `NoPath` within 2 ticks near running water, then it goes on. About 70 to 100 s per water trip, and every climb
+  builds a new pillar of 25 to 30 blocks.
+- A check given up after 10 seconds keeps a core busy until it ends by itself: tsrs looks for cancellation only between
+  statements. Only absurd scripts get there.
+- `dev/game.mjs test` ignores the answer of `save`, so a test library with a type error is silently not saved.
+- A hard stop of the test game loses the world since its last autosave.
+- Configurations that still name the old `psychomode-mcp.mjs` are left as they were; whether they still work is not known.
 
-## Branches
+## Decisions
 
-| Branch | What | Before it can land |
-|---|---|---|
-| `safety` | Hoppers, waterfalls, swimming up while waiting, steps that get nowhere | Full live suite after a rebase, then one whole farm |
-| `autopilot` | Trading hall; `Sight.java` aims away from edges | `Sight.java` alone first, with all suites. Stalls and breeding never ran |
-| `agents-loop` | Scripts ask agents, `send`, results as data, history | Never ran: split it up, a test for each part |
-| `speed` | Test clock at 4x, checkpoints, shared engine builds | Merge `dev/game.mjs` by hand; suites at 1x and 4x |
-
-Details are in `docs/handoff/`.
+- The planner sees the world with what its own way digs and places (`Planner.View`). Without it, ways lead into blocks it
+  placed itself.
+- Digging down through a floor only when the drop is at most 3, or into water. No leap over a deep drop when a block can
+  be put across; jumps brake for where they land. Running water holds nobody up and does not catch a fall.
+- The builder goes only for what can be placed now and is near: far targets pull the path search the wrong way. Blocks
+  whose support the plan lacks get one, which stays, found by asking each block `canSurvive` in a world that holds only
+  the plan.
+- Values nested over 256 levels are refused, or the native stack overflows and ends the game.
+- The checker is tsrs linked into the engine, pinned at `=7.1.0`, not a second exe. Only errors of the script itself are
+  told, not those of its imports; TS1108 (`return` at the top) is ignored, as the engine allows it.
+- The agent proxy is its own crate, so building it does not compile the engine. It reads `agent.json` at every call. An
+  exe in use is renamed to `.old` and deleted at a later start, and it is installed last, so a failure there can't hold
+  back the bundled scripts.
+- Only the player's own start takes the controls back from them; scripts and agents never do.
+- Agents decide what scripts can't, and scripts do the work: no tools for single moves. The mod does no hill-climbing
+  itself; it gives the numbers and the last runs.
+- Test games are hidden, silent and on OpenGL: Vulkan crashed the driver once, and the user's own game with it.
+- It stays on Fabric. Marrow (github.com/MarrowMC/marrow), a loader for vanilla with mods in its own language, was read
+  on 2026-12-23: it bans Fabric and Mixin, lacks 26.4, and overlaps only in its bot. Look again if it gets users.

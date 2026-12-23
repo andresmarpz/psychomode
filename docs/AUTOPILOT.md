@@ -75,7 +75,8 @@ asks (`go`: ask, show, yes). It starts the guard for fighting and eating. After 
 2. **Organise chests**: rules such as `ores: mine; 2 stacks food: 10 64 -20; blocks: near crafting_table; rest: overflow`.
    What belongs in every chest is worked out first, then the way. It works when all chests are full, with two free
    slots. A tidy base stays as it is. At the end every kind is counted, and it says what differs.
-3. **Trading hall**: stalls from parameters or a schematic, villagers, then lecterns until each book is held.
+3. **Trading hall**: stalls from parameters or a schematic, villagers, then lecterns until each book is held. Only on
+   the branch `autopilot`; see `docs/handoff/autopilot.md`.
 
 ## Tests
 
