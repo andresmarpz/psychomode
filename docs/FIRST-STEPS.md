@@ -75,6 +75,7 @@ An agent can also be started by what happens in the game: a script asks agents s
 dies, fails, is stuck or ends a long job, and no agent is waiting for it. This works with
 [OpenCode](https://opencode.ai). Turn on Wake Agents in the settings, then ask OpenCode to make an automation that
 starts an agent when `psychomode` needs one. Each time costs a turn of its model: at most 3 a minute and 20 an hour.
+
 ## When something is wrong
 
 - **It stands still**: a screen is open, you have the controls (`H`), or another script has the character. The overlay
