@@ -2,15 +2,24 @@
 //! between, so that the agent has its tools also before the game is started and after it is restarted.
 //!
 //! It lies in the `psychomode` folder of the game, beside the files it reads.
+//!
+//! It speaks the protocol from `initialize` on, and beside it the one of 2026-07-28, which has no such start: there each
+//! request names its version. Only that one has events.
+
+mod events;
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
+use std::time::Duration;
 use std::{env, fs, process, thread};
 
 use serde_json::{Value, json};
 
 const NOT_RUNNING: &str = "Minecraft with Psychomode is not running.";
+/// The newer protocol, and where a request names it.
+const MODERN: &str = "2026-07-28";
+const VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 
 fn main() {
     let exe = env::current_exe().unwrap_or_default();
@@ -33,8 +42,46 @@ fn main() {
                 continue;
             };
             // One without an id wants no answer.
-            let Some(id) = request.get("id").cloned() else { continue };
-            match request["method"].as_str().unwrap_or_default() {
+            let Some(id) = request.get("id").cloned() else {
+                if request["method"] == "notifications/cancelled" {
+                    events::cancel(&request["params"]["requestId"]);
+                }
+                continue;
+            };
+            let method = request["method"].as_str().unwrap_or_default();
+            if let Some(version) = request["params"]["_meta"].get(VERSION) {
+                if version != MODERN {
+                    let data = json!({ "supported": [MODERN], "requested": version });
+                    send(id, json!({ "error": { "code": -32022, "message": "that version is not supported", "data": data } }));
+                    continue;
+                }
+                let about = &known["initialize"];
+                let whole = |result| modern(result, about);
+                match method {
+                    "server/discover" => {
+                        let mut can = about["capabilities"].clone();
+                        can["extensions"] = json!({ events::EXTENSION: {} });
+                        let versions = json!([MODERN]);
+                        send(id, whole(json!({ "supportedVersions": versions, "capabilities": can, "instructions": about["instructions"] })));
+                    }
+                    "tools/list" => send(id, whole(json!({ "tools": known["tools"] }))),
+                    "tools/call" => drop(calls.spawn(move || {
+                        let mut answer = call(here, &request);
+                        if answer["result"].is_object() {
+                            answer = modern(answer["result"].take(), about);
+                        }
+                        send(id, answer);
+                    })),
+                    "events/list" => send(id, whole(json!({ "events": known["events"].as_array().cloned().unwrap_or_default() }))),
+                    "events/stream" if known["events"].as_array().is_some_and(|all| all.iter().any(|e| e["name"] == request["params"]["name"])) => {
+                        events::open(here, id, &request["params"]);
+                    }
+                    "events/stream" => send(id, json!({ "error": { "code": -32023, "message": "there is no such event" } })),
+                    other => send(id, json!({ "error": { "code": -32601, "message": format!("no method {other}") } })),
+                }
+                continue;
+            }
+            match method {
                 "initialize" => {
                     let mut result = known["initialize"].clone();
                     if let Some(version) = request["params"].get("protocolVersion") {
@@ -52,9 +99,22 @@ fn main() {
     });
 }
 
+/// A result as the newer protocol wants it. Its lists are never kept, as another version of the mod has others.
+fn modern(mut result: Value, about: &Value) -> Value {
+    result["resultType"] = "complete".into();
+    result["ttlMs"] = 0.into();
+    result["cacheScope"] = "private".into();
+    result["_meta"]["io.modelcontextprotocol/serverInfo"] = about["serverInfo"].clone();
+    json!({ "result": result })
+}
+
 fn send(id: Value, mut body: Value) {
     body["jsonrpc"] = "2.0".into();
     body["id"] = id;
+    write(&body);
+}
+
+fn write(body: &Value) {
     let mut out = io::stdout().lock();
     // When nobody reads it any more there is nobody to tell.
     let _ = writeln!(out, "{body}").and_then(|()| out.flush());
@@ -66,7 +126,7 @@ fn read(file: &Path) -> io::Result<Value> {
 
 /// What the game answers, without the id; or why it does not.
 fn call(here: &Path, request: &Value) -> Value {
-    let error = match ask(here, request) {
+    let error = match ask(here, request, None) {
         Ok(mut answer) => {
             let part = if answer.get("error").is_some() { "error" } else { "result" };
             return json!({ part: answer[part].take() });
@@ -86,7 +146,8 @@ fn call(here: &Path, request: &Value) -> Value {
     json!({ "result": { "isError": true, "content": [{ "type": "text", "text": why }] } })
 }
 
-fn ask(here: &Path, request: &Value) -> io::Result<Value> {
+/// Waits for ever without `patience`: a script may run for minutes.
+fn ask(here: &Path, request: &Value, patience: Option<Duration>) -> io::Result<Value> {
     // Read every time: another start of the game may have another port.
     let agent = read(&here.join("agent.json"))?;
     let (Some(url), Some(token)) = (agent["url"].as_str(), agent["token"].as_str()) else {
@@ -95,6 +156,7 @@ fn ask(here: &Path, request: &Value) -> io::Result<Value> {
     let (host, path) = url.trim_start_matches("http://").split_once('/').unwrap_or((url, ""));
     let body = request.to_string();
     let mut game = TcpStream::connect(host)?;
+    game.set_read_timeout(patience)?;
     write!(
         game,
         "POST /{path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",

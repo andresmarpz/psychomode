@@ -77,6 +77,21 @@ fn game(dir: &Path, token: &'static str) {
                     return;
                 }
                 let request: Value = serde_json::from_slice(&body).unwrap();
+                if request["method"] == "events/wait" {
+                    let asked = &request["params"];
+                    // One event, for those who are at the beginning.
+                    let result = match asked["cursor"].as_str() {
+                        None => json!({ "cursor": "game:0" }),
+                        Some("game:0") => json!({ "cursor": "game:1", "event": { "eventId": "game:1", "timestamp": "2026-12-23T12:00:00Z", "data": { "asked": asked } } }),
+                        Some(other) => {
+                            thread::sleep(Duration::from_millis(300));
+                            json!({ "cursor": other })
+                        }
+                    };
+                    let answer = json!({ "jsonrpc": "2.0", "id": request["id"], "result": result }).to_string();
+                    write!(out, "HTTP/1.1 200 OK\r\nContent-length: {}\r\n\r\n{answer}", answer.len()).unwrap();
+                    return;
+                }
                 let tool = request["params"]["name"].as_str().unwrap();
                 if tool == "slow" {
                     thread::sleep(Duration::from_millis(400));
@@ -146,4 +161,84 @@ fn says_when_the_game_refuses() {
     a.call(1, "status", json!({}));
     let text = a.hear()["result"]["content"][0]["text"].to_string();
     assert!(text.contains("401"), "{text}");
+}
+
+/// A request of the newer protocol.
+fn modern(id: u32, method: &str, mut params: Value) -> String {
+    params["_meta"]["io.modelcontextprotocol/protocolVersion"] = "2026-07-28".into();
+    params["_meta"]["io.modelcontextprotocol/clientCapabilities"] = json!({});
+    json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string()
+}
+
+#[test]
+fn speaks_the_newer_protocol_beside_the_older() {
+    let mut a = Agent::start("modern");
+    game(&a.dir, "secret");
+    a.say(&modern(1, "server/discover", json!({})));
+    let about = a.hear()["result"].take();
+    assert_eq!(about["supportedVersions"], json!(["2026-07-28"]));
+    assert_eq!(about["resultType"], "complete");
+    assert_eq!(about["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "psychomode");
+    assert!(about["capabilities"]["extensions"]["io.modelcontextprotocol/events"].is_object());
+    assert!(about["instructions"].is_string());
+    a.say(&modern(2, "tools/list", json!({})));
+    let list = a.hear()["result"].take();
+    assert_eq!((&list["tools"][0]["name"], &list["ttlMs"], &list["cacheScope"]), (&json!("docs"), &json!(0), &json!("private")));
+    a.say(&modern(3, "tools/call", json!({ "name": "quick", "arguments": { "n": 1 } })));
+    let call = a.hear()["result"].take();
+    assert_eq!((&call["said"]["n"], &call["resultType"]), (&json!(1), &json!("complete")));
+    a.say(&modern(4, "tools/call", json!({ "name": "wrong" })));
+    assert_eq!(a.hear()["error"]["message"], "wrong");
+    // Who asks as before gets what he got before.
+    a.call(5, "quick", json!({}));
+    assert_eq!(a.hear()["result"], json!({ "said": {} }));
+    a.say(r#"{"jsonrpc":"2.0","id":6,"method":"server/discover"}"#);
+    assert_eq!(a.hear()["error"]["code"], -32601);
+    a.say(&modern(7, "tools/list", json!({})).replace("2026-07-28", "2099-01-01"));
+    let error = a.hear()["error"].take();
+    assert_eq!((&error["code"], &error["data"]["supported"]), (&json!(-32022), &json!(["2026-07-28"])));
+}
+
+#[test]
+fn passes_events_on_until_it_is_told_to_stop() {
+    let mut a = Agent::start("events");
+    game(&a.dir, "secret");
+    a.say(&modern(1, "events/list", json!({})));
+    assert_eq!(a.hear()["result"]["events"][0]["name"], "attention");
+    a.say(&modern(2, "events/stream", json!({ "name": "nothing" })));
+    assert_eq!(a.hear()["error"]["code"], -32023);
+    a.say(&modern(3, "events/stream", json!({ "name": "attention", "arguments": { "kinds": ["failed"] } })));
+    let active = a.hear();
+    assert_eq!((&active["method"], &active["params"]["cursor"]), (&json!("notifications/events/active"), &json!("game:0")));
+    assert_eq!(active["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"], 3);
+    let event = a.hear();
+    assert_eq!(event["method"], "notifications/events/event");
+    assert_eq!((&event["params"]["name"], &event["params"]["cursor"]), (&json!("attention"), &json!("game:1")));
+    assert_eq!(event["params"]["data"]["asked"]["kinds"], json!(["failed"]));
+    assert_eq!(a.hear()["method"], "notifications/events/heartbeat");
+    a.say(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":3}}"#);
+    // Only what was under way already can still come before the answer to the next request, and nothing after it.
+    a.say(&modern(4, "events/list", json!({})));
+    while a.hear()["id"] != 4 {}
+    thread::sleep(Duration::from_millis(700));
+    a.say(&modern(5, "events/list", json!({})));
+    assert_eq!(a.hear()["id"], 5);
+    // An open stream keeps nobody from leaving.
+    a.say(&modern(6, "events/stream", json!({ "name": "attention" })));
+    a.hear();
+    a.to = None;
+    assert!(a.child.wait().unwrap().success());
+}
+
+#[test]
+fn an_event_stream_opens_before_the_game_does() {
+    let mut a = Agent::start("early");
+    a.say(&modern(1, "events/stream", json!({ "name": "attention" })));
+    let active = a.hear();
+    assert_eq!((&active["method"], &active["params"]["cursor"]), (&json!("notifications/events/active"), &json!("")));
+    game(&a.dir, "secret");
+    // All that this game has is new, so it is asked from the beginning and not from now.
+    let next = a.hear();
+    assert_eq!(next["method"], "notifications/events/heartbeat");
+    assert_eq!(next["params"]["cursor"], "");
 }
