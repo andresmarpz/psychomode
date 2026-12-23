@@ -4,7 +4,7 @@
 // @param clear choice(ask|yes|no) ask Dig away what is in the way
 // @param chests number 0 Take materials from the chests of storage areas this near; 0 for none
 // @param craft boolean true Craft what is missing
-import { areas, chests as marked, FILLERS, FREE, clear as mine, distance, fetch, fillBuckets, make, pickUp } from './lib.ts'
+import { areas, chests as marked, FILLERS, FREE, clear as mine, distance, eyes, fetch, fillBuckets, make, middle, pickUp } from './lib.ts'
 
 type Block = Pos & { block: string; kind: string; item?: string }
 const LOST = ['NoPath', 'Stuck', 'Unreachable', 'Refused', 'Timeout', 'Replaced', 'Unsafe']
@@ -140,10 +140,21 @@ async function gatherUp(items: Record<string, number>, any?: string[]) {
     if (outside.length) await reach(outside, { see: true })
   }
   const buckets = ['bucket', 'water_bucket']
+  /** Where water froze, ice that is broken over a floor or more water is water again. */
+  const thaw = async () => {
+    const ice = (await world.find('ice', { range: 64, limit: 100 })).filter((b) => !inside(b) && !world.is({ ...b, y: b.y - 1 }, 'air'))
+    if (!ice.length || !(await reach(ice, { see: true }))) return false
+    let broken = 0
+    for (const b of ice.filter((b) => distance(middle(b), eyes()) < 4.5)) {
+      if (broken < 4 && world.sees(b)) await player.mine(b).then(() => broken++, (error) => { if (!LOST.includes(error.name)) throw error })
+    }
+    return broken > 0
+  }
   const water = async () => {
     show(left, 'fetching water')
     const fill = async () => await fillBuckets(Math.min(items.water_bucket, inventory.count(buckets)), inside) > 0
     if (await fill()) return true
+    if (await thaw() && await fill()) return true
     // Down from the scaffolding first.
     const pools = (await world.find('water[level=0]', { range: 64, limit: 400 })).filter((w) => !inside(w))
     return pools.length > 0 && !!(await reach(pools, { see: true })) && await fill()
@@ -229,6 +240,38 @@ function propped(): Block[] {
 const SIDES = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
 const touching = (p: Pos) => SIDES.some(([x, y, z]) => !world.is({ x: p.x + x, y: p.y + y, z: p.z + z }, FREE))
 
+/** Whether the block is there and only has to be used, such as a door that stands open: that takes no item. */
+const set = (b: Block) => world.is(b, b.block.split('[')[0]) && !/type=double|(layers|candles|pickles|eggs|_amount)=/.test(b.block)
+const has = (b: Block) => inventory.count(b.item!) > 0 || set(b)
+
+const AROUND = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+const planned = (p: Pos) => !/^(air|cave_air|water|lava)\b/.test(schematic.block(plan, p) ?? 'air')
+/** Whether it would shut in a block that is still missing under it, such as the floor under a chest. */
+function shuts(b: Block) {
+  const under = { x: b.x, y: b.y - 1, z: b.z }
+  return planned(under) && world.is(under, FREE) && AROUND.every(([x, z]) => {
+    const beside = { x: under.x + x, y: under.y, z: under.z + z }
+    return planned(beside) || !world.is(beside, FREE)
+  })
+}
+
+/** Puts scaffolding where a block that lies or points a certain way has to be clicked on, when nothing will be there. */
+async function brace(b: Block) {
+  const axis = /axis=([xyz])/.exec(b.block)?.[1], facing = /^hopper\[.*facing=(\w+)/.exec(b.block)?.[1]
+  const sides = SIDES.filter(([x, y, z]) => axis ? { x, y, z }[axis] : facing && facing === (x > 0 ? 'east' : x < 0 ? 'west' : z > 0 ? 'south' : z < 0 ? 'north' : y < 0 ? 'down' : ''))
+  for (const [x, y, z] of sides) {
+    const at = { x: b.x + x, y: b.y + y, z: b.z + z }, filler = blocks().find((f) => inventory.count(f) > 0)
+    if (!filler || planned(at) || !world.is(at, FREE) || !touching(at)) continue
+    const helper = { ...at, block: filler }
+    if (!(await reach([helper], { build: true }))) continue
+    await player.build([helper], { patience: 6 }).catch((error) => { if (!LOST.includes(error.name)) throw error })
+    if (!world.is(at, filler)) continue
+    remember([at])
+    return true
+  }
+  return false
+}
+
 /** Pours every second one first: water between two sources becomes one by itself. */
 const poured = (blocks: Block[]) => [...blocks].sort((a, b) => a.y - b.y || ((a.x + a.z) & 1) - ((b.x + b.z) & 1))
 
@@ -238,6 +281,7 @@ async function build(fluid: 'water' | 'lava' | null) {
   const failures = new Map<string, number>()
   /** Those given up get another chance when more stands around them. */
   let since = 0, rounds = 0, stocked = false
+  const froze = new Map<string, number>(), braced = new Set<string>()
   while (true) {
     const { block: near, food } = player.state()
     if (food < 15 && hungry) hungry = await player.eat().then(() => true, () => false)
@@ -249,8 +293,10 @@ async function build(fluid: 'water' | 'lava' | null) {
     show(schematic.todo(plan, { limit: 1, extra: false }).left)
     const wrong = all.blocks.filter((b) => b.kind === 'wrong' && open(b))
     if (wrong.length) {
+      for (const b of wrong) if (world.is(b, 'ice')) froze.set(key(b), (froze.get(key(b)) ?? 0) + 1)
       await clear(wrong)
-      for (const b of wrong) if (!world.is(b, FREE)) given.add(key(b))
+      // Where it freezes again and again it is too cold for open water.
+      for (const b of wrong) if (!world.is(b, FREE) || (froze.get(key(b)) ?? 0) > 2) given.add(key(b))
       continue
     }
     const props = fluid ? [] : propped().filter(open)
@@ -266,17 +312,19 @@ async function build(fluid: 'water' | 'lava' | null) {
       continue
     }
     /** What can be placed as things stand; the rest once these are there. */
-    const now = [...props.filter(touching), ...all.blocks.filter(open)]
+    const waits = (b: Block) => !fluid && !given.has(`${b.x} ${b.y - 1} ${b.z}`) && shuts(b)
+    const now = [...props.filter(touching), ...all.blocks.filter((b) => open(b) && !waits(b))]
     /** All that is needed from here on, as much as fits. */
     const need = () => {
       const out: Record<string, number> = {}
-      for (const b of ready) out[b.item!] = Math.min(all.items[b.item!] ?? props.length, 640)
-      for (const id in all.items) if (!fluid && !id.endsWith('_bucket')) out[id] ??= Math.min(all.items[id], 640)
+      for (const b of ready) if (!set(b)) out[b.item!] = Math.min(all.items[b.item!] ?? props.length, 640)
+      const there = ready.filter(set).map((b) => b.item)
+      for (const id in all.items) if (!fluid && !id.endsWith('_bucket') && !there.includes(id)) out[id] ??= Math.min(all.items[id], 640)
       return out
     }
     if (!now.length) {
       // Not up a pillar first and then down again for what goes there.
-      if (!stocked && ready.some((b) => !inventory.count(b.item!))) {
+      if (!stocked && ready.some((b) => !has(b))) {
         stocked = true
         await supply(need())
         continue
@@ -285,8 +333,8 @@ async function build(fluid: 'water' | 'lava' | null) {
       continue
     }
     // What is far from all that can be placed would only lead astray.
-    const have = ready.filter((b) => inventory.count(b.item!) > 0 && now.some((n) => Math.abs(n.y - b.y) < 4 && distance(n, b) < 10))
-    if (!now.some((b) => inventory.count(b.item!) > 0)) {
+    const have = ready.filter((b) => has(b) && !waits(b) && now.some((n) => Math.abs(n.y - b.y) < 4 && distance(n, b) < 10))
+    if (!now.some(has)) {
       await supply(need())
       continue
     }
@@ -304,7 +352,13 @@ async function build(fluid: 'water' | 'lava' | null) {
     const k = key(there && there.aim || work[0])
     const n = (failures.get(k) ?? 0) + 1
     failures.set(k, n)
-    if (n > 1) given.add(k)
+    if (n < 2) continue
+    const stuck = work.find((b) => key(b) === k)
+    if (stuck && !braced.has(k)) {
+      braced.add(k)
+      if (await brace(stuck)) { failures.delete(k); continue }
+    }
+    given.add(k)
   }
 }
 
@@ -326,15 +380,22 @@ for (const b of before) if (!world.is(b, FREE)) {
 }
 if (kept.size) console.warn(`left ${kept.size} blocks that stand where the schematic has others`)
 if (inventory.count(spare) < 128) await stock(192, spare)
-await build(null)
-await build('water')
-await build('lava')
-
-const scaffold = standing()
-if (scaffold.length) {
-  show(0, 'removing scaffolding')
-  await clear(scaffold)
-  await pickUp(FILLERS, 20)
+const missing = () => schematic.todo(plan, { limit: 1, extra: false }).left
+for (let fewest = Infinity, left = missing(); left < fewest || standing().length;) {
+  const stood = standing().length
+  fewest = left
+  await build(null)
+  await build('water')
+  await build('lava')
+  const scaffold = standing()
+  if (scaffold.length) {
+    show(missing(), 'removing scaffolding')
+    await clear(scaffold)
+    await pickUp(FILLERS, 20)
+  }
+  // What the scaffolding was in the way of can be built now.
+  left = missing()
+  if (!left || left >= fewest && standing().length >= stood) break
 }
 if (!standing().length) store.set(memory)
 const { left } = schematic.todo(plan, { limit: 1, extra: false })
