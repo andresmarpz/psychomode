@@ -101,7 +101,22 @@ await check('rolls another when he has not', async () => {
   return t === null && world.block(at(202, 101, 200)).startsWith('lectern') || [t, world.block(at(202, 101, 200)), inventory.items(), world.entities({ range: 10 }).map((e) => [e.type, e.profession])]
 })
 
-command('tick rate 20')
+await arena({ emerald: 64, book: 4, iron_axe: 1 })
+cell()
+await tick(5)
+command('summon villager 203.5 101 200.5 {attributes:[{id:"movement_speed",base:0}]}', 'gamerule block_drops false')
+await tick(10)
+await check('waits for a lectern that drops late', async () => {
+  const lectern = at(202, 101, 200)
+  const rolled = scripts.call('librarian', { rolls: 2, price: 1 })
+  const mined = await until(() => !world.is(lectern, 'lectern'), 1200)
+  await tick(60)
+  command('gamerule block_drops true', 'summon item 202.5 101.2 200.5 {Item:{id:"minecraft:lectern",count:1}}')
+  const t = await rolled
+  return mined && t === null && world.is(lectern, 'lectern') || [mined, t, world.block(lectern), inventory.count('lectern')]
+})
+
+command('gamerule block_drops true', 'tick rate 20')
 await arena()
 await check('commands start, list and stop', async () => {
   command('psycho run guard')

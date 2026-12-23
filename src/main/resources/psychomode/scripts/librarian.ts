@@ -6,7 +6,7 @@
 // @param rolls number 500 Gives up after so many
 import { pickUp } from './lib.ts'
 
-interface Station { villager: Entity; lectern: Pos; since: number }
+interface Station { villager: Entity; lectern: Pos }
 
 const lecterns = await world.find('lectern', { range: 6, limit: 8 })
 if (!lecterns.length) throw new Error('Stand within reach of a lectern and its villager')
@@ -16,10 +16,11 @@ for (const lectern of lecterns) {
   const [villager] = villagers
     .filter((v) => (v.profession === 'librarian' || v.profession === 'none') && !stations.some((s) => s.villager.uuid === v.uuid))
     .sort((a, b) => Math.hypot(a.x - lectern.x, a.z - lectern.z) - Math.hypot(b.x - lectern.x, b.z - lectern.z))
-  if (villager) stations.push({ villager, lectern, since: ticks() })
+  if (villager) stations.push({ villager, lectern })
 }
 if (!stations.length) throw new Error('No villager without a job, and no librarian, is near')
 
+const WORKPLACES = ['barrel', 'blast_furnace', 'brewing_stand', 'cartography_table', '*cauldron', 'composter', 'fletching_table', 'grindstone', 'loom', 'smithing_table', 'smoker', 'stonecutter']
 const job = (s: Station) => world.entity(s.villager)?.profession
 const wanted = (t: Trade) => (t.result.enchantments?.[args.book] ?? 0) >= args.level && t.cost.count <= args.price
 const spot = player.state().block
@@ -27,8 +28,10 @@ let rolls = 0, lately = ticks()
 
 async function takeLectern(s: Station) {
   await player.mine(s.lectern)
-  s.since = ticks()
-  if (await until(() => inventory.count('lectern') > 0, 15)) return
+  if (!(await until(() => inventory.count('lectern') > 0, 15))) await fetchLectern()
+}
+
+async function fetchLectern() {
   await pickUp('lectern', 5)
   // Back out of the lectern's place, before the villager leaves through it.
   await player.goTo(spot)
@@ -38,12 +41,12 @@ async function takeLectern(s: Station) {
 async function step(s: Station): Promise<Trade | null> {
   const placed = world.is(s.lectern, 'lectern')
   if (job(s) !== 'librarian') {
-    if (placed) {
-      if (ticks() - s.since > 240) await takeLectern(s)
-    } else if (job(s) === 'none' && inventory.count('lectern')) {
-      await player.place(s.lectern, 'lectern')
-      s.since = ticks()
-    }
+    // One that stands there stays. While it is away he may claim another workplace that he sees a way to, and he drops
+    // that claim only after a minute; to take the lectern away again would let him claim it once more.
+    if (placed || job(s) !== 'none') return null
+    // With a slow server what was mined drops late, after the first look for it.
+    if (!inventory.count('lectern')) await fetchLectern()
+    if (inventory.count('lectern')) await player.place(s.lectern, 'lectern')
     return null
   }
   if (!placed) return null
@@ -87,7 +90,10 @@ while (!found && stations.length && rolls < args.rolls) {
     if (found) break
   }
   // A villager without a bed or a way to the lectern, or one that got away, never takes the job.
-  if (ticks() - lately > 1800) throw new Error('For a minute and a half no villager has become a librarian')
+  if (ticks() - lately > 2400) {
+    const others = (await world.find(WORKPLACES, { range: 48, limit: 3 })).map((b) => `${b.block.split('[')[0]} at ${b.x} ${b.y} ${b.z}`)
+    throw new Error(`For two minutes no villager has become a librarian${others.length ? `. They may want another workplace: ${others.join(', ')}` : ''}`)
+  }
   await tick()
 }
 if (found) ui.toast('Librarian roller', `${args.book} ${found.result.enchantments![args.book]} for ${found.cost.count} emeralds after ${rolls} rolls`)
