@@ -5,6 +5,8 @@ import { check, done } from './test/check.ts'
 // Not by name, which the server would look up at Mojang.
 const who = `@a[name=${player.state().name}]`
 const sent = { chat: 0, command: 0 }, refused = { chat: 0, command: 0 }
+// What an operator sends counts too, and the tests before have sent a lot: that has to run down first, one a second.
+await tick(1600)
 psychomodeDev.console(`deop ${who}`)
 await tick(40)
 try {
