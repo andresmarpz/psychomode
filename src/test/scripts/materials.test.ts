@@ -42,6 +42,26 @@ test('gets a mixed list, and leaves the place as it was', async () => {
   if (process.env.SHOW) console.log(g.log.join('\n'), '\n', g.time, 'ticks', Math.round(g.walked), 'blocks', g.opened, 'opened')
 })
 
+test('gives nothing up when the server lags while it crafts', async () => {
+  for (const why of ['Refused', 'Timeout']) {
+    const g = base([{ oak_log: 40, cobblestone: 64 }, { raw_iron: 20, coal: 12 }, {}])
+    g.late = 3
+    g.lateness = why
+    await g.run('materials.ts', { ...OPTIONS, items: '12 oak_stairs, 4 lantern' })
+    const s = g.stored()
+    assert.ok(s.oak_stairs >= 12 && s.lantern >= 4, tail(g))
+    clean(g)
+  }
+})
+
+test('ends when nothing can be crafted at all', async () => {
+  const g = base([{ oak_log: 40 }, {}])
+  g.late = Infinity
+  await g.run('materials.ts', { ...OPTIONS, items: '12 oak_stairs' })
+  assert.equal(g.stored().oak_stairs, undefined)
+  clean(g)
+})
+
 test('without a table, a pickaxe or coal it makes them', async () => {
   const g = base([{ oak_log: 30, raw_iron: 20 }, {}, {}], { table: false })
   await g.run('materials.ts', { ...OPTIONS, items: '3 hopper, 100 stone' })

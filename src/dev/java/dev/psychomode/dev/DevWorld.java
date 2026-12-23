@@ -57,6 +57,20 @@ public final class DevWorld implements ClientModInitializer {
 				Pace.set(FloatArgumentType.getFloat(c, "times"));
 				return 1;
 			})))
+			// Holds the server of the test world up, as a busy computer does.
+			.then(literal("stall").then(argument("ms", IntegerArgumentType.integer(0, 30000)).executes(c -> {
+				int ms = IntegerArgumentType.getInteger(c, "ms");
+				var server = Minecraft.getInstance().getSingleplayerServer();
+				if (server == null) return 0;
+				server.execute(() -> {
+					try {
+						Thread.sleep(ms);
+					} catch (InterruptedException e) {
+						Thread.currentThread().interrupt();
+					}
+				});
+				return 1;
+			})))
 			.then(literal("save").then(argument("name", StringArgumentType.word()).executes(c -> {
 				Checkpoints.save(StringArgumentType.getString(c, "name"));
 				return 1;

@@ -69,6 +69,9 @@ export class Game {
   drops: (Pos & { id: number; item: Stack })[] = []
   log: string[] = []
   status = ''
+  /** How many crafts fail, and with what. */
+  late = 0
+  lateness = 'Refused'
   /** How many takes out of a slot tell one less than the server moved, and how many puts into one it undoes. */
   short = 0
   refused = 0
@@ -276,7 +279,7 @@ export class Game {
         free: () => game.inventory.slice(0, 36).filter((s) => !s).length,
         about: (id: string) => { if (!stackSize(id)) throw error('Error', `no item ${id}`); return { id, stack: stackSize(id), durability: LASTS[id], tags: [], ...(/^(bread|cooked_beef|rotten_flesh)$/.test(id) && { food: 5 }), ...(/planks|_log|stone$|glass|dirt|gravel|stairs/.test(id) && { block: id }) } },
         recipes: (id: string) => RECIPES.filter((x) => x.id === id),
-        craft: (id: string, count = 1) => game.takes(3, () => game.craft(id, count)).then((n) => game.takes(Math.ceil(n / 64) * 4, () => n)),
+        craft: (id: string, count = 1) => game.takes(3, () => { if (game.late > 0) { game.late--; throw error(game.lateness) } return game.craft(id, count) }).then((n) => game.takes(Math.ceil(n / 64) * 4, () => n)),
       },
       container: {
         state: () => game.open && { type: game.open.type, title: '', size: game.open.size, burning: game.open.fire > 0, items: game.open.slots.flatMap(stackOut) },

@@ -172,6 +172,8 @@ public final class Menus {
 
 	/** Crafts, at a crafting table within reach when the recipe needs one. */
 	public static final class Craft extends InMenu {
+		/** Ticks after which a server that does not answer is given up. */
+		private static final int LATE = 1200;
 		private final Predicate<ItemStack> what;
 		private final String name;
 		private final int count;
@@ -181,6 +183,8 @@ public final class Menus {
 		private boolean opened;
 		private int asked = -1;
 		private int taken = -1;
+		/** When it last asked the server for something, by the server's clock. */
+		private int since;
 		/** What is still to be laid in the grid by hand, by cell; empty when the recipe book does it. */
 		private final java.util.ArrayDeque<Integer> cells = new java.util.ArrayDeque<>();
 		private List<Item> laid = List.of();
@@ -240,12 +244,14 @@ public final class Menus {
 					for (int i = 0; i < laid.size(); i++) if (laid.get(i) != net.minecraft.world.item.Items.AIR) cells.add(i);
 				}
 				asked = age;
+				since = Server.now();
 				taken = -1;
 				return false;
 			}
 			if (!cells.isEmpty()) {
 				lay(p, cells.removeFirst(), table ? 3 : 2);
 				asked = age;
+				since = Server.now();
 				return false;
 			}
 			boolean ready = what.test(p.containerMenu.getSlot(0).getItem());
@@ -253,13 +259,16 @@ public final class Menus {
 				if (ready && age >= asked + 3) {
 					click(p, 0, 0, ContainerInput.QUICK_MOVE);
 					taken = age;
-				} else if (age > asked + 40) {
+					since = Server.now();
+				} else if (age > asked + LATE) {
+					throw new ScriptError("Timeout", "the server has not answered for a minute, asked to craft " + name);
+				} else if (age > asked + 40 && Server.answered(since)) {
 					clear(p, table ? 9 : 4);
 					throw new ScriptError("Refused", "the server does not craft " + name + " from that");
 				}
 				return false;
 			}
-			if (age >= taken + 3 && !ready || age > taken + 20) asked = -1;
+			if (age >= taken + 3 && !ready || age > taken + 20 && Server.answered(since) || age > taken + LATE) asked = -1;
 			return false;
 		}
 

@@ -589,6 +589,8 @@ const VALUABLE = /shulker_box$|bundle$|^(elytra|totem_of_undying|nether_star|dra
 const recipes = new Map<string, Recipe[]>()
 /** Ways that did not work in this run. */
 const spent = new Set<string>()
+/** How often crafting something failed since it last worked. */
+const refused = new Map<string, number>()
 
 function sources(ways: Ways): Sources {
   return {
@@ -706,10 +708,15 @@ export class Getter {
     for (const s of part.steps) {
       try {
         await inventory.craft(s.id, s.count)
+        refused.delete(s.id)
       } catch (error) {
         if (!LOST.includes(error.name)) throw error
         this.job.warn(`${words(s.id)} could not be crafted: ${error.message}`)
-        if (['NoRecipe', 'Refused'].includes(error.name)) spent.add(`crafting ${s.id}`)
+        // A server that lags comes round again, so an item is given up only when it fails time after time.
+        const times = (refused.get(s.id) ?? 0) + 1
+        refused.set(s.id, times)
+        if (error.name === 'NoRecipe' || times > 3) spent.add(`crafting ${s.id}`)
+        else await tick(40)
         break
       }
     }

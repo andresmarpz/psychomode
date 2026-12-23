@@ -17,3 +17,4 @@ the same job and clock speed. Rows marked "before" were measured by the first th
 | 2026-12-23 | `530b993` on `071ae20` and the open door | Hut, 174 blocks, from nothing | 170 of 174 | 319 | 0 | 1x | stuck: fetches a door that is there |
 | 2026-12-23 | `fe458a1`, landed as `297b9f5` | Organise chests, `organise.ts` | 638 of 638 | 46, 47 | 0 | 1x | two runs, 29 menus |
 | 2026-12-23 | `daee314` | Materials, `materials.ts` | 116 of 116 | 497, 469 | 0 | 1x | two runs, 80 menus |
+| 2026-12-23 | `537dad5` | House, 1085 blocks, `schematic.ts` | 1075 of 1085 | 1014 | 0 | 1x | 2 trips; failed, no way to the last cobblestone; snow fell |
