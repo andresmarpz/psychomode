@@ -153,7 +153,7 @@ final class ItemsApi {
 		});
 		now("container.close", a -> {
 			LocalPlayer p = player();
-			if (p.containerMenu != p.inventoryMenu) p.closeContainer();
+			if (p.containerMenu != p.inventoryMenu) Menus.close(p);
 			return null;
 		});
 	}
@@ -289,6 +289,7 @@ final class ItemsApi {
 		} catch (UnsupportedOperationException e) {
 			// A horse's inventory has no type.
 		}
+		out.put("script", dev.psychomode.Psychomode.body().ownMenu(p));
 		Screen screen = Minecraft.getInstance().gui.screen();
 		out.put("title", screen == null ? "" : screen.getTitle().getString());
 		List<Object> slots = new ArrayList<>();

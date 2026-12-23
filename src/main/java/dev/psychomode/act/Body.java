@@ -4,8 +4,8 @@ import dev.psychomode.engine.Engine;
 import dev.psychomode.engine.ScriptError;
 import dev.psychomode.script.Run;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen;
+import net.minecraft.client.gui.screens.inventory.MenuAccess;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.phys.Vec3;
 
@@ -124,8 +124,13 @@ public final class Body {
 		turns.cancel(call);
 	}
 
-	/** The script ended: whatever it held is free. */
+	/**
+	 * The script ended: whatever it held is free. One that was stopped or failed closes its menu too. After a normal end it
+	 * stays, as whoever called the script may go on with it.
+	 */
 	public void forget(Run run) {
+		LocalPlayer p = MC.player;
+		if (menuOf == run && run.state() != Run.State.DONE && p != null && ownMenu(p)) Menus.close(p);
 		for (Opening o : openings) if (o.by.run == run) o.wanted = false;
 		turns.forget(run);
 	}
@@ -161,7 +166,7 @@ public final class Body {
 				continue;
 			}
 			if (a.blockedByScreen()) {
-				if (ownMenu(p)) p.closeContainer();
+				if (ownMenu(p)) Menus.close(p);
 				blocked = true;
 				continue;
 			}
@@ -204,6 +209,8 @@ public final class Body {
 	/** The menu that is open, and the one of a script; -1 for none. */
 	private int open = -1;
 	private int menu = -1;
+	/** Whose that is. */
+	private Run menuOf;
 
 	/** A menu that opens from now on may be there because this action clicked. */
 	void opens(Action by, boolean menu) {
@@ -229,19 +236,23 @@ public final class Body {
 		if (p == null || p.containerMenu == p.inventoryMenu) {
 			if (menu >= 0) for (Opening o : openings) if (o.answered) o.wanted = false;
 			open = menu = -1;
+			menuOf = null;
 			return;
 		}
 		if (p.containerMenu.containerId == open) return;
 		open = p.containerMenu.containerId;
 		menu = -1;
+		menuOf = null;
 		Opening from = opened();
 		if (from == null) return;
 		openings.remove(from);
 		for (Opening o : openings) if (o.by == from.by) o.answered = true;
 		menu = open;
+		menuOf = from.by.run;
 		if (from.wanted) return;
 		p.closeContainer();
 		open = menu = -1;
+		menuOf = null;
 	}
 
 	/** The click a new menu came of. The server answers in order, but some clicks never get an answer. */
@@ -252,8 +263,8 @@ public final class Body {
 	}
 
 	/** Whether the menu that is open was opened by a script, so that it may be closed when the hands are needed. */
-	private boolean ownMenu(LocalPlayer p) {
-		return menu >= 0 && p.containerMenu.containerId == menu && MC.gui.screen() instanceof AbstractContainerScreen;
+	public boolean ownMenu(LocalPlayer p) {
+		return menu >= 0 && p.containerMenu.containerId == menu && MC.gui.screen() instanceof MenuAccess<?>;
 	}
 
 	private int coasting;

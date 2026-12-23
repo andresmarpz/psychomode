@@ -290,6 +290,8 @@ interface Trade { index: number; cost: Item; cost2: Item | null; result: Item; u
 declare const container: {
   /** Its own slots, without the player's. Null when none is open. */
   state(): { type: string; title: string; size: number; items: (Item & { slot: number })[]; trades?: Trade[]; level?: number; xp?: number
+    /** Whether a script opened it. Leave one alone that the player did. */
+    script: boolean
     /** Of a furnace or brewing stand, from 0 to 1. */
     progress?: number
     burning?: boolean

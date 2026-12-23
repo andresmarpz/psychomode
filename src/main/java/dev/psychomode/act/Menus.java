@@ -20,6 +20,23 @@ import java.util.function.Predicate;
 public final class Menus {
 	private Menus() {}
 
+	/**
+	 * Closes the menu that is open. What is on the cursor goes to a slot first, an own one if there is room: the game would
+	 * drop it beside a full inventory.
+	 */
+	public static void close(LocalPlayer p) {
+		AbstractContainerMenu menu = p.containerMenu;
+		for (boolean own : new boolean[] {true, false}) {
+			for (Slot s : menu.slots) {
+				ItemStack held = menu.getCarried(), there = s.getItem();
+				if (held.isEmpty()) break;
+				if (s.container == p.getInventory() != own || !s.mayPlace(held)) continue;
+				if (there.isEmpty() || ItemStack.isSameItemSameComponents(there, held) && there.getCount() < Math.min(there.getMaxStackSize(), s.getMaxStackSize(there))) InMenu.click(p, s.index, 0, ContainerInput.PICKUP);
+			}
+		}
+		p.closeContainer();
+	}
+
 	private abstract static class InMenu extends Action {
 		InMenu() {
 			super(HANDS);
