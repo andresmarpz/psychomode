@@ -32,9 +32,12 @@ export async function arena(items: Record<string, number> = {}, mode = 'survival
   command('difficulty peaceful')
   await tick(2)
   if (player.state().dead) { player.respawn(); await tick(20) }
-  command(`gamemode ${mode}`, 'tp @s 200.5 101 200.5 0 0', 'difficulty peaceful', 'time set noon', 'weather clear', 'effect clear @s', 'clear @s')
+  // Nothing to fall from or through until the floor is there: in a new world that takes a while.
+  command('gamemode spectator', 'tp @s 200.5 101 200.5 0 0', 'difficulty peaceful', 'time set noon', 'weather clear', 'effect clear @s', 'clear @s')
   await until(() => world.loaded({ x: 185, y: 100, z: 185 }) && world.loaded({ x: 215, y: 100, z: 215 }), 200)
   command('fill 185 101 185 215 131 215 air', 'fill 185 95 185 215 100 215 stone', 'kill @e[type=!player,distance=..60]', 'gamerule advance_time false', 'effect give @s instant_health 1 10', 'effect give @s saturation')
+  await until(() => world.is({ x: 200, y: 100, z: 200 }, 'stone'), 200)
+  command('tp @s 200.5 101 200.5 0 0', `gamemode ${mode}`)
   for (const [id, n] of Object.entries(items)) command(`give @s ${id} ${n}`)
   await tick(10)
   await until(() => player.state().onGround && Object.entries(items).every(([id, n]) => inventory.count(id) >= n), 60)

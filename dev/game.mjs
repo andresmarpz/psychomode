@@ -2,6 +2,8 @@
 // The debug game of this folder, and the scripts that test the mod in it.
 //
 //   node dev/game.mjs up [gradle options]         builds, starts the game again and waits until it is in the test world
+//   node dev/game.mjs installed                   the same with the jar in build/libs, outside Gradle, beside copies of the
+//                                                 player's own mods; for the other commands set PSYCHOMODE_RUN=run/installed
 //   node dev/game.mjs down                        stops it, and no other game
 //   node dev/game.mjs run <file.ts> [seconds]     runs a file as an agent would
 //   node dev/game.mjs script <name> [args] [seconds]   runs a saved script; args are JSON
@@ -17,7 +19,8 @@ import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const run = join(root, 'run'), log = join(run, 'client.log')
+const installed = process.argv[2] === 'installed'
+const run = installed ? join(root, 'run', 'installed') : resolve(root, process.env.PSYCHOMODE_RUN ?? 'run'), log = join(run, 'client.log')
 const windows = process.platform === 'win32'
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -60,8 +63,47 @@ function quiet() {
     if (!existsSync(join(root, 'src/dev/java/dev/psychomode/dev/mixin', `${file}.java`))) throw new Error(`${file} is missing: the game would take the mouse`)
   }
   const file = join(run, 'options.txt')
-  const options = existsSync(file) ? readFileSync(file, 'utf8') : 'preferredGraphicsBackend:"opengl"\nrenderDistance:8\nmaxFps:60\nguiScale:2\npauseOnLostFocus:false\nonboardAccessibility:false\n'
+  let options = existsSync(file) ? readFileSync(file, 'utf8') : 'version:5141\npreferredGraphicsBackend:"opengl"\nrenderDistance:8\nmaxFps:60\nguiScale:2\npauseOnLostFocus:false\nonboardAccessibility:false\n'
+  // Vulkan crashed the driver once, and the player's own game with it.
+  options = options.replace(/^preferredGraphicsBackend:.*/m, 'preferredGraphicsBackend:"opengl"')
   writeFileSync(file, /^soundCategory_master:/m.test(options) ? options.replace(/^soundCategory_master:.*/m, 'soundCategory_master:0.0') : `${options.trimEnd()}\nsoundCategory_master:0.0\n`)
+}
+
+/** Starts the version and the mods in .minecraft, which is only read, with the jar from build/libs. Windows only. */
+function startInstalled() {
+  const mc = join(process.env.APPDATA, '.minecraft'), version = 'fabric-loader-0.20.1-26.4.1'
+  const read = (v) => JSON.parse(readFileSync(join(mc, 'versions', v, `${v}.json`), 'utf8'))
+  const fabric = read(version), base = read(fabric.inheritsFrom)
+  const allowed = (l) => !l.rules || l.rules.reduce((ok, r) => (!r.os || (r.os.name === 'windows' && !r.os.arch) ? r.action === 'allow' : ok), false)
+  const file = (l) => {
+    const [group, name, v, kind] = l.name.split(':')
+    return l.downloads?.artifact?.path ?? `${group.replaceAll('.', '/')}/${name}/${v}/${name}-${v}${kind ? `-${kind}` : ''}.jar`
+  }
+  const libraries = new Map()
+  for (const l of [...fabric.libraries, ...base.libraries].filter(allowed)) {
+    const [group, name, , kind] = l.name.split(':'), key = `${group}:${name}:${kind ?? ''}`
+    if (!libraries.has(key)) libraries.set(key, join(mc, 'libraries', file(l)))
+  }
+  const mods = join(run, 'mods'), built = join(root, 'build')
+  rmSync(mods, { recursive: true, force: true })
+  mkdirSync(mods, { recursive: true })
+  for (const m of readdirSync(join(mc, 'mods'))) if (m.endsWith('.jar') && !m.startsWith('psychomode')) copyFileSync(join(mc, 'mods', m), join(mods, m))
+  const jars = readdirSync(join(built, 'libs')).filter((j) => j.endsWith('.jar') && !j.endsWith('-sources.jar'))
+  if (jars.length !== 1) throw new Error(`one jar is expected in build/libs, there are ${jars.length}`)
+  copyFileSync(join(built, 'libs', jars[0]), join(mods, jars[0]))
+  // What hides the window and opens the test world is not in the jar.
+  if (!existsSync(join(built, 'classes/java/dev/dev/psychomode/dev/mixin/MouseMixin.class'))) throw new Error('run gradlew devClasses first')
+  execFileSync(join(process.env.JAVA_HOME, 'bin/jar.exe'), ['cf', join(mods, 'psychomode-dev-test.jar'), '-C', join(built, 'classes/java/dev'), '.', '-C', join(built, 'resources/dev'), '.'], { windowsHide: true })
+  const natives = Object.fromEntries(['java', 'jna', 'lwjgl', 'netty'].map((n) => [n, join(run, 'natives', n)]))
+  for (const n of Object.values(natives)) mkdirSync(n, { recursive: true })
+  const args = ['-Xmx3G', '--enable-native-access=ALL-UNNAMED', '--add-exports', 'java.base/jdk.internal.misc=ALL-UNNAMED', `-Djava.library.path=${natives.java}`,
+    `-Djna.tmpdir=${natives.jna}`, `-Dorg.lwjgl.system.SharedLibraryExtractPath=${natives.lwjgl}`, `-Dio.netty.native.workdir=${natives.netty}`,
+    '-DFabricMcEmu= net.minecraft.client.main.Main ', '-cp', [...libraries.values(), join(mc, 'versions', base.id, `${base.id}.jar`)].join(';'), fabric.mainClass,
+    '--username', 'Tester', '--version', base.id, '--gameDir', run, '--assetsDir', join(mc, 'assets'), '--assetIndex', base.assetIndex.id,
+    '--uuid', '00000000000040008000000000000001', '--accessToken', '0', '--width', '1280', '--height', '720']
+  const list = join(run, 'java.args'), out = openSync(log, 'w')
+  writeFileSync(list, args.map((a) => `"${a.replaceAll('\\', '\\\\')}"`).join('\n'))
+  spawn(join(process.env.JAVA_HOME, 'bin/java.exe'), ['-Dpsychomode.world=psychotest', `@${list}`], { cwd: run, detached: true, windowsHide: true, stdio: ['ignore', out, out] }).unref()
 }
 
 async function up(options) {
@@ -77,7 +119,8 @@ async function up(options) {
   mkdirSync(join(run, 'psychomode', 'scripts', 'test'), { recursive: true })
   writeFileSync(join(run, 'psychomode', 'scripts', 'test', 'auto.ts'), "// @description Starts by itself, for the tests\n'started'\n")
   writeFileSync(log, '')
-  if (windows) {
+  if (installed) startInstalled()
+  else if (windows) {
     // Made by Windows itself, it outlives the shell this runs in, and its console stays hidden, as do those of its children.
     const quote = (s) => `'${s.replaceAll("'", "''")}'`
     const home = process.env.JAVA_HOME ? `set "JAVA_HOME=${process.env.JAVA_HOME}"&& ` : ''
@@ -94,9 +137,13 @@ async function up(options) {
   while (Date.now() - begun < 900_000) {
     await wait(1000)
     const said = readFileSync(log, 'utf8')
-    if (/BUILD FAILED|Game crashed|has crashed/.test(said)) {
+    if (/BUILD FAILED|Game crashed|has crashed|---- Minecraft Crash|Incompatible mods|Exception in thread "main"/.test(said)) {
       console.log(said.split('\n').filter((l) => /error:|\^|symbol|location|ERROR|Exception|went wrong|at .*psychomode/.test(l)).slice(0, 60).join('\n'))
       process.exit(1)
+    }
+    if (/Using graphics backend (?!OpenGL)/.test(said)) {
+      for (const pid of games()) process.kill(pid, 'SIGKILL')
+      throw new Error('it started without OpenGL and was stopped; try once more')
     }
     const agent = join(run, 'psychomode', 'agent.json')
     if (!existsSync(agent) || statSync(agent).mtimeMs < begun) continue
@@ -184,6 +231,7 @@ async function test(names) {
 const [what, ...rest] = process.argv.slice(2)
 const commands = {
   up: () => up(rest),
+  installed: () => up([]),
   down,
   run: async () => console.log(await text('run', { code: readFileSync(rest[0], 'utf8'), wait: +(rest[1] ?? 60), name: 'test' })),
   script: async () => console.log(await text('run', { script: rest[0], args: JSON.parse(rest[1] ?? '{}'), wait: +(rest[2] ?? 60) })),
@@ -195,7 +243,7 @@ const commands = {
   test: () => test(rest),
 }
 if (!commands[what]) {
-  console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 13).map((l) => l.slice(3)).join('\n'))
+  console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 15).map((l) => l.slice(3)).join('\n'))
   process.exit(what ? 1 : 0)
 }
 await commands[what]()
