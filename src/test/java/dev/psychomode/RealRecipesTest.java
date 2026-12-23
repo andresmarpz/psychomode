@@ -9,6 +9,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadMXBean;
 import java.net.URI;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
@@ -105,13 +107,15 @@ class RealRecipesTest {
 	void everyItemHasAPlan() {
 		Map<String, Integer> chest = new HashMap<>();
 		for (String id : List.of("oak_log", "birch_planks", "iron_ingot", "iron_nugget", "gold_block", "raw_copper", "redstone", "white_wool", "red_dye", "bone_meal", "cobblestone", "sand", "coal", "stick", "string", "leather", "diamond", "quartz")) chest.put(id, 40);
-		long began = System.nanoTime(), longest = 0;
+		// Its own computing time: beside other work on the computer a plan can wait for seconds.
+		ThreadMXBean clock = ManagementFactory.getThreadMXBean();
+		long began = clock.getCurrentThreadCpuTime(), longest = 0;
 		String slowest = "";
 		for (String id : BOOK.keySet()) {
 			for (Map<String, Integer> have : List.of(Map.<String, Integer>of(), chest)) {
-				long at = System.nanoTime();
+				long at = clock.getCurrentThreadCpuTime();
 				CraftPlan p = plan(id, 70, have);
-				long took = System.nanoTime() - at;
+				long took = clock.getCurrentThreadCpuTime() - at;
 				if (took > longest) {
 					longest = took;
 					slowest = id;
@@ -119,7 +123,7 @@ class RealRecipesTest {
 				assertTrue(p.missing().keySet().stream().noneMatch(m -> m.endsWith("_ore")), () -> id + " wants " + p.missing());
 			}
 		}
-		System.out.printf("%d plans in %d ms, the slowest %s in %d ms%n", BOOK.size() * 2, (System.nanoTime() - began) / 1_000_000, slowest, longest / 1_000_000);
+		System.out.printf("%d plans in %d ms, the slowest %s in %d ms%n", BOOK.size() * 2, (clock.getCurrentThreadCpuTime() - began) / 1_000_000, slowest, longest / 1_000_000);
 		assertTrue(longest < 2_000_000_000L, slowest + " took " + longest / 1_000_000 + " ms");
 	}
 }
