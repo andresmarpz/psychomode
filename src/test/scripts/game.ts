@@ -5,7 +5,7 @@ import { registerHooks } from 'node:module'
 import type { Recipe } from '../../main/resources/psychomode/scripts/plan.ts'
 
 type Pos = { x: number; y: number; z: number }
-type Stack = { id: string; count: number }
+type Stack = { id: string; count: number; durability?: number }
 interface Box { type: string; size: number; slots: (Stack | null)[]; fire: number; heat: number }
 
 // Each run of a script gets its libraries anew, as in the game.
@@ -32,10 +32,12 @@ export const RECIPES: Recipe[] = [
   r('coal', 9, 'crafting', ['coal_block', 1]), r('coal_block', 1, 'crafting', ['coal', 9]), r('charcoal', 1, 'smelting', [logs, 1]),
   r('glass', 1, 'smelting', ['sand', 1]), r('glass_pane', 16, 'crafting', ['glass', 6]), r('stone', 1, 'smelting', ['cobblestone', 1]), r('smooth_stone', 1, 'smelting', ['stone', 1]),
   r('stone_slab', 6, 'crafting', ['stone', 3]), r('stone_pickaxe', 1, 'crafting', ['cobblestone', 3], ['stick', 2]), r('wooden_pickaxe', 1, 'crafting', [planks, 3], ['stick', 2]),
+  r('stone_shovel', 1, 'crafting', ['cobblestone', 1], ['stick', 2]), r('wooden_shovel', 1, 'crafting', [planks, 1], ['stick', 2]), r('wooden_axe', 1, 'crafting', [planks, 3], ['stick', 2]), r('stone_axe', 1, 'crafting', ['cobblestone', 3], ['stick', 2]),
   r('white_bed', 1, 'crafting', ['white_wool', 3], [planks, 3]), r('white_wool', 1, 'crafting', ['string', 4]), r('observer', 1, 'crafting', ['cobblestone', 6], ['redstone', 2], ['quartz', 1]),
 ]
-const ITEMS = new Set(RECIPES.flatMap((x) => [x.id, ...x.ingredients.flatMap((i) => i.any)]).concat(['bread', 'dirt', 'emerald', 'iron_axe', 'gravel', 'egg', 'diamond', 'wheat_seeds', 'rotten_flesh', 'cooked_beef']))
-export const stackSize = (id: string) => !ITEMS.has(id) ? 0 : /_(pickaxe|sword|axe|bed)$/.test(id) ? 1 : id === 'egg' ? 16 : 64
+const ITEMS = new Set(RECIPES.flatMap((x) => [x.id, ...x.ingredients.flatMap((i) => i.any)]).concat(['bread', 'dirt', 'emerald', 'iron_axe', 'iron_shovel', 'gravel', 'egg', 'diamond', 'wheat_seeds', 'rotten_flesh', 'cooked_beef']))
+export const stackSize = (id: string) => !ITEMS.has(id) ? 0 : /_(pickaxe|sword|axe|shovel|bed)$/.test(id) ? 1 : id === 'egg' ? 16 : 64
+const LASTS: Record<string, number> = { wooden_pickaxe: 59, stone_pickaxe: 131, iron_pickaxe: 250, wooden_shovel: 59, stone_shovel: 131, wooden_axe: 59, stone_axe: 131, iron_axe: 250 }
 const DROPS: Record<string, string> = { stone: 'cobblestone', grass_block: 'dirt' }
 const FUEL: Record<string, number> = { coal: 1600, charcoal: 1600, coal_block: 16000, ...Object.fromEntries([...planks, ...logs].map((p) => [p, 300])) }
 
@@ -90,7 +92,7 @@ export class Game {
   private into(slots: (Stack | null)[], id: string, n: number, end = slots.length) {
     const most = stackSize(id)
     for (let i = 0; i < end && n > 0; i++) { const s = slots[i]; if (s?.id === id && s.count < most) { const k = Math.min(n, most - s.count); s.count += k; n -= k } }
-    for (let i = 0; i < end && n > 0; i++) if (!slots[i]) { const k = Math.min(n, most); slots[i] = { id, count: k }; n -= k }
+    for (let i = 0; i < end && n > 0; i++) if (!slots[i]) { const k = Math.min(n, most); slots[i] = { id, count: k, ...(LASTS[id] && { durability: LASTS[id] }) }; n -= k }
     return n
   }
   private outOf(slots: (Stack | null)[], id: string, n: number, end = slots.length) {
@@ -217,6 +219,7 @@ export class Game {
       player: {
         state: () => ({ ...game.me, block: whole(game.me), yaw: 0, pitch: 0, health: 20, food: 20, dead: game.dead, dimension: 'overworld', sneaking: false }),
         pos: () => ({ ...game.me }),
+        target: () => null,
         respawn: () => { game.dead = false; game.me = { ...game.spawn } },
         goTo: async (to: any, o: any = {}) => {
           const all = [to].flat().map((t: any) => t.y === undefined ? { ...t, y: 1 } : t)
@@ -233,9 +236,10 @@ export class Game {
           return true
         }),
         mine: (at: Pos, o: { drop?: boolean } = {}) => game.takes(10, () => {
-          const p = whole(at), id = game.at(p).split('[')[0], b = game.boxes.get(key(p)), hard = /stone|furnace|_ore$/.test(id) && !game.count('*_pickaxe')
+          const p = whole(at), id = game.at(p).split('[')[0], b = game.boxes.get(key(p)), tool = /stone|furnace|_ore$/.test(id) && game.inventory.find((s) => s?.id.endsWith('_pickaxe') && s.durability! > 2), hard = /stone|furnace|_ore$/.test(id) && !tool
           if (!game.near(p)) throw error('Unreachable')
           if (hard && o.drop) throw error('NoTool')
+          if (tool) tool.durability!--
           game.set(p.x, p.y, p.z, 'air')
           game.touched.add(key(p))
           game.boxes.delete(key(p))
@@ -250,24 +254,40 @@ export class Game {
         items: () => game.inventory.flatMap(stackOut),
         count: (id: string | string[]) => game.count(id),
         free: () => game.inventory.slice(0, 36).filter((s) => !s).length,
-        about: (id: string) => { if (!stackSize(id)) throw error('Error', `no item ${id}`); return { id, stack: stackSize(id) } },
+        about: (id: string) => { if (!stackSize(id)) throw error('Error', `no item ${id}`); return { id, stack: stackSize(id), durability: LASTS[id], tags: [], ...(/^(bread|cooked_beef|rotten_flesh)$/.test(id) && { food: 5 }), ...(/planks|_log|stone$|glass|dirt|gravel|stairs/.test(id) && { block: id }) } },
         recipes: (id: string) => RECIPES.filter((x) => x.id === id),
         craft: (id: string, count = 1) => game.takes(3, () => game.craft(id, count)).then((n) => game.takes(Math.ceil(n / 64) * 4, () => n)),
       },
       container: {
         state: () => game.open && { type: game.open.type, title: '', size: game.open.size, items: game.open.slots.flatMap(stackOut) },
         close: () => { game.open = null },
-        take: (id: string, n = Infinity) => {
+        take: (what: string | number, n = Infinity) => {
           if (!game.open) throw error('NoMenu')
           const b = game.open
+          if (typeof what === 'number') return game.takes(1, () => {
+            const s = b.slots[what]
+            if (!s) return 0
+            const k = Math.min(n, s.count), got = k - game.give(s.id, k)
+            if (!(s.count -= got)) b.slots[what] = null
+            return got
+          })
+          const id = what
           return game.takes(Math.max(1, Math.ceil(Math.min(n, 6400) / 64)), () => {
             const k = Math.min(n, game.count(id, b.slots)), left = k > 0 ? game.give(id, k) : 0
             return game.outOf(b.slots, id, k - left)
           })
         },
-        put: (id: string, n = Infinity, o: { slot?: number } = {}) => {
+        put: (what: string | number, n = Infinity, o: { slot?: number } = {}) => {
           if (!game.open) throw error('NoMenu')
           const b = game.open
+          if (typeof what === 'number') return game.takes(1, () => {
+            const s = game.inventory[what]
+            if (!s) return 0
+            const k = Math.min(n, s.count), got = k - game.into(b.slots, s.id, k)
+            if (!(s.count -= got)) game.inventory[what] = null
+            return got
+          })
+          const id = what
           return game.takes(Math.max(1, Math.ceil(Math.min(n, 6400) / 64)), () => {
             const k = Math.min(n, game.count(id))
             if (k <= 0) return 0

@@ -21,11 +21,11 @@ export function stackOf(id: string) {
   if (n === undefined) sizes.set(id, n = stackIn(id))
   return n
 }
-const middle = (p: Pos) => ({ x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 })
+export const middle = (p: Pos) => ({ x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 })
 const eyes = () => { const { x, y, z } = player.pos(); return { x, y: y + 1.6, z } }
 const now = () => Math.floor(Date.now() / 1000)
 const add = (to: Count, id: string, n: number) => { if (n) to[id] = (to[id] ?? 0) + n }
-const plus = (...all: Count[]) => { const out: Count = {}; for (const c of all) for (const id in c) add(out, id, c[id]); return out }
+export const plus = (...all: Count[]) => { const out: Count = {}; for (const c of all) for (const id in c) add(out, id, c[id]); return out }
 export const fail = (name: string, message: string) => Object.assign(new Error(message), { name })
 
 /** "64 oak_planks, hopper 10, glass" as counts. */
@@ -86,7 +86,10 @@ const loaded = (a: Area) => [a.from, a.to, { ...a.from, z: a.to.z }, { ...a.to, 
 // ---------- stock ----------
 
 /** A chest as it was seen last. `items` go by kind: the id, with what makes one special behind it. */
-export interface Chest extends Pos { block: string; size: number; used: number; items: Count; seen: number }
+export interface Chest extends Pos { block: string; size: number; used: number; items: Count; seen: number
+  /** Slots of the kinds that take more than their number says, such as maps of different places. */
+  odd?: Count
+}
 
 /** What a stack counts as: "enchanted_book mending 1", or just the id. */
 export function kind(i: Item) {
@@ -104,8 +107,10 @@ function note(at: Pos & { block?: string }) {
   const s = container.state()
   if (!s) return
   const items: Count = {}
-  for (const i of s.items) add(items, kind(i), i.count)
-  const c: Chest = { x: at.x, y: at.y, z: at.z, block: at.block ?? world.block(at), size: s.size, used: s.items.length, items, seen: now() }
+  const taken: Count = {}, odd: Count = {}
+  for (const i of s.items) { add(items, kind(i), i.count); add(taken, kind(i), 1) }
+  for (const k in taken) if (taken[k] > Math.ceil(items[k] / Math.max(1, stackOf(k.split(' ')[0])))) odd[k] = taken[k]
+  const c: Chest = { x: at.x, y: at.y, z: at.z, block: at.block ?? world.block(at), size: s.size, used: s.items.length, items, seen: now(), ...(total(odd) && { odd }) }
   memory.set(place(at), c)
   const i = chests.findIndex((o) => key(o) === key(at))
   if (i < 0) chests.push(c)
@@ -131,7 +136,7 @@ export async function findChests() {
   return chests = [...out.values()]
 }
 export const within = (name: string) => { const in_ = areas('storage', name); return (c: Pos) => !name || in_.some((a) => inside(a, c)) }
-const reachable = () => chests.filter((c) => !lost.has(key(c)))
+export const reachable = () => chests.filter((c) => !lost.has(key(c)))
 /** How many of each are in the chests, or in those of one storage area. */
 export const stock = (name = '') => plus(...reachable().filter(within(name)).map((c) => c.items))
 
@@ -172,7 +177,7 @@ export async function visit<T extends Pos>(places: T[], act: (at: T) => unknown)
 }
 
 /** Visits chests and notes what is in them. One that is changed counts as not seen until then, in case the script is stopped. */
-const noted = async (cs: Chest[], act?: (c: Chest) => unknown) => {
+export const noted = async (cs: Chest[], act?: (c: Chest) => unknown) => {
   const failed = await visit(cs, async (c) => {
     if (act) memory.set(place(c), { ...c, seen: 0 })
     try { await act?.(c) } finally { note(c) }
@@ -212,6 +217,29 @@ export function carried() {
   return out
 }
 
+/** Moves things of one kind out of the open chest, and nothing that only has the same id. Returns how many. */
+export async function takeKind(k: string, count: number) {
+  let left = count
+  while (left > 0) {
+    const i = container.state()?.items.filter((i) => kind(i) === k).sort((a, b) => a.count - b.count)[0]
+    const n = i ? await container.take(i.slot, Math.min(left, i.count)) : 0
+    if (!n) break
+    left -= n
+  }
+  return count - left
+}
+/** The same into it. */
+export async function putKind(k: string, count: number) {
+  let left = count
+  while (left > 0) {
+    const i = inventory.items().filter((i) => i.slot < 36 && kind(i) === k).sort((a, b) => a.count - b.count)[0]
+    const n = i ? await container.put(i.slot, Math.min(left, i.count)) : 0
+    if (!n) break
+    left -= n
+  }
+  return count - left
+}
+
 /** Takes things out of the chests, as many as there are, and returns how many it got. */
 export async function take(items: Count, from = '') {
   const left = { ...items }, got: Count = {}
@@ -222,7 +250,7 @@ export async function take(items: Count, from = '') {
       const there = container.state()?.items ?? []
       for (const id in left) {
         if (left[id] <= 0 || !there.some((i) => i.id === id)) continue
-        const n = await container.take(id, left[id])
+        const n = await takeKind(id, left[id])
         left[id] -= n
         add(got, id, n)
       }
@@ -258,7 +286,7 @@ export async function put(items: Count, into = '') {
     }
     if (!targets.size) break
     await noted([...targets.keys()], async (c) => {
-      for (const id in targets.get(c)) left[id] -= await container.put(id, Math.min(left[id], targets.get(c)![id]))
+      for (const id in targets.get(c)) left[id] -= await putKind(id, Math.min(left[id], targets.get(c)![id]))
     })
   }
   return Object.fromEntries(Object.entries(left).filter(([, n]) => n > 0))
@@ -288,6 +316,9 @@ function digs(id: string): { blocks: string[]; gives?: number; tool?: string } |
   return EARTH.includes(id) || PLANTS.includes(id) || /^(?!stripped).*_(log|stem)$/.test(id) ? { blocks: [id] } : null
 }
 const isOre = (block: string) => /_ore$|^ancient_debris$/.test(block)
+const better = (least: string) => { const [tier, type] = least.split('_'); return TIERS.slice(TIERS.indexOf(tier)).map((t) => `${t}_${type}`) }
+/** How many blocks the tools carried still do; one about to break is spared. */
+const lasts = (tools: string[]) => inventory.items().reduce((n, i) => n + (tools.includes(i.id) ? Math.max(0, (i.durability ?? 99) - 2) : 0), 0)
 const TIERS = ['wooden', 'golden', 'stone', 'copper', 'iron', 'diamond', 'netherite']
 
 /** How many of each block the gather areas have; ores only as far as they are in sight. */
@@ -371,7 +402,7 @@ async function dig(id: string, count: number, show: (got: number) => void) {
         await player.mine(b, { drop: true })
         mined++
       } catch (error) {
-        if (error.name === 'NoTool') throw error
+        if (error.name === 'NoTool') return got() // worn out
         if (!LOST.includes(error.name)) throw error
         skip.add(key(b))
       }
@@ -578,7 +609,7 @@ function sources(ways: Ways): Sources {
   }
 }
 
-const minus = (a: Count, b: Count) => { const out: Count = {}; for (const id in a) if (a[id] > (b[id] ?? 0)) out[id] = a[id] - (b[id] ?? 0); return out }
+export const minus = (a: Count, b: Count) => { const out: Count = {}; for (const id in a) if (a[id] > (b[id] ?? 0)) out[id] = a[id] - (b[id] ?? 0); return out }
 
 /** Gets things until there are as many as needed, in the storage area `into`, or in any. What is carried counts. */
 export class Getter {
@@ -720,35 +751,40 @@ export class Getter {
     return up > 0
   }
 
-  /** The tool that is needed for blocks, out of the chests or made. False when there is none. */
-  private async tool(least: string) {
-    const [, type] = least.split('_'), good = TIERS.slice(TIERS.indexOf(least.split('_')[0])).map((t) => `${t}_${type}`)
-    if (inventory.count(good)) return true
+  /** The tools that are needed for so many blocks, out of the chests or made. False when there is none at all. */
+  private async tool(least: string, blocks = 1, gathers = '') {
+    const good = better(least), needs = this.needs()
+    // Some of what it gets anyway may go into the tool.
+    delete needs[gathers]
+    if (lasts(good) >= blocks) return true
     const there = stock()
-    const best = ['iron', 'stone', 'diamond', 'copper', 'wooden', 'netherite'].map((t) => `${t}_${type}`).find((t) => good.includes(t) && there[t])
-    if (best) return total(await take({ [best]: 1 })) > 0
-    for (const id of good.filter((g) => /^(stone|iron|wooden)/.test(g)).sort((a) => a.startsWith('stone') ? -1 : 1)) {
-      if (await this.craft({ take: {}, steps: [], missing: {}, short: {} }, { ...this.needs(), [id]: 1 }) && inventory.count(id)) return true
+    const best = ['iron', 'stone', 'diamond', 'copper', 'wooden', 'netherite'].map((t) => `${t}_${least.split('_')[1]}`).find((t) => good.includes(t) && there[t])
+    if (best && total(await take({ [best]: 1 })) && lasts(good) >= blocks) return true
+    const order = blocks >= 100 ? ['iron', 'stone', 'wooden'] : ['stone', 'iron', 'wooden']
+    for (const id of order.map((t) => `${t}_${least.split('_')[1]}`).filter((t) => good.includes(t))) {
+      const n = Math.min(id.startsWith('wooden') ? 1 : 4, Math.ceil((blocks - lasts(good)) / Math.max(1, (inventory.about(id).durability ?? 60) - 2)))
+      const have = (this.have()[id] ?? 0) + n, before = lasts(good)
+      if (await this.craft({ take: {}, steps: [], missing: {}, short: {} }, { ...needs, [id]: have }) && lasts(good) > before) return true
     }
-    return false
+    return lasts(good) > 0
   }
 
   private async gather(p: Plan) {
     const all = p.steps.filter((s) => s.do === 'gather')
     for (const s of all) {
       const way = digs(s.id)!
-      if (way.tool && !(await this.tool(way.tool))) {
+      if (way.tool && !(await this.tool(way.tool, s.count, s.id))) {
         this.job.warn(`${words(s.id)} needs a ${words(way.tool)}, and there is none and nothing to make one of`)
         spent.add(`gather ${s.id}`)
         return true
       }
       // Worth it for more than a few, but it also goes without.
-      if (s.count >= 20 && EARTH.includes(s.id)) await this.tool('wooden_shovel')
-      if (s.count >= 12 && /_(log|stem)$/.test(s.id)) await this.tool('wooden_axe')
+      if (s.count >= 20 && EARTH.includes(s.id)) await this.tool('wooden_shovel', s.count)
+      if (s.count >= 12 && /_(log|stem)$/.test(s.id)) await this.tool('wooden_axe', s.count)
       const count = Math.min(s.count, (inventory.free() - 2) * stackOf(s.id))
       if (count <= 0) return false
       const got = await dig(s.id, count, (n) => this.say(`gathering ${n} of ${s.count} ${words(s.id)}`))
-      if (got < count && inventory.free() > 1) {
+      if (got < count && inventory.free() > 1 && (!got || !way.tool || lasts(better(way.tool)))) {
         spent.add(`gather ${s.id}`)
         this.job.warn(`found only ${got} of ${count} ${words(s.id)} that could be got at`)
       }

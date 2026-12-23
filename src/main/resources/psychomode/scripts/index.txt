@@ -1,6 +1,7 @@
 lib.ts
 plan.ts
 base.ts
+layout.ts
 guard.ts
 gather.ts
 wall.ts
@@ -8,4 +9,6 @@ schematic.ts
 librarian.ts
 areas.ts
 materials.ts
+organise.ts
+find.ts
 jobs.ts

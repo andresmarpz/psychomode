@@ -51,6 +51,13 @@ test('without a table, a pickaxe or coal it makes them', async () => {
   assert.ok(![...g.blocks.values()].includes('crafting_table'), 'the table is taken along again')
 })
 
+test('makes new tools when they are worn out', async () => {
+  const g = base([{ oak_log: 20, wooden_pickaxe: 1 }, {}, {}])
+  await g.run('materials.ts', { ...OPTIONS, items: '250 cobblestone' })
+  assert.ok(g.stored().cobblestone >= 250, `${JSON.stringify(g.stored())}\n${tail(g)}`)
+  clean(g)
+})
+
 test('brings it all to one storage area', async () => {
   const g = base([{ stone: 300, glass: 10 }, { glass: 100, dirt: 64 }, {}])
   g.box(0, 1, 9, 'barrel'); g.box(2, 1, 9, 'barrel')
