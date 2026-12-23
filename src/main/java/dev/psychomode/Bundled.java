@@ -1,5 +1,7 @@
 package dev.psychomode;
 
+import dev.psychomode.api.Plugins;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -10,7 +12,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 
 /** The scripts and documentation that come in the jar. An update replaces only what the player has not changed. */
-final class Bundled {
+public final class Bundled {
 	private Bundled() {}
 
 	static String text(String name) {
@@ -22,10 +24,15 @@ final class Bundled {
 		}
 	}
 
+	/** The documentation of everything a script can use, with what other mods add. */
+	public static String docs() {
+		return text("api.d.ts") + Plugins.types();
+	}
+
 	static void install(Path scripts) {
 		try {
 			Files.createDirectories(scripts);
-			write(scripts.resolve("api.d.ts"), text("api.d.ts"));
+			write(scripts.resolve("api.d.ts"), docs());
 			write(scripts.resolve("tsconfig.json"), text("tsconfig.json"));
 			write(Psychomode.dir().resolve("psychomode-mcp.mjs"), text("psychomode-mcp.mjs"));
 			write(Psychomode.dir().resolve("agent-tools.json"), text("agent-tools.json"));

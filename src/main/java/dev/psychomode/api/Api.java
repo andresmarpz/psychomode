@@ -6,9 +6,9 @@ import dev.psychomode.script.Run;
 import net.minecraft.client.Minecraft;
 
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -22,10 +22,11 @@ public final class Api {
 		Object run(Args a);
 	}
 
-	private record Function(String path, boolean async, Body body) {}
+	record Function(String path, boolean async, Body body) {}
 
 	private static final List<Function> FUNCTIONS = new ArrayList<>();
-	private static final Set<Long> WORKING = new HashSet<>();
+	/** Calls that go on elsewhere, and what to do when nobody waits for one any more. */
+	private static final Map<Long, Runnable> WORKING = new HashMap<>();
 	private static final ExecutorService WORKERS = Executors.newFixedThreadPool(2, r -> {
 		Thread t = new Thread(r, "Psychomode worker");
 		t.setDaemon(true);
@@ -46,12 +47,16 @@ public final class Api {
 
 	/** A function that answers at once. */
 	static void now(String path, Body body) {
-		FUNCTIONS.add(new Function(path, false, body));
+		add(new Function(path, false, body));
 	}
 
 	/** A function that is awaited; its body gives the answer or {@link Engine#PENDING}. */
 	static void later(String path, Body body) {
-		FUNCTIONS.add(new Function(path, true, body));
+		add(new Function(path, true, body));
+	}
+
+	static void add(Function f) {
+		FUNCTIONS.add(f);
 	}
 
 	/** The functions as the engine wants to know them. */
@@ -92,9 +97,14 @@ public final class Api {
 
 	/** Takes the answer of a call, or its error, on any thread. It is dropped when nobody waits any more. */
 	static Consumer<Object> finish(Args a, UnaryOperator<Object> then) {
-		WORKING.add(a.call());
+		return finish(a, then, () -> {});
+	}
+
+	/** The same; {@code cancel} is run when nobody waits any more. */
+	static Consumer<Object> finish(Args a, UnaryOperator<Object> then, Runnable cancel) {
+		WORKING.put(a.call(), cancel);
 		return result -> Minecraft.getInstance().execute(() -> {
-			if (!WORKING.remove(a.call())) return;
+			if (WORKING.remove(a.call()) == null) return;
 			Object value = result;
 			if (!(value instanceof Throwable)) {
 				try {
@@ -109,7 +119,8 @@ public final class Api {
 	}
 
 	public static void cancel(long call) {
-		WORKING.remove(call);
+		Runnable cancel = WORKING.remove(call);
+		if (cancel != null) cancel.run();
 		UiApi.cancel(call);
 	}
 }

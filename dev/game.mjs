@@ -103,6 +103,7 @@ async function watch(name, seconds) {
 
 async function test(names) {
   const tests = join(root, 'dev', 'tests')
+  for (const file of readdirSync(join(tests, 'scripts'))) await text('save', { name: `test/${file}`, code: readFileSync(join(tests, 'scripts', file), 'utf8') })
   const files = names.length ? names.map((n) => `${n}.ts`) : readdirSync(tests).filter((f) => f.endsWith('.ts')).sort()
   let bad = 0
   for (const file of files) {

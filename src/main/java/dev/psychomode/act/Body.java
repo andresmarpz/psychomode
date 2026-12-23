@@ -17,7 +17,7 @@ import java.util.List;
 /**
  * The character, shared by all scripts. One script holds it at a time: by {@code body.take}, or for as long as an
  * action of its runs. A script with a higher priority interrupts one with a lower: that one stands still until the
- * character is back.
+ * character is back. Scripts that wait for one another, by {@code scripts.call}, hold it together.
  */
 public final class Body {
 	public final Keys keys = new Keys();
@@ -26,13 +26,17 @@ public final class Body {
 	private static final class Hold {
 		final Run run;
 		final int priority;
-		/** Taken by {@code body.take}, this many times; 0 when only actions hold it. */
-		int taken;
+		/** Who has taken it by {@code body.take}, once for each time; empty when only actions hold it. */
+		final List<Run> taken = new ArrayList<>();
 		final List<Action> actions = new ArrayList<>();
 
 		Hold(Run run, int priority) {
-			this.run = run;
+			this.run = run.root();
 			this.priority = priority;
+		}
+
+		boolean by(Run other) {
+			return run == other.root();
 		}
 	}
 
@@ -61,8 +65,8 @@ public final class Body {
 
 	/** What a script's hands and legs are doing, or an empty text. */
 	public String doing(Run run) {
-		if (holder == null || holder.run != run) return "";
-		return holder.actions.stream().map(Action::toString).collect(java.util.stream.Collectors.joining(", "));
+		if (holder == null || !holder.by(run)) return "";
+		return holder.actions.stream().filter(a -> a.run == run).map(Action::toString).collect(java.util.stream.Collectors.joining(", "));
 	}
 
 	public Run holder() {
@@ -83,14 +87,14 @@ public final class Body {
 	// ---------- who holds it ----------
 
 	public Object take(Run run, int priority, long call) {
-		if (holder != null && holder.run == run) {
-			holder.taken++;
+		if (holder != null && holder.by(run)) {
+			holder.taken.add(run);
 			return true;
 		}
 		if (holder == null || priority > holder.priority) {
 			if (holder != null) interrupt();
 			holder = new Hold(run, priority);
-			holder.taken = 1;
+			holder.taken.add(run);
 			return true;
 		}
 		taking.add(new Taking(run, priority, call));
@@ -104,15 +108,12 @@ public final class Body {
 	}
 
 	public void free(Run run) {
-		if (holder != null && holder.run == run && holder.taken > 0) {
-			holder.taken--;
-			settle();
-		}
+		if (holder != null && holder.taken.remove(run)) settle();
 	}
 
 	/** Passes the character on when its holder is done with it. */
 	private void settle() {
-		if (holder != null && (holder.taken > 0 || !holder.actions.isEmpty())) return;
+		if (holder != null && (!holder.taken.isEmpty() || !holder.actions.isEmpty())) return;
 		if (holder != null) letGo();
 		holder = null;
 		Taking best = null;
@@ -123,7 +124,7 @@ public final class Body {
 		} else if (best != null) {
 			taking.remove(best);
 			holder = new Hold(best.run, best.priority);
-			holder.taken = 1;
+			holder.taken.add(best.run);
 			Engine.resolve(best.call, true);
 		} else if (!waiting.isEmpty()) {
 			Action first = waiting.removeFirst();
@@ -137,7 +138,7 @@ public final class Body {
 		action.call = call;
 		action.body = this;
 		if (holder == null) holder = new Hold(run, 0);
-		if (holder.run != run) {
+		if (!holder.by(run)) {
 			waiting.add(action);
 			return Engine.PENDING;
 		}
@@ -178,16 +179,24 @@ public final class Body {
 	public void forget(Run run) {
 		taking.removeIf(t -> t.run == run);
 		waiting.removeIf(a -> a.run == run);
-		interrupted.removeIf(h -> h.run == run);
-		if (holder != null && holder.run == run) {
-			for (Action a : holder.actions) {
-				camera.free(a);
-				a.ended();
-			}
-			holder.actions.clear();
-			holder.taken = 0;
+		interrupted.removeIf(h -> {
+			forget(h, run);
+			return h.run == run;
+		});
+		if (holder != null && holder.by(run)) {
+			forget(holder, run);
 			settle();
 		}
+	}
+
+	private void forget(Hold hold, Run run) {
+		hold.taken.removeIf(r -> r == run);
+		hold.actions.removeIf(a -> {
+			if (a.run != run) return false;
+			camera.free(a);
+			a.ended();
+			return true;
+		});
 	}
 
 	// ---------- time ----------

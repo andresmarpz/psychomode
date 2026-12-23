@@ -6,6 +6,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.blaze3d.platform.NativeImage;
+import dev.psychomode.Bundled;
 import dev.psychomode.Psychomode;
 import dev.psychomode.engine.ScriptError;
 import dev.psychomode.script.Run;
@@ -59,7 +60,7 @@ final class Tools {
 	static JsonObject call(String name, JsonObject args) {
 		try {
 			return switch (name) {
-				case "docs" -> text(docs(args.has("search") ? args.get("search").getAsString() : null), false);
+				case "docs" -> docs(args.has("search") ? args.get("search").getAsString() : null);
 				case "run" -> run(args);
 				case "status" -> status(args);
 				case "stop" -> stop(args);
@@ -113,13 +114,17 @@ final class Tools {
 
 	// ---------- docs ----------
 
-	/** The whole documentation, or the parts between blank lines that contain a word. */
-	private static String docs(String search) {
-		String all = resource("api.d.ts").replace("\r\n", "\n");
-		if (search == null || search.isBlank()) return all;
+	/** The whole documentation, or the parts between blank lines that contain a word. Never cut. */
+	private static JsonObject docs(String search) throws Exception {
+		StringBuilder all = new StringBuilder(Bundled.docs());
+		game(() -> Psychomode.scripts().libraries()).forEach((file, code) -> all.append("\n// ---------- import { ... } from './").append(file).append("' ----------\n\n").append(ScriptFile.exports(code)));
 		StringBuilder out = new StringBuilder();
-		for (String part : all.split("\n\n")) if (part.toLowerCase().contains(search.toLowerCase())) out.append(part).append("\n\n");
-		return out.isEmpty() ? "Nothing about \"" + search + "\". Call docs without search for everything." : out.toString();
+		if (search == null || search.isBlank()) out.append(all);
+		else for (String part : all.toString().split("\n\n")) if (part.toLowerCase().contains(search.toLowerCase())) out.append(part).append("\n\n");
+		JsonObject part = new JsonObject();
+		part.addProperty("type", "text");
+		part.addProperty("text", out.isEmpty() ? "Nothing about \"" + search + "\". Call docs without search for everything." : out.toString());
+		return content(part, false);
 	}
 
 	// ---------- scripts ----------
@@ -130,8 +135,8 @@ final class Tools {
 		boolean code = args.has("code");
 		if (!code && !args.has("script")) return text("Give code to run, or the name of a script.", true);
 		Run run = game(() -> code
-			? Psychomode.scripts().start(args.has("name") ? args.get("name").getAsString() : "agent", args.get("code").getAsString(), given)
-			: Psychomode.scripts().start(args.get("script").getAsString(), given));
+			? Psychomode.scripts().launch(args.has("name") ? args.get("name").getAsString() : "agent", args.get("code").getAsString(), given)
+			: Psychomode.scripts().launch(args.get("script").getAsString(), given, null));
 		return waitFor(run, args.has("wait") ? args.get("wait").getAsDouble() : 15);
 	}
 
@@ -187,8 +192,8 @@ final class Tools {
 			if (Psychomode.scripts().paused()) out.append("\nThe player has the controls; scripts are paused.");
 			for (Run r : Psychomode.scripts().alive()) out.append("\n\n").append(report(r));
 			List<String> files = new ArrayList<>();
-			for (ScriptFile f : Psychomode.scripts().files()) files.add(f.id() + (f.description().isEmpty() ? "" : ": " + f.description()));
-			out.append("\n\nScripts:\n").append(String.join("\n", files));
+			for (ScriptFile f : Psychomode.scripts().files()) files.add(f.usage() + (f.description().isEmpty() ? "" : ": " + f.description()));
+			out.append("\n\nSaved scripts, with their args as they are when left out:\n").append(String.join("\n", files));
 			return text(out.toString(), false);
 		});
 	}

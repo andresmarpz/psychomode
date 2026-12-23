@@ -318,7 +318,13 @@ declare const console: { log(...values: unknown[]): void; warn(...values: unknow
 
 declare const scripts: {
   list(): { name: string; title: string; description: string; state: string | null; status: string | null }[]
+  /** Starts another script beside this one, by the name of its file. */
   run(name: string, args?: Record<string, any>): string
+  /**
+   * Runs another script as a part of this one and gives its result, or fails with its error. It has the character
+   * together with this script, and stops when this one does, or by scripts.stop(name).
+   */
+  call(name: string, args?: Record<string, any>): Promise<any>
   /** Stops a script, or this one. */
   stop(name?: string): boolean
   /** Sends an event to all scripts, which they get with on(type, fn). */

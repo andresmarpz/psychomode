@@ -1,6 +1,7 @@
 package dev.psychomode.api;
 
 import dev.psychomode.engine.ScriptError;
+import dev.psychomode.plugin.Call;
 import dev.psychomode.script.Run;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -13,7 +14,7 @@ import java.util.List;
 import java.util.Map;
 
 /** The arguments of one call, read with errors that say what was expected. */
-public record Args(String function, Run run, long call, List<Object> values) {
+public record Args(String function, Run run, long call, List<Object> values) implements Call {
 	public Object get(int i) {
 		return i < values.size() ? values.get(i) : null;
 	}

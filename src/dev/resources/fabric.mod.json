@@ -1,1 +1,8 @@
-{ "schemaVersion": 1, "id": "psychomode-dev", "version": "1", "environment": "client", "entrypoints": { "client": ["dev.psychomode.dev.DevWorld"] } }
+{
+  "schemaVersion": 1,
+  "id": "psychomode-dev",
+  "version": "1",
+  "name": "Psychomode Dev",
+  "environment": "client",
+  "entrypoints": { "client": ["dev.psychomode.dev.DevWorld"], "psychomode": ["dev.psychomode.dev.DevPlugin"] }
+}

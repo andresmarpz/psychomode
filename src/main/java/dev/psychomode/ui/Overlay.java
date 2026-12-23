@@ -110,7 +110,7 @@ public final class Overlay {
 
 	/** The second line: what it does, or how it ended. */
 	private static String line(Run r) {
-		if (Psychomode.body().blocked() && Psychomode.body().holder() == r) return Component.translatable("psychomode.state.blocked").getString();
+		if (Psychomode.body().blocked() && Psychomode.body().holder() == r.root()) return Component.translatable("psychomode.state.blocked").getString();
 		return switch (r.state()) {
 			case FAILED -> r.error == null ? "" : r.error;
 			case WAITING -> Component.translatable("psychomode.state.waiting").getString();

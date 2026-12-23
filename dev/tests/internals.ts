@@ -1,14 +1,5 @@
-// @name internals
 // @internals
-let bad = 0
-async function check(name: string, fn: () => unknown) {
-  try {
-    const r = await fn()
-    if (r !== true) bad++
-    ;(r === true ? console.log : console.error)(`${r === true ? 'ok  ' : 'FAIL'} ${name}${r === true ? '' : ` ${JSON.stringify(r)}`}`)
-  } catch (e) { bad++; console.error(`FAIL ${name}: ${e.name}: ${e.message}`) }
-}
-const error = async (fn: () => unknown) => { try { await fn() } catch (e) { return `${e.name}: ${e.message}` } return 'no error' }
+import { check, done, error } from './test/check.ts'
 
 const mc = java.type('net.minecraft.client.Minecraft').getInstance()
 await check('the player, both ways', () => Math.abs(mc.player.getX() - player.pos().x) < 0.01 && mc.player.getHealth() === player.state().health)
@@ -44,5 +35,5 @@ await check('objects in the log and in results', () => { console.log('a', { stac
 const t = Date.now(); let n = 0
 for (let i = 0; i < 20000; i++) n += mc.player.getY() > 0 ? 1 : 0
 console.log(`${((Date.now() - t) / 20000 * 1000 / 2).toFixed(1)} microseconds for a call`)
-console.log(bad ? `${bad} FAILED` : 'ALL OK')
+done()
 mc.player.blockPosition()

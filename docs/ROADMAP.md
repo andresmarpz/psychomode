@@ -2,21 +2,6 @@
 
 What comes next, in order. A finished item is deleted here; the git log has it.
 
-## 1. Extensible
-
-- **Internals.** `java` gives a script Minecraft's own classes, fields, methods and events by their real names. It is as
-  powerful as a mod, so it is off until the player turns it on in the settings, and only for scripts that say
-  `// @internals`. Everything else keeps the promise that scripts reach only the game.
-  - Java objects stay in Java; a script holds a handle. Handles end with the run, or earlier with `java.scope`.
-  - Calls run on the client thread. `java.run` is for other threads, such as the server of a single-player world.
-  - A function given to Java is called back as an event of the script, never in the middle of Java's own work, so what
-    it returns to Java is fixed beforehand.
-  - Agents find their way with `java.search` and `java.describe`.
-- **Other mods.** A Fabric entrypoint `psychomode` registers functions, events and their part of `api.d.ts`, which is
-  merged for editors and for the agents' docs.
-- **Scripts on scripts.** `scripts.call` runs another script and gives its result. Agents see the options of saved
-  scripts and what libraries export.
-
 ## 2. Complete
 
 Go through `api.d.ts` as the writer of any automation would. Candidates to check: armour, sleeping, riding, boats,

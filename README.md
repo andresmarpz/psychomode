@@ -55,7 +55,26 @@ Settings, Copy Agent Setup puts an MCP server entry for the agent's configuratio
 agent gets six tools: `docs`, `run`, `status`, `stop`, `save` and `screenshot`. The server listens only on this computer
 and wants the token in `psychomode/agent.json`; it can be turned off in the settings.
 
-Scripts have no access to files or the network, only to the game.
+Scripts reach only the game, not files or the network. The exception are scripts marked `// @internals`: they can use
+Minecraft's own classes through `java`, with everything a mod can do. That is off until you turn on Script Internals in
+the settings, which goes for agents too.
+
+## Other mods
+
+A mod can give scripts more functions and events. It names a class under `"psychomode"` in the entrypoints of its
+`fabric.mod.json`, and describes what it adds in a `psychomode.d.ts` at the top of its jar, which editors and agents then
+see beside the rest:
+
+```java
+public final class MyScripts implements ScriptPlugin {
+	@Override
+	public void register(Registry registry) {
+		registry.now("waypoint", call -> Waypoints.find(call.text(0)));   // myMod.waypoint('home') in a script
+	}
+}
+```
+
+The interfaces are in `dev.psychomode.plugin`. The mod works without Psychomode too, as the class is only used by it.
 
 ## Build
 

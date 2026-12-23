@@ -37,7 +37,7 @@ public final class Events {
 		Minecraft.getInstance().execute(() -> emit("chat", () -> map("text", text, "sender", sender)));
 	}
 
-	private static void emit(String type, Supplier<Object> value) {
+	static void emit(String type, Supplier<Object> value) {
 		if (Engine.ready() && Engine.wants(type)) Engine.event(0, type, value.get());
 	}
 

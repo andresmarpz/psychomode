@@ -35,6 +35,7 @@ loom {
             client()
             source sourceSets.dev
             runDir 'run'
+            programArgs '--username', 'Tester'
             vmArgs '--enable-native-access=ALL-UNNAMED', '-Xmx3G', "-Dpsychomode.world=${project.findProperty('world') ?: 'psychotest'}"
         }
     }

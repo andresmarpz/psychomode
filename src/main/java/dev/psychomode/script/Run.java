@@ -26,6 +26,11 @@ public final class Run {
 	/** What it says it does, and how far it is from 0 to 1, or below 0 when it does not say. */
 	public String status = "";
 	public double progress = -1;
+	/** The script that waits for this one, and those this one waits for. They have the character together. */
+	public final Run parent;
+	final java.util.List<Run> children = new java.util.ArrayList<>();
+	/** Runs when it has ended. */
+	public Runnable then;
 	/** What it returned, or its error. */
 	public Object result;
 	public String error;
@@ -39,12 +44,19 @@ public final class Run {
 	private final Deque<Line> log = new ArrayDeque<>();
 	private long lines;
 
-	Run(String script, String name, boolean background, boolean internals, Map<String, Object> args) {
+	Run(String script, String name, boolean background, boolean internals, Map<String, Object> args, Run parent) {
 		this.script = script;
 		this.name = name;
 		this.background = background;
 		this.internals = internals;
 		this.args = args;
+		this.parent = parent;
+		if (parent != null) parent.children.add(this);
+	}
+
+	/** The one that nobody waits for: itself, or the first that called. */
+	public Run root() {
+		return parent == null ? this : parent.root();
 	}
 
 	public long id() {
@@ -67,11 +79,13 @@ public final class Run {
 	public void hold(boolean held) {
 		this.held = held;
 		apply();
+		children.forEach(c -> c.hold(held));
 	}
 
 	void pause(boolean paused) {
 		this.paused = paused;
 		apply();
+		children.forEach(c -> c.pause(paused));
 	}
 
 	private void apply() {
@@ -81,6 +95,7 @@ public final class Run {
 	void end(State state) {
 		end = state;
 		ended = System.currentTimeMillis();
+		if (parent != null) parent.children.remove(this);
 	}
 
 	public synchronized void log(int level, String text) {

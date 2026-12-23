@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import dev.psychomode.act.Body;
 import dev.psychomode.agent.Bridge;
 import dev.psychomode.api.Events;
+import dev.psychomode.api.Plugins;
 import dev.psychomode.api.UiApi;
 import dev.psychomode.engine.Engine;
 import dev.psychomode.engine.ScriptError;
@@ -69,6 +70,7 @@ public final class Psychomode implements ClientModInitializer {
 		Commands.register();
 		Events.register();
 		ClientLifecycleEvents.CLIENT_STARTED.register(client -> {
+			Plugins.load();
 			scripts = new Scripts(dir().resolve("scripts").toAbsolutePath().normalize());
 			Bundled.install(scripts.dir());
 			scripts.load(dir().resolve("native").toAbsolutePath());

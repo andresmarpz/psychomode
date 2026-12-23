@@ -28,6 +28,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static dev.psychomode.api.Api.later;
 import static dev.psychomode.api.Api.now;
@@ -85,10 +87,17 @@ public final class UiApi {
 			return map("name", f.id(), "title", f.name(), "description", f.description(), "state", r == null ? null : r.state().name().toLowerCase(), "status", r == null ? null : r.status);
 		}).toList());
 		now("scripts.run", a -> {
-			Map<String, Object> args = new HashMap<>();
-			a.options(1).values().forEach((k, v) -> args.put(k.toString(), v));
-			if (Psychomode.scripts().last(a.run().script) == a.run() && a.text(0).equalsIgnoreCase(a.run().script)) throw new ScriptError("a script can't start itself again");
-			return Psychomode.scripts().start(a.text(0), args).script;
+			return Psychomode.scripts().launch(a.text(0), named(a), null).script;
+		});
+		later("scripts.call", a -> {
+			Run child = Psychomode.scripts().launch(a.text(0), named(a), a.run());
+			var finish = Api.finish(a, v -> v, () -> Psychomode.scripts().stop(child));
+			child.then = () -> finish.accept(switch (child.state()) {
+				case DONE -> child.result;
+				case FAILED -> failure(child);
+				default -> new ScriptError("Stopped", child.name + " was stopped");
+			});
+			return Engine.PENDING;
 		});
 		now("scripts.stop", a -> {
 			Run r = a.has(0) ? Psychomode.scripts().byName(a.text(0)) : a.run();
@@ -109,6 +118,20 @@ public final class UiApi {
 			save(a.run(), s);
 			return null;
 		});
+	}
+
+	private static Map<String, Object> named(Args a) {
+		Map<String, Object> args = new HashMap<>();
+		a.options(1).values().forEach((k, v) -> args.put(k.toString(), v));
+		if (a.text(0).equalsIgnoreCase(a.run().script)) throw new ScriptError("a script can't start itself again");
+		return args;
+	}
+
+	/** The error a script ended with, for the one that called it. */
+	private static ScriptError failure(Run run) {
+		String error = run.error.lines().findFirst().orElse("failed");
+		Matcher named = Pattern.compile("(\\w+): (.*)").matcher(error);
+		return named.matches() ? new ScriptError(named.group(1), named.group(2) + " in " + run.script) : new ScriptError(error + " in " + run.script);
 	}
 
 	// ---------- marks in the world ----------

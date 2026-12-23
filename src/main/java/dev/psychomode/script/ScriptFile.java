@@ -91,6 +91,23 @@ public record ScriptFile(String file, String name, String description, boolean b
 		return file.replaceAll("\\.[tj]s$", "");
 	}
 
+	/** How it is run: {@code gather(block="*_log", count=32)}, with the options as they are when left out. */
+	public String usage() {
+		List<String> all = new ArrayList<>();
+		for (Param p : params) all.add(p.name + "=" + (p.value instanceof String s ? "\"" + s + "\"" : p.value instanceof Double d && d == Math.rint(d) ? String.valueOf(d.longValue()) : p.value) + (p.choices.isEmpty() ? "" : " of " + String.join("|", p.choices)));
+		return id() + (all.isEmpty() ? "" : "(" + String.join(", ", all) + ")");
+	}
+
+	private static final Pattern EXPORT = Pattern.compile("(?m)(^/\\*\\*(?:[^*]|\\*(?!/))*\\*/\\n)?^export (?:(?:async )?function .*(?= \\{$)|(?:const|type|interface) .*)");
+
+	/** What a library offers: the comments and first lines of what it exports. */
+	public static String exports(String code) {
+		StringBuilder out = new StringBuilder();
+		Matcher m = EXPORT.matcher(code.replace("\r\n", "\n"));
+		while (m.find()) out.append(m.group()).append("\n\n");
+		return out.toString();
+	}
+
 	/** The options a run gets: the defaults, then what was saved, then what the caller says. */
 	public Map<String, Object> args(Map<String, Object> saved, Map<String, Object> given) {
 		Map<String, Object> out = new LinkedHashMap<>();

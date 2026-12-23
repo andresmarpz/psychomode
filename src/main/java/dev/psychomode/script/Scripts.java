@@ -55,7 +55,19 @@ public final class Scripts implements Engine.Host {
 
 	private final Map<String, Object[]> parsed = new java.util.HashMap<>();
 
+	/** The scripts that can be run. */
 	public List<ScriptFile> files() {
+		return read().stream().filter(f -> !f.library()).toList();
+	}
+
+	/** The code of those that are only for others to import, by file. */
+	public Map<String, String> libraries() throws IOException {
+		Map<String, String> out = new LinkedHashMap<>();
+		for (ScriptFile f : read()) if (f.library()) out.put(f.file(), Files.readString(dir.resolve(f.file())));
+		return out;
+	}
+
+	private List<ScriptFile> read() {
 		List<ScriptFile> out = new ArrayList<>();
 		try (Stream<Path> all = Files.walk(dir, 4)) {
 			for (Path p : all.filter(p -> p.toString().matches(".*(?<!\\.d)\\.(ts|js)$")).toList()) {
@@ -63,8 +75,7 @@ public final class Scripts implements Engine.Host {
 				long time = Files.getLastModifiedTime(p).toMillis();
 				Object[] cached = parsed.get(name);
 				if (cached == null || (long) cached[0] != time) parsed.put(name, cached = new Object[] {time, ScriptFile.parse(name, Files.readString(p))});
-				ScriptFile f = (ScriptFile) cached[1];
-				if (!f.library()) out.add(f);
+				out.add((ScriptFile) cached[1]);
 			}
 		} catch (IOException | java.io.UncheckedIOException e) {
 			Psychomode.LOG.warn("the scripts folder could not be read", e);
@@ -91,34 +102,44 @@ public final class Scripts implements Engine.Host {
 
 	// ---------- running ----------
 
+	/** Runs a script for the player, who gives it the controls by that. */
 	public Run start(String name, Map<String, Object> args) {
+		Run run = launch(name, args, null);
+		if (!run.background) resume();
+		return run;
+	}
+
+	/** Runs a script for another one, or for an agent: it waits while the player has the controls. */
+	public Run launch(String name, Map<String, Object> args, Run parent) {
 		ScriptFile f = find(name);
 		if (f == null) throw new ScriptError("NoScript", "there is no script " + name + "; there are " + String.join(", ", files().stream().map(ScriptFile::id).toList()));
 		try {
-			return start(f, Files.readString(dir.resolve(f.file())), f.args(Config.get().params.get(f.id()), args));
+			return launch(f, Files.readString(dir.resolve(f.file())), f.args(Config.get().params.get(f.id()), args), parent);
 		} catch (IOException e) {
 			throw new ScriptError("could not read " + f.file() + ": " + e.getMessage());
 		}
 	}
 
-	/** Runs code that is in no file. */
-	public Run start(String name, String code, Map<String, Object> args) {
+	/** Runs code that is in no file, for an agent. */
+	public Run launch(String name, String code, Map<String, Object> args) {
 		ScriptFile f = ScriptFile.parse(name + ".ts", code);
-		return start(f, code, f.args(null, args));
+		return launch(f, code, f.args(null, args), null);
 	}
 
-	private Run start(ScriptFile f, String code, Map<String, Object> args) {
+	private Run launch(ScriptFile f, String code, Map<String, Object> args, Run parent) {
 		if (broken != null) throw new ScriptError(broken);
 		if (Minecraft.getInstance().level == null) throw new ScriptError("NoWorld", "scripts run in a world; join one first");
 		if (f.internals()) Internals.allow(f.name(), true);
+		for (Run r = parent; r != null; r = r.parent) if (r.script.equals(f.id())) throw new ScriptError(f.name() + " waits for this script, so it can't be called by it");
 		Run old = last.get(f.id());
 		if (old != null) stop(old);
-		Run run = new Run(f.id(), f.name(), f.background(), f.internals(), args);
+		Run run = new Run(f.id(), f.name(), f.background(), f.internals(), args, parent);
 		run.id = Engine.start(f.file(), code, args);
 		alive.put(run.id, run);
 		last.remove(f.id());
 		last.put(f.id(), run);
-		if (paused && !run.background) resume();
+		if (paused && !run.background) run.pause(true);
+		if (parent != null && parent.state() == Run.State.WAITING) run.hold(true);
 		return run;
 	}
 
@@ -127,8 +148,15 @@ public final class Scripts implements Engine.Host {
 		run.end(Run.State.STOPPED);
 		alive.remove(run.id);
 		Engine.stop(run.id);
+		ended(run);
+	}
+
+	private void ended(Run run) {
+		List.copyOf(run.children).forEach(this::stop);
 		Psychomode.body().forget(run);
 		Psychomode.forget(run);
+		if (run.then != null) run.then.run();
+		if (alive.isEmpty() && paused) resume();
 	}
 
 	public void stopAll() {
@@ -219,11 +247,9 @@ public final class Scripts implements Engine.Host {
 			run.error = describe(value);
 			run.log(2, run.error);
 			Psychomode.LOG.warn("[{}] {}", run.name, run.error);
-			Psychomode.toast(run.name, run.error.lines().findFirst().orElse("failed"));
+			if (run.parent == null) Psychomode.toast(run.name, run.error.lines().findFirst().orElse("failed"));
 		}
-		Psychomode.body().forget(run);
-		Psychomode.forget(run);
-		if (alive.isEmpty() && paused) resume();
+		ended(run);
 	}
 
 	@Override

@@ -1,0 +1,34 @@
+// Scripts that run other scripts and share the character with them.
+import { arena, check, done, error } from './test/check.ts'
+
+const child = (args: object) => scripts.call('test/child', args as any)
+await arena()
+await check('gives the result', async () => (await child({ a: 3 })).sum === 5)
+await check('fails with its error', async () => { const e = await error(() => child({ what: 'fail' })); return e.startsWith('NoItem') && e.endsWith('in test/child') || e })
+await check('walks while this script has the character', async () => {
+  const at = await withBody(() => child({ what: 'walk', a: 205, b: 203 }), { priority: 5 })
+  return at.x === 205 && at.z === 203 || at
+})
+await check('and this script has it afterwards', async () => { await player.goTo({ x: 200, z: 200 }); return player.state().block.x === 200 })
+let pongs = 0
+on('pong', () => { pongs++ })
+await check('stops when the one that called it does', async () => {
+  scripts.run('test/caller', { what: 'wait' })
+  await tick(4)
+  scripts.send('ping')
+  await tick(3)
+  scripts.stop('test/caller')
+  scripts.send('ping')
+  await tick(4)
+  const { state } = scripts.list().find((s) => s.name === 'test/child')!
+  return pongs === 1 && state === 'stopped' || [pongs, state]
+})
+await check('stopping it is an error here', async () => {
+  const e = error(() => child({ what: 'wait' }))
+  await tick(2)
+  scripts.stop('test/child')
+  return (await e).startsWith('Stopped') || await e
+})
+await check('no going round in circles', async () => { const e = await error(() => child({ what: 'deep' })); return e.includes("can't be called") || e })
+await check('no such script', async () => { const e = await error(() => scripts.call('nothing')); return e.startsWith('NoScript') || e })
+done()
