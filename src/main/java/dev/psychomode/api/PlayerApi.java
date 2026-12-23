@@ -13,6 +13,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
+import net.minecraft.util.StringUtil;
 import net.minecraft.world.effect.MobEffectInstance;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.world.item.ItemStack;
@@ -140,11 +141,14 @@ final class PlayerApi {
 			return null;
 		});
 		now("player.chat", a -> {
-			player().connection.sendChat(a.text(0));
+			String text = sendable(a, 256);
+			mayTalk(CHAT, "chat");
+			player().connection.sendChat(text);
 			return null;
 		});
 		now("player.command", a -> {
-			String c = a.text(0);
+			String c = sendable(a, 32_000);
+			mayTalk(COMMANDS, "commands");
 			player().connection.sendCommand(c.startsWith("/") ? c.substring(1) : c);
 			return null;
 		});
@@ -161,6 +165,27 @@ final class PlayerApi {
 			Psychomode.body().free(a.run());
 			return null;
 		});
+	}
+
+	/** A server throws out who sends 10 at once or more than one a second; people mind much sooner. */
+	private static final Limit CHAT = new Limit(5, 3000);
+	private static final Limit COMMANDS = new Limit(5, 3000);
+
+	/** In a world of one's own nobody else reads it, and the game itself sets no limit there. */
+	private static void mayTalk(Limit limit, String what) {
+		var own = Minecraft.getInstance().getSingleplayerServer();
+		if (own != null && !own.isPublished()) return;
+		long wait = limit.take(System.nanoTime() / 1_000_000);
+		if (wait > 0) throw new ScriptError("TooMany", "scripts may send 5 " + (what.equals("chat") ? "chat messages" : what) + " at once, then one every 3 seconds; the next one in " + (wait + 999) / 1000 + " s");
+	}
+
+	/** Text that a server takes: it throws out whoever sends another. */
+	private static String sendable(Args a, int longest) {
+		String text = a.text(0);
+		if (text.isBlank() || text.length() > longest || !text.chars().allMatch(StringUtil::isAllowedChatCharacter)) {
+			throw a.bad(0, "a text of up to " + longest + " characters, without line breaks or \u00a7");
+		}
+		return text;
 	}
 
 	/** The first argument as blocks with positions. */

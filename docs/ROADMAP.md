@@ -7,7 +7,6 @@ What comes next, in order. A finished item is deleted here; the git log has it.
 - The schematic builder finishes several different builds of 1000 blocks and more, compared block by block. It keeps one
   pillar per side instead of building a new one at each climb.
 - `gather` keeps away from builds: it respects areas, or asks before it breaks blocks near what looks built.
-- A limit for `player.chat` and `player.command`, before any agent plays where other people are.
 - Movement, taking over and the jobs on a local server with added delay, then beside the user's mods, before the Realm.
 - Tests wait for the effect of a command instead of a fixed number of ticks, so that `things` and `ways` pass every
   time; `dev/game.mjs test` stops when a `save` is refused.

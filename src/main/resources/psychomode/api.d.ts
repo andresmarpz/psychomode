@@ -213,6 +213,10 @@ declare const player: {
   eat(item?: string): Promise<boolean>
   /** Takes an item into the hand, or what is in a slot from 0 to 35. Fails with NoItem. */
   hold(item: Names | number): true
+  /**
+   * Says something to everybody, in up to 256 characters. Where others play, all scripts together may send 5 at once and
+   * then one every 3 seconds; more fails with TooMany. The same goes for commands, counted for themselves.
+   */
   chat(text: string): void
   command(command: string): void
   respawn(): void

@@ -38,7 +38,9 @@ Windows x64 only: on Linux and macOS scripts can't run.
 
 ## On a server
 
-- `player.chat` and `player.command` have no limit: no unattended agent on a server.
+- All scripts together may send 5 chat messages at once, then one every 3 seconds, and as many commands; a single-player
+  world that is not open to others has no limit. The game's server throws out at 10 at once or more than one a second.
+  Unit tests pass; not verified on a server. Scripts with internals can go around it.
 - Agents are on by default: the server listens on 127.0.0.1 from port 25599 and wants the token in `agent.json`. Any
   program that can read that file can play the character.
 - Text from other players (chat, signs, item names, books) reaches agents. That it stays data and never becomes an order
