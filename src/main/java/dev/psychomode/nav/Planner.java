@@ -271,7 +271,8 @@ public final class Planner {
 		if (climbs && above.kind() != Kind.CLIMB && t.stand(x, y + 1, z)) go(n, x, y + 1, z, Move.CLIMB, 1.8, List.of(), 0);
 		if (below.kind() == Kind.CLIMB && t.stand(x, y - 1, z)) go(n, x, y - 1, z, Move.CLIMB, 1.4, List.of(), 0);
 		if (swims && above.kind() == Kind.WATER) go(n, x, y + 1, z, Move.SWIM, 1.2, List.of(), 0);
-		if (n.used < blocks && grounded && feet.kind() == Kind.AIR && dry(x, y + 1, z)) {
+		// From a floor lower than this, as in a hopper or on a slab, no jump goes high enough to put a block under the feet.
+		if (n.used < blocks && grounded && floor > -0.2 && feet.kind() == Kind.AIR && dry(x, y + 1, z)) {
 			if (headroom) {
 				go(n, x, y + 1, z, Move.PILLAR, 5, List.of(), 1);
 			} else if (dig) {

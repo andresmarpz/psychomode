@@ -72,6 +72,13 @@ public final class LevelTerrain implements Terrain {
 		return s.getFluidState().isSource() || !s.getCollisionShape(level, below).isEmpty();
 	}
 
+	/** How high a body in the middle of the block stands: in a hopper or a cauldron it is down inside the rim. */
+	private static double rest(VoxelShape shape) {
+		double most = shape.max(Direction.Axis.Y), top = 0;
+		for (double a = 0.2; a < 0.9; a += 0.3) for (double b = 0.2; b < 0.9; b += 0.3) top = Math.max(top, shape.max(Direction.Axis.Y, a, b));
+		return top > 0 ? Math.min(top, most) : most;
+	}
+
 	private Cell sort(BlockState s) {
 		var fluid = s.getFluidState();
 		if (fluid.is(FluidTags.LAVA)) return new Cell(Kind.LAVA, 0, -1, false);
@@ -79,7 +86,7 @@ public final class LevelTerrain implements Terrain {
 		if (s.is(BlockTags.CLIMBABLE) && !s.is(Blocks.SCAFFOLDING)) return new Cell(Kind.CLIMB, 0, -1, false);
 		if (s.is(BlockTags.WOODEN_DOORS) || s.is(BlockTags.FENCE_GATES)) return new Cell(Kind.DOOR, 0, -1, false);
 		VoxelShape shape = s.getCollisionShape(level, pos);
-		double top = shape.isEmpty() ? 0 : shape.max(Direction.Axis.Y);
+		double top = shape.isEmpty() ? 0 : rest(shape);
 		if (top <= 0.2) {
 			// Water that runs down over nothing holds nobody up, and its current carries one off.
 			if (fluid.is(FluidTags.WATER) && (fluid.isSource() || holds(pos.below()))) return new Cell(Kind.WATER, 0, -1, false);
