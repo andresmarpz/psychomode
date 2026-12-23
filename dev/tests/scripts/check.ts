@@ -37,6 +37,8 @@ export async function settled() {
 /** An empty stone floor, 31 blocks wide with its middle at 200 100 200, and the player on it with only these things. */
 export async function arena(items: Record<string, number> = {}, mode = 'survival') {
   container.close()
+  // Or whatever walks next would wait for a player who is not there.
+  if (player.state().paused) { command('dev key h 1'); await until(() => !player.state().paused, 40) }
   // A command overtakes the closing of a menu, and what it changes then is lost to the client.
   await tick(3)
   command('difficulty peaceful')
