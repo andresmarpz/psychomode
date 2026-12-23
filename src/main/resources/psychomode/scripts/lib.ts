@@ -169,6 +169,8 @@ export async function gather(blocks: Names, count: number, options: { item?: Nam
   const key = (p: Pos) => `${p.x} ${p.y} ${p.z}`
   const looks = new Map<string, boolean>()
   let builds = options.builds === true, asked = false, spared = 0, nowhere = 0, trouble = 0
+  /** The way can't be told yet to leave the ground of an area alone, so with one to keep out of this near it does not dig. */
+  const digs = () => { const me = player.pos(), r = options.range ?? 48; return !!options.dig && !areas('keep out').some((a) => inside({ from: { x: a.from.x - r, y: a.from.y - r, z: a.from.z - r }, to: { x: a.to.x + r, y: a.to.y + r, z: a.to.z + r } }, me)) }
   let why: Short = 'nothing found', vain = 0, again = true
   const given = new Set<number>()
   const tree = [blocks].flat().some((b) => /log|stem|wood|leaves|\*$/.test(b))
@@ -199,13 +201,13 @@ export async function gather(blocks: Names, count: number, options: { item?: Nam
       spared = 0
       const open = await world.find(blocks, { range, limit, open: true })
       const all = open.filter((b) => b.dry)
-      const out = await some(above ? all.filter((b) => b.sky! > 0 && !(options.dig && b.distance > 24)) : all)
+      const out = await some(above ? all.filter((b) => b.sky! > 0 && !(digs() && b.distance > 24)) : all)
       if (out.length) return out
       if (open.length < limit || limit > 4000) {
         wet = open.filter((b) => !b.dry)
-        const dark = options.dig ? [] : await some(all.filter((b) => above && !b.sky))
+        const dark = digs() ? [] : await some(all.filter((b) => above && !b.sky))
         if (dark.length) return dark
-        if (!options.dig) return some(wet)
+        if (!digs()) return some(wet)
         break
       }
     }
@@ -243,8 +245,8 @@ export async function gather(blocks: Names, count: number, options: { item?: Nam
       // Leaves are broken only when there is no other way, such as down from a tree.
       await player.goTo(found, { see: true }).catch((error) => {
         const { block: b } = player.state()
-        if (error.name !== 'NoPath' || !options.dig && !tree && !world.is({ ...b, y: b.y - 1 }, '*_leaves')) throw error
-        return player.goTo(found, { see: true, dig: options.dig ? GROUND : '*_leaves[persistent=false]' })
+        if (error.name !== 'NoPath' || !digs() && !tree && !world.is({ ...b, y: b.y - 1 }, '*_leaves')) throw error
+        return player.goTo(found, { see: true, dig: digs() ? GROUND : '*_leaves[persistent=false]' })
       })
     } catch (error) {
       if (options.stop?.()) break
@@ -463,12 +465,18 @@ export function matches(names: Names, id: string) {
 
 const failure = (name: string, message: string) => Object.assign(new Error(message), { name })
 
+/** Blocks to work at nearby, the nearest first, but none in areas to keep out of. */
+async function workplaces(block: string, range = 16, most = 8) {
+  const never = keepOut()
+  return (await world.find(block, { range, limit: 100 })).filter((b) => !never(b)).slice(0, most)
+}
+
 /**
  * Goes to a block such as a crafting_table or furnace nearby, or puts an own one down, and makes that first if it has to.
  * `done` takes an own one away again.
  */
 export async function station(block: string, range = 16): Promise<{ at: Pos; done: () => Promise<void> }> {
-  for (const near of await world.find(block, { range, limit: 3 })) {
+  for (const near of await workplaces(block, range, 3)) {
     try {
       await player.goTo(near, { see: true })
       return { at: near, done: async () => {} }
@@ -477,10 +485,10 @@ export async function station(block: string, range = 16): Promise<{ at: Pos; don
     }
   }
   if (!inventory.count(block) && !(await make(block))) throw failure('NoItem', `no ${block} here, and nothing to make one of`)
-  const { block: feet } = player.state()
+  const { block: feet } = player.state(), never = keepOut()
   for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
     const at = { x: feet.x + dx, y: feet.y, z: feet.z + dz }
-    if (!world.is(at, ['air', 'short_grass', 'tall_grass', 'snow']) || world.is({ ...at, y: at.y - 1 }, ['air', 'water', 'lava'])) continue
+    if (never(at) || !world.is(at, ['air', 'short_grass', 'tall_grass', 'snow']) || world.is({ ...at, y: at.y - 1 }, ['air', 'water', 'lava'])) continue
     try {
       await player.place(at, block)
     } catch { continue }
@@ -506,7 +514,7 @@ const FUELS: [string, number][] = [['coal', 8], ['charcoal', 8], ['coal_block', 
 export async function smelt(item: string, count: number, options: { fuel?: string; range?: number; onProgress?: (done: number) => void } = {}) {
   const left = Math.min(count, inventory.count(item))
   if (!left) throw failure('NoItem', `no ${item} to cook`)
-  const near = (await world.find('furnace', { range: options.range ?? 16, limit: 8 })).slice(0, Math.ceil(left / 16))
+  const near = (await workplaces('furnace', options.range)).slice(0, Math.ceil(left / 16))
   const own = near.length ? null : await station('furnace', options.range)
   try {
     return await cook(item, left, own ? [own.at] : near, options)
@@ -619,7 +627,7 @@ export async function make(item: string, count = 1, options: { range?: number } 
   /** Has a block to work at, or gives false when there is none and it can't be made. */
   const at = async (block: string) => {
     if (own.has(block)) return true
-    if (!inventory.count(block) && !(await world.find(block, { range: options.range ?? 16, limit: 1 })).length && !(await make(block, 1, options))) return false
+    if (!inventory.count(block) && !(await workplaces(block, options.range, 1)).length && !(await make(block, 1, options))) return false
     own.set(block, await station(block, options.range))
     return true
   }
@@ -637,7 +645,7 @@ export async function make(item: string, count = 1, options: { range?: number } 
       } else if (step.at === 'furnace') {
         const [input] = Object.keys(step.uses)
         const furnace = own.get('furnace')!.at
-        const more = (await world.find('furnace', { range: options.range ?? 16, limit: 8 })).filter((f) => place(f) !== place(furnace))
+        const more = (await workplaces('furnace', options.range)).filter((f) => place(f) !== place(furnace))
         await cook(input, step.uses[input], [furnace, ...more].slice(0, Math.ceil(step.uses[input] / 16)))
       } else {
         if (step.at) await player.goTo(own.get(step.at)!.at, { see: true })

@@ -64,6 +64,15 @@ test('leaves the things of others in their furnaces', async () => {
   assert.ok(all.time < 200)
 })
 
+test('uses no furnace where it should keep out', async () => {
+  const g = room(2, { sand: 20, coal: 3 })
+  g.memory.areas = [{ name: 'friend', use: 'keep out', dimension: 'overworld', from: { x: -1, y: 0, z: 2 }, to: { x: 1, y: 3, z: 4 } }]
+  await g.run(SCRIPT, { item: 'sand', count: 20 })
+  assert.deepEqual([g.result, g.count('glass'), g.opened > 0], [20, 20, true])
+  assert.deepEqual(g.boxes.get('0 1 3')!.slots, [null, null, null])
+  assert.ok(!g.visited.has('0 1 3'))
+})
+
 test('counts only what was smelted, and leaves sand that was not asked for', async () => {
   const g = room(1, { sand: 20, glass: 3, coal: 2 })
   await g.run(SCRIPT, { item: 'sand', count: 8 })

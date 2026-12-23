@@ -137,3 +137,20 @@ test('takes what is dry first, and what is under water when there is nothing els
   await g.run('gather.ts', { ...OPTIONS, block: 'stone', count: 9 })
   assert.deepEqual([g.count('cobblestone'), near()], [9, 3])
 })
+
+test('digs its way to buried stone, but not with an area to keep out of nearby', async () => {
+  const under = () => {
+    const g = new Game()
+    g.fill({ x: -10, y: -1, z: -10 }, { x: 60, y: 0, z: 10 }, 'dirt')
+    g.fill({ x: 4, y: -4, z: 0 }, { x: 8, y: -2, z: 4 }, 'stone')
+    g.closed = (p) => p.y < 0
+    g.give('stone_pickaxe', 1)
+    return g
+  }
+  const near = under(), far = under()
+  near.memory.areas = [area('keep out', [30, -9, 0], [40, 9, 9])]
+  far.memory.areas = [area('keep out', [55, -9, 0], [60, 9, 9])]
+  for (const g of [near, far]) await g.run('gather.ts', { ...OPTIONS, block: 'stone', count: 3, dig: true })
+  assert.deepEqual([near.dug, near.count('cobblestone')], [0, 0])
+  assert.ok(far.dug > 0 && far.count('cobblestone') === 3, far.log.join('\n'))
+})

@@ -87,8 +87,12 @@ export class Game {
   answer = 0
   walked = 0
   opened = 0
+  /** Which menus were opened, by place. */
+  visited = new Set<string>()
   /** How often a way was looked for. */
   searches = 0
+  /** How often it was allowed to dig its way through the ground. */
+  dug = 0
   /** Where something was broken or put down. */
   touched = new Set<string>()
   private open: Box | null = null
@@ -251,7 +255,13 @@ export class Game {
         goTo: async (to: any, o: any = {}) => {
           const all = [to].flat().map((t: any) => t.y === undefined ? { ...t, y: 1 } : t)
           game.searches++
+          if (o.dig?.includes?.('dirt')) game.dug++
           const found = all.filter((t: Pos) => !game.closed(t)).map((t: Pos) => game.stand(t, o.reach ?? (o.see || o.build ? 3 : 1.5))).filter((s: any) => !!s).sort((a: any, b: any) => a.far - b.far)[0] as { at: Pos; far: number } | undefined
+          if (!found && o.dig?.includes?.('dirt') && all.length) {
+            // A shaft down to the nearest.
+            const t = whole(all.sort((a: Pos, b: Pos) => far(a, game.me) - far(b, game.me))[0])
+            return game.takes(60, () => { for (let y = t.y + 1; !game.free({ ...t, y }); y++) game.set(t.x, y, t.z, 'air'); game.me = { x: t.x + 0.5, y: t.y + 1, z: t.z + 0.5 }; game.collect(); return { ...game.me, placed: [], mined: 1, built: 0 } })
+          }
           if (!found) return game.takes(5, () => { throw error('NoPath') })
           return game.takes(Math.ceil(found.far / 0.25), () => { game.walked += found.far; game.me = found.at; game.collect(); return { ...found.at, placed: [], mined: 0, built: 0 } })
         },
@@ -261,6 +271,7 @@ export class Game {
           if (!b) throw error('NoMenu')
           game.open = b
           game.opened++
+          game.visited.add(key(whole(at)))
           return true
         }),
         mine: (at: Pos, o: { drop?: boolean } = {}) => game.takes(10, () => {
