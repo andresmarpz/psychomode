@@ -596,7 +596,11 @@ public final class Walk extends Action {
 		if (!state.hasProperty(BlockStateProperties.OPEN)) return false;
 		var shape = state.getCollisionShape(p.level(), b);
 		if (shape.isEmpty()) return false;
-		AABB way = p.getBoundingBox().deflate(0.05).minmax(p.getBoundingBox().deflate(0.05).move(to.subtract(p.position())));
+		// Lined up with the doorway first: an open leaf beside it is not in the way, and to use it again would shut it.
+		Vec3 go = to.subtract(p.position());
+		Vec3 aside = Math.abs(go.x) < Math.abs(go.z) ? new Vec3(go.x, 0, 0) : new Vec3(0, 0, go.z);
+		AABB from = p.getBoundingBox().deflate(0.05).move(aside);
+		AABB way = from.minmax(from.move(go.subtract(aside)));
 		return shape.toAabbs().stream().anyMatch(a -> a.move(b).intersects(way));
 	}
 

@@ -47,6 +47,11 @@ await check('goes up a step into a doorway, and out again', async () => {
   return inside.z === 206 && player.state().block.z === 199 || [inside, player.state().block]
 })
 await check('and shuts the door', () => world.is(at(200, 102, 203), 'oak_door[open=false]'))
+for (const x of [200.74, 200.26]) {
+  command(`tp @s ${x} 101 202.7 0 0`)
+  await tick(10)
+  await check(`goes in from the side of the doorway, at ${x}`, async () => { await player.goTo(at(200, 102, 206), { minutes: 0.3 }); return player.state().block.z === 206 || player.pos() })
+}
 
 await arena()
 await check('follows a turn each tick', async () => {
