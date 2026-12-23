@@ -67,7 +67,7 @@ interface Events {
   /** A block near enough to be loaded changed. */
   block: Pos & { block: string; before: string }
 }
-/** Calls fn for each event of a type, one at a time. Other types are what scripts.send sends. The result stops it. */
+/** Calls fn for each event of a type, one at a time. Other types are what scripts.send sends, or an agent. The result stops it. */
 declare function on<K extends keyof Events>(type: K, fn: (event: Events[K]) => unknown): () => void
 declare function on(type: string, fn: (event: any) => unknown): () => void
 /** The next event of a type, or null after `ticks` ticks. */

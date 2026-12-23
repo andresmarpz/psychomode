@@ -24,7 +24,7 @@ import static java.lang.foreign.ValueLayout.JAVA_LONG;
 
 /** The native script engine ({@code native/src/lib.rs}). Everything here but {@link #check} is for the client thread only. */
 public final class Engine {
-	private static final int ABI = 3;
+	private static final int ABI = 4;
 
 	/** What the engine calls back. */
 	public interface Host {
@@ -83,7 +83,7 @@ public final class Engine {
 		wants = down(linker, library, "ps_wants", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG));
 		check = down(linker, library, "ps_check", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
 		drop = down(linker, library, "ps_drop", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG));
-		event = down(linker, library, "ps_event", FunctionDescriptor.ofVoid(JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
+		event = down(linker, library, "ps_event", FunctionDescriptor.of(JAVA_INT, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
 
 		MethodHandles.Lookup lookup = MethodHandles.lookup();
 		MemorySegment callbacks = Arena.global().allocate(ADDRESS, 6);
@@ -207,12 +207,12 @@ public final class Engine {
 		}
 	}
 
-	/** An event for one script, or for all when {@code script} is 0. */
-	public static void event(long script, String type, Object value) {
+	/** An event for one script, or for all when {@code script} is 0. Gives how many listen for it. */
+	public static int event(long script, String type, Object value) {
 		try (Arena arena = Arena.ofConfined()) {
 			MemorySegment n = bytes(arena, type);
 			OUT.clear().value(value);
-			event.invokeExact(script, n, n.byteSize(), lend(OUT), (long) OUT.size());
+			return (int) event.invokeExact(script, n, n.byteSize(), lend(OUT), (long) OUT.size());
 		} catch (Throwable t) {
 			throw broken(t);
 		}

@@ -253,6 +253,17 @@ public final class Scripts implements Engine.Host {
 		for (Run r : alive.values()) if (r.parent == null) r.news(text);
 	}
 
+	/** Sends an event to one script. New options are checked as they are at its start. */
+	public void send(Run run, String type, Object value) {
+		if (!run.alive()) throw new ScriptError(run.name + " is not running");
+		if (type.equals("retarget")) {
+			if (!(value instanceof Map<?, ?> to) || to.isEmpty()) throw new ScriptError("TypeError", "retarget takes new values for the options, such as { \"count\": 64 }");
+			ScriptFile f = find(run.script);
+			if (f != null) value = f.some(to);
+		}
+		if (Engine.event(run.id, type, value) == 0) throw new ScriptError(run.name + " does not listen for \"" + type + "\"");
+	}
+
 	// ---------- what the engine asks ----------
 
 	@Override

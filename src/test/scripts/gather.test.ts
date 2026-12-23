@@ -55,3 +55,29 @@ test('finds trees behind a big build', async () => {
   await g.run('gather.ts', { ...OPTIONS, builds: 'no' })
   assert.deepEqual([logs(g, 20, 40), g.count('oak_log')], [0, 8])
 })
+
+test('a new order goes by the areas and asks about builds of its own', async () => {
+  const g = land()
+  // Birch in the hut, a birch to take, and one to keep out of.
+  g.fill({ x: 5, y: 1, z: 3 }, { x: 5, y: 3, z: 3 }, 'birch_log')
+  for (const x of [35, 40]) g.fill({ x, y: 1, z: 5 }, { x, y: 4, z: 5 }, 'birch_log')
+  g.memory.areas = [area('keep out', [39, 0, 0], [41, 9, 9])]
+  const birch = (from: number, to: number) => { let n = 0; for (let x = from; x <= to; x++) for (let y = 1; y < 5; y++) for (let z = 0; z < 10; z++) if (g.at({ x, y, z }) === 'birch_log') n++; return n }
+  // The player lets it take the oak of the hut. Then the order comes, and they want the birch of it left.
+  g.order = { when: () => g.asked.length === 1 && logs(g, 0, 10) < 12 && (g.answer = 1) === 1, to: { block: 'birch_log' } }
+  await g.run('gather.ts', { ...OPTIONS, block: 'oak_log' })
+  assert.equal(g.asked.length, 2)
+  assert.match(g.asked[0], /oak log .* 12 blocks/)
+  assert.match(g.asked[1], /birch log .* 3 blocks/)
+  assert.deepEqual([birch(0, 10), birch(35, 35), birch(40, 40), g.count('birch_log')], [3, 0, 4, 4])
+  assert.ok(logs(g, 0, 10) > 0, 'it went on with the oak')
+})
+
+test('an order that comes with the question does not get its answer', async () => {
+  const g = land()
+  g.fill({ x: 5, y: 1, z: 3 }, { x: 5, y: 3, z: 3 }, 'birch_log')
+  // Yes to the oak, but only after the order for birch; no to the birch.
+  g.order = { when: () => g.asked.length === 1, to: { block: 'birch_log', builds: 'no' } }
+  await g.run('gather.ts', { ...OPTIONS, block: 'oak_log' })
+  assert.deepEqual([g.asked.length, g.count('birch_log')], [1, 0])
+})

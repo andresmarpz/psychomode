@@ -105,6 +105,61 @@ try {
     const news = a.text.match(/^news: the character died at (\S+) (\S+) (\S+)$/m), { at, dead } = JSON.parse(b.text.match(/^result: (.*)$/m)?.[1] ?? '{}')
     return news && at && !dead && [at.x, at.y, at.z].every((v, i) => Math.floor(v) === +news[i + 1]) || [a, b]
   })
+  // New orders for a script that runs.
+  const code = (name, text, wait = 40) => tool('run', { name, code: text, wait })
+  const until = async (script, seen) => {
+    for (let i = 0; i < 300; i++) {
+      const { text } = await tool('status', { script })
+      if (seen.test(text) || !/: (running|waiting|paused) /.test(text)) return text
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    return 'nothing'
+  }
+  await check('gather gets another block while it runs, stops with the first at once, and keeps out of areas', async () => {
+    const set = await code('set', "import { arena, command } from './test/check.ts'\nawait arena()\ncommand('fill 191 101 212 209 101 212 oak_log', 'fill 197 101 190 201 101 190 birch_log')\nawait until(() => world.is({ x: 201, y: 101, z: 190 }, 'birch_log') && world.is({ x: 209, y: 101, z: 212 }, 'oak_log'), 100)\nconst marked = memory.get('areas')\nmemory.set('areas', [{ name: 'garden', use: 'keep out', dimension: 'overworld', from: { x: 197, y: 100, z: 190 }, to: { x: 198, y: 104, z: 190 } }])\nmarked ?? null")
+    if (!/^Set: done/m.test(set.text)) return set
+    const left = "const left = () => { let n = 0; for (let x = 191; x <= 209; x++) if (world.is({ x, y: 101, z: 212 }, 'oak_log')) n++; return n }\n"
+    const number = (a) => JSON.parse(a.text.match(/^result: (.*)$/m)[1])
+    await tool('run', { script: 'gather', args: { block: 'oak_log', count: 19, range: 30, builds: 'no' }, wait: 0 })
+    // It works with bare hands, 3 seconds for each.
+    const before = number(await code('watch', '// @background\n' + left + 'await until(() => left() <= 17, 600)\nleft()'))
+    const sent = await tool('send', { script: 'gather', type: 'retarget', value: { block: 'birch_log', count: 5 }, wait: 60 })
+    // Two of the five birch logs are in the area.
+    const [after, oak, birch, kept] = number(await code('count', left + "[left(), inventory.count('oak_log'), inventory.count('birch_log'), [197, 198].every((x) => world.is({ x, y: 101, z: 190 }, 'birch_log'))]"))
+    const marked = number(set)
+    await code('areas back', marked ? `memory.set('areas', ${JSON.stringify(marked)})` : "memory.set('areas')")
+    return /^Gather: done/m.test(sent.text) && /^result: 3$/m.test(sent.text) && birch === 3 && kept && before - after <= 1 && oak === 19 - after || [before, after, oak, birch, kept, sent]
+  })
+  await check('a wall that changes has no holes, and leaves nothing else', async () => {
+    const set = await code('set', "import { arena } from './test/check.ts'\nawait arena({ cobblestone: 128, dirt: 64 })\nawait player.look({ x: 200.5, y: 101, z: 203.5 })\nplayer.target()")
+    if (!set.text.includes('"z":203')) return set
+    await tool('run', { script: 'wall', args: { length: 6, height: 9 }, wait: 0 })
+    const first = await until('wall', /(2[4-9]|3\d) of 54/), sent = await tool('send', { script: 'wall', type: 'retarget', value: { length: 9, height: 6 }, wait: 120 })
+    const { text } = await code('count', "const wrong: string[] = []\nlet over = 0\nfor (let x = 185; x <= 215; x++) for (let z = 185; z <= 215; z++) for (let y = 101; y < 114; y++) {\n  const b = world.block({ x, y, z }), inside = z === 203 && x <= 200 && x > 191 && y < 107\n  if (inside ? b !== 'cobblestone' : b !== 'air' && !(b === 'cobblestone' && z === 203 && x <= 200 && x > 194 && y < 110)) wrong.push(`${b} ${x} ${y} ${z}`)\n}\nwrong")
+    return /(2[4-9]|3\d) of 54/.test(first) && /^Wall: done/m.test(sent.text) && /^result: \[\]$/m.test(text) || [first, sent, text]
+  })
+  await check('guard takes a new range and goes on', async () => {
+    await tool('run', { script: 'guard', wait: 0 })
+    const a = await tool('send', { script: 'guard', type: 'retarget', value: { range: 8 } })
+    return !a.error && a.text.includes('running') || a
+  })
+  await check('what a script can not take is refused, and says why', async () => {
+    const all = [
+      await tool('send', { script: 'guard', type: 'retarget', value: { rnge: 8 } }), await tool('send', { script: 'guard', type: 'retarget', value: { range: 'far' } }),
+      await tool('send', { script: 'guard', type: 'retarget' }), await tool('send', { script: 'guard', type: 'dance' }),
+    ]
+    await tool('stop', { script: 'guard' })
+    all.push(await tool('send', { script: 'guard', type: 'retarget', value: { range: 8 } }))
+    const said = [/no option rnge in guard\(range/, /range must be a number, not far/, /takes new values/, /does not listen for "dance"/, /is not running/]
+    return all.every((a, i) => a.error && said[i].test(a.text)) || all
+  })
+  await check('a script gets what was sent, and only that one', async () => {
+    const listens = "on('go', (m) => console.log('got', JSON.stringify(m)))\nawait tick(100)"
+    await tool('run', { name: 'one', code: '// @background\n' + listens, wait: 0 }); await tool('run', { name: 'two', code: '// @background\n' + listens, wait: 0 })
+    const sent = await tool('send', { script: 'two', type: 'go', value: { to: [1, 'x', null] } })
+    const one = await tool('status', { script: 'one', wait: 20 }), two = await tool('status', { script: 'two', wait: 20 })
+    return !sent.error && !one.text.includes('got') && (sent.text + two.text).includes('got {"to":[1,"x",null]}') || [sent, one, two]
+  })
 } finally {
   child.stdin.end()
 }

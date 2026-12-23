@@ -93,13 +93,38 @@ export async function pickUp(items: Names = '*', range = 8) {
 }
 
 /**
- * Mines blocks nearby until so many of the item they give are in the inventory. Returns how many there are.
+ * Lets an agent change the options of a script while it runs, with its tool `send` and the type `retarget`. What the
+ * character does then is broken off and fails with "Replaced": ask `changed()` before you take that for an error.
+ * `take()` gives what is new since the last time; `options` has it already.
+ */
+export function orders(options: Record<string, any>) {
+  let fresh: Record<string, any> | null = null
+  on('retarget', (to) => {
+    Object.assign(options, to)
+    fresh = { ...fresh, ...to }
+    // A newer action takes the place of the older ones. This one has nothing to do; as it may dig, it takes the hands too,
+    // and bedrock is what nobody can dig.
+    player.goTo(player.pos(), { reach: 2, dig: 'bedrock' }).catch(() => {})
+  })
+  return {
+    changed: () => fresh !== null,
+    take() {
+      const to = fresh ?? {}
+      fresh = null
+      return to
+    },
+  }
+}
+
+/**
+ * Mines blocks nearby until so many of the item they give are in the inventory, or `stop` gives true. Returns how many
+ * there are.
  * gather('*_log', 16)   gather('stone', 64, { item: 'cobblestone' })
  *
  * In areas for gathering it takes all, in others nothing. Elsewhere it leaves what looks built, unless `builds` is true
  * or a function that says so; that one is asked once, when there is nothing else, with how many blocks it is about.
  */
-export async function gather(blocks: Names, count: number, options: { item?: Names; range?: number; dig?: boolean; builds?: boolean | ((blocks: number) => unknown); onProgress?: (have: number) => void } = {}) {
+export async function gather(blocks: Names, count: number, options: { item?: Names; range?: number; dig?: boolean; builds?: boolean | ((blocks: number) => unknown); onProgress?: (have: number) => void; stop?: () => boolean } = {}) {
   const item = options.item ?? blocks
   const skip = new Set<string>()
   const key = (p: Pos) => `${p.x} ${p.y} ${p.z}`
@@ -130,12 +155,13 @@ export async function gather(blocks: Names, count: number, options: { item?: Nam
       if (out.length || all.length < limit || limit > 4000) return out
     }
   }
-  while (inventory.count(item) < count) {
+  while (inventory.count(item) < count && !options.stop?.()) {
     options.onProgress?.(inventory.count(item))
     const found = await next()
+    if (options.stop?.()) break
     if (!found.length) {
       await pickUp(item, 16)
-      if (!spared || asked || typeof options.builds !== 'function' || inventory.count(item) >= count) break
+      if (!spared || asked || options.stop?.() || typeof options.builds !== 'function' || inventory.count(item) >= count) break
       asked = true
       builds = !!(await options.builds(spared))
       if (!builds) break
@@ -148,6 +174,7 @@ export async function gather(blocks: Names, count: number, options: { item?: Nam
         return player.goTo(found, { see: true, dig: options.dig ? GROUND : '*_leaves[persistent=false]' })
       })
     } catch (error) {
+      if (options.stop?.()) break
       if (!['NoPath', 'Stuck', 'Unsafe'].includes(error.name)) throw error
       found.forEach((b) => skip.add(key(b)))
       continue
@@ -156,12 +183,14 @@ export async function gather(blocks: Names, count: number, options: { item?: Nam
     const eye = { ...player.pos(), y: player.pos().y + 1.6 }
     let mined = 0
     for (const b of found.filter((b) => distance({ x: b.x + 0.5, y: b.y + 0.5, z: b.z + 0.5 }, eye) < 4.6)) {
-      if (inventory.count(item) + mined >= count) break
+      if (inventory.count(item) + mined >= count || options.stop?.()) break
       if (!world.sees(b)) continue
       try {
         await player.mine(b, { drop: true })
         mined++
       } catch (error) {
+        // What it has mined is still picked up.
+        if (options.stop?.()) break
         if (error.name === 'NoTool') throw error
         if (!['Unreachable', 'Unsafe'].includes(error.name)) throw error
       }

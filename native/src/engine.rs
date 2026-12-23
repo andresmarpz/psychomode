@@ -13,7 +13,7 @@ use psychoscript::{
     CompiledModule, Data, Diagnostic, HostFunction, HostResult, HostValue, Interrupted, Limits,
     Outcome, ProgramOptions, Runtime, Translate, TranslateFunctions, TranslatePromises,
 };
-use psychoscript_std::modules::{FsLoader, Modules};
+use psychoscript_std::modules::{FsLoader, LoadedModule, ModuleLoader, Modules};
 
 use crate::wire;
 
@@ -210,6 +210,7 @@ struct Inner {
     callbacks: Callbacks,
     runtime: Runtime,
     modules: Modules,
+    folder: Folder,
     calls: Arc<Calls>,
     scripts: RefCell<HashMap<u64, Script>>,
     /// What the scripts share with their host functions, which are made by run id.
@@ -351,6 +352,30 @@ fn builtins(cb: Callbacks, id: u64, shared: Arc<Shared>) -> Vec<(String, HostVal
     all
 }
 
+/// The scripts folder. The module graph does not say in which file the imports of a started script are, so that one from a
+/// subfolder would look for them at the top.
+#[derive(Clone)]
+struct Folder {
+    files: FsLoader,
+    /// The script that is being started.
+    entry: Arc<Mutex<String>>,
+}
+
+impl ModuleLoader for Folder {
+    fn load(&self, referrer: Option<&str>, specifier: &str) -> Result<Option<LoadedModule>, String> {
+        let entry = lock(&self.entry).clone();
+        self.files.load(referrer.or(Some(&entry)), specifier)
+    }
+
+    fn scope_id(&self) -> Option<String> {
+        self.files.scope_id()
+    }
+
+    fn on_compiled(&self, id: &str, module: &CompiledModule, has_tla: bool) {
+        self.files.on_compiled(id, module, has_tla);
+    }
+}
+
 impl Engine {
     pub fn new(callbacks: Callbacks, functions: &str, dir: &str) -> Engine {
         let calls = Arc::new(Calls::default());
@@ -362,7 +387,8 @@ impl Engine {
                 .map(|(kind, path)| (kind == "a", path.to_owned()))
                 .collect(),
         );
-        let modules = Modules::new(FsLoader::in_root(dir));
+        let folder = Folder { files: FsLoader::in_root(dir), entry: Arc::default() };
+        let modules = Modules::new(folder.clone());
         let boot: [CompiledModule; 2] = PRELUDE.map(|(name, code)| {
             Runtime::make().compile_module(code, name).unwrap_or_else(|e| panic!("{name}.js: {}", e.message_lossy()))
         });
@@ -414,6 +440,7 @@ impl Engine {
             callbacks,
             runtime,
             modules,
+            folder,
             calls,
             scripts: RefCell::default(),
             shared,
@@ -433,6 +460,7 @@ impl Engine {
         };
         // A changed file must be read again.
         e.modules.clear_cache();
+        *lock(&e.folder.entry) = name.to_owned();
         let typescript = !name.ends_with(".js");
         let compiled = e.modules.compile_entry(&e.runtime, code, name, typescript);
         let future: Running = match compiled {
@@ -476,13 +504,15 @@ impl Engine {
         self.0.scripts.borrow().values().any(|s| lock(&s.shared.events).contains_key(name))
     }
 
-    /// An event for one script, or for all when `script` is 0.
-    pub fn event(&self, script: u64, name: &str, value: HostValue) {
+    /// An event for one script, or for all when `script` is 0. Returns how many listen for it.
+    pub fn event(&self, script: u64, name: &str, value: HostValue) -> u32 {
+        let mut listen = 0;
         for (id, s) in self.0.scripts.borrow().iter() {
             if script != 0 && script != *id {
                 continue;
             }
             if let Some(e) = lock(&s.shared.events).get_mut(name) {
+                listen += 1;
                 if e.queue.len() == EVENT_QUEUE {
                     e.queue.remove(0);
                 }
@@ -490,6 +520,7 @@ impl Engine {
                 e.flush();
             }
         }
+        listen
     }
 
     pub fn pump(&self, kind: Pump, budget_us: u64) -> u32 {

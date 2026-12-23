@@ -6,16 +6,26 @@
 // @param range number 48 How far to look
 // @param dig boolean false May dig through earth and rock on its way
 // @param builds choice(ask|yes|no) ask Take blocks of what looks built too, once there are no others
-import { gather } from './lib.ts'
+import { gather, orders } from './lib.ts'
 
-const item = args.item || args.block
-const start = inventory.count(item)
-const show = (have: number) => ui.status(`${have} of ${args.count}`, have / args.count)
-
-const name = args.block.replaceAll('*', '').replaceAll('_', ' ').trim()
-const builds = args.builds === 'yes' || args.builds === 'ask' && (async (n: number) => (await ui.ask(`All ${name} left here looks built: ${n} blocks. Take it?`, ['Take it', 'Leave it'])) === 'Take it')
-
-const have = await gather(args.block, args.count, { item, range: args.range, dig: args.dig, builds, onProgress: show })
-show(have)
-if (have < args.count) ui.toast('Gather', `Nothing more in reach; got ${have - start}`)
-have - start
+const order = orders(args)
+let got = 0
+// Each order starts anew: what looks built, what the player said about it and what can't be reached were about other blocks.
+do {
+  const to = order.take()
+  // Another block gives another item.
+  if (to.block && !to.item) args.item = ''
+  const item = args.item || args.block
+  const start = inventory.count(item)
+  const show = (have: number) => ui.status(`${have} of ${args.count}`, have / args.count)
+  const name = args.block.replaceAll('*', '').replaceAll('_', ' ').trim()
+  const builds = args.builds === 'yes' || args.builds === 'ask' && (async (n: number) => (await ui.ask(`All ${name} left here looks built: ${n} blocks. Take it?`, ['Take it', 'Leave it'])) === 'Take it')
+  try {
+    show(await gather(args.block, args.count, { item, range: args.range, dig: args.dig, builds, onProgress: show, stop: order.changed }))
+  } catch (error) {
+    if (!order.changed()) throw error
+  }
+  got = inventory.count(item) - start
+  if (!order.changed() && inventory.count(item) < args.count) ui.toast('Gather', `Nothing more in reach; got ${got}`)
+} while (order.changed())
+got

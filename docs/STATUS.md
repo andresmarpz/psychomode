@@ -13,7 +13,7 @@ landed are in `docs/handoff/`.
 | Guard, gather, wall, librarian roller | Live tests pass; librarian knows no owners. Guard won 18 of 18 test fights, against the mobs in the tests |
 | Internals, plugins, `scripts.call`, crafting, smelting, containers, signs, books | Live tests pass; `making` and `things` not run again since the planner and `Turns` changed |
 | Materials, organise chests, areas, find, jobs | Passed live before the newer guard, planner and `Turns`; not run again since |
-| `agent.ask` and the tool `answer` | Live tests pass, with `dev/agent.mjs` in the place of an agent. Once, a real model in OpenCode, given only the tools, found the question, answered it and finished the job |
+| `agent.ask`, `agent.tell`, the tools `answer` and `send` | Live tests pass, with `dev/agent.mjs` in the place of an agent. A real model in OpenCode, given only the tools, answered a question once, and once gave a running `gather` another block |
 | Type checking of scripts, the Rust agent proxy | Live tests pass; the proxy worked in OpenCode, from Code Mode |
 | Wire format, planner, who holds the character | Tear properties pass; each caught a planted bug, and two real bugs were found this way |
 | Schematic builder | **Has never finished a schematic.** Best: 140 of 149 blocks, then it drowned; now 132 to 136, without a death, then stuck for water |
@@ -96,8 +96,11 @@ The jar built from `6d67817` has no classes of the test game in it.
 - `making`: now and then the server "does not craft" a furnace or sticks from what is laid out, once at 1x and once at 4x;
   other crafting checks failed once each at 4x. Cause not looked into.
 - `bundled`, "backs off and eats when hurt": once at 1x the character was dead before `guard` began.
-- A script in a subfolder can't import `lib.ts`: the engine looks for its imports in the scripts folder, the type check
-  in the script's own.
+- After an update OpenCode may show an agent the tools of the version before for one session: it keeps their list.
+- `scripts.send` with `retarget` reaches every script that listens, and its options are not checked; the tool `send` does
+  both better.
+- New orders wait while a script asks the player something (`ui.ask`, such as `gather` about what looks built): they take
+  effect once the player answers, and the answer then counts for nothing.
 - A hard stop of the test game loses the world since its last autosave.
 - Configurations that still name the old `psychomode-mcp.mjs` are left as they were; whether they still work is not known.
 

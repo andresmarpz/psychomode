@@ -75,6 +75,7 @@ final class Tools {
 				case "run" -> run(args, told);
 				case "status" -> status(args, told);
 				case "answer" -> answer(args, told);
+				case "send" -> send(args, told);
 				case "stop" -> stop(args, told);
 				case "save" -> save(args);
 				case "screenshot" -> screenshot();
@@ -272,6 +273,18 @@ final class Tools {
 		Run run = game(() -> AgentApi.questions().answer(args.get("question").getAsInt(), GSON.fromJson(args.get("answer"), Object.class)));
 		// The one that agents know of, when another script waits for it.
 		return waitFor(run.root(), args.has("wait") ? args.get("wait").getAsDouble() : 0, told);
+	}
+
+	private static JsonObject send(JsonObject args, Told told) throws Exception {
+		if (!args.has("script") || !args.has("type")) return text("Give the script, and the type of the event.", true);
+		String name = args.get("script").getAsString();
+		Run run = game(() -> Psychomode.scripts().byName(name));
+		if (run == null) return text("No script " + name + " has run.", true);
+		game(() -> {
+			Psychomode.scripts().send(run, args.get("type").getAsString(), GSON.fromJson(args.get("value"), Object.class));
+			return true;
+		});
+		return waitFor(run, args.has("wait") ? args.get("wait").getAsDouble() : 0, told);
 	}
 
 	private static JsonObject stop(JsonObject args, Told told) throws Exception {

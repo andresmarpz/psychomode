@@ -46,6 +46,20 @@
       }
     },
     {
+      "name": "send",
+      "description": "Sends an event to a script that runs, which gets it with on(type, fn). With the type `retarget` it gives new values for some of its options, without a new start: the bundled gather, wall and guard take them. Fails when the script does not listen for that type, or has no such option.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "script": { "type": "string" },
+          "type": { "type": "string", "description": "retarget, or what the script listens for" },
+          "value": { "description": "For retarget the options that change, such as { \"block\": \"birch_log\", \"count\": 16 }" },
+          "wait": { "type": "number", "description": "Then waits as status does, up to so many seconds; 0 when left out" }
+        },
+        "required": ["script", "type"]
+      }
+    },
+    {
       "name": "stop",
       "description": "Stops a script, or all of them.",
       "inputSchema": { "type": "object", "properties": { "script": { "type": "string" } } }

@@ -57,9 +57,9 @@ A bundled script you have edited is not touched by updates.
 ## AI agents
 
 Settings, Copy Agent Setup puts an MCP server entry for the agent's configuration in the clipboard. It starts
-`psychomode-mcp.exe`, which comes with the mod, so nothing else needs to be installed. The agent gets seven tools: `docs`,
-`run`, `status`, `answer`, `stop`, `save` and `screenshot`. The server listens only on this computer and wants the token in
-`psychomode/agent.json`; it can be turned off in the settings.
+`psychomode-mcp.exe`, which comes with the mod, so nothing else needs to be installed. The agent gets eight tools:
+`docs`, `run`, `status`, `answer`, `send`, `stop`, `save` and `screenshot`. The server listens only on this computer and
+wants the token in `psychomode/agent.json`; it can be turned off in the settings.
 
 What an agent writes is checked for type errors first, and neither run nor saved while it has any.
 

@@ -139,6 +139,40 @@ fn events_reach_handlers_in_order_and_none_is_lost() {
 }
 
 #[test]
+fn an_event_for_one_script_tells_whether_it_listens() {
+    let e = engine();
+    let one = e.start("a.ts", "on('go', (m) => console.log('a', m)); await forever()", &[]);
+    let two = e.start("b.ts", "on('go', (m) => console.log('b', m)); await forever()", &[]);
+    pump(&e, 1);
+    assert_eq!(e.event(two, "go", HostValue::Number(1.0)), 1);
+    assert_eq!(e.event(one, "stop", HostValue::Number(2.0)), 0);
+    assert_eq!(e.event(99, "go", HostValue::Number(3.0)), 0);
+    assert_eq!(e.event(0, "go", HostValue::Number(4.0)), 2);
+    pump(&e, 2);
+    let mut all = logs();
+    all.sort();
+    assert_eq!(all, ["a 4", "b 1", "b 4"]);
+}
+
+#[test]
+fn a_script_in_a_folder_imports_from_where_it_is() {
+    let dir = std::env::temp_dir().join(format!("psychomode-folders-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("farm")).unwrap();
+    std::fs::write(dir.join("lib.ts"), "export const top = 'top'").unwrap();
+    std::fs::write(dir.join("farm/near.ts"), "import { top } from '../lib.ts'\nexport const near = 'near ' + top").unwrap();
+    let e = engine_in(dir.to_str().unwrap());
+    e.start("farm/a.ts", "import { top } from '../lib.ts'\nimport { near } from './near.ts'\nconsole.log(top, near)", &[]);
+    pump(&e, 2);
+    e.start("b.ts", "import { top } from './lib.ts'\nimport { near } from './farm/near.ts'\nconsole.log(top, near)", &[]);
+    pump(&e, 2);
+    assert_eq!(logs(), ["top near top", "top near top"]);
+    e.start("farm/c.ts", "import '../../outside.ts'", &[]);
+    pump(&e, 2);
+    assert!(!exits()[2].1, "{:?}", exits());
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn a_paused_script_stands_still() {
     let e = engine();
     let id = e.start("a.ts", "while (true) { await tick(); console.log('x') }", &[]);

@@ -57,6 +57,9 @@ export class Game {
   spawn: Pos = { x: 10.5, y: 1, z: 8.5 }
   dead = false
   private mourners: ((at: Pos) => void)[] = []
+  /** New options for the script, once something is so, as an agent sends them. */
+  order: { when: () => boolean; to: Record<string, any> } | null = null
+  private listeners: ((to: Record<string, any>) => void)[] = []
   /** By a number for each place, as they are looked at a lot. */
   blocks = new Map<number, string>()
   boxes = new Map<string, Box>()
@@ -128,6 +131,11 @@ export class Game {
       this.time++
       for (const b of this.boxes.values()) if (b.type === 'furnace') this.cook(b)
       if (this.time >= this.dies) this.die()
+      if (this.order?.when()) {
+        const { to } = this.order
+        this.order = null
+        queueMicrotask(() => this.listeners.forEach((f) => f(to)))
+      }
       if (this.time >= this.cut) return this.cutOff()
     }
   }
@@ -210,7 +218,7 @@ export class Game {
       ticks: () => game.time,
       tick: (n = 1) => game.takes(n, () => { if (!game.dead) game.collect(); return game.time }, true),
       until: async (test: () => any, n = 200) => { for (let i = 0; ; i++) { const v = await test(); if (v) return v; if (i >= n) return null; await game.takes(1, () => 0, true) } },
-      on: (event: string, f: (at: Pos) => void) => { if (event === 'death') game.mourners.push(f); return () => {} },
+      on: (event: string, f: (value: any) => void) => { if (event === 'death') game.mourners.push(f); if (event === 'retarget') game.listeners.push(f); return () => {} },
       region: (a: Pos, b: Pos) => {
         const size = { x: b.x - a.x + 1, y: b.y - a.y + 1, z: b.z - a.z + 1 }, palette: string[] = [], index = new Map<string, number>(), data = new Int32Array(size.x * size.y * size.z)
         for (let y = 0, i = 0; y < size.y; y++) for (let z = 0; z < size.z; z++) for (let x = 0; x < size.x; x++, i++) {

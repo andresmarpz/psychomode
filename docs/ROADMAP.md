@@ -14,25 +14,20 @@ What comes next, in order. A finished item is deleted here; the git log has it.
 ## 4. Agents in the loop
 
 A script reacts within a tick, an agent within seconds. So scripts keep doing the work, and the agent decides what they
-can't: a new target, another plan, better code. A script can ask with `agent.ask`, and
-the agent hears of that and other news at once, but a running script gets new orders only when the agent runs a second
-one that calls `scripts.send`.
+can't: a new target, another plan, better code. The two can speak to each other:
+`agent.ask` and `agent.tell` one way, the tools `answer` and `send` the other.
 
-In this order; the first two make the loop, the others make it better. Items 1 and 2 and the history of runs are
-written on the branch `agents-loop`, but have never run.
+In this order. Item 1 and the history of runs are written on the branch `agents-loop`, but have never run.
 
-1. **The agent can speak to a script.** A new tool, `send`, gives one running script an event, which it gets with
-   `on(type, fn)`. Long bundled scripts listen for `retarget`, with new values for their parameters: `gather`, `wall`,
-   `guard`.
-2. **Results as data.** Tools also return `structuredContent` with an `outputSchema`: state, status, progress, new log
+1. **Results as data.** Tools also return `structuredContent` with an `outputSchema`: state, status, progress, new log
    lines, open questions, result, and the error with its name and line. Then Code Mode can use `result.placed` without
    taking text apart. The text stays for agents that read only that. `psychomode-mcp.exe` passes it on, and works from
    Code Mode in OpenCode, end to end.
-3. **A memory of the world.** Kept for each world or server and dimension, shared by all scripts and agents: named
+2. **A memory of the world.** Kept for each world or server and dimension, shared by all scripts and agents: named
    places, what was last seen in which chest and when, and what failed where. `store` stays for what belongs to one
    script. What is in chests is there already. Everything in it can be out of date, so it has its time, and
    scripts look again before they rely on it. Only what the player could have seen: no ores behind walls.
-4. **Events that wake an agent.** A question, a death, a script that failed or is stuck, or the end of a long job starts
+3. **Events that wake an agent.** A question, a death, a script that failed or is stuck, or the end of a long job starts
    an agent that no session is waiting with. OpenCode's automations take events from MCP servers that push them. This
    looks like MCP's Events extension (`io.modelcontextprotocol/events`, protocol 2026-07-28, announced through
    `server/discover`; over stdio `events/stream` with `notifications/events/*`); read OpenCode's sources before relying

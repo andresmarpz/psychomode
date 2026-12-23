@@ -130,6 +130,9 @@ async function fight() {
   }
 }
 
+// It looks at its options each time, so there is nothing to break off.
+on('retarget', (to) => { Object.assign(args, to) })
+
 let kept = 0
 while (true) {
   await tick(3)
