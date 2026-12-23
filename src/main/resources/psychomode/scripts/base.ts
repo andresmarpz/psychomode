@@ -1,0 +1,874 @@
+// @library
+// What the jobs share: the areas the player allows, what is in the chests, trips, furnaces, getting things, and a runner
+// that can be stopped and started again at any point. See docs/AUTOPILOT.md.
+import { distance, pickUp } from './lib.ts'
+import { FUELS, load, plan, slots, stops, total, type Count, type Plan, type Sources, type Step } from './plan.ts'
+
+/** Errors of one step that a job goes round, instead of ending. */
+export const LOST = ['NoPath', 'Stuck', 'Unreachable', 'Refused', 'Timeout', 'Replaced', 'Unsafe', 'NoMenu', 'Gone', 'NoItem', 'Full', 'NoTable', 'NoRecipe', 'NoTool']
+export const key = (p: Pos) => `${p.x} ${p.y} ${p.z}`
+export const words = (id: string) => id.replaceAll('_', ' ')
+export const list = (c: Count, most = 6) => {
+  const all = Object.entries(c).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1])
+  return all.slice(0, most).map(([id, n]) => `${n} ${words(id)}`).join(', ') + (all.length > most ? ` and ${all.length - most} more` : '')
+}
+/** Calls into the game cost far more than a look into a map. */
+const sizes = new Map<string, number>()
+export function stackOf(id: string) {
+  let n = sizes.get(id)
+  if (n === undefined) sizes.set(id, n = inventory.stack(id))
+  return n
+}
+const middle = (p: Pos) => ({ x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 })
+const eyes = () => { const { x, y, z } = player.pos(); return { x, y: y + 1.6, z } }
+const now = () => Math.floor(Date.now() / 1000)
+const add = (to: Count, id: string, n: number) => { if (n) to[id] = (to[id] ?? 0) + n }
+const plus = (...all: Count[]) => { const out: Count = {}; for (const c of all) for (const id in c) add(out, id, c[id]); return out }
+export const fail = (name: string, message: string) => Object.assign(new Error(message), { name })
+
+/** "64 oak_planks, hopper 10, glass" as counts. */
+export function parseItems(text: string): Count {
+  const out: Count = {}
+  for (const part of text.split(/[,;\n]+/).map((p) => p.trim()).filter(Boolean)) {
+    const m = part.match(/^(\d+)\s*x?\s+(.+)$/) ?? part.match(/^(.+?)\s+x?(\d+)$/)?.map((v, i, a) => i === 1 ? a[2] : i === 2 ? a[1] : v) ?? [part, '1', part]
+    const id = m[2].trim().toLowerCase().replace(/^minecraft:/, '').replaceAll(' ', '_')
+    if (!stackOf(id)) throw new Error(`there is no item "${id}"`)
+    add(out, id, +m[1])
+  }
+  return out
+}
+
+/** "10 64 -20" as a position, or null when it is empty. */
+export function parsePos(text: string): Pos | null {
+  const n = (text ?? '').match(/-?\d+/g)?.map(Number)
+  if (!n?.length) return null
+  if (n.length !== 3) throw new Error(`"${text}" should be three numbers, such as 10 64 -20`)
+  return { x: n[0], y: n[1], z: n[2] }
+}
+
+// ---------- areas ----------
+
+export type Use = 'storage' | 'gather' | 'build' | 'trade' | 'keep out'
+export interface Area { name: string; use: Use; dimension: string; from: Pos; to: Pos }
+
+export const inside = (a: { from: Pos; to: Pos }, p: Pos) => p.x >= a.from.x && p.x <= a.to.x && p.y >= a.from.y && p.y <= a.to.y && p.z >= a.from.z && p.z <= a.to.z
+let known: Area[] = [], knownAt = -100
+/** The areas of this dimension, or those for a use. */
+export function areas(use?: Use, name?: string) {
+  if (ticks() - knownAt > 10) {
+    const { dimension } = player.state()
+    known = memory.get('areas', []).filter((a: Area) => a.dimension === dimension)
+    knownAt = ticks()
+  }
+  return known.filter((a) => (!use || a.use === use) && (!name || a.name.toLowerCase() === name.toLowerCase()))
+}
+const keepOut = () => { const out = areas('keep out'); return (p: Pos) => out.some((a) => inside(a, p)) }
+export const allowed = (p: Pos, ...uses: Use[]) => uses.some((u) => areas(u).some((a) => inside(a, p))) && !keepOut()(p)
+
+/** The blocks of an area that match, by looking at a copy of it, a few layers at a time. */
+async function scan(a: { from: Pos; to: Pos }, each: (state: string, x: number, y: number, z: number, r: Region) => void, wanted: (state: string) => boolean) {
+  const layer = (a.to.x - a.from.x + 1) * (a.to.z - a.from.z + 1), high = Math.max(1, Math.floor(60000 / layer))
+  for (let y = a.from.y; y <= a.to.y; y += high) {
+    const r = region({ ...a.from, y }, { ...a.to, y: Math.min(a.to.y, y + high - 1) })
+    const good = r.palette.map(wanted)
+    if (good.some(Boolean)) for (let i = 0; i < r.data.length; i++) {
+      if (!good[r.data[i]]) continue
+      const x = i % r.size.x, z = Math.floor(i / r.size.x) % r.size.z
+      each(r.palette[r.data[i]], r.min.x + x, r.min.y + Math.floor(i / (r.size.x * r.size.z)), r.min.z + z, r)
+    }
+    if (y + high <= a.to.y) await tick()
+  }
+}
+const loaded = (a: Area) => [a.from, a.to, { ...a.from, z: a.to.z }, { ...a.to, z: a.from.z }].every((p) => world.loaded(p))
+
+// ---------- stock ----------
+
+/** A chest as it was seen last. `items` go by kind: the id, with what makes one special behind it. */
+export interface Chest extends Pos { block: string; size: number; used: number; items: Count; seen: number }
+
+/** What a stack counts as: "enchanted_book mending 1", or just the id. */
+export function kind(i: Item) {
+  const special = [i.name && `"${i.name}"`, ...Object.entries(i.enchantments ?? {}).sort().map(([e, l]) => `${e} ${l}`)].filter(Boolean)
+  return special.length ? `${i.id} ${special.join(' ')}` : i.id
+}
+
+const place = (p: Pos) => `chest ${player.state().dimension} ${key(p)}`
+/** Ones nobody got to in this run. */
+const lost = new Set<string>()
+let chests: Chest[] = []
+
+/** Notes what is in the chest that is open. */
+function note(at: Pos & { block?: string }) {
+  const s = container.state()
+  if (!s) return
+  const items: Count = {}
+  for (const i of s.items) add(items, kind(i), i.count)
+  const c: Chest = { x: at.x, y: at.y, z: at.z, block: at.block ?? world.block(at), size: s.size, used: s.items.length, items, seen: now() }
+  memory.set(place(at), c)
+  const i = chests.findIndex((o) => key(o) === key(at))
+  if (i < 0) chests.push(c)
+  else chests[i] = c
+}
+
+/** The chests of the storage areas, as they are remembered; ones never opened have `seen` 0. */
+export async function findChests() {
+  const out = new Map<string, Chest>(), all = memory.get(), never = keepOut(), { dimension } = player.state()
+  for (const a of areas('storage')) {
+    if (!loaded(a)) {
+      for (const k in all) if (k.startsWith(`chest ${a.dimension} `) && inside(a, all[k])) out.set(key(all[k]), all[k])
+      continue
+    }
+    await scan(a, (state, x, y, z) => {
+      const at = { x, y, z }
+      if (out.has(key(at)) || never(at)) return
+      const before = all[`chest ${dimension} ${key(at)}`] as Chest | undefined
+      const block = state.split('[')[0]
+      out.set(key(at), before?.block === block ? before : { ...at, block, size: 27, used: 0, items: {}, seen: 0 })
+    }, (s) => /^(chest|trapped_chest)\[.*type=(left|single)/.test(s) || /^barrel\b/.test(s))
+  }
+  return chests = [...out.values()]
+}
+export const within = (name: string) => { const in_ = areas('storage', name); return (c: Pos) => !name || in_.some((a) => inside(a, c)) }
+const reachable = () => chests.filter((c) => !lost.has(key(c)))
+/** How many of each are in the chests, or in those of one storage area. */
+export const stock = (name = '') => plus(...reachable().filter(within(name)).map((c) => c.items))
+
+/** Goes to the places, the nearest first, opens each and does something with it. Returns those it could not open. */
+export async function visit<T extends Pos>(places: T[], act: (at: T) => unknown) {
+  const left = new Set(places), failed: T[] = [], tries = new Map<T, number>()
+  while (left.size) {
+    try {
+      await player.goTo([...left], { see: true, minutes: 3 })
+    } catch (error) {
+      if (!LOST.includes(error.name)) throw error
+      failed.push(...left)
+      break
+    }
+    // All that can be reached from here, from one side to the other.
+    const eye = eyes(), { yaw } = player.state()
+    const turn = (p: Pos) => { const d = Math.atan2(-(p.x + 0.5 - eye.x), p.z + 0.5 - eye.z) * 180 / Math.PI - yaw; return ((d + 540) % 360) - 180 }
+    let here = [...left].filter((p) => distance(middle(p), eye) < 4.6 && world.sees(p))
+    if (!here.length) here = [...left].sort((a, b) => distance(middle(a), eye) - distance(middle(b), eye)).slice(0, 1)
+    const right = here.filter((p) => turn(p) >= 0).length * 2 >= here.length
+    here.sort((a, b) => right ? turn(a) - turn(b) : turn(b) - turn(a))
+    for (const p of here) {
+      try {
+        await player.interact(p, { menu: true })
+      } catch (error) {
+        if (!LOST.includes(error.name)) throw error
+        const n = (tries.get(p) ?? 0) + 1
+        tries.set(p, n)
+        if (n > 1) { failed.push(p); left.delete(p) }
+        continue
+      }
+      left.delete(p)
+      try { await act(p) } finally { container.close() }
+      await tick()
+    }
+  }
+  return failed
+}
+
+const noted = async (cs: Chest[], act: (c: Chest) => unknown = () => {}) => {
+  for (const c of await visit(cs, async (c) => { try { await act(c) } finally { note(c) } })) lost.add(key(c))
+}
+
+/** Looks into the chests that are not known, or were seen longer ago than some minutes. */
+export async function survey(minutes = 30, show: (text: string) => void = () => {}) {
+  await findChests()
+  const old = reachable().filter((c) => c.seen < now() - minutes * 60)
+  let n = 0
+  await noted(old, () => show(`looking into chest ${++n} of ${old.length}`))
+  return old.length
+}
+
+/** What is in the inventory, without armor and the other hand. */
+export function carried() {
+  const out: Count = {}
+  for (const i of inventory.items()) if (i.slot < 36) add(out, kind(i), i.count)
+  return out
+}
+
+/** Takes things out of the chests, as many as there are, and returns how many it got. */
+export async function take(items: Count, from = '') {
+  const left = { ...items }, got: Count = {}
+  for (let round = 0; round < 3; round++) {
+    const { stops: way } = stops(left, reachable().filter(within(from)), player.pos())
+    if (!way.length) break
+    await noted(way.map((s) => s.box as Chest), async (c) => {
+      const there = container.state()?.items ?? []
+      for (const id in left) {
+        if (left[id] <= 0 || !there.some((i) => i.id === id)) continue
+        const n = await container.take(id, left[id])
+        left[id] -= n
+        add(got, id, n)
+      }
+    })
+    if (total(left) <= 0) break
+  }
+  return got
+}
+
+const room = (c: Chest, id: string) => {
+  const stack = Math.max(1, stackOf(id.split(' ')[0]))
+  return (c.seen ? c.size - c.used : 0) * stack + (c.items[id] ? (stack - c.items[id] % stack) % stack : 0)
+}
+
+/** Puts things away: to their own kind first, else where there is room. Returns what did not fit anywhere. */
+export async function put(items: Count, into = '') {
+  const left = Object.fromEntries(Object.entries(items).filter(([, n]) => n > 0))
+  for (let round = 0; round < 4 && total(left) > 0; round++) {
+    const targets = new Map<Chest, Count>(), me = player.pos()
+    const spare = new Map(reachable().filter(within(into)).map((c) => [c, c.size - c.used]))
+    for (const id in left) {
+      if (left[id] <= 0) continue
+      const stack = Math.max(1, stackOf(id))
+      const score = (c: Chest) => (c.items[id] ? 1000 : 0) + (targets.has(c) ? 100 : 0) - distance(c, me)
+      let n = left[id]
+      for (const c of [...spare.keys()].sort((a, b) => score(b) - score(a))) {
+        const k = Math.min(n, spare.get(c)! * stack + Math.max(0, room(c, id) - (c.size - c.used) * stack))
+        if (k <= 0) continue
+        targets.set(c, { ...targets.get(c), [id]: k })
+        spare.set(c, Math.max(0, spare.get(c)! - Math.ceil(k / stack)))
+        if ((n -= k) <= 0) break
+      }
+    }
+    if (!targets.size) break
+    await noted([...targets.keys()], async (c) => {
+      for (const id in targets.get(c)) left[id] -= await container.put(id, Math.min(left[id], targets.get(c)![id]))
+    })
+  }
+  return Object.fromEntries(Object.entries(left).filter(([, n]) => n > 0))
+}
+
+// ---------- gathering ----------
+
+const EARTH = ['dirt', 'coarse_dirt', 'rooted_dirt', 'mud', 'clay', 'sand', 'red_sand', 'gravel', 'soul_sand', 'soul_soil', 'snow_block', 'moss_block', 'pale_moss_block']
+const ROCK = ['cobblestone', 'mossy_cobblestone', 'andesite', 'diorite', 'granite', 'tuff', 'calcite', 'dripstone_block', 'sandstone', 'red_sandstone', 'netherrack', 'basalt', 'smooth_basalt', 'blackstone',
+  'end_stone', 'magma_block', 'terracotta', 'white_terracotta', 'orange_terracotta', 'yellow_terracotta', 'red_terracotta', 'brown_terracotta', 'light_gray_terracotta', 'crimson_nylium', 'warped_nylium', 'prismarine']
+const PLANTS = ['pumpkin', 'cactus', 'sugar_cane', 'bamboo', 'dandelion', 'poppy', 'blue_orchid', 'allium', 'azure_bluet', 'red_tulip', 'orange_tulip', 'white_tulip', 'pink_tulip', 'oxeye_daisy', 'cornflower',
+  'lily_of_the_valley', 'sunflower', 'lilac', 'rose_bush', 'peony', 'brown_mushroom', 'red_mushroom', 'shroomlight', 'nether_wart_block', 'warped_wart_block']
+/** What to break for an item whose block has another name, how many one gives, and the least tool for it. */
+const FROM: Record<string, { blocks: string[]; gives?: number; tool?: string }> = {
+  dirt: { blocks: ['dirt', 'grass_block'] }, cobblestone: { blocks: ['stone', 'cobblestone'], tool: 'wooden_pickaxe' },
+  cobbled_deepslate: { blocks: ['deepslate', 'cobbled_deepslate'], tool: 'wooden_pickaxe' }, clay_ball: { blocks: ['clay'], gives: 4 },
+  coal: { blocks: ['coal_ore', 'deepslate_coal_ore'], tool: 'wooden_pickaxe' }, raw_iron: { blocks: ['iron_ore', 'deepslate_iron_ore'], tool: 'stone_pickaxe' },
+  raw_copper: { blocks: ['copper_ore', 'deepslate_copper_ore'], gives: 3, tool: 'stone_pickaxe' }, raw_gold: { blocks: ['gold_ore', 'deepslate_gold_ore'], tool: 'iron_pickaxe' },
+  redstone: { blocks: ['redstone_ore', 'deepslate_redstone_ore'], gives: 4, tool: 'iron_pickaxe' }, lapis_lazuli: { blocks: ['lapis_ore', 'deepslate_lapis_ore'], gives: 5, tool: 'stone_pickaxe' },
+  diamond: { blocks: ['diamond_ore', 'deepslate_diamond_ore'], tool: 'iron_pickaxe' }, emerald: { blocks: ['emerald_ore', 'deepslate_emerald_ore'], tool: 'iron_pickaxe' },
+  quartz: { blocks: ['nether_quartz_ore'], tool: 'wooden_pickaxe' }, obsidian: { blocks: ['obsidian'], tool: 'diamond_pickaxe' }, glowstone_dust: { blocks: ['glowstone'], gives: 2 },
+  melon_slice: { blocks: ['melon'], gives: 3 }, wheat: { blocks: ['wheat[age=7]'] }, carrot: { blocks: ['carrots[age=7]'], gives: 2 }, potato: { blocks: ['potatoes[age=7]'], gives: 2 },
+}
+function digs(id: string): { blocks: string[]; gives?: number; tool?: string } | null {
+  if (FROM[id]) return FROM[id]
+  if (ROCK.includes(id)) return { blocks: [id], tool: 'wooden_pickaxe' }
+  return EARTH.includes(id) || PLANTS.includes(id) || /^(?!stripped).*_(log|stem)$/.test(id) ? { blocks: [id] } : null
+}
+const isOre = (block: string) => /_ore$|^ancient_debris$/.test(block)
+const TIERS = ['wooden', 'golden', 'stone', 'copper', 'iron', 'diamond', 'netherite']
+
+/** How many of each block the gather areas have; ores only as far as they are in sight. */
+let ground: Count = {}
+async function surveyGround() {
+  ground = {}
+  for (const a of areas('gather')) {
+    const name = `ground ${a.dimension} ${a.name}`
+    if (!loaded(a)) {
+      const before = memory.get(name)
+      if (!before) await player.goTo({ x: Math.round((a.from.x + a.to.x) / 2), z: Math.round((a.from.z + a.to.z) / 2) }, { reach: 12 }).catch(() => {})
+      if (!loaded(a)) { ground = plus(ground, before ?? {}); continue }
+    }
+    const blocks: Count = {}
+    await scan(a, (state) => add(blocks, state.split('[')[0], 1), (s) => !isOre(s.split('[')[0]) && !/^(cave_|void_)?air$/.test(s))
+    const at = { x: Math.round((a.from.x + a.to.x) / 2), y: Math.round((a.from.y + a.to.y) / 2), z: Math.round((a.from.z + a.to.z) / 2) }
+    for (const o of await world.find(['*_ore', 'ancient_debris'], { near: at, range: Math.ceil(distance(a.from, a.to) / 2), limit: 200 })) if (inside(a, o)) add(blocks, o.block.split('[')[0], 1)
+    memory.set(name, blocks)
+    ground = plus(ground, blocks)
+  }
+}
+
+/** Blocks to break for an item near the player: ones with a free side, so that they can be got at. */
+function exposed(blocks: string[], skip: Set<string>) {
+  const me = player.state().block, out: (Pos & { cost: number })[] = [], never = keepOut()
+  const names = new Set(blocks.map((b) => b.split('[')[0])), tree = blocks.some((b) => /_(log|stem)$/.test(b))
+  for (const a of areas('gather')) {
+    // The part of the area around the player, or around its nearest point.
+    const near = { x: Math.min(a.to.x, Math.max(a.from.x, me.x)), y: Math.min(a.to.y, Math.max(a.from.y, me.y)), z: Math.min(a.to.z, Math.max(a.from.z, me.z)) }
+    for (const [wide, high] of [[14, 8], [40, 24]]) {
+      const from = { x: Math.max(a.from.x, near.x - wide), y: Math.max(a.from.y, near.y - high), z: Math.max(a.from.z, near.z - wide) }
+      const to = { x: Math.min(a.to.x, near.x + wide), y: Math.min(a.to.y, near.y + high), z: Math.min(a.to.z, near.z + wide) }
+      const r = region({ x: from.x - 1, y: from.y - 1, z: from.z - 1 }, { x: to.x + 1, y: to.y + 1, z: to.z + 1 })
+      const { x: sx, z: sz } = r.size, up = sx * sz, d = r.data
+      const good = r.palette.map((s) => names.has(s.split('[')[0]) && blocks.some((b) => !b.includes('[') || b.slice(b.indexOf('[') + 1, -1).split(',').every((v) => s.includes(v))))
+      const free = r.palette.map((s) => /^((cave_)?air|short_grass|tall_grass|snow|fern|.*_leaves|vine)\b/.test(s))
+      if (!good.some(Boolean)) continue
+      const before = out.length
+      for (let y = from.y; y <= to.y; y++) for (let z = from.z; z <= to.z; z++) for (let x = from.x; x <= to.x; x++) {
+        const i = ((y - r.min.y) * sz + z - r.min.z) * sx + x - r.min.x
+        if (!good[d[i]] || !(free[d[i + 1]] || free[d[i - 1]] || free[d[i + sx]] || free[d[i - sx]] || free[d[i + up]] || free[d[i - up]])) continue
+        const at = { x, y, z }
+        if (skip.has(key(at)) || never(at)) continue
+        // Layer by layer from the top, so that no holes are left; a tree from the bottom.
+        out.push({ ...at, cost: Math.hypot(x - me.x, z - me.z) + (tree ? Math.abs(y - me.y) : (near.y + high - y) * 3) })
+      }
+      if (out.length > before) break
+    }
+  }
+  return out.sort((a, b) => a.cost - b.cost).slice(0, 48)
+}
+
+/** Breaks blocks in the gather areas until there are so many more of an item. Returns how many it got. */
+async function dig(id: string, count: number, show: (got: number) => void) {
+  const { blocks } = digs(id)!, start = inventory.count(id), skip = new Set<string>()
+  const got = () => inventory.count(id) - start
+  for (let idle = 0; got() < count && inventory.free() > 1 && idle < 6;) {
+    show(got())
+    let near = exposed(blocks, skip)
+    if (isOre(blocks[0])) near = near.filter((b) => world.sees(b))
+    if (!near.length) break
+    const had = got()
+    try {
+      await player.goTo(near, { see: true, minutes: 2 }).catch((error) => {
+        if (error.name !== 'NoPath') throw error
+        return player.goTo(near, { see: true, dig: '*_leaves', minutes: 2 })
+      })
+    } catch (error) {
+      if (!LOST.includes(error.name)) throw error
+      near.forEach((b) => skip.add(key(b)))
+      idle++
+      continue
+    }
+    const eye = eyes(), { block: feet } = player.state()
+    const under = (b: Pos) => b.x === feet.x && b.z === feet.z && b.y < feet.y
+    let mined = 0
+    for (const b of near.filter((b) => !under(b) && distance(middle(b), eye) < 4.7).concat(near.filter(under).slice(0, 1))) {
+      if (got() + mined * (digs(id)!.gives ?? 1) >= count) break
+      if (!world.sees(b)) continue
+      try {
+        await player.mine(b, { drop: true })
+        mined++
+      } catch (error) {
+        if (error.name === 'NoTool') throw error
+        if (!LOST.includes(error.name)) throw error
+        skip.add(key(b))
+      }
+    }
+    if (!mined) skip.add(key(near[0]))
+    await tick(3)
+    await pickUp(id, 7)
+    idle = got() > had ? 0 : idle + 1
+  }
+  return got()
+}
+
+// ---------- furnaces ----------
+
+interface Oven extends Pos { block: string; id: string; count: number; since: number }
+const OVENS = ['furnace']
+const oven = (p: Pos) => `furnace ${player.state().dimension} ${key(p)}`
+/** Furnaces that cook for a job. */
+const cooking = (): Oven[] => { const all = memory.get(), { dimension } = player.state(); return Object.keys(all).filter((k) => k.startsWith(`furnace ${dimension} `)).map((k) => all[k]) }
+const done = (o: Oven) => now() >= o.since + o.count * 10 + 1
+const inOvens = () => { const out: Count = {}; for (const o of cooking()) add(out, o.id, o.count); return out }
+
+async function ovens() {
+  const out: (Pos & { block: string })[] = []
+  for (const a of areas('storage')) if (loaded(a)) await scan(a, (s, x, y, z) => { if (allowed({ x, y, z }, 'storage')) out.push({ x, y, z, block: s.split('[')[0] }) }, (s) => OVENS.includes(s.split('[')[0]))
+  return out.filter((o) => !lost.has(key(o)))
+}
+
+/** Takes out what is ready. */
+async function empty(from: Oven[]) {
+  const failed = await visit(from, async (o) => {
+    const at = container.state()!.items
+    const ready = at.find((i) => i.slot === 2 && i.id === o.id)?.count ?? 0, raw = at.find((i) => i.slot === 0)?.count ?? 0
+    const n = ready ? await container.take(o.id, ready) : 0
+    if (raw || n < ready) memory.set(oven(o), { ...o, count: raw + ready - n, since: now() })
+    else memory.set(oven(o))
+  })
+  // One that is gone, or that somebody closed in, is given up.
+  for (const o of failed) if (world.loaded(o)) memory.set(oven(o))
+}
+
+const burns = (id: string) => FUELS[id] ?? (id.endsWith('_planks') ? 1.5 : 0)
+
+/** Fills free furnaces with what a step cooks, as far as it is there. Returns how many things cook now. */
+async function cook(step: Step, there: Count, free: Pos[]) {
+  const fuel = Object.keys(step.uses).filter(burns).sort((a, b) => burns(b) - burns(a)).find((f) => there[f] > 0)
+  // Something that is cooked and burnt, such as logs, can only be told apart by what it gives.
+  const raw = Object.keys(step.uses).filter((id) => id !== fuel && !burns(id) && there[id] > 0)
+  if (!fuel || !raw.length) return 0
+  const id = raw[0], each = burns(fuel)
+  let n = Math.min(step.uses[id], there[id], free.length * 64, Math.max(1, inventory.free() - 2) * stackOf(id), Math.floor(there[fuel] * each))
+  if (n <= 0) return 0
+  const used = Math.min(free.length, Math.ceil(n / 8)), share = Math.min(64, Math.ceil(n / used / 8) * 8)
+  const parts: number[] = []
+  let fuels = 0
+  for (let left = n; left > 0 && parts.length < used;) {
+    const part = Math.min(left, share), f = Math.ceil(part / each)
+    if (fuels + f > there[fuel]) break
+    parts.push(part)
+    fuels += f
+    left -= part
+  }
+  n = parts.reduce((a, b) => a + b, 0)
+  const have = carried()
+  await take({ [id]: n - (have[id] ?? 0), [fuel]: fuels - (have[fuel] ?? 0) })
+  let cooks = 0
+  const failed = await visit(free, async (o) => {
+    if (!parts.length || container.state()!.items.some((i) => i.slot !== 1 || i.id !== fuel)) return
+    const part = Math.min(parts.shift()!, inventory.count(id))
+    if (part <= 0) return
+    const fire = await container.put(fuel, Math.ceil(part / each), { slot: 1 })
+    if (!fire) return
+    const k = await container.put(id, part, { slot: 0 })
+    if (k) memory.set(oven(o), { ...o, block: world.block(o), id: step.id, count: k, since: now() })
+    cooks += k
+  })
+  failed.forEach((o) => lost.add(key(o)))
+  return cooks
+}
+
+// ---------- crafting ----------
+
+/** Goes to a crafting table in a storage area, or puts one down there for a while. Returns how to clean up. */
+async function workbench() {
+  const [me, tables] = [player.state().block, [] as Pos[]]
+  for (const a of areas('storage')) if (loaded(a)) await scan(a, (_, x, y, z) => { if (allowed({ x, y, z }, 'storage')) tables.push({ x, y, z }) }, (s) => s === 'crafting_table')
+  const near = tables.filter((t) => !lost.has(key(t)))
+  if (near.length) {
+    try {
+      await player.goTo(near, { see: true })
+      return async () => {}
+    } catch (error) {
+      if (!LOST.includes(error.name)) throw error
+      near.forEach((t) => lost.add(key(t)))
+    }
+  }
+  if (!inventory.count('crafting_table')) await inventory.craft('crafting_table', 1)
+  const [at] = await putUp('crafting_table', 1)
+  if (!at) throw fail('NoTable', 'there is no place for a crafting table in the storage areas')
+  return () => takeDown([at])
+}
+
+/** Free places on the floor of the storage areas where something is in nobody's way: at a wall, and away from doors and chests. */
+async function spots() {
+  const { block: me } = player.state(), out: (Pos & { cost: number })[] = []
+  for (const a of areas('storage')) {
+    if (!loaded(a)) continue
+    const r = region({ x: a.from.x - 1, y: Math.max(a.from.y, me.y - 4) - 1, z: a.from.z - 1 }, { x: a.to.x + 1, y: Math.min(a.to.y, me.y + 4) + 2, z: a.to.z + 1 })
+    const air = r.palette.map((s) => /^(cave_)?air$/.test(s)), solid = r.palette.map((s) => !/^(cave_|void_)?air$|water|lava|torch|carpet|button|sign|rail|_door|gate|grass$|flower|chest|barrel|furnace|table|hopper|slab|stairs|farmland|path/.test(s))
+    const used = r.palette.map((s) => /chest|barrel|furnace|smoker|table|_door|gate|ladder|lever|button|hopper|anvil|_bed|shulker/.test(s))
+    const { x: sx, z: sz } = r.size, up = sx * sz, d = r.data
+    for (let y = 1; y < r.size.y - 2; y++) for (let z = 1; z < sz - 1; z++) for (let x = 1; x < sx - 1; x++) {
+      const i = (y * sz + z) * sx + x
+      if (!air[d[i]] || !air[d[i + up]] || !solid[d[i - up]]) continue
+      const sides = [i + 1, i - 1, i + sx, i - sx], open = sides.filter((s) => air[d[s]] && air[d[s + up]]).length
+      if (open < 1 || [...sides, ...sides.map((s) => s + up), i + 2 * up].some((s) => used[d[s]])) continue
+      const at = { x: r.min.x + x, y: r.min.y + y, z: r.min.z + z }
+      if (!inside(a, at) || !allowed(at, 'storage') || key(at) === key(me)) continue
+      out.push({ ...at, cost: distance(at, me) + (open === 4 ? 6 : 0) })
+    }
+    await tick()
+  }
+  return out.sort((a, b) => a.cost - b.cost)
+}
+
+/** Puts blocks down in a storage area for a while. Returns where. */
+async function putUp(block: string, count: number) {
+  const out: Pos[] = []
+  let failures = 0
+  for (const { x, y, z } of await spots()) {
+    if (out.length >= count || failures > 4 || !inventory.count(block)) break
+    // One place stays free between two rows, so that nobody is shut in.
+    if (out.some((o) => o.y === y && Math.abs(o.x - x) + Math.abs(o.z - z) === 2 && o.x !== x && o.z !== z)) continue
+    const at = { x, y, z }
+    try {
+      await player.goTo([{ ...at, block }] as any, { build: true, minutes: 0.5 })
+      await player.place(at, block)
+      out.push(at)
+    } catch (error) {
+      if (!LOST.includes(error.name)) throw error
+      failures++
+    }
+  }
+  return out
+}
+
+async function takeDown(places: Pos[]) {
+  for (const at of places) {
+    const block = world.block(at)
+    await player.goTo(at, { see: true })
+    await player.mine(at)
+    await tick(3)
+    await pickUp(block, 5)
+  }
+}
+
+// ---------- getting things ----------
+
+/** `furnaces` is how many more may be put up while there is much to smelt. */
+export interface Ways { craft?: boolean; smelt?: boolean; gather?: boolean; furnaces?: number }
+const VALUABLE = /shulker_box$|bundle$|^(elytra|totem_of_undying|nether_star|dragon_egg|heavy_core|beacon|enchanted_)/
+const recipes = new Map<string, ReturnType<typeof inventory.recipes>>()
+/** Ways that did not work in this run. */
+const spent = new Set<string>()
+
+function sources(ways: Ways): Sources {
+  return {
+    recipes(id) {
+      let all = recipes.get(id)
+      if (!all) recipes.set(id, all = inventory.recipes(id, { all: true }).filter((r) => r.type === 'crafting' || r.type === 'smelting'))
+      return all.filter((r) => (r.type === 'crafting' ? ways.craft : ways.smelt) && !spent.has(`${r.type} ${id}`))
+    },
+    gather(id) {
+      const from = ways.gather && !spent.has(`gather ${id}`) ? digs(id) : null
+      if (!from) return null
+      const n = from.blocks.reduce((sum, b) => sum + (ground[b.split('[')[0]] ?? 0), 0)
+      return n ? { most: Math.floor(n * (from.gives ?? 1)), work: 3 } : null
+    },
+    natural: (id) => !!digs(id),
+    usable: (id) => !VALUABLE.test(id) && (stackOf(id) > 1 || /^(water|milk|lava)_bucket$/.test(id)),
+  }
+}
+
+const minus = (a: Count, b: Count) => { const out: Count = {}; for (const id in a) if (a[id] > (b[id] ?? 0)) out[id] = a[id] - (b[id] ?? 0); return out }
+
+/** Gets things until there are as many as needed, in the storage area `into`, or in any. What is carried counts. */
+export class Getter {
+  private job: Job
+  private needs: () => Count
+  private into: string
+  private ways: Required<Ways>
+  constructor(job: Job, needs: () => Count, options: Ways & { into?: string } = {}) {
+    this.job = job
+    this.needs = needs
+    this.into = options.into ?? ''
+    this.ways = { craft: options.craft ?? true, smelt: options.smelt ?? true, gather: options.gather ?? true, furnaces: options.furnaces ?? 0 }
+  }
+
+  /** Looks around, and says what there is to do. */
+  async look(minutes = 30) {
+    this.job.show('looking around')
+    if (!areas('storage').length) throw fail('NoArea', 'mark a storage area first, with the script Areas')
+    await survey(minutes, (text) => this.job.show(text))
+    if (this.into && !areas('storage', this.into).length) throw fail('NoArea', `there is no storage area "${this.into}"`)
+    if (this.ways.gather) await surveyGround()
+    return this.plan()
+  }
+
+  private have = () => plus(stock(), carried(), inOvens())
+  plan = (): Promise<Plan> => plan(this.needs(), this.have(), sources(this.ways), () => tick())
+
+  private progress(needs: Count) {
+    const have = this.have()
+    let all = 0, there = 0
+    for (const id in needs) { all += needs[id]; there += Math.min(needs[id], have[id] ?? 0) }
+    return all ? there / all : 1
+  }
+  private say = (text: string) => this.job.show(text, this.progress(this.needs()))
+
+  /** Puts away what the job has got; what the player had stays with them. */
+  private async store() {
+    const goods = this.job.goods(), needs = this.needs()
+    const wanted: Count = {}, other: Count = {}
+    for (const id in goods) (needs[id] ? wanted : other)[id] = goods[id]
+    this.say('putting things away')
+    const left = await this.job.track(async () => {
+      const a = total(wanted) ? await put(wanted, this.into) : {}
+      // Where it should go is full: anywhere is better than carrying it.
+      return plus(total(a) && this.into ? await put(a) : a, total(other) ? await put(other) : {})
+    })
+    if (total(left)) throw fail('NoRoom', `the chests have no room for ${list(left)}`)
+  }
+
+  /** Crafts what can be crafted from what is there, a load of it. False when that is nothing. */
+  private async craft(p: Plan, needs: Count) {
+    if (!this.ways.craft) return false
+    const have = plus(stock(), carried()), stack = stackOf
+    const lacking = minus(minus(needs, have), inOvens())
+    // What is cooked may have to be crafted first, and what it is cooked with.
+    for (const s of p.steps) if (s.do === 'smelt') for (const id in s.uses) if ((have[id] ?? 0) < s.uses[id] && !p.steps.some((o) => o.do !== 'craft' && o.id === id)) add(lacking, id, s.uses[id] - (have[id] ?? 0))
+    if (!total(lacking)) return false
+    const spare = minus(have, needs), from = sources({ craft: true })
+    const free = inventory.free() + slots(minus(this.job.goods(), {}), stack) - 1
+    let part: Plan | null = null
+    const now_: Count = {}
+    for (const id of Object.keys(lacking)) {
+      for (let n = lacking[id]; n > 0;) {
+        const next = await plan({ ...now_, [id]: n }, spare, from, () => tick())
+        n -= next.short[id] ?? 0
+        if (n <= 0) break
+        const size = Math.max(slots(next.take, stack), slots({ ...now_, [id]: n }, stack) + 1)
+        if (size > free) { n = Math.floor(n * Math.min(0.8, free / size)); continue }
+        now_[id] = n
+        part = next
+        break
+      }
+    }
+    if (!part?.steps.length) return false
+    const tables = part.steps.some((s) => s.table)
+    this.say(`crafting ${list(now_, 2)}`)
+    await this.job.track(async () => {
+      await take(minus(part.take, carried()))
+      await tick(3)
+      const clean = tables ? await workbench() : null
+      for (const s of part.steps) {
+        try {
+          await inventory.craft(s.id, s.count).catch(async (error) => {
+            // The recipe is learnt a moment after something of it is held.
+            if (error.name !== 'NoRecipe' || !(await until(() => inventory.recipes(s.id).length > 0, 40))) throw error
+            return inventory.craft(s.id, s.count)
+          })
+        } catch (error) {
+          if (!LOST.includes(error.name)) throw error
+          this.job.warn(`${words(s.id)} could not be crafted: ${error.message}`)
+          if (error.name === 'NoRecipe') spent.add(`crafting ${s.id}`)
+          break
+        }
+      }
+      await clean?.()
+    })
+    return true
+  }
+
+  private async smelt(p: Plan, needs: Count) {
+    const steps = p.steps.filter((s) => s.do === 'smelt')
+    if (!steps.length) return false
+    const busy = new Set(cooking().map(key)), there = minus(plus(stock(), carried()), needs)
+    let all = await ovens()
+    const more = Math.min(this.ways.furnaces - this.extra().length, Math.floor(steps.reduce((n, s) => n + s.count, 0) / 16) - all.length)
+    if (more > 0 && (await this.furnaces(more, there))) all = await ovens()
+    const free = all.filter((o) => !busy.has(key(o)))
+    if (!free.length) return false
+    for (const s of steps) {
+      this.say(`smelting ${words(s.id)}`)
+      if (await this.job.track(() => cook(s, there, free))) return true
+    }
+    return false
+  }
+
+  /** Furnaces that stand there only for the time of a job. */
+  private extra = (): Pos[] => memory.get(`helpers ${player.state().dimension}`, []).filter((p: Pos) => !world.loaded(p) || world.is(p, 'furnace'))
+  private keep(all: Pos[]) { memory.set(`helpers ${player.state().dimension}`, all.length ? all : undefined) }
+
+  /** Makes more furnaces and puts them up, when there is the stone for it. */
+  private async furnaces(count: number, there: Count) {
+    const p = await plan({ furnace: count }, there, sources({ craft: true })), n = count - (p.short.furnace ?? 0)
+    if (n <= 0) return false
+    this.say(`putting up ${n} more furnaces`)
+    return this.job.track(async () => {
+      await take(minus(p.take, carried()))
+      if (p.steps.length) {
+        const clean = await workbench()
+        await tick(3)
+        for (const s of p.steps) await inventory.craft(s.id, s.count)
+        await clean()
+      }
+      const up = await putUp('furnace', n)
+      this.keep([...this.extra(), ...up])
+      if (up.length < n) this.ways.furnaces = this.extra().length
+      return up.length > 0
+    })
+  }
+
+  /** The tool that is needed for blocks, out of the chests or made. False when there is none. */
+  private async tool(least: string) {
+    const [, type] = least.split('_'), good = TIERS.slice(TIERS.indexOf(least.split('_')[0])).map((t) => `${t}_${type}`)
+    if (inventory.count(good)) return true
+    const there = stock()
+    const best = ['iron', 'stone', 'diamond', 'copper', 'wooden', 'netherite'].map((t) => `${t}_${type}`).find((t) => good.includes(t) && there[t])
+    if (best) return total(await this.job.track(() => take({ [best]: 1 }))) > 0
+    for (const id of good.filter((g) => /^(stone|iron|wooden)/.test(g)).sort((a) => a.startsWith('stone') ? -1 : 1)) {
+      if (await this.craft({ take: {}, steps: [], missing: {}, short: {} }, { ...this.needs(), [id]: 1 }) && inventory.count(id)) return true
+    }
+    return false
+  }
+
+  private async gather(p: Plan) {
+    const all = p.steps.filter((s) => s.do === 'gather')
+    for (const s of all) {
+      const way = digs(s.id)!
+      if (way.tool && !(await this.tool(way.tool))) {
+        this.job.warn(`${words(s.id)} needs a ${words(way.tool)}, and there is none and nothing to make one of`)
+        spent.add(`gather ${s.id}`)
+        return true
+      }
+      const count = Math.min(s.count, (inventory.free() - 2) * stackOf(s.id))
+      if (count <= 0) return false
+      const got = await this.job.track(() => dig(s.id, count, (n) => this.say(`gathering ${n} of ${s.count} ${words(s.id)}`)))
+      if (got < count && inventory.free() > 1) {
+        spent.add(`gather ${s.id}`)
+        this.job.warn(`found only ${got} of ${count} ${words(s.id)} that could be got at`)
+      }
+      return true
+    }
+    return false
+  }
+
+  /** Brings a load of what lies in other chests to where it should be. */
+  private async bring(needs: Count) {
+    if (!this.into) return false
+    const there = stock(this.into), rest = minus(needs, plus(there, carried())), elsewhere: Count = {}
+    for (const c of reachable()) if (!within(this.into)(c)) for (const id in c.items) if (rest[id]) add(elsewhere, id, c.items[id])
+    const some: Count = {}
+    for (const id in elsewhere) some[id] = Math.min(rest[id], elsewhere[id])
+    const part = load(some, inventory.free() - 1, stackOf)
+    if (!total(part)) return false
+    this.say(`bringing ${list(part, 2)}`)
+    const before = reachable().filter(within(this.into))
+    const away = reachable().filter((c) => !before.includes(c))
+    const got = await this.job.track(async () => {
+      const left = { ...part }
+      const { stops: way } = stops(left, away, player.pos())
+      let n = 0
+      await noted(way.map((s) => s.box as Chest), async (c) => {
+        for (const id in left) if (left[id] > 0 && c.items[id]) { const k = await container.take(id, left[id]); left[id] -= k; n += k }
+      })
+      return n
+    })
+    return got > 0
+  }
+
+  /** Gets it all. Returns what is still missing. */
+  async run(): Promise<Plan> {
+    for (let failures = 0; ;) {
+      try {
+        const needs = this.needs(), p = await this.plan(), ready = cooking().filter(done)
+        const goods = this.job.goods(), full = inventory.free() < 8 && total(goods) > 0
+        if (full) await this.store()
+        else if (ready.length && (ready.length === cooking().length || ready.length > 3)) {
+          this.say('emptying the furnaces')
+          await this.job.track(() => empty(ready))
+        } else if (await this.craft(p, needs) || await this.smelt(p, needs) || await this.gather(p) || await this.bring(needs)) {
+          // One thing is done; the world is looked at again.
+        } else if (total(goods)) await this.store()
+        else if (cooking().length) {
+          const [next_] = cooking().sort((a, b) => a.since + a.count * 10 - b.since - b.count * 10)
+          this.say(`waiting for ${words(next_.id)} to be done`)
+          await until(() => done(next_), 200)
+        } else if (this.extra().length) {
+          this.say('taking the furnaces down again')
+          const all = this.extra()
+          this.keep([])
+          await this.job.track(() => takeDown(all))
+        } else return p
+        failures = 0
+      } catch (error) {
+        if (await this.job.revive()) continue
+        if (!LOST.includes(error.name) || ++failures > 4) throw error
+        this.job.warn(`${error.name}: ${error.message}`)
+        container.close()
+        await tick(20)
+      }
+    }
+  }
+}
+
+// ---------- jobs ----------
+
+export interface JobRecord { script: string; args: Record<string, any>; state: 'running' | 'done' | 'failed'; note: string; progress: number; began: number; changed: number; goods: Count }
+
+/** A job that goes on where it was when it is started again with the same options. */
+export class Job {
+  readonly script: string
+  private record: JobRecord
+  private saved = 0
+  private died: Pos | null = null
+
+  constructor(script: string) {
+    this.script = script
+    const before = memory.get(`job ${script}`) as JobRecord | undefined
+    const same = before && before.state === 'running' && JSON.stringify(before.args) === JSON.stringify(args)
+    this.record = { script, args, state: 'running', note: '', progress: 0, began: same ? before.began : now(), changed: now(), goods: before?.goods ?? {} }
+    on('death', (at) => { this.died = at })
+  }
+
+  private save() {
+    this.record.changed = now()
+    memory.set(`job ${this.script}`, this.record)
+    this.saved = ticks()
+  }
+  /** From here on it counts as begun: before, it is only a plan. */
+  begin() { this.save() }
+
+  show(text: string, progress = this.record.progress) {
+    ui.status(text, progress)
+    this.record.note = text
+    this.record.progress = progress
+    if (this.saved && ticks() - this.saved > 100) this.save()
+  }
+  private warned = new Set<string>()
+  warn(text: string) {
+    if (this.warned.has(text)) return
+    this.warned.add(text)
+    console.warn(text)
+  }
+
+  /** What the job has got and carries now. Everything else in the inventory is the player's. */
+  goods() {
+    const have = carried(), out: Count = {}
+    for (const id in this.record.goods) { const n = Math.min(this.record.goods[id], have[id] ?? 0); if (n > 0) out[id] = n }
+    return out
+  }
+  /** Does something, and counts what came into the inventory by it, or went out. */
+  async track<T>(fn: () => T | Promise<T>): Promise<T> {
+    const before = carried(), goods = this.goods()
+    try { return await fn() } finally {
+      if (!this.died && !player.state().dead) {
+        const after = carried()
+        for (const id of new Set([...Object.keys(before), ...Object.keys(after)])) {
+          const n = (goods[id] ?? 0) + (after[id] ?? 0) - (before[id] ?? 0)
+          if (n > 0) goods[id] = n
+          else delete goods[id]
+        }
+        this.record.goods = goods
+        if (this.saved) this.save()
+      }
+    }
+  }
+
+  /** After a death: comes back, and fetches its things. False when the character is alive. */
+  async revive() {
+    if (!this.died && !player.state().dead) return false
+    const at = this.died ?? player.pos()
+    this.show('died; going back for the things')
+    await tick(20)
+    if (player.state().dead) player.respawn()
+    await until(() => !player.state().dead, 200)
+    this.died = null
+    await tick(20)
+    try {
+      await player.goTo(at, { reach: 3, minutes: 4 })
+      await pickUp('*', 10)
+    } catch (error) {
+      if (!LOST.includes(error.name)) throw error
+      this.warn(`could not get back to ${Math.round(at.x)} ${Math.round(at.y)} ${Math.round(at.z)}, where the things are`)
+    }
+    return true
+  }
+
+  end(state: 'done' | 'failed', note: string) {
+    this.record.state = state
+    this.show(note, state === 'done' ? 1 : this.record.progress)
+    this.save()
+  }
+}
+
+/** Fights and eats for a job, unless the player runs it already. Returns how to stop it. */
+export function guard() {
+  const there = scripts.list().find((s) => s.name === 'guard')
+  if (!there || there.state === 'running' || there.state === 'waiting') return () => {}
+  scripts.run('guard')
+  return () => { scripts.stop('guard') }
+}
+
+/** Says what a plan does, a line for each kind of step. */
+export function describe(p: Plan) {
+  const by = (d: Step['do']) => Object.fromEntries(p.steps.filter((s) => s.do === d).map((s) => [s.id, s.count]))
+  const lines: string[] = []
+  if (total(p.take)) lines.push(`From the chests: ${list(p.take)}`)
+  for (const [d, text] of [['gather', 'Gather'], ['buy', 'Buy'], ['smelt', 'Smelt'], ['craft', 'Craft']] as const) if (total(by(d))) lines.push(`${text}: ${list(by(d))}`)
+  if (total(p.missing)) lines.push(`Missing: ${list(p.missing, 12)}`)
+  return lines
+}
