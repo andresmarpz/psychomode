@@ -61,9 +61,16 @@ extern "C" fn exit(script: u64, ok: u32, value: *const u8, len: usize) {
     GAME.with_borrow_mut(|g| g.exits.push((script, ok != 0, value)));
 }
 
+extern "C" fn text(_script: u64, object: u64) -> i64 {
+    GAME.with_borrow_mut(|g| {
+        g.result = format!("object {object}").into_bytes();
+        g.result.len() as i64
+    })
+}
+
 fn engine_in(dir: &str) -> Engine {
     GAME.set(Game::default());
-    let callbacks = Callbacks { call, result, cancel, log, exit };
+    let callbacks = Callbacks { call, result, cancel, log, exit, text };
     Engine::new(callbacks, "s math2.add\ns fail\na later", dir)
 }
 fn engine() -> Engine {
@@ -125,7 +132,7 @@ fn events_reach_handlers_in_order_and_none_is_lost() {
     pump(&e, 1);
     assert!(e.wants("chat") && !e.wants("hurt"));
     for n in 0..3 {
-        e.event("chat", HostValue::Number(n as f64));
+        e.event(0, "chat", HostValue::Number(n as f64));
     }
     pump(&e, 10);
     assert_eq!(logs(), ["0", "1", "2"]);

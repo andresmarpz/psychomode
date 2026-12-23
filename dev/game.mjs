@@ -1,0 +1,134 @@
+#!/usr/bin/env node
+// The debug game of this folder, and the scripts that test the mod in it.
+//
+//   node dev/game.mjs up [gradle options]         builds, starts the game again and waits until it is in the test world
+//   node dev/game.mjs down                        stops it, and no other game
+//   node dev/game.mjs run <file.ts> [seconds]     runs a file as an agent would
+//   node dev/game.mjs script <name> [args] [seconds]   runs a saved script; args are JSON
+//   node dev/game.mjs watch <name> [seconds]      follows a script until it ends or stands still for a minute
+//   node dev/game.mjs status|stop [name]
+//   node dev/game.mjs shot <file.png>
+//   node dev/game.mjs test [name ...]             runs the scripts in dev/tests; each must end with ALL OK
+import { execFileSync, spawn } from 'node:child_process'
+import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const run = join(root, 'run'), log = join(run, 'client.log')
+const windows = process.platform === 'win32'
+const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+
+async function call(name, args = {}) {
+  const { url, token } = JSON.parse(readFileSync(join(run, 'psychomode', 'agent.json'), 'utf8'))
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+  })
+  const { result } = await response.json()
+  return result.content[0]
+}
+const text = async (name, args) => (await call(name, args)).text
+
+/** The processes of this folder's game: its command line names both the folder and the test world. */
+function games() {
+  if (!windows) {
+    const lines = execFileSync('ps', ['-axww', '-o', 'pid=,command=']).toString().split('\n')
+    return lines.filter((l) => l.includes(root) && l.includes('-Dpsychomode.world=')).map((l) => parseInt(l))
+  }
+  const list = "Get-CimInstance Win32_Process -Filter \"Name like 'java%'\" | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"
+  const lines = execFileSync('powershell', ['-NoProfile', '-Command', list], { maxBuffer: 1 << 26 }).toString().split('\n')
+  const here = root.toLowerCase()
+  return lines.filter((l) => l.includes('-Dpsychomode.world=') && [here, here.replaceAll('\\', '/')].some((r) => l.toLowerCase().includes(`${r}${r.includes('/') ? '/' : '\\'}`))).map((l) => parseInt(l))
+}
+
+async function down() {
+  for (const pid of games()) {
+    // Closing its window saves the world; one that hangs is killed.
+    if (windows) execFileSync('powershell', ['-NoProfile', '-Command', `$p = Get-Process -Id ${pid}; [void]$p.CloseMainWindow(); if (-not $p.WaitForExit(20000)) { Stop-Process -Id ${pid} -Force }`])
+    else process.kill(pid)
+  }
+  for (let i = 0; i < 40 && games().length; i++) await wait(500)
+}
+
+async function up(options) {
+  await down()
+  mkdirSync(run, { recursive: true })
+  // The bundled scripts and the settings as a new player gets them.
+  for (const old of ['psychomode/scripts', 'config/psychomode.json', 'client.log']) rmSync(join(run, old), { recursive: true, force: true })
+  // Script internals are on, as nobody is there to allow them.
+  mkdirSync(join(run, 'config'), { recursive: true })
+  writeFileSync(join(run, 'config', 'psychomode.json'), '{ "internals": true }')
+  const out = openSync(log, 'w')
+  const gradle = windows ? ['cmd', ['/c', '.\\gradlew.bat']] : ['./gradlew', []]
+  spawn(gradle[0], [...gradle[1], 'runClient', '--console=plain', ...options], { cwd: root, detached: true, stdio: ['ignore', out, out], windowsHide: true }).unref()
+  const begun = Date.now()
+  while (Date.now() - begun < 900_000) {
+    await wait(1000)
+    const said = readFileSync(log, 'utf8')
+    if (/BUILD FAILED|Game crashed|has crashed/.test(said)) {
+      console.log(said.split('\n').filter((l) => /error:|\^|symbol|location|ERROR|Exception|went wrong|at .*psychomode/.test(l)).slice(0, 60).join('\n'))
+      process.exit(1)
+    }
+    const agent = join(run, 'psychomode', 'agent.json')
+    if (!existsSync(agent) || statSync(agent).mtimeMs < begun) continue
+    const status = await text('status').catch(() => '')
+    if (/ at -?\d/.test(status)) {
+      await wait(2000)
+      return console.log(`up after ${Math.round((Date.now() - begun) / 1000)} s`)
+    }
+  }
+  console.log('not up:', readFileSync(log, 'utf8').slice(-1500))
+  process.exit(2)
+}
+
+async function watch(name, seconds) {
+  const begun = Date.now()
+  let last = '', since = begun, shown = 0
+  while (Date.now() - begun < seconds * 1000) {
+    const now = (await text('status', { script: name, wait: 4 })).trim()
+    const what = now.replace(/after [\d.]+ s/, '')
+    if (what !== last) since = Date.now()
+    last = what
+    const runs = /^.*: (running|waiting|paused)/.test(now)
+    if (Date.now() - shown > 30_000 || !runs) {
+      console.log(now.split('\n').slice(-8).join('\n').slice(0, 900))
+      shown = Date.now()
+    }
+    if (!runs) return
+    if (Date.now() - since > 60_000) return console.log('NO PROGRESS')
+  }
+}
+
+async function test(names) {
+  const tests = join(root, 'dev', 'tests')
+  const files = names.length ? names.map((n) => `${n}.ts`) : readdirSync(tests).filter((f) => f.endsWith('.ts')).sort()
+  let bad = 0
+  for (const file of files) {
+    const out = await text('run', { code: readFileSync(join(tests, file), 'utf8'), wait: 300, name: `test ${file.slice(0, -3)}` })
+    const good = /^ALL OK$/m.test(out)
+    if (!good) bad++
+    console.log(good && !names.length ? `ok   ${file} (${out.match(/after ([\d.]+ s)/)?.[1]})` : out)
+  }
+  if (bad) console.log(`${bad} FAILED`)
+  process.exitCode = bad ? 1 : 0
+}
+
+const [what, ...rest] = process.argv.slice(2)
+const commands = {
+  up: () => up(rest),
+  down,
+  run: async () => console.log(await text('run', { code: readFileSync(rest[0], 'utf8'), wait: +(rest[1] ?? 60), name: 'test' })),
+  script: async () => console.log(await text('run', { script: rest[0], args: JSON.parse(rest[1] ?? '{}'), wait: +(rest[2] ?? 60) })),
+  watch: () => watch(rest[0], +(rest[1] ?? 600)),
+  status: async () => console.log(await text('status', rest[0] ? { script: rest[0] } : {})),
+  stop: async () => console.log(await text('stop', rest[0] ? { script: rest[0] } : {})),
+  shot: async () => writeFileSync(rest[0], Buffer.from((await call('screenshot')).data, 'base64')),
+  test: () => test(rest),
+}
+if (!commands[what]) {
+  console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 12).map((l) => l.slice(3)).join('\n'))
+  process.exit(what ? 1 : 0)
+}
+await commands[what]()

@@ -153,7 +153,10 @@ public final class ScriptsScreen extends Screen {
 			run.extractRenderState(g);
 			Font font = minecraft.font;
 			int x = getContentX() + 6, room = run.getX() - x - 6;
-			g.text(font, font.plainSubstrByWidth(file.name(), room), x, getContentYMiddle() - 10, 0xFFFFFFFF);
+			String name = font.plainSubstrByWidth(file.name(), room);
+			g.text(font, name, x, getContentYMiddle() - 10, 0xFFFFFFFF);
+			int after = font.width(name) + 6;
+			if (file.internals() && after < room) g.text(font, font.plainSubstrByWidth(Component.translatable("psychomode.internals").getString(), room - after), x + after, getContentYMiddle() - 10, 0xFFFFAA00);
 			if (last != null) g.fill(getContentX(), getContentYMiddle() - 11, getContentX() + 2, getContentYMiddle() + 10, Overlay.color(last));
 			String line = last == null ? file.description() : state(last);
 			g.text(font, font.plainSubstrByWidth(line, room), x, getContentYMiddle() + 2, last != null && last.state() == Run.State.FAILED ? 0xFFFF5555 : 0xFFAAAAAA);

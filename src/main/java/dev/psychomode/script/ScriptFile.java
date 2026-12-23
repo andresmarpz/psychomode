@@ -16,9 +16,10 @@ import java.util.regex.Pattern;
  * // @param tool choice(axe|hand) axe
  * // @background        keeps running while the player has the controls
  * // @library           only for other scripts to import
+ * // @internals         uses {@code java}, which the player has to allow
  * </pre>
  */
-public record ScriptFile(String file, String name, String description, boolean background, boolean library, List<Param> params) {
+public record ScriptFile(String file, String name, String description, boolean background, boolean library, boolean internals, List<Param> params) {
 	/** @param choices the values of a choice; empty for the other types: text, number and boolean */
 	public record Param(String name, String type, List<String> choices, Object value, String help) {}
 
@@ -27,7 +28,7 @@ public record ScriptFile(String file, String name, String description, boolean b
 
 	public static ScriptFile parse(String file, String code) {
 		String name = null, description = "";
-		boolean background = false, library = false;
+		boolean background = false, library = false, internals = false;
 		List<Param> params = new ArrayList<>();
 		for (String line : code.lines().limit(80).toList()) {
 			String t = line.strip();
@@ -41,6 +42,7 @@ public record ScriptFile(String file, String name, String description, boolean b
 				case "description" -> description = rest;
 				case "background" -> background = true;
 				case "library" -> library = true;
+				case "internals" -> internals = true;
 				case "param" -> {
 					Matcher p = PARAM.matcher(rest);
 					if (p.matches()) params.add(param(p));
@@ -48,7 +50,7 @@ public record ScriptFile(String file, String name, String description, boolean b
 				default -> {}
 			}
 		}
-		return new ScriptFile(file, name == null || name.isEmpty() ? title(file) : name, description, background, library, List.copyOf(params));
+		return new ScriptFile(file, name == null || name.isEmpty() ? title(file) : name, description, background, library, internals, List.copyOf(params));
 	}
 
 	private static Param param(Matcher m) {

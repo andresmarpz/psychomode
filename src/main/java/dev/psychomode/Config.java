@@ -23,6 +23,8 @@ public final class Config {
 	/** Movement keys take the controls back from scripts. */
 	public boolean takeover = true;
 	public boolean agents = true;
+	/** Scripts that ask for it may use everything a mod can. */
+	public boolean internals = false;
 	public int agentPort = 25599;
 	/** Scripts started when a world is entered. */
 	public TreeSet<String> autostart = new TreeSet<>();

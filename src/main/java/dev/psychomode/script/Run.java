@@ -18,6 +18,8 @@ public final class Run {
 	public final String script;
 	public final String name;
 	public final boolean background;
+	/** Whether it asks for the game's internals. */
+	public final boolean internals;
 	public final Map<String, Object> args;
 	public final long started = System.currentTimeMillis();
 	public long ended;
@@ -37,10 +39,11 @@ public final class Run {
 	private final Deque<Line> log = new ArrayDeque<>();
 	private long lines;
 
-	Run(String script, String name, boolean background, Map<String, Object> args) {
+	Run(String script, String name, boolean background, boolean internals, Map<String, Object> args) {
 		this.script = script;
 		this.name = name;
 		this.background = background;
+		this.internals = internals;
 		this.args = args;
 	}
 

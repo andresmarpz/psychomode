@@ -155,6 +155,7 @@ public final class UiApi {
 	public static void forget(Run run) {
 		forgetMarks(run);
 		SchematicApi.forget(run);
+		Internals.forget(run);
 		STORES.remove(run.script);
 	}
 

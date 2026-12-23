@@ -8,6 +8,7 @@ import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.layouts.GridLayout;
 import net.minecraft.client.gui.layouts.HeaderAndFooterLayout;
+import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
@@ -50,11 +51,18 @@ final class SettingsScreen extends Screen {
 			if (on) Bridge.start();
 			else Bridge.stop();
 		}));
+		rows.addChild(CycleButton.onOffBuilder(config.internals).withTooltip(on -> help("internals")).create(0, 0, W, 20, text("internals"), (b, on) -> {
+			config.internals = false;
+			if (on) minecraft.gui.setScreen(new ConfirmScreen(yes -> {
+				config.internals = yes;
+				minecraft.gui.setScreen(new SettingsScreen(parent));
+			}, text("internals.confirm"), text("internals.warning"), text("internals.allow"), CommonComponents.GUI_CANCEL));
+		}));
 		Button copy = Button.builder(text("copy"), b -> {
 			minecraft.keyboardHandler.setClipboard(Bridge.setup());
 			b.setMessage(text("copied"));
-		}).width(W * 2 + 8).tooltip(help("copy")).build();
-		rows.addChild(copy, 2);
+		}).width(W).tooltip(help("copy")).build();
+		rows.addChild(copy);
 		layout.addToFooter(Button.builder(CommonComponents.GUI_DONE, b -> onClose()).width(200).build());
 		layout.visitWidgets(this::addRenderableWidget);
 		repositionElements();

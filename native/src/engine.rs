@@ -32,6 +32,8 @@ pub struct Callbacks {
     pub log: extern "C" fn(u64, u32, *const u8, usize),
     /// `(script, ok, value, len)`: a script ended.
     pub exit: extern "C" fn(u64, u32, *const u8, usize),
+    /// `(script, object)`: writes the text of one of the game's objects to [`Callbacks::result`] and returns its length.
+    pub text: extern "C" fn(u64, u64) -> i64,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -180,8 +182,8 @@ struct Script {
 
 // ---------- the engine ----------
 
-/// The JavaScript every script starts with.
-const PRELUDE: &str = include_str!("prelude.js");
+/// The JavaScript every script starts with; the second builds on the first.
+const PRELUDE: [(&str, &str); 2] = [("psychomode", include_str!("prelude.js")), ("java", include_str!("java.js"))];
 
 /// Computing this long without awaiting anything means the script is stuck.
 const STUCK_MS: u64 = 20_000;
@@ -247,9 +249,26 @@ impl Tree {
     }
 }
 
+/// A value with the text of the game's objects in their place.
+fn named(cb: &Callbacks, script: u64, v: HostValue) -> HostValue {
+    match v {
+        HostValue::Array(items) => HostValue::Array(items.into_iter().map(|i| i.map(|v| named(cb, script, v))).collect()),
+        HostValue::Object(fields) => match fields.first() {
+            Some((k, HostValue::Number(id))) if k.as_str() == Some("$java") => {
+                let n = (cb.text)(script, *id as u64).max(0) as usize;
+                // SAFETY: as in `call_game`.
+                let text = unsafe { std::slice::from_raw_parts((cb.result)(), n) };
+                HostValue::String(String::from_utf8_lossy(text).into_owned().into())
+            }
+            _ => HostValue::Object(fields.into_iter().map(|(k, v)| (k, named(cb, script, v))).collect()),
+        },
+        v => v,
+    }
+}
+
 /// How `console.log` shows a value: text as it is, the rest as JSON.
-fn show(args: &[HostValue]) -> String {
-    let one = |v: &HostValue| match v {
+fn show(cb: &Callbacks, script: u64, args: Vec<HostValue>) -> String {
+    let one = |v: HostValue| match named(cb, script, v) {
         HostValue::String(s) => s.to_string_lossy().into_owned(),
         HostValue::Undefined => "undefined".into(),
         HostValue::Error(e) | HostValue::Located(e) => {
@@ -257,7 +276,7 @@ fn show(args: &[HostValue]) -> String {
         }
         v => v.to_json().map_or_else(|| "undefined".into(), |j| j.to_string()),
     };
-    args.iter().map(one).collect::<Vec<_>>().join(" ")
+    args.into_iter().map(one).collect::<Vec<_>>().join(" ")
 }
 
 fn log_line(cb: &Callbacks, script: u64, level: u32, text: &str) {
@@ -302,15 +321,16 @@ fn builtins(cb: Callbacks, id: u64, shared: Arc<Shared>) -> Vec<(String, HostVal
     });
     let logger = |level: u32| {
         HostValue::Function(HostFunction::new(move |args, _| {
-            log_line(&cb, id, level, &show(&args));
+            log_line(&cb, id, level, &show(&cb, id, args));
             HostValue::Undefined
         }))
     };
     let console = HostValue::object(
         [("log", 0), ("info", 0), ("debug", 0), ("warn", 1), ("error", 2)].map(|(n, l)| (n, logger(l))),
     );
+    let items = HostFunction::direct(|ctx, args| ctx.host_items(args.get(0), args.get(1), args.get(2)));
     let mut all: Vec<(String, HostValue)> =
-        [("tick", tick), ("frame", frame), ("forever", forever), ("ticks", ticks), ("__listen", listen), ("__next", next_events)]
+        [("tick", tick), ("frame", frame), ("forever", forever), ("ticks", ticks), ("__listen", listen), ("__next", next_events), ("__items", items)]
             .map(|(n, f)| (n.to_owned(), HostValue::Function(f.named(n))))
             .into();
     all.push(("console".into(), console));
@@ -329,9 +349,9 @@ impl Engine {
                 .collect(),
         );
         let modules = Modules::new(FsLoader::in_root(dir));
-        let boot: CompiledModule = Runtime::make()
-            .compile_module(PRELUDE, "psychomode")
-            .unwrap_or_else(|e| panic!("the prelude: {}", e.message_lossy()));
+        let boot: [CompiledModule; 2] = PRELUDE.map(|(name, code)| {
+            Runtime::make().compile_module(code, name).unwrap_or_else(|e| panic!("{name}.js: {}", e.message_lossy()))
+        });
         let globals = {
             let (calls, shared) = (calls.clone(), shared.clone());
             move |run: &psychoscript::Run| {
@@ -368,7 +388,7 @@ impl Engine {
         let runtime = Runtime::make()
             .globals(globals)
             .extension(modules.clone())
-            .boot_modules([boot])
+            .boot_modules(boot)
             .translate(Translate { functions: TranslateFunctions::Source, promises: TranslatePromises::Await })
             .limits(Limits {
                 slice_ms: Some(STUCK_MS),
@@ -443,8 +463,12 @@ impl Engine {
         self.0.scripts.borrow().values().any(|s| lock(&s.shared.events).contains_key(name))
     }
 
-    pub fn event(&self, name: &str, value: HostValue) {
-        for s in self.0.scripts.borrow().values() {
+    /// An event for one script, or for all when `script` is 0.
+    pub fn event(&self, script: u64, name: &str, value: HostValue) {
+        for (id, s) in self.0.scripts.borrow().iter() {
+            if script != 0 && script != *id {
+                continue;
+            }
             if let Some(e) = lock(&s.shared.events).get_mut(name) {
                 if e.queue.len() == EVENT_QUEUE {
                     e.queue.remove(0);

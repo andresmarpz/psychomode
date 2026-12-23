@@ -10,8 +10,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 
 /** The functions of the game that scripts can call. What they do is documented in {@code psychomode/api.d.ts}. */
@@ -37,6 +39,7 @@ public final class Api {
 		WorldApi.register();
 		SchematicApi.register();
 		UiApi.register();
+		Internals.register();
 	}
 
 	private Api() {}
@@ -69,30 +72,40 @@ public final class Api {
 
 	/** Computes on another thread; {@code then} finishes on the client thread. */
 	static Object work(Args a, Callable<Object> job, UnaryOperator<Object> then) {
-		WORKING.add(a.call());
-		WORKERS.execute(() -> {
+		return work(a, null, job, then);
+	}
+
+	/** Computes on the thread of an executor, or on one of its own when that is null. */
+	static Object work(Args a, Executor on, Callable<Object> job, UnaryOperator<Object> then) {
+		Consumer<Object> finish = finish(a, then);
+		(on == null ? WORKERS : on).execute(() -> {
 			Object out;
 			try {
 				out = job.call();
 			} catch (Throwable t) {
 				out = t;
 			}
-			Object result = out;
-			Minecraft.getInstance().execute(() -> {
-				if (!WORKING.remove(a.call())) return;
-				Object value = result;
-				if (!(value instanceof Throwable)) {
-					try {
-						value = then.apply(value);
-					} catch (RuntimeException e) {
-						value = e;
-					}
-				}
-				if (value instanceof Throwable t && !(t instanceof ScriptError)) dev.psychomode.Psychomode.LOG.error("{} failed", a.function(), t);
-				Engine.resolve(a.call(), value);
-			});
+			finish.accept(out);
 		});
 		return Engine.PENDING;
+	}
+
+	/** Takes the answer of a call, or its error, on any thread. It is dropped when nobody waits any more. */
+	static Consumer<Object> finish(Args a, UnaryOperator<Object> then) {
+		WORKING.add(a.call());
+		return result -> Minecraft.getInstance().execute(() -> {
+			if (!WORKING.remove(a.call())) return;
+			Object value = result;
+			if (!(value instanceof Throwable)) {
+				try {
+					value = then.apply(value);
+				} catch (RuntimeException e) {
+					value = e;
+				}
+			}
+			if (value instanceof Throwable t && !(t instanceof ScriptError)) dev.psychomode.Psychomode.LOG.error("{} failed", a.function(), t);
+			Engine.resolve(a.call(), value);
+		});
 	}
 
 	public static void cancel(long call) {

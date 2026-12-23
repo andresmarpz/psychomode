@@ -38,12 +38,12 @@ public final class Events {
 	}
 
 	private static void emit(String type, Supplier<Object> value) {
-		if (Engine.ready() && Engine.wants(type)) Engine.event(type, value.get());
+		if (Engine.ready() && Engine.wants(type)) Engine.event(0, type, value.get());
 	}
 
 	/** An event one script sends to all. */
 	static void send(String type, Object value) {
-		Engine.event(type, value);
+		Engine.event(0, type, value);
 	}
 
 	/** Compares the player with the tick before. */

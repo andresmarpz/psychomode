@@ -4,7 +4,7 @@
   "version": "${version}",
   "name": "Psychomode",
   "description": "Runs Psychoscript programs that play Minecraft through its own controls, with a panel, an overlay and a bridge for AI agents.",
-  "authors": ["Andres"],
+  "authors": ["psychomode"],
   "license": "MIT",
   "icon": "assets/psychomode/icon.png",
   "environment": "client",

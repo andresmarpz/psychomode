@@ -3,6 +3,7 @@ package dev.psychomode.script;
 import dev.psychomode.Config;
 import dev.psychomode.Psychomode;
 import dev.psychomode.api.Api;
+import dev.psychomode.api.Internals;
 import dev.psychomode.engine.Engine;
 import dev.psychomode.engine.ScriptError;
 import net.minecraft.client.Minecraft;
@@ -109,9 +110,10 @@ public final class Scripts implements Engine.Host {
 	private Run start(ScriptFile f, String code, Map<String, Object> args) {
 		if (broken != null) throw new ScriptError(broken);
 		if (Minecraft.getInstance().level == null) throw new ScriptError("NoWorld", "scripts run in a world; join one first");
+		if (f.internals()) Internals.allow(f.name(), true);
 		Run old = last.get(f.id());
 		if (old != null) stop(old);
-		Run run = new Run(f.id(), f.name(), f.background(), args);
+		Run run = new Run(f.id(), f.name(), f.background(), f.internals(), args);
 		run.id = Engine.start(f.file(), code, args);
 		alive.put(run.id, run);
 		last.remove(f.id());
@@ -211,7 +213,7 @@ public final class Scripts implements Engine.Host {
 	public void exit(long script, boolean ok, Object value) {
 		Run run = alive.remove(script);
 		if (run == null) return;
-		run.result = value;
+		run.result = Internals.readable(run, value);
 		run.end(ok ? Run.State.DONE : Run.State.FAILED);
 		if (!ok) {
 			run.error = describe(value);
@@ -222,6 +224,11 @@ public final class Scripts implements Engine.Host {
 		Psychomode.body().forget(run);
 		Psychomode.forget(run);
 		if (alive.isEmpty() && paused) resume();
+	}
+
+	@Override
+	public String text(long script, long object) {
+		return Internals.text(alive.get(script), object);
 	}
 
 	private static String describe(Object error) {

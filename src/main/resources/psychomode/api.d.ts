@@ -6,7 +6,7 @@
 // when they use different things (legs, hands), so it can walk and build. A newer action that needs the same thing
 // replaces the older, which fails with "Replaced".
 // Errors have a name to tell them apart: Unreachable, NoPath, NoItem, NoTool, NoTable, NoRecipe, NoMenu, Full, Gone,
-// Stuck, Refused, Replaced, Timeout, NoWorld.
+// Stuck, Refused, Replaced, Timeout, NoWorld, NotAllowed.
 //
 // The comment at the top of a script describes it to the player:
 //   // @name Tree farmer
@@ -15,6 +15,7 @@
 //   // @param tool choice(axe|hand) axe What to cut with
 //   // @background     goes on while the player has the controls
 //   // @library        only for other scripts to import, as in: import { gather } from './lib.ts'
+//   // @internals      uses `java`, at the end of this file, which the player has to allow
 // Types of parameters are number, boolean, text and choice(a|b|c); scripts read them from `args`.
 //
 // Names of blocks, items and entities go without "minecraft:". Where many can match, a name may have "*" ("*_log"), be
@@ -330,4 +331,70 @@ declare const store: {
   get(): Record<string, any>
   /** Without a value it is forgotten. */
   set(key: string, value?: any): void
+}
+
+// ---------- the game's internals ----------
+
+/**
+ * An object of Java. It has all fields and methods of its class by their real names, private ones too:
+ * `mc.player.getHealth()`, `mc.options.fov`. Where a method and a field have the same name it is the method; java.get
+ * and java.set reach the field. One of several overloads is chosen by the arguments, or by name:
+ * `random["nextInt(int, int)"](1, 6)`. Lists and arrays have `[0]`, and for...of goes through anything that Java can go
+ * through. The same object is always === itself; Java's own comparison is `a.equals(b)`.
+ *
+ * null, booleans, numbers and text are the script's own values, not objects; a long too big for a number stays one.
+ * To Java, a number becomes the type that is wanted, a text also an enum constant, Identifier or Component, a
+ * { x, y, z } a BlockPos or Vec3, a list an array or List, and a function any interface with a single method.
+ */
+interface JavaObject { [member: string]: any; [Symbol.iterator](): Iterator<any> }
+/** A class: its static members, its nested classes, and `new` for its constructors: `BlockPos.new(1, 64, 1)`. */
+interface JavaType extends JavaObject { 'new'(...args: any[]): JavaObject }
+
+/**
+ * Minecraft itself, for what the rest of this file can't do. Only for scripts with `// @internals` in the comment at
+ * the top, and only when the player allows it in the settings; otherwise it fails with NotAllowed. Prefer the functions
+ * above: they play like a player, while this can break the game, or what a server allows. Calls run on the client
+ * thread, and Java's exceptions are errors by their class's name.
+ *
+ *   const mc = java.type('net.minecraft.client.Minecraft').getInstance()
+ *   mc.gui.hud.setTitle('Hello')
+ *   const events = java.type('net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents')
+ *   events.GAME.register((message) => console.log(message.getString()))
+ */
+declare const java: {
+  /** A class by its full name. */
+  type(name: string): JavaType
+  /** Full names of classes of the game and its mods with a part or a "*" pattern in them, the shortest first. */
+  search(name: string, limit?: number): Promise<string[]>
+  /** The members of an object or class as written in Java; with a filter also inherited ones that have it in their name or type. */
+  describe(object: JavaObject | string, filter?: string): string
+  /** A field, also where a method has its name. */
+  get(object: JavaObject, field: string): any
+  set(object: JavaObject, field: string, value: unknown): void
+  has(object: JavaObject, member: string): boolean
+  /** Java's instanceof. */
+  is(object: unknown, type: JavaType | string): boolean
+  /** Everything in a collection, array, stream or map (as [key, value]), as a list of the script. */
+  list(object: JavaObject): any[]
+  /** An array of Java: java.array('int', [1, 2]). */
+  array(type: JavaType | string, values: unknown[]): JavaObject
+  /**
+   * An object of an interface that calls the script: a function where it has a single method, or one by name for each.
+   * A function given directly does the same. Java does not wait for it: the function runs a moment later, like the ones of
+   * `on`, and Java gets `returns` at once, or false, 0 or null. When the script ends it does nothing any more.
+   */
+  callback(type: JavaType | string, fn: ((...args: any[]) => unknown) | Record<string, (...args: any[]) => unknown>, returns?: unknown): JavaObject
+  /**
+   * Calls a method on another thread and gives its result: that of an Executor, such as
+   * `mc.getSingleplayerServer()` for the objects of its world, or a background one with null, for what takes long.
+   */
+  run(executor: JavaObject | null, object: JavaObject, method: string, ...args: unknown[]): Promise<any>
+  /** What a CompletableFuture gives in the end. */
+  wait(future: JavaObject): Promise<any>
+  /**
+   * Runs fn and lets go of the objects it got, but for what it returns. Objects are kept until the script ends, so this
+   * is for work that goes through thousands again and again. fn can't be async.
+   */
+  scope<T>(fn: () => T): T
+  release(...objects: JavaObject[]): void
 }

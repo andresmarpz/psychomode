@@ -27,7 +27,7 @@ import static java.lang.foreign.ValueLayout.JAVA_LONG;
 
 /** The native script engine ({@code native/src/lib.rs}). Everything here is for the client thread only. */
 public final class Engine {
-	private static final int ABI = 1;
+	private static final int ABI = 2;
 
 	/** What the engine calls back. */
 	public interface Host {
@@ -39,6 +39,9 @@ public final class Engine {
 		void log(long script, int level, String text);
 
 		void exit(long script, boolean ok, Object value);
+
+		/** The text of one of the game's objects a script holds. */
+		String text(long script, long object);
 	}
 
 	/** What {@link Host#call} returns for an asynchronous call that goes on; {@link #resolve} ends it. */
@@ -79,15 +82,17 @@ public final class Engine {
 		pump = down(linker, library, "ps_pump", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_LONG));
 		resolve = down(linker, library, "ps_resolve", FunctionDescriptor.ofVoid(JAVA_LONG, ADDRESS, JAVA_LONG));
 		wants = down(linker, library, "ps_wants", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG));
-		event = down(linker, library, "ps_event", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
+		event = down(linker, library, "ps_event", FunctionDescriptor.ofVoid(JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
 
 		MethodHandles.Lookup lookup = MethodHandles.lookup();
-		MemorySegment callbacks = Arena.global().allocate(ADDRESS, 5);
+		MemorySegment callbacks = Arena.global().allocate(ADDRESS, 6);
 		callbacks.setAtIndex(ADDRESS, 0, up(linker, lookup, "onCall", FunctionDescriptor.of(JAVA_LONG, JAVA_LONG, JAVA_INT, JAVA_LONG, ADDRESS, JAVA_LONG)));
 		callbacks.setAtIndex(ADDRESS, 1, up(linker, lookup, "onResult", FunctionDescriptor.of(ADDRESS)));
 		callbacks.setAtIndex(ADDRESS, 2, up(linker, lookup, "onCancel", FunctionDescriptor.ofVoid(JAVA_LONG)));
 		callbacks.setAtIndex(ADDRESS, 3, up(linker, lookup, "onLog", FunctionDescriptor.ofVoid(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG)));
 		callbacks.setAtIndex(ADDRESS, 4, up(linker, lookup, "onExit", FunctionDescriptor.ofVoid(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG)));
+
+		callbacks.setAtIndex(ADDRESS, 5, up(linker, lookup, "onText", FunctionDescriptor.of(JAVA_LONG, JAVA_LONG, JAVA_LONG)));
 
 		MethodHandle init = down(linker, library, "ps_init", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
 		try (Arena arena = Arena.ofConfined()) {
@@ -210,11 +215,12 @@ public final class Engine {
 		}
 	}
 
-	public static void event(String type, Object value) {
+	/** An event for one script, or for all when {@code script} is 0. */
+	public static void event(long script, String type, Object value) {
 		try (Arena arena = Arena.ofConfined()) {
 			MemorySegment n = bytes(arena, type);
 			OUT.clear().value(value);
-			event.invokeExact(n, n.byteSize(), lend(OUT), (long) OUT.size());
+			event.invokeExact(script, n, n.byteSize(), lend(OUT), (long) OUT.size());
 		} catch (Throwable t) {
 			throw broken(t);
 		}
@@ -247,10 +253,24 @@ public final class Engine {
 		} catch (Throwable t) {
 			RESULT.clear().error(t);
 		}
-		int n = RESULT.size();
+		return answer(RESULT.array(), RESULT.size());
+	}
+
+	private static long answer(byte[] bytes, int n) {
 		if (result.byteSize() < n) result = Arena.ofAuto().allocate(Math.max(65536L, n * 2L));
-		MemorySegment.copy(RESULT.array(), 0, result, JAVA_BYTE, 0, n);
+		MemorySegment.copy(bytes, 0, result, JAVA_BYTE, 0, n);
 		return n;
+	}
+
+	private static long onText(long script, long object) {
+		String text;
+		try {
+			text = host.text(script, object);
+		} catch (Throwable t) {
+			text = t.toString();
+		}
+		byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
+		return answer(utf8, utf8.length);
 	}
 
 	private static MemorySegment onResult() {

@@ -10,6 +10,8 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
@@ -76,11 +78,15 @@ class ScriptTest {
 		TreeSet<String> documented = new TreeSet<>();
 		Matcher object = Pattern.compile("(?ms)^declare const (\\w+): \\{\\n(.*?)^}").matcher(resource("api.d.ts"));
 		while (object.find()) {
-			Matcher function = Pattern.compile("(?m)^  (\\w+)\\(").matcher(object.group(2));
+			Matcher function = Pattern.compile("(?m)^  (\\w+)(?:<\\w+>)?\\(").matcher(object.group(2));
 			while (function.find()) documented.add(object.group(1) + "." + function.group(1));
 		}
 		TreeSet<String> there = new TreeSet<>();
-		for (String path : Api.paths()) if (!path.startsWith("body.") && !path.contains(".__")) there.add(path);
+		for (String path : Api.paths()) if (!path.startsWith("body.") && !path.contains("__")) there.add(path);
+		// `java` is made by the engine from hidden functions.
+		String java = Files.readString(Path.of("native/src/java.js"));
+		Matcher member = Pattern.compile("(?m)^  (\\w+): ").matcher(java.substring(java.indexOf("const java = {")));
+		while (member.find()) there.add("java." + member.group(1));
 		assertEquals(there, documented);
 	}
 }

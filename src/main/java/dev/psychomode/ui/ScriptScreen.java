@@ -74,6 +74,7 @@ final class ScriptScreen extends Screen {
 	private void fill() {
 		List<Row> out = new ArrayList<>();
 		if (!file.description().isEmpty()) text(out, file.description(), GREY);
+		if (file.internals()) text(out, Component.translatable("psychomode.internals.help").getString(), 0xFFFFAA00);
 		Map<String, Object> saved = Config.get().params.get(file.id());
 		Map<String, Object> values = file.args(saved, null);
 		for (ScriptFile.Param p : file.params()) {
