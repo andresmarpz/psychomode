@@ -46,6 +46,10 @@ These come with it:
 - **Wall** builds a wall or floor from where you look.
 - **Schematic builder** builds Litematica schematics, with scaffolding that it takes away again.
 - **Librarian roller** replaces lecterns until a librarian sells the book you want.
+- **Areas** marks where jobs may work, and for what.
+- **Materials** gets everything for a schematic or a list: from the chests, by crafting, smelting and gathering.
+- **Organise chests** puts what is in the chests where your rules say. **Find in chests** shows where something is.
+- **Jobs** goes on with a job that was not finished, such as after a restart.
 
 A bundled script you have edited is not touched by updates.
 
