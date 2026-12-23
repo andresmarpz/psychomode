@@ -41,6 +41,10 @@ await check('goes on to a floor it has to put up', async () => {
   return `${x} ${y} ${z}` === '201 105 201' || here()
 })
 
+await arena()
+command('fill 199 101 199 201 110 201 glass', 'fill 200 101 200 200 110 200 water', 'tp @s 200.5 101 200.5')
+await check('comes up for air while it waits', async () => { await player.look({ yaw: 0 }); await tick(420); return hp() === 20 || here() })
+
 await arena({ stone: 16 })
 command('fill 199 101 199 201 101 201 hopper', 'tp @s 200.5 102 200.5')
 await tick(5)

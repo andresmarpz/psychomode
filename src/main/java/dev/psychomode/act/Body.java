@@ -217,6 +217,7 @@ public final class Body {
 			return;
 		}
 		coasting = 12;
+		recent = holder.run;
 		keys.clear();
 		Hold current = holder;
 		for (Action a : List.copyOf(current.actions)) {
@@ -246,7 +247,7 @@ public final class Body {
 			}
 		}
 		if (holder == current) {
-			if (p != null && !keys.walks() && Sight.slidesOff(p)) keys.sneak();
+			if (p != null) reflexes(p, !keys.walks());
 			keys.apply();
 		}
 		settle();
@@ -279,10 +280,27 @@ public final class Body {
 
 	/** Lets go of everything, but not while the last steps would still carry it over an edge. */
 	private void coast(LocalPlayer p) {
-		if (coasting == 0) return;
+		// A script that waits between two actions still looks after the body, unless the player moves it.
+		boolean waits = recent != null && recent.alive() && p != null && !p.isDeadOrDying() && MC.gui.screen() == null && !keys.playerMoves();
+		if (coasting == 0 && !waits && !reflex) return;
+		boolean before = reflex;
+		reflex = false;
 		keys.clear();
-		if (--coasting > 0 && p != null && Sight.slidesOff(p)) keys.sneak();
-		keys.apply();
+		if (p != null && (coasting > 1 || waits)) reflex = reflexes(p, true);
+		if (coasting > 0 || before || reflex) keys.apply();
+		if (coasting > 0) coasting--;
+	}
+
+	/** The script that moved last. */
+	private Run recent;
+	private boolean reflex;
+
+	/** Not over an edge, and up for air, whatever else it is busy with. True when something had to be done. */
+	private boolean reflexes(LocalPlayer p, boolean stands) {
+		boolean slides = stands && Sight.slidesOff(p), breath = p.isUnderWater() && p.getAirSupply() < p.getMaxAirSupply() / 2;
+		if (slides) keys.sneak();
+		if (breath) keys.jump();
+		return slides || breath;
 	}
 
 	public void frame(LocalPlayer p, float partial, double dt) {

@@ -110,6 +110,19 @@ public final class Planner {
 		return (x & 0x3FFFFFFL) << 38 | (z & 0x3FFFFFFL) << 12 | (y & 0xFFFL);
 	}
 
+	/** Rather puts no blocks of its own in these. */
+	public Planner avoid(it.unimi.dsi.fastutil.longs.LongSet cells) {
+		avoid = cells;
+		return this;
+	}
+
+	private it.unimi.dsi.fastutil.longs.LongSet avoid;
+
+	/** What a block costs more where something else belongs. */
+	private double taken(int x, int y, int z) {
+		return avoid != null && avoid.contains(net.minecraft.core.BlockPos.asLong(x, y, z)) ? 6 : 0;
+	}
+
 	/** The way, or null when there is none. */
 	public Path find(int x, int y, int z, Goal goal) {
 		this.goal = goal;
@@ -210,7 +223,7 @@ public final class Planner {
 				if (side.kind() != Kind.WATER) fall(n, hx, y, hz);
 				if (grounded && !swims) leap(n, dx, dz, headroom);
 				if (grounded && n.used < blocks && side.kind() == Kind.AIR && c(hx, y - 1, hz).kind() == Kind.AIR) {
-					go(n, hx, y, hz, Move.BRIDGE, 6, List.of(), 1);
+					go(n, hx, y, hz, Move.BRIDGE, 6 + taken(hx, y - 1, hz), List.of(), 1);
 				}
 			}
 			if (!free && (grounded || swims || climbs) && headroom && t.stand(hx, y + 1, hz) && dry(hx, y + 1, hz)
@@ -239,11 +252,11 @@ public final class Planner {
 		// From a floor lower than this, as in a hopper or on a slab, no jump goes high enough to put a block under the feet.
 		if (n.used < blocks && grounded && floor > -0.2 && feet.kind() == Kind.AIR && dry(x, y + 1, z)) {
 			if (headroom) {
-				go(n, x, y + 1, z, Move.PILLAR, 5, List.of(), 1);
+				go(n, x, y + 1, z, Move.PILLAR, 5 + taken(x, y, z), List.of(), 1);
 			} else if (dig) {
 				List<long[]> cells = List.of(new long[] {x, y + 2, z});
 				double cost = digging(cells, true);
-				if (cost > 0) go(n, x, y + 1, z, Move.PILLAR, 5 + cost, cells, 1);
+				if (cost > 0) go(n, x, y + 1, z, Move.PILLAR, 5 + cost + taken(x, y, z), cells, 1);
 			}
 		}
 	}

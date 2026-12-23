@@ -166,6 +166,8 @@ declare const player: {
     dig?: boolean | Names | At[]
     /** May place blocks to climb or cross: true for dirt, stone and the like, or the names of the blocks. */
     place?: boolean | Names
+    /** Where `place` had better put none, as something else belongs there; it does so only to save a long way. */
+    avoid?: At[]
     /** Gives up after so many; 10 when left out. */
     minutes?: number
   }): Promise<Pos & {

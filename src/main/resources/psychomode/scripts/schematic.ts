@@ -83,14 +83,19 @@ function show(left: number, doing = '') {
 
 // ---------- getting there ----------
 
+/** Where the build itself goes: scaffolding there would have to be taken away first. */
+const ours = schematic.todo(plan, { limit: 100000, extra: false }).blocks.filter((b) => !FILLERS.includes(b.item!)).map(({ x, y, z }) => ({ x, y, z }))
+
 /** Goes there, where it helps through its own scaffolding or by putting up more. False when nothing helps. */
 async function reach(to: any, how: { see?: boolean; build?: boolean } = {}) {
+  const from = player.pos()
+  const avoid = ours.filter((b) => distance(b, from) < 48)
   for (let i = 0; i < 2; i++) {
     const had = inventory.count(FILLERS)
     // Shut in by what it built it goes out through that, and mends it later.
     for (const dig of [standing, () => [...standing(), ...around()]]) {
       try {
-        return await player.goTo(to, { ...how, dig: dig(), place: blocks(), minutes: 2 })
+        return await player.goTo(to, { ...how, dig: dig(), place: blocks(), avoid, minutes: 2 })
       } catch (error) {
         if (!LOST.includes(error.name)) throw error
       } finally {
