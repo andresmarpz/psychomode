@@ -38,6 +38,17 @@ await check('climbs with blocks and comes back', async () => {
 })
 
 await arena()
+command('fill 197 101 203 203 101 209 stone', 'fill 197 102 203 203 104 209 stone hollow', 'fill 198 102 204 202 103 208 air', 'setblock 200 102 203 oak_door[facing=south,half=lower]', 'setblock 200 103 203 oak_door[facing=south,half=upper]')
+await until(() => world.is(at(200, 103, 203), 'oak_door'), 60)
+await check('goes up a step into a doorway, and out again', async () => {
+  await player.goTo(at(200, 102, 206), { minutes: 0.5 })
+  const inside = player.state().block
+  await player.goTo(at(200, 101, 199), { minutes: 0.5 })
+  return inside.z === 206 && player.state().block.z === 199 || [inside, player.state().block]
+})
+await check('and shuts the door', () => world.is(at(200, 102, 203), 'oak_door[open=false]'))
+
+await arena()
 await check('follows a turn each tick', async () => {
   for (let i = 0; i < 40; i++) { player.look({ yaw: 90, pitch: -30 }).catch(() => {}); await tick() }
   const { yaw, pitch } = player.state()

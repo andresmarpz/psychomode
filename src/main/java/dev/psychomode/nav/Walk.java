@@ -573,7 +573,8 @@ public final class Walk extends Action {
 	private boolean door(LocalPlayer p, Planner.Step s) {
 		BlockPos feet = cell(p);
 		boolean from = near.cell(feet.getX(), feet.getY(), feet.getZ()).kind() == Terrain.Kind.DOOR;
-		if (!from && s.move() != Planner.Move.DOOR) return false;
+		// Also a step up or down into a doorway, not only a level one.
+		if (!from && s.move() != Planner.Move.DOOR && near.cell(s.x(), s.y(), s.z()).kind() != Terrain.Kind.DOOR) return false;
 		for (BlockPos b : new BlockPos[] {feet, feet.above(), new BlockPos(s.x(), s.y(), s.z()), new BlockPos(s.x(), s.y() + 1, s.z())}) {
 			if (blocks(p, b, centre(s))) {
 				begin(new Hands.Interact(b, null, false, null));
