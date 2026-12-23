@@ -2,7 +2,7 @@
 // What the jobs share: the areas the player allows, what is in the chests, trips, furnaces, getting things, and a runner
 // that can be stopped and started again at any point. See docs/AUTOPILOT.md.
 import { distance, pickUp } from './lib.ts'
-import { FUELS, load, plan, slots, stops, total, type Count, type Plan, type Sources, type Step } from './plan.ts'
+import { FUELS, load, plan, slots, stops, total, type Count, type Plan, type Recipe, type Sources, type Step } from './plan.ts'
 
 /** Errors of one step that a job goes round, instead of ending. */
 export const LOST = ['NoPath', 'Stuck', 'Unreachable', 'Refused', 'Timeout', 'Replaced', 'Unsafe', 'NoMenu', 'Gone', 'NoItem', 'Full', 'NoTable', 'NoRecipe', 'NoTool']
@@ -14,9 +14,11 @@ export const list = (c: Count, most = 6) => {
 }
 /** Calls into the game cost far more than a look into a map. */
 const sizes = new Map<string, number>()
+const stackIn = (id: string) => { try { return inventory.about(id).stack } catch { return 0 } }
+/** How many of an item go in a slot; 0 when there is no such item. */
 export function stackOf(id: string) {
   let n = sizes.get(id)
-  if (n === undefined) sizes.set(id, n = inventory.stack(id))
+  if (n === undefined) sizes.set(id, n = stackIn(id))
   return n
 }
 const middle = (p: Pos) => ({ x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 })
@@ -88,7 +90,7 @@ export interface Chest extends Pos { block: string; size: number; used: number; 
 
 /** What a stack counts as: "enchanted_book mending 1", or just the id. */
 export function kind(i: Item) {
-  const special = [i.name && `"${i.name}"`, ...Object.entries(i.enchantments ?? {}).sort().map(([e, l]) => `${e} ${l}`)].filter(Boolean)
+  const special = [i.name && `"${i.name}"`, i.potion, i.contents && `with ${i.contents.map((c) => `${c.count} ${kind(c)}`).sort().join(', ')}`, ...Object.entries(i.enchantments ?? {}).sort().map(([e, l]) => `${e} ${l}`)].filter(Boolean)
   return special.length ? `${i.id} ${special.join(' ')}` : i.id
 }
 
@@ -169,8 +171,13 @@ export async function visit<T extends Pos>(places: T[], act: (at: T) => unknown)
   return failed
 }
 
-const noted = async (cs: Chest[], act: (c: Chest) => unknown = () => {}) => {
-  for (const c of await visit(cs, async (c) => { try { await act(c) } finally { note(c) } })) lost.add(key(c))
+/** Visits chests and notes what is in them. One that is changed counts as not seen until then, in case the script is stopped. */
+const noted = async (cs: Chest[], act?: (c: Chest) => unknown) => {
+  const failed = await visit(cs, async (c) => {
+    if (act) memory.set(place(c), { ...c, seen: 0 })
+    try { await act?.(c) } finally { note(c) }
+  })
+  for (const c of failed) lost.add(key(c))
 }
 
 /** Looks into the chests that are not known, or were seen longer ago than some minutes. */
@@ -178,7 +185,8 @@ export async function survey(minutes = 30, show: (text: string) => void = () => 
   await findChests()
   const old = reachable().filter((c) => c.seen < now() - minutes * 60)
   let n = 0
-  await noted(old, () => show(`looking into chest ${++n} of ${old.length}`))
+  const step = () => show(`looking into chest ${++n} of ${old.length}`)
+  for (const c of await visit(old, (c) => { step(); note(c) })) lost.add(key(c))
   return old.length
 }
 
@@ -421,8 +429,10 @@ async function cook(step: Step, there: Count, free: Pos[]) {
     if (part <= 0) return
     const fire = await container.put(fuel, Math.ceil(part / each), { slot: 1 })
     if (!fire) return
+    const mine = { x: o.x, y: o.y, z: o.z, block: 'furnace', id: step.id, count: part, since: now() }
+    memory.set(oven(o), mine)
     const k = await container.put(id, part, { slot: 0 })
-    if (k) memory.set(oven(o), { ...o, block: world.block(o), id: step.id, count: k, since: now() })
+    if (k !== part) memory.set(oven(o), k ? { ...mine, count: k } : undefined)
     cooks += k
   })
   failed.forEach((o) => lost.add(key(o)))
@@ -446,10 +456,16 @@ async function workbench() {
     }
   }
   if (!inventory.count('crafting_table')) await inventory.craft('crafting_table', 1)
-  const [at] = await putUp('crafting_table', 1)
-  if (!at) throw fail('NoTable', 'there is no place for a crafting table in the storage areas')
-  return () => takeDown([at])
+  if (!(await putUp('crafting_table', 1))) throw fail('NoTable', 'there is no place for a crafting table in the storage areas')
+  return () => takeDown('crafting_table')
 }
+
+/** Blocks that stand in a storage area only for a while. They are noted before they are put down, and until they are back. */
+type Helper = Pos & { block: string }
+const helperKey = () => `helpers ${player.state().dimension}`
+const helpers = (): Helper[] => memory.get(helperKey(), [])
+const keep = (all: Helper[]) => memory.set(helperKey(), all.length ? all : undefined)
+const standing = (block?: string) => helpers().filter((h) => (!block || h.block === block) && world.is(h, h.block))
 
 /** Free places on the floor of the storage areas where something is in nobody's way: at a wall, and away from doors and chests. */
 async function spots() {
@@ -474,17 +490,19 @@ async function spots() {
   return out.sort((a, b) => a.cost - b.cost)
 }
 
-/** Puts blocks down in a storage area for a while. Returns where. */
+/** Puts blocks down in a storage area for a while. Returns how many. */
 async function putUp(block: string, count: number) {
-  const out: Pos[] = []
+  const out: Pos[] = helpers()
+  const before = out.length
   let failures = 0
   for (const { x, y, z } of await spots()) {
-    if (out.length >= count || failures > 4 || !inventory.count(block)) break
+    if (out.length - before >= count || failures > 4 || !inventory.count(block)) break
     // One place stays free between two rows, so that nobody is shut in.
     if (out.some((o) => o.y === y && Math.abs(o.x - x) + Math.abs(o.z - z) === 2 && o.x !== x && o.z !== z)) continue
-    const at = { x, y, z }
+    const at = { x, y, z, block }
     try {
-      await player.goTo([{ ...at, block }] as any, { build: true, minutes: 0.5 })
+      await player.goTo([at] as any, { build: true, minutes: 0.5 })
+      keep([...helpers(), at])
       await player.place(at, block)
       out.push(at)
     } catch (error) {
@@ -492,16 +510,23 @@ async function putUp(block: string, count: number) {
       failures++
     }
   }
-  return out
+  return out.length - before
 }
 
-async function takeDown(places: Pos[]) {
-  for (const at of places) {
-    const block = world.block(at)
-    await player.goTo(at, { see: true })
-    await player.mine(at)
-    await tick(3)
-    await pickUp(block, 5)
+/** Takes them away again, all or those of one kind. */
+async function takeDown(block?: string) {
+  for (const h of helpers()) {
+    if (block && h.block !== block) continue
+    if (world.is(h, h.block)) {
+      await player.goTo(h, { see: true })
+      await player.mine(h)
+      await tick(3)
+    }
+    if (world.entities({ type: 'item', range: 32 }).some((e) => e.item!.id === h.block && distance(e, h) < 5)) {
+      await player.goTo(h, { reach: 2 })
+      await pickUp(h.block, 6)
+    }
+    keep(helpers().filter((o) => key(o) !== key(h)))
   }
 }
 
@@ -510,7 +535,7 @@ async function takeDown(places: Pos[]) {
 /** `furnaces` is how many more may be put up while there is much to smelt. */
 export interface Ways { craft?: boolean; smelt?: boolean; gather?: boolean; furnaces?: number }
 const VALUABLE = /shulker_box$|bundle$|^(elytra|totem_of_undying|nether_star|dragon_egg|heavy_core|beacon|enchanted_)/
-const recipes = new Map<string, ReturnType<typeof inventory.recipes>>()
+const recipes = new Map<string, Recipe[]>()
 /** Ways that did not work in this run. */
 const spent = new Set<string>()
 
@@ -518,8 +543,8 @@ function sources(ways: Ways): Sources {
   return {
     recipes(id) {
       let all = recipes.get(id)
-      if (!all) recipes.set(id, all = inventory.recipes(id, { all: true }).filter((r) => r.type === 'crafting' || r.type === 'smelting'))
-      return all.filter((r) => (r.type === 'crafting' ? ways.craft : ways.smelt) && !spent.has(`${r.type} ${id}`))
+      if (!all) recipes.set(id, all = inventory.recipes(id).filter((r) => !r.at || r.at === 'crafting_table' || r.at === 'furnace'))
+      return all.filter((r) => (r.at === 'furnace' ? ways.smelt : ways.craft && !spent.has(`crafting ${id}`)))
     },
     gather(id) {
       const from = ways.gather && !spent.has(`gather ${id}`) ? digs(id) : null
@@ -574,11 +599,9 @@ export class Getter {
     const wanted: Count = {}, other: Count = {}
     for (const id in goods) (needs[id] ? wanted : other)[id] = goods[id]
     this.say('putting things away')
-    const left = await this.job.track(async () => {
-      const a = total(wanted) ? await put(wanted, this.into) : {}
-      // Where it should go is full: anywhere is better than carrying it.
-      return plus(total(a) && this.into ? await put(a) : a, total(other) ? await put(other) : {})
-    })
+    const full = total(wanted) ? await put(wanted, this.into) : {}
+    // Where it should go is full: anywhere is better than carrying it.
+    const left = plus(total(full) && this.into ? await put(full) : full, total(other) ? await put(other) : {})
     if (total(left)) throw fail('NoRoom', `the chests have no room for ${list(left)}`)
   }
 
@@ -588,7 +611,8 @@ export class Getter {
     const have = plus(stock(), carried()), stack = stackOf
     const lacking = minus(minus(needs, have), inOvens())
     // What is cooked may have to be crafted first, and what it is cooked with.
-    for (const s of p.steps) if (s.do === 'smelt') for (const id in s.uses) if ((have[id] ?? 0) < s.uses[id] && !p.steps.some((o) => o.do !== 'craft' && o.id === id)) add(lacking, id, s.uses[id] - (have[id] ?? 0))
+    const cooked = plus(...p.steps.filter((s) => s.do === 'smelt').map((s) => s.uses)), over = minus(have, needs)
+    for (const id in cooked) if (p.steps.some((s) => s.do === 'craft' && s.id === id)) add(lacking, id, Math.max(0, cooked[id] - (over[id] ?? 0)))
     if (!total(lacking)) return false
     const spare = minus(have, needs), from = sources({ craft: true })
     const free = inventory.free() + slots(minus(this.job.goods(), {}), stack) - 1
@@ -609,26 +633,20 @@ export class Getter {
     if (!part?.steps.length) return false
     const tables = part.steps.some((s) => s.table)
     this.say(`crafting ${list(now_, 2)}`)
-    await this.job.track(async () => {
-      await take(minus(part.take, carried()))
-      await tick(3)
-      const clean = tables ? await workbench() : null
-      for (const s of part.steps) {
-        try {
-          await inventory.craft(s.id, s.count).catch(async (error) => {
-            // The recipe is learnt a moment after something of it is held.
-            if (error.name !== 'NoRecipe' || !(await until(() => inventory.recipes(s.id).length > 0, 40))) throw error
-            return inventory.craft(s.id, s.count)
-          })
-        } catch (error) {
-          if (!LOST.includes(error.name)) throw error
-          this.job.warn(`${words(s.id)} could not be crafted: ${error.message}`)
-          if (error.name === 'NoRecipe') spent.add(`crafting ${s.id}`)
-          break
-        }
+    await take(minus(part.take, carried()))
+    await tick(3)
+    const clean = tables ? await workbench() : null
+    for (const s of part.steps) {
+      try {
+        await inventory.craft(s.id, s.count)
+      } catch (error) {
+        if (!LOST.includes(error.name)) throw error
+        this.job.warn(`${words(s.id)} could not be crafted: ${error.message}`)
+        if (['NoRecipe', 'Refused'].includes(error.name)) spent.add(`crafting ${s.id}`)
+        break
       }
-      await clean?.()
-    })
+    }
+    await clean?.()
     return true
   }
 
@@ -637,39 +655,32 @@ export class Getter {
     if (!steps.length) return false
     const busy = new Set(cooking().map(key)), there = minus(plus(stock(), carried()), needs)
     let all = await ovens()
-    const more = Math.min(this.ways.furnaces - this.extra().length, Math.floor(steps.reduce((n, s) => n + s.count, 0) / 16) - all.length)
+    const more = Math.min(this.ways.furnaces - standing('furnace').length, Math.floor(steps.reduce((n, s) => n + s.count, 0) / 16) - all.length)
     if (more > 0 && (await this.furnaces(more, there))) all = await ovens()
     const free = all.filter((o) => !busy.has(key(o)))
     if (!free.length) return false
     for (const s of steps) {
       this.say(`smelting ${words(s.id)}`)
-      if (await this.job.track(() => cook(s, there, free))) return true
+      if (await cook(s, there, free)) return true
     }
     return false
   }
-
-  /** Furnaces that stand there only for the time of a job. */
-  private extra = (): Pos[] => memory.get(`helpers ${player.state().dimension}`, []).filter((p: Pos) => !world.loaded(p) || world.is(p, 'furnace'))
-  private keep(all: Pos[]) { memory.set(`helpers ${player.state().dimension}`, all.length ? all : undefined) }
 
   /** Makes more furnaces and puts them up, when there is the stone for it. */
   private async furnaces(count: number, there: Count) {
     const p = await plan({ furnace: count }, there, sources({ craft: true })), n = count - (p.short.furnace ?? 0)
     if (n <= 0) return false
     this.say(`putting up ${n} more furnaces`)
-    return this.job.track(async () => {
-      await take(minus(p.take, carried()))
-      if (p.steps.length) {
-        const clean = await workbench()
-        await tick(3)
-        for (const s of p.steps) await inventory.craft(s.id, s.count)
-        await clean()
-      }
-      const up = await putUp('furnace', n)
-      this.keep([...this.extra(), ...up])
-      if (up.length < n) this.ways.furnaces = this.extra().length
-      return up.length > 0
-    })
+    await take(minus(p.take, carried()))
+    if (p.steps.length) {
+      const clean = await workbench()
+      await tick(3)
+      for (const s of p.steps) await inventory.craft(s.id, s.count)
+      await clean()
+    }
+    const up = await putUp('furnace', n)
+    if (up < n) this.ways.furnaces = standing('furnace').length
+    return up > 0
   }
 
   /** The tool that is needed for blocks, out of the chests or made. False when there is none. */
@@ -678,7 +689,7 @@ export class Getter {
     if (inventory.count(good)) return true
     const there = stock()
     const best = ['iron', 'stone', 'diamond', 'copper', 'wooden', 'netherite'].map((t) => `${t}_${type}`).find((t) => good.includes(t) && there[t])
-    if (best) return total(await this.job.track(() => take({ [best]: 1 }))) > 0
+    if (best) return total(await take({ [best]: 1 })) > 0
     for (const id of good.filter((g) => /^(stone|iron|wooden)/.test(g)).sort((a) => a.startsWith('stone') ? -1 : 1)) {
       if (await this.craft({ take: {}, steps: [], missing: {}, short: {} }, { ...this.needs(), [id]: 1 }) && inventory.count(id)) return true
     }
@@ -696,7 +707,7 @@ export class Getter {
       }
       const count = Math.min(s.count, (inventory.free() - 2) * stackOf(s.id))
       if (count <= 0) return false
-      const got = await this.job.track(() => dig(s.id, count, (n) => this.say(`gathering ${n} of ${s.count} ${words(s.id)}`)))
+      const got = await dig(s.id, count, (n) => this.say(`gathering ${n} of ${s.count} ${words(s.id)}`))
       if (got < count && inventory.free() > 1) {
         spent.add(`gather ${s.id}`)
         this.job.warn(`found only ${got} of ${count} ${words(s.id)} that could be got at`)
@@ -718,16 +729,17 @@ export class Getter {
     this.say(`bringing ${list(part, 2)}`)
     const before = reachable().filter(within(this.into))
     const away = reachable().filter((c) => !before.includes(c))
-    const got = await this.job.track(async () => {
-      const left = { ...part }
-      const { stops: way } = stops(left, away, player.pos())
-      let n = 0
-      await noted(way.map((s) => s.box as Chest), async (c) => {
-        for (const id in left) if (left[id] > 0 && c.items[id]) { const k = await container.take(id, left[id]); left[id] -= k; n += k }
-      })
-      return n
+    const { stops: way } = stops(part, away, player.pos())
+    let got = 0
+    await noted(way.map((s) => s.box as Chest), async (c) => {
+      for (const id in part) if (part[id] > 0 && c.items[id]) { const k = await container.take(id, part[id]); part[id] -= k; got += k }
     })
     return got > 0
+  }
+
+  private empty(ready: Oven[]) {
+    this.say('emptying the furnaces')
+    return empty(ready)
   }
 
   /** Gets it all. Returns what is still missing. */
@@ -737,21 +749,19 @@ export class Getter {
         const needs = this.needs(), p = await this.plan(), ready = cooking().filter(done)
         const goods = this.job.goods(), full = inventory.free() < 8 && total(goods) > 0
         if (full) await this.store()
-        else if (ready.length && (ready.length === cooking().length || ready.length > 3)) {
-          this.say('emptying the furnaces')
-          await this.job.track(() => empty(ready))
-        } else if (await this.craft(p, needs) || await this.smelt(p, needs) || await this.gather(p) || await this.bring(needs)) {
+        else if (ready.length && (ready.length === cooking().length || ready.length > 3)) await this.empty(ready)
+        else if (await this.craft(p, needs) || await this.smelt(p, needs) || await this.gather(p) || await this.bring(needs)) {
           // One thing is done; the world is looked at again.
-        } else if (total(goods)) await this.store()
+        } else if (ready.length) await this.empty(ready)
+        else if (total(goods) && !cooking().length) await this.store()
         else if (cooking().length) {
           const [next_] = cooking().sort((a, b) => a.since + a.count * 10 - b.since - b.count * 10)
           this.say(`waiting for ${words(next_.id)} to be done`)
           await until(() => done(next_), 200)
-        } else if (this.extra().length) {
+          await tick()
+        } else if (helpers().length) {
           this.say('taking the furnaces down again')
-          const all = this.extra()
-          this.keep([])
-          await this.job.track(() => takeDown(all))
+          await takeDown()
         } else return p
         failures = 0
       } catch (error) {
@@ -767,7 +777,10 @@ export class Getter {
 
 // ---------- jobs ----------
 
-export interface JobRecord { script: string; args: Record<string, any>; state: 'running' | 'done' | 'failed'; note: string; progress: number; began: number; changed: number; goods: Count }
+export interface JobRecord { script: string; args: Record<string, any>; state: 'running' | 'done' | 'failed'; note: string; progress: number; began: number; changed: number; 
+  /** What of the things carried is the player's; all that comes on top is the job's. */
+  own: Count
+}
 
 /** A job that goes on where it was when it is started again with the same options. */
 export class Job {
@@ -780,11 +793,14 @@ export class Job {
     this.script = script
     const before = memory.get(`job ${script}`) as JobRecord | undefined
     const same = before && before.state === 'running' && JSON.stringify(before.args) === JSON.stringify(args)
-    this.record = { script, args, state: 'running', note: '', progress: 0, began: same ? before.began : now(), changed: now(), goods: before?.goods ?? {} }
+    // Stopped a moment ago, it still knows what is whose. Later on, all that is carried is the player's.
+    const own = before && before.state === 'running' && now() - before.changed < 600 ? before.own : carried()
+    this.record = { script, args, state: 'running', note: '', progress: 0, began: same ? before.began : now(), changed: now(), own }
     on('death', (at) => { this.died = at })
   }
 
   private save() {
+    this.goods()
     this.record.changed = now()
     memory.set(`job ${this.script}`, this.record)
     this.saved = ticks()
@@ -805,27 +821,12 @@ export class Job {
     console.warn(text)
   }
 
-  /** What the job has got and carries now. Everything else in the inventory is the player's. */
+  /** What the job has got and carries now. */
   goods() {
-    const have = carried(), out: Count = {}
-    for (const id in this.record.goods) { const n = Math.min(this.record.goods[id], have[id] ?? 0); if (n > 0) out[id] = n }
-    return out
-  }
-  /** Does something, and counts what came into the inventory by it, or went out. */
-  async track<T>(fn: () => T | Promise<T>): Promise<T> {
-    const before = carried(), goods = this.goods()
-    try { return await fn() } finally {
-      if (!this.died && !player.state().dead) {
-        const after = carried()
-        for (const id of new Set([...Object.keys(before), ...Object.keys(after)])) {
-          const n = (goods[id] ?? 0) + (after[id] ?? 0) - (before[id] ?? 0)
-          if (n > 0) goods[id] = n
-          else delete goods[id]
-        }
-        this.record.goods = goods
-        if (this.saved) this.save()
-      }
-    }
+    const have = carried(), { own } = this.record
+    // What the player ate or the job used up of theirs is gone.
+    if (!this.died && !player.state().dead) for (const id in own) if ((have[id] ?? 0) < own[id]) own[id] = have[id] ?? 0
+    return minus(have, own)
   }
 
   /** After a death: comes back, and fetches its things. False when the character is alive. */

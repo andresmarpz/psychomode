@@ -3,8 +3,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { load, plan, stops, type Count, type Recipe, type Sources } from '../../main/resources/psychomode/scripts/plan.ts'
 
-const r = (id: string, count: number, type: Recipe['type'], ...ingredients: [string | string[], number][]): Recipe =>
-  ({ id, count, type, table: ingredients.reduce((n, i) => n + i[1], 0) > 4, ingredients: ingredients.map(([any, count]) => ({ any: [any].flat(), count })) })
+const r = (id: string, count: number, how: 'crafting' | 'smelting', ...ingredients: [string | string[], number][]): Recipe =>
+  ({ id, count, at: how === 'smelting' ? 'furnace' : ingredients.reduce((n, i) => n + i[1], 0) > 4 ? 'crafting_table' : null, ingredients: ingredients.map(([any, count]) => ({ any: [any].flat(), count })) })
 const PLANKS = ['oak_planks', 'birch_planks']
 const DYES = ['red', 'blue', 'green', 'black']
 const RECIPES: Recipe[] = [

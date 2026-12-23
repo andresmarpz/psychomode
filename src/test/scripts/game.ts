@@ -1,0 +1,332 @@
+// A small stand-in for the game, with what the jobs use of it: blocks, chests, furnaces, an inventory and time. Walking
+// is only a matter of distance here, so it tests what jobs decide, not how they move. A run can be cut off at any tick,
+// as when the player stops a script or the game is closed.
+import { registerHooks } from 'node:module'
+import type { Recipe } from '../../main/resources/psychomode/scripts/plan.ts'
+
+type Pos = { x: number; y: number; z: number }
+type Stack = { id: string; count: number }
+interface Box { type: string; size: number; slots: (Stack | null)[]; fire: number; heat: number }
+
+// Each run of a script gets its libraries anew, as in the game.
+registerHooks({
+  resolve(specifier, context, next) {
+    const run = context.parentURL?.match(/\?run=\d+$/)?.[0]
+    const found = next(specifier, context)
+    return run && found.url.startsWith('file:') && !found.url.includes('?') ? { ...found, url: found.url + run } : found
+  },
+})
+const SCRIPTS = new URL('../../main/resources/psychomode/scripts/', import.meta.url)
+let runs = 0
+
+const wood = ['oak', 'birch']
+const r = (id: string, count: number, how: 'crafting' | 'smelting', ...takes: [string | string[], number][]): Recipe =>
+  ({ id, count, at: how === 'smelting' ? 'furnace' : takes.reduce((n, t) => n + t[1], 0) > 4 || takes.some((t) => t[1] === 3) ? 'crafting_table' : null, ingredients: takes.map(([any, count]) => ({ any: [any].flat(), count })) })
+const planks = wood.map((w) => `${w}_planks`), logs = wood.map((w) => `${w}_log`)
+export const RECIPES: Recipe[] = [
+  ...wood.flatMap((w) => [r(`${w}_planks`, 4, 'crafting', [`${w}_log`, 1]), r(`${w}_stairs`, 4, 'crafting', [`${w}_planks`, 6]), r(`${w}_door`, 3, 'crafting', [`${w}_planks`, 6])]),
+  r('stick', 4, 'crafting', [planks, 2]), r('chest', 1, 'crafting', [planks, 8]), r('crafting_table', 1, 'crafting', [planks, 4]), r('furnace', 1, 'crafting', ['cobblestone', 8]),
+  r('iron_ingot', 9, 'crafting', ['iron_block', 1]), r('iron_ingot', 1, 'crafting', ['iron_nugget', 9]), r('iron_ingot', 1, 'smelting', [['raw_iron', 'iron_ore'], 1]),
+  r('iron_block', 1, 'crafting', ['iron_ingot', 9]), r('iron_nugget', 9, 'crafting', ['iron_ingot', 1]), r('iron_nugget', 1, 'smelting', [['iron_pickaxe', 'iron_sword'], 1]),
+  r('hopper', 1, 'crafting', ['iron_ingot', 5], ['chest', 1]), r('lantern', 1, 'crafting', ['iron_nugget', 8], ['torch', 1]), r('torch', 4, 'crafting', [['coal', 'charcoal'], 1], ['stick', 1]),
+  r('coal', 9, 'crafting', ['coal_block', 1]), r('coal_block', 1, 'crafting', ['coal', 9]), r('charcoal', 1, 'smelting', [logs, 1]),
+  r('glass', 1, 'smelting', ['sand', 1]), r('glass_pane', 16, 'crafting', ['glass', 6]), r('stone', 1, 'smelting', ['cobblestone', 1]), r('smooth_stone', 1, 'smelting', ['stone', 1]),
+  r('stone_slab', 6, 'crafting', ['stone', 3]), r('stone_pickaxe', 1, 'crafting', ['cobblestone', 3], ['stick', 2]), r('wooden_pickaxe', 1, 'crafting', [planks, 3], ['stick', 2]),
+  r('white_bed', 1, 'crafting', ['white_wool', 3], [planks, 3]), r('white_wool', 1, 'crafting', ['string', 4]), r('observer', 1, 'crafting', ['cobblestone', 6], ['redstone', 2], ['quartz', 1]),
+]
+const ITEMS = new Set(RECIPES.flatMap((x) => [x.id, ...x.ingredients.flatMap((i) => i.any)]).concat(['bread', 'dirt', 'emerald', 'iron_axe', 'gravel', 'egg', 'diamond', 'wheat_seeds', 'rotten_flesh', 'cooked_beef']))
+export const stackSize = (id: string) => !ITEMS.has(id) ? 0 : /_(pickaxe|sword|axe|bed)$/.test(id) ? 1 : id === 'egg' ? 16 : 64
+const DROPS: Record<string, string> = { stone: 'cobblestone', grass_block: 'dirt' }
+const FUEL: Record<string, number> = { coal: 1600, charcoal: 1600, coal_block: 16000, ...Object.fromEntries([...planks, ...logs].map((p) => [p, 300])) }
+
+const key = (p: Pos) => `${p.x} ${p.y} ${p.z}`
+const cell = (x: number, y: number, z: number) => ((x + 512) * 1024 + z + 512) * 256 + y + 64
+const far = (a: Pos, b: Pos) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
+const whole = (p: Pos) => ({ x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) })
+const error = (name: string, message = name) => Object.assign(new Error(message), { name })
+const matches = (names: string | string[], id: string) => [names].flat().some((n) => n.includes('*') ? new RegExp(`^${n.replaceAll('*', '.*')}$`).test(id) : n.split('[')[0] === id)
+
+export class Game {
+  time = 0
+  /** Ticks at which the run is cut off. */
+  cut = Infinity
+  /** By a number for each place, as they are looked at a lot. */
+  blocks = new Map<number, string>()
+  boxes = new Map<string, Box>()
+  inventory: (Stack | null)[] = Array(41).fill(null)
+  memory: Record<string, any> = {}
+  me: Pos = { x: 0.5, y: 1, z: 0.5 }
+  drops: (Pos & { id: number; item: Stack })[] = []
+  log: string[] = []
+  status = ''
+  walked = 0
+  opened = 0
+  /** Where something was broken or put down. */
+  touched = new Set<string>()
+  private open: Box | null = null
+  private next = 1
+  private cutOff: () => void = () => {}
+  private walls = Infinity
+
+  // ---------- setting up ----------
+
+  set(x: number, y: number, z: number, block: string) { this.blocks.set(cell(x, y, z), block) }
+  fill(a: Pos, b: Pos, block: string) { for (let x = a.x; x <= b.x; x++) for (let y = a.y; y <= b.y; y++) for (let z = a.z; z <= b.z; z++) this.set(x, y, z, block) }
+  box(x: number, y: number, z: number, block: string, items: Record<string, number> = {}) {
+    const type = block.split('[')[0]
+    this.set(x, y, z, block)
+    const b: Box = { type, size: type === 'furnace' ? 3 : block.includes('type=left') ? 54 : 27, slots: [], fire: 0, heat: 0 }
+    b.slots = Array(b.size).fill(null)
+    for (const [id, n] of Object.entries(items)) this.into(b.slots, id, n)
+    this.boxes.set(key({ x, y, z }), b)
+    return b
+  }
+  give(id: string, n: number) { return this.into(this.inventory, id, n, 36) }
+  private into(slots: (Stack | null)[], id: string, n: number, end = slots.length) {
+    const most = stackSize(id)
+    for (let i = 0; i < end && n > 0; i++) { const s = slots[i]; if (s?.id === id && s.count < most) { const k = Math.min(n, most - s.count); s.count += k; n -= k } }
+    for (let i = 0; i < end && n > 0; i++) if (!slots[i]) { const k = Math.min(n, most); slots[i] = { id, count: k }; n -= k }
+    return n
+  }
+  private outOf(slots: (Stack | null)[], id: string, n: number, end = slots.length) {
+    let got = 0
+    for (let i = 0; i < end && got < n; i++) { const s = slots[i]; if (s?.id !== id) continue; const k = Math.min(n - got, s.count); got += k; if (!(s.count -= k)) slots[i] = null }
+    return got
+  }
+  count(id: string | string[], slots = this.inventory.slice(0, 36)) { return slots.reduce((n, s) => n + (s && matches(id, s.id) ? s.count : 0), 0) }
+  /** Everything there is, wherever it is. */
+  all() {
+    const out: Record<string, number> = {}
+    for (const s of [...this.inventory, ...[...this.boxes.values()].flatMap((b) => b.slots), ...this.drops.map((d) => d.item)]) if (s) out[s.id] = (out[s.id] ?? 0) + s.count
+    return out
+  }
+  stored() {
+    const out: Record<string, number> = {}
+    for (const b of this.boxes.values()) if (b.type !== 'furnace') for (const s of b.slots) if (s) out[s.id] = (out[s.id] ?? 0) + s.count
+    return out
+  }
+
+  // ---------- time ----------
+
+  private pass(ticks: number) {
+    for (let i = 0; i < ticks; i++) {
+      this.time++
+      for (const b of this.boxes.values()) if (b.type === 'furnace') this.cook(b)
+      if (this.time >= this.cut) return this.cutOff()
+    }
+  }
+  private cook(b: Box) {
+    if (b.fire > 0) b.fire--
+    const [raw, fuel, out] = b.slots, recipe = raw && RECIPES.find((x) => x.at === 'furnace' && x.ingredients[0].any.includes(raw.id))
+    if (!recipe || out && (out.id !== recipe.id || out.count >= 64)) { b.heat = 0; return }
+    if (!b.fire) {
+      if (!fuel || !FUEL[fuel.id]) { b.heat = 0; return }
+      b.fire = FUEL[fuel.id]
+      if (!--fuel.count) b.slots[1] = null
+    }
+    if (++b.heat < 200) return
+    b.heat = 0
+    if (!--raw!.count) b.slots[0] = null
+    if (out) out.count++
+    else b.slots[2] = { id: recipe.id, count: 1 }
+  }
+  /** Something that takes time; when the run is cut off it never comes back. */
+  private async takes<T>(ticks: number, fn: () => T): Promise<T> {
+    if (this.time >= this.cut) return new Promise(() => {})
+    this.pass(ticks)
+    if (this.time >= this.cut) return new Promise(() => {})
+    if (this.time > this.walls) throw new Error(`still not done after ${this.time} ticks: ${this.status}`)
+    await null
+    return fn()
+  }
+
+  // ---------- the world ----------
+
+  at(p: Pos) { return this.look(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)) }
+  private look(x: number, y: number, z: number) { return this.blocks.get(cell(x, y, z)) ?? (y < 0 ? 'bedrock' : 'air') }
+  private free = (p: Pos) => this.at(p) === 'air'
+  private exposed(p: Pos) { return [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].some(([x, y, z]) => this.free({ x: p.x + x, y: p.y + y, z: p.z + z })) }
+  private stand(to: Pos, reach: number) {
+    let best: Pos | null = null, least = Infinity
+    const c = whole(to), n = Math.ceil(reach)
+    for (let x = c.x - n; x <= c.x + n; x++) for (let y = c.y - n; y <= c.y + n; y++) for (let z = c.z - n; z <= c.z + n; z++) {
+      const p = { x, y, z }
+      if (far(p, c) > reach || !this.free(p) || !this.free({ x, y: y + 1, z }) || this.free({ x, y: y - 1, z })) continue
+      const d = far({ x: x + 0.5, y, z: z + 0.5 }, this.me)
+      if (d < least) { least = d; best = { x: x + 0.5, y, z: z + 0.5 } }
+    }
+    return best && { at: best, far: least }
+  }
+  private near(p: Pos, reach = 5.2) { return far({ x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 }, { ...this.me, y: this.me.y + 1.6 }) <= reach }
+  private collect() {
+    this.drops = this.drops.filter((d) => {
+      if (far(d, this.me) > 2.2) return true
+      d.item.count = this.give(d.item.id, d.item.count)
+      return d.item.count > 0
+    })
+  }
+
+  private globals(args: Record<string, any>) {
+    const game = this
+    const stackOut = (s: Stack | null, slot: number) => s ? [{ ...s, slot }] : []
+    const place = async (at: Pos, block: string) => game.takes(4, () => {
+      const id = block.split('[')[0], p = whole(at)
+      if (!game.near(p)) throw error('Unreachable')
+      if (!game.free(p) || key(whole(game.me)) === key(p)) throw error('Refused')
+      if (!game.outOf(game.inventory, id, 1, 36)) throw error('NoItem')
+      if (id === 'furnace' || id === 'chest') game.box(p.x, p.y, p.z, id === 'chest' ? 'chest[type=single]' : id)
+      else game.set(p.x, p.y, p.z, id)
+      game.touched.add(key(p))
+      return { placed: 1 }
+    })
+    return {
+      args,
+      ticks: () => game.time,
+      tick: (n = 1) => game.takes(n, () => { game.collect(); return game.time }),
+      until: async (test: () => any, n = 200) => { for (let i = 0; ; i++) { const v = await test(); if (v) return v; if (i >= n) return null; await game.takes(1, () => 0) } },
+      on: () => () => {},
+      region: (a: Pos, b: Pos) => {
+        const size = { x: b.x - a.x + 1, y: b.y - a.y + 1, z: b.z - a.z + 1 }, palette: string[] = [], index = new Map<string, number>(), data = new Int32Array(size.x * size.y * size.z)
+        for (let y = 0, i = 0; y < size.y; y++) for (let z = 0; z < size.z; z++) for (let x = 0; x < size.x; x++, i++) {
+          const s = game.look(a.x + x, a.y + y, a.z + z)
+          let n = index.get(s)
+          if (n === undefined) { index.set(s, n = palette.length); palette.push(s) }
+          data[i] = n
+        }
+        return { min: a, size, palette, data }
+      },
+      memory: {
+        get: (k?: string, other?: any) => structuredClone(k === undefined ? game.memory : game.memory[k] ?? other),
+        set: (k: string, v?: any) => { if (game.time >= game.cut) return; if (v === undefined) delete game.memory[k]; else game.memory[k] = JSON.parse(JSON.stringify(v)) },
+      },
+      player: {
+        state: () => ({ ...game.me, block: whole(game.me), yaw: 0, pitch: 0, health: 20, food: 20, dead: false, dimension: 'overworld', sneaking: false }),
+        pos: () => ({ ...game.me }),
+        goTo: async (to: any, o: any = {}) => {
+          const all = [to].flat().map((t: any) => t.y === undefined ? { ...t, y: 1 } : t)
+          const found = all.map((t: Pos) => game.stand(t, o.reach ?? (o.see || o.build ? 3 : 1.5))).filter((s: any) => !!s).sort((a: any, b: any) => a.far - b.far)[0] as { at: Pos; far: number } | undefined
+          if (!found) return game.takes(5, () => { throw error('NoPath') })
+          return game.takes(Math.ceil(found.far / 0.25), () => { game.walked += found.far; game.me = found.at; game.collect(); return { ...found.at, placed: [], mined: 0, built: 0 } })
+        },
+        interact: (at: Pos) => game.takes(6, () => {
+          const b = game.boxes.get(key(whole(at)))
+          if (!game.near(at)) throw error('Unreachable')
+          if (!b) throw error('NoMenu')
+          game.open = b
+          game.opened++
+          return true
+        }),
+        mine: (at: Pos) => game.takes(10, () => {
+          const p = whole(at), id = game.at(p).split('[')[0], b = game.boxes.get(key(p))
+          if (!game.near(p)) throw error('Unreachable')
+          game.set(p.x, p.y, p.z, 'air')
+          game.touched.add(key(p))
+          game.boxes.delete(key(p))
+          for (const s of [{ id: DROPS[id] ?? id, count: 1 }, ...(b?.slots ?? [])]) if (s) game.drops.push({ ...p, id: game.next++, item: s })
+          return id
+        }),
+        place,
+        look: () => game.takes(3, () => true),
+        eat: () => game.takes(1, () => false),
+      },
+      inventory: {
+        items: () => game.inventory.flatMap(stackOut),
+        count: (id: string | string[]) => game.count(id),
+        free: () => game.inventory.slice(0, 36).filter((s) => !s).length,
+        about: (id: string) => { if (!stackSize(id)) throw error('Error', `no item ${id}`); return { id, stack: stackSize(id) } },
+        recipes: (id: string) => RECIPES.filter((x) => x.id === id),
+        craft: (id: string, count = 1) => game.takes(3, () => game.craft(id, count)).then((n) => game.takes(Math.ceil(n / 64) * 4, () => n)),
+      },
+      container: {
+        state: () => game.open && { type: game.open.type, title: '', size: game.open.size, items: game.open.slots.flatMap(stackOut) },
+        close: () => { game.open = null },
+        take: (id: string, n = Infinity) => {
+          if (!game.open) throw error('NoMenu')
+          const b = game.open
+          return game.takes(Math.max(1, Math.ceil(Math.min(n, 6400) / 64)), () => {
+            const k = Math.min(n, game.count(id, b.slots)), left = k > 0 ? game.give(id, k) : 0
+            return game.outOf(b.slots, id, k - left)
+          })
+        },
+        put: (id: string, n = Infinity, o: { slot?: number } = {}) => {
+          if (!game.open) throw error('NoMenu')
+          const b = game.open
+          return game.takes(Math.max(1, Math.ceil(Math.min(n, 6400) / 64)), () => {
+            const k = Math.min(n, game.count(id))
+            if (k <= 0) return 0
+            if (o.slot === undefined) { const left = game.into(b.slots, id, k); return game.outOf(game.inventory, id, k - left, 36) }
+            const s = b.slots[o.slot], fits = !s ? stackSize(id) : s.id === id ? stackSize(id) - s.count : 0, m = Math.min(k, fits)
+            if (m > 0) { if (s) s.count += m; else b.slots[o.slot] = { id, count: m } }
+            return game.outOf(game.inventory, id, m, 36)
+          })
+        },
+      },
+      world: {
+        block: (p: Pos) => game.at(p).split('[')[0],
+        state: (p: Pos) => game.at(p),
+        is: (p: Pos, names: string | string[]) => matches(names, game.at(p).split('[')[0]),
+        loaded: () => true,
+        sees: (p: Pos) => game.exposed(whole(p)),
+        find: async () => [],
+        entities: () => game.drops.filter((d) => far(d, game.me) < 32).map((d) => ({ ...d, type: 'item', uuid: `${d.id}`, distance: far(d, game.me) })).sort((a, b) => a.distance - b.distance),
+        entity: (e: { id: number }) => game.drops.find((d) => d.id === e.id) ?? null,
+      },
+      schematic: { files: () => [], placements: () => [] },
+      scripts: { list: () => [], run: () => '', stop: () => true },
+      ui: { status: (s: string) => { if (s !== game.status) game.log.push(`${String(game.time).padStart(6)} ${s}`); game.status = s }, toast: () => {}, message: () => {}, clear: () => {}, highlight: () => {}, ask: async (_: string, answers: string[]) => answers[0] },
+    }
+  }
+
+  private beside(block: string) {
+    const { x, y, z } = whole(this.me)
+    for (let a = x - 5; a <= x + 5; a++) for (let b = y - 3; b <= y + 5; b++) for (let c = z - 5; c <= z + 5; c++) if (this.look(a, b, c) === block && this.near({ x: a, y: b, z: c })) return true
+    return false
+  }
+  private craft(id: string, count: number) {
+    let made = 0
+    while (made < count) {
+      const all = RECIPES.filter((x) => x.id === id && x.at !== 'furnace')
+      const can = all.find((x) => {
+        const left: Record<string, number> = {}
+        return x.ingredients.every((i) => { let need = i.count; for (const a of i.any) { const k = Math.min(need, this.count(a) - (left[a] ?? 0)); left[a] = (left[a] ?? 0) + k; need -= k } return need <= 0 })
+      })
+      if (!can) {
+        if (made) return made
+        throw error(all.length ? 'NoItem' : 'NoRecipe', `not enough to craft ${id}`)
+      }
+      if (can.at && !this.beside('crafting_table')) throw error('NoTable')
+      for (const i of can.ingredients) { let need = i.count; for (const a of i.any) need -= this.outOf(this.inventory, a, need, 36) }
+      const left = this.give(id, can.count)
+      if (left) this.drops.push({ ...whole(this.me), id: this.next++, item: { id, count: left } })
+      made += can.count
+    }
+    return made
+  }
+
+  /** Runs a script to its end, or until it is cut off after so many ticks. False when it was. */
+  async run(script: string, args: Record<string, any>, ticks = Infinity) {
+    this.open = null
+    this.cut = this.time + ticks
+    this.walls = this.time + 40_000
+    this.log.push(`------ ${script}`)
+    const real = Date.now, begun = 1_700_000_000_000
+    Date.now = () => begun + this.time * 50
+    Object.assign(globalThis, this.globals(args))
+    const quiet = { log: console.log, warn: console.warn }
+    console.log = (...all) => { this.log.push(all.join(' ')) }
+    console.warn = (...all) => { this.log.push(`! ${all.join(' ')}`) }
+    try {
+      const off = new Promise<false>((done) => { this.cutOff = () => done(false) })
+      return await Promise.race([import(`${new URL(script, SCRIPTS)}?run=${++runs}`).then(() => true as const), off])
+    } finally {
+      this.cut = Math.min(this.cut, ticks === Infinity ? Infinity : this.time)
+      Date.now = real
+      Object.assign(console, quiet)
+    }
+  }
+}
+
+/** Numbers that look random and are the same each time. */
+export function dice(seed: number) {
+  return () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+}

@@ -3,8 +3,9 @@
 // missing. It never asks the game anything, so it also runs outside of it; base.ts gives it the recipes and the stock.
 
 export type Count = Record<string, number>
+/** `at` is the block it is made at: none, a crafting_table or a furnace; others are not used. */
 export interface Recipe {
-  id: string; count: number; type: 'crafting' | 'smelting' | 'stonecutting' | 'other'; table: boolean; known?: boolean
+  id: string; count: number; at: string | null
   ingredients: { any: string[]; count: number }[]
 }
 export interface Sources {
@@ -18,7 +19,7 @@ export interface Sources {
   /** Whether it may be used up to make something else; tools and full boxes may not. */
   usable?(id: string): boolean
 }
-export interface Step { do: 'gather' | 'buy' | 'smelt' | 'craft' | 'cut'; id: string; count: number; uses: Count; table: boolean }
+export interface Step { do: 'gather' | 'buy' | 'smelt' | 'craft'; id: string; count: number; uses: Count; table: boolean }
 /** `take` comes out of what there is, `missing` is what nothing gives, `short` which of the needs are not met for it. */
 export interface Plan { take: Count; steps: Step[]; missing: Count; short: Count }
 
@@ -28,19 +29,20 @@ export const FUELS: Count = { coal: 8, charcoal: 8, coal_block: 80, dried_kelp_b
 const WOOD = ['oak', 'spruce', 'birch', 'jungle', 'acacia', 'dark_oak', 'mangrove', 'cherry', 'pale_oak', 'poplar', 'bamboo'].map((w) => `${w}_planks`)
 
 const MISSING = 1000, NEVER = 1e9
+const smelts = (r: Recipe) => r.at === 'furnace', crafts = (r: Recipe) => !r.at || r.at === 'crafting_table'
 const add = (to: Count, id: string, n: number) => { if (n) to[id] = (to[id] ?? 0) + n }
 export const total = (c: Count) => Object.values(c).reduce((a, b) => a + b, 0)
 
 /** A recipe from one kind of thing, back from which there is another: blocks and ingots. */
 function packing(r: Recipe, recipes: (id: string) => Recipe[]) {
-  return r.ingredients.length === 1 && r.ingredients[0].any.some((y) => recipes(y).some((back) => back.type === 'crafting' && back.ingredients.length === 1 && back.ingredients[0].any.includes(r.id)))
+  return r.ingredients.length === 1 && r.ingredients[0].any.some((y) => recipes(y).some((back) => crafts(back) && back.ingredients.length === 1 && back.ingredients[0].any.includes(r.id)))
 }
 
 /** Whether a player asked for it would bring the thing itself, and not what it is made of. */
 function basic(id: string, s: Sources) {
   if (s.natural?.(id) || id.endsWith('_wool') || id === 'leather') return true
   const all = s.recipes(id)
-  return all.some((r) => r.type === 'smelting') || !all.some((r) => r.type === 'crafting' && !(r.ingredients[0]?.count === 1 && packing(r, s.recipes)))
+  return all.some(smelts) || !all.some((r) => crafts(r) && !(r.ingredients[0]?.count === 1 && packing(r, s.recipes)))
 }
 
 interface State { have: Count; made: Count; gathered: Count; bought: Count; take: Count; missing: Count; steps: Step[] }
@@ -84,14 +86,14 @@ class Solver {
   private link() {
     while (this.fresh.length) {
       const i = this.fresh.pop()!, node = this.nodes[i]
-      const way = (cost: number, count: number, takes: { any: string[]; count: number }[], smelts: boolean, recipe?: Recipe) => {
+      const way = (cost: number, count: number, takes: { any: string[]; count: number }[], burns: boolean, recipe?: Recipe) => {
         const own = takes.map((t) => ({ any: t.any.filter((a) => a !== node.id && (this.s.usable?.(a) ?? true)).map((a) => this.node(a)), count: t.count }))
         if (own.some((t) => !t.any.length)) return
-        node.ways.push({ cost, count, takes: own, smelts, recipe })
+        node.ways.push({ cost, count, takes: own, smelts: burns, recipe })
         for (const t of own) for (const a of t.any) if (!this.nodes[a].users.includes(i)) this.nodes[a].users.push(i)
-        if (smelts) for (const f of ['coal', 'charcoal', ...WOOD]) { const { users } = this.nodes[this.index.get(f)!]; if (!users.includes(i)) users.push(i) }
+        if (burns) for (const f of ['coal', 'charcoal', ...WOOD]) { const { users } = this.nodes[this.index.get(f)!]; if (!users.includes(i)) users.push(i) }
       }
-      for (const r of this.s.recipes(node.id)) if (r.type !== 'other') way(r.type === 'smelting' ? 1 : 0.05, r.count, r.ingredients, r.type === 'smelting', r)
+      for (const r of this.s.recipes(node.id)) if (smelts(r) || crafts(r)) way(smelts(r) ? 1 : 0.05, r.count, r.ingredients, smelts(r), r)
       if (node.offer) way(5 * node.offer.count, node.offer.count, Object.entries(node.offer.cost).map(([c, count]) => ({ any: [c], count })), false)
       this.stale = true
     }
@@ -210,7 +212,7 @@ class Solver {
     for (const t of way.takes) this.obtain(t.any, t.count * sets, uses, inner)
     if (way.smelts) this.fuel(sets, uses, inner)
     const made = sets * way.count, { recipe } = way
-    state.steps.push({ do: !recipe ? 'buy' : recipe.type === 'smelting' ? 'smelt' : recipe.type === 'stonecutting' ? 'cut' : 'craft', id, count: made, uses, table: !!recipe?.table })
+    state.steps.push({ do: !recipe ? 'buy' : way.smelts ? 'smelt' : 'craft', id, count: made, uses, table: recipe?.at === 'crafting_table' })
     if (made <= n) return made
     add(state.made, id, made - n)
     this.stale = true
