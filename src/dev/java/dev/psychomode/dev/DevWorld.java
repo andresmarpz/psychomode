@@ -1,6 +1,7 @@
 package dev.psychomode.dev;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.brigadier.arguments.FloatArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.fabricmc.api.ClientModInitializer;
@@ -48,6 +49,10 @@ public final class DevWorld implements ClientModInitializer {
 				Minecraft.getInstance().schedule(Minecraft.getInstance()::stop);
 				return 1;
 			}))
+			.then(literal("speed").then(argument("times", FloatArgumentType.floatArg(0.1f, 50)).executes(c -> {
+				Pace.set(FloatArgumentType.getFloat(c, "times"));
+				return 1;
+			})))
 			.then(literal("esc").executes(c -> {
 				Screen s = Minecraft.getInstance().gui.screen();
 				if (s != null) s.onClose();

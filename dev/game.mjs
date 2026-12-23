@@ -2,7 +2,9 @@
 // The debug game of this folder, and the scripts that test the mod in it.
 //
 //   node dev/game.mjs build [gradle tasks]       builds, one copy of this repository at a time; the log is run/build.log
-//   node dev/game.mjs up [gradle options]         builds, starts the game again and waits until it is in the test world
+//   node dev/game.mjs up [gradle options]         builds, starts the game again and waits until it is in the test world;
+//                                                 it draws 5 pictures a second, with -Pfps=0 as many as the game does
+//   node dev/game.mjs speed <times>               runs the game's clock faster, or with 1 as usual
 //   node dev/game.mjs installed                   the same with the jar in build/libs, outside Gradle, beside copies of the
 //                                                 player's own mods; for the other commands set PSYCHOMODE_RUN=run/installed
 //   node dev/game.mjs down                        stops it, and no other game
@@ -12,7 +14,8 @@
 //   node dev/game.mjs status|stop [name]
 //   node dev/game.mjs shot <file.png>
 //   node dev/game.mjs proxy                       asks it through psychomode-mcp.exe, as agents do
-//   node dev/game.mjs test [name ...]             runs the scripts in dev/tests; each must end with ALL OK
+//   node dev/game.mjs test [speed=4] [name ...]   runs the scripts in dev/tests; each must end with ALL OK. What goes to
+//                                                 main passes without speed too: long searches for a way take more ticks then
 import { execFileSync, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { constants, setPriority, tmpdir } from 'node:os'
@@ -154,7 +157,7 @@ function startInstalled() {
     '--uuid', '00000000000040008000000000000001', '--accessToken', '0', '--width', '1280', '--height', '720']
   const list = join(run, 'java.args'), out = openSync(log, 'w')
   writeFileSync(list, args.map((a) => `"${a.replaceAll('\\', '\\\\')}"`).join('\n'))
-  spawn(join(process.env.JAVA_HOME, 'bin/java.exe'), ['-Dpsychomode.world=psychotest', `@${list}`], { cwd: run, detached: true, windowsHide: true, stdio: ['ignore', out, out] }).unref()
+  spawn(join(process.env.JAVA_HOME, 'bin/java.exe'), ['-Dpsychomode.world=psychotest', '-Dpsychomode.fps=0', `@${list}`], { cwd: run, detached: true, windowsHide: true, stdio: ['ignore', out, out] }).unref()
 }
 
 async function up(options) {
@@ -269,7 +272,15 @@ async function proxy() {
   }
 }
 
-async function test(names) {
+/** Runs the clock of the game so many times as fast, and is done when it does. */
+async function speed(times) {
+  if (!(times >= 0.1 && times <= 50)) throw new Error('a speed from 0.1 to 50')
+  const out = await text('run', { name: 'dev speed', code: `// @background\nplayer.command('dev speed ${times}')\nawait tick(5)\n'set'`, wait: 20 })
+  if (!/^result: "set"$/m.test(out)) throw new Error(`the speed was not set: ${out}`)
+}
+
+async function test(words) {
+  const names = words.filter((w) => !w.startsWith('speed=')), times = +(words.find((w) => w.startsWith('speed='))?.slice(6) ?? 1)
   const tests = join(root, 'dev', 'tests')
   // The bundled scripts as they are now, without a new start.
   const bundled = join(root, 'src/main/resources/psychomode/scripts')
@@ -279,12 +290,22 @@ async function test(names) {
   const files = names.length ? names.map((n) => `${n}.ts`) : readdirSync(tests).filter((f) => f.endsWith('.ts')).sort()
   let bad = names.length || await proxy() ? 0 : 1
   for (const file of files) {
-    const out = await text('run', { code: readFileSync(join(tests, file), 'utf8'), wait: 300, name: `test ${file.slice(0, -3)}` })
+    // Each time, as a test may set the clock itself.
+    await speed(times)
+    const name = `test ${file.slice(0, -3)}`, begun = Date.now()
+    const gone = (e) => `the game is gone: ${e.cause ?? e}`
+    let now = await text('run', { code: readFileSync(join(tests, file), 'utf8'), wait: 60, name }).catch(gone), out = now
+    const runs = () => /^.*: (running|waiting|paused) after/.test(now)
+    // Each answer has only the lines that are new.
+    while (runs() && Date.now() - begun < 900_000 / Math.min(3, Math.max(1, times))) out += `\n${now = await text('status', { script: name, wait: 60 }).catch(gone)}`
+    // Or it would go on beside the next one.
+    if (runs()) out += `\nstopped, as it took too long\n${await text('stop', { script: name }).catch(gone)}`
     const good = /^ALL OK$/m.test(out)
     if (!good) bad++
-    console.log(good && !names.length ? `ok   ${file} (${out.match(/after ([\d.]+ s)/)?.[1]})` : out)
+    console.log(good && !names.length ? `ok   ${file} (${now.match(/after ([\d.]+ s)/)?.[1]})` : out)
   }
-  if (bad) console.log(`${bad} FAILED`)
+  if (times !== 1) await speed(1).catch((e) => console.log(e.message))
+  if (bad) console.log(`${bad} FAILED at ${times} times the speed`)
   process.exitCode = bad ? 1 : 0
 }
 
@@ -296,6 +317,7 @@ const commands = {
   up: () => up(rest),
   installed: () => up([]),
   down,
+  speed: () => speed(+rest[0]),
   run: async () => console.log(await text('run', { code: readFileSync(rest[0], 'utf8'), wait: +(rest[1] ?? 60), name: 'test' })),
   script: async () => console.log(await text('run', { script: rest[0], args: JSON.parse(rest[1] ?? '{}'), wait: +(rest[2] ?? 60) })),
   watch: () => watch(rest[0], +(rest[1] ?? 600)),
@@ -306,7 +328,7 @@ const commands = {
   test: () => test(rest),
 }
 if (!commands[what]) {
-  console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 16).map((l) => l.slice(3)).join('\n'))
+  console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 18).map((l) => l.slice(3)).join('\n'))
   process.exit(what ? 1 : 0)
 }
 await commands[what]()

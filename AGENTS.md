@@ -127,7 +127,7 @@ $env:JAVA_HOME='C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot'; $en
 | `node dev/game.mjs build [tasks]` | Engine, proxy, Java tests, the jar; the log is `run/build.log` |
 | `cd native; cargo test --release --locked` | Engine and type checker; the proxy's tests are in `native/mcp` |
 | `node --test src/test/scripts/*.test.ts` | Planners and whole jobs, without the game |
-| `node dev/game.mjs up`, `test [names]`, `down` | Test game from the sources, and the live suite |
+| `node dev/game.mjs up`, `test [names]`, `down` | Test game from the sources, and the live suite; `test speed=4` runs it four times as fast |
 | `node dev/game.mjs build build devClasses`, then `node dev/game.mjs installed` | The real jar beside copies of the user's mods. For `test` and `down` then set `$env:PSYCHOMODE_RUN='run/installed'` |
 | `gradlew tearHost`, then in `dev/tear`: `npm.cmd ci`, `node node_modules\bun\install.js`, `node run.mjs` | Tear properties |
 
