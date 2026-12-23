@@ -9,6 +9,7 @@ const mod = java.type('dev.psychomode.Psychomode'), Keys = java.type('net.minecr
 const J = java.type('com.mojang.blaze3d.platform.InputConstants').KEY_J as number
 const is = (name: string) => !!open() && open().getClass().getSimpleName() === name
 
+if (open()) open().onClose()
 await arena()
 await check('its key opens it', async () => { command('dev key j 2'); return await until(() => is('ScriptsScreen'), 20) === true })
 await check('it lists the scripts', () => { const s = shown(); return s.filter((t) => t === 'Run').length > 3 || s })

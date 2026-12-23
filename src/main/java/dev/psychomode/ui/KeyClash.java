@@ -44,7 +44,11 @@ public final class KeyClash {
 		Method matches = Class.forName(root + "hotkeys.KeybindMulti").getMethod("hotkeyMatchesKeybind", hotkey, KeyMapping.class);
 		Method name = hotkey.getMethod("getPrettyName"), mod = category.getMethod("getModName"), hotkeys = category.getMethod("getHotkeys");
 		for (Object c : (List<?>) Class.forName(root + "hotkeys.IKeybindManager").getMethod("getKeybindCategories").invoke(manager)) {
-			for (Object h : (List<?>) hotkeys.invoke(c)) if ((boolean) matches.invoke(null, h, key)) out.add(mod.invoke(c) + ": " + name.invoke(h));
+			for (Object h : (List<?>) hotkeys.invoke(c)) {
+				if (!(boolean) matches.invoke(null, h, key)) continue;
+				String by = String.valueOf(mod.invoke(c)), does = String.valueOf(name.invoke(h));
+				out.add(does.startsWith(by) ? does : by + ": " + does);
+			}
 		}
 	}
 }

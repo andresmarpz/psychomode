@@ -129,7 +129,8 @@ public final class Psychomode implements ClientModInitializer {
 
 	private static void afterTick(Minecraft mc) {
 		if (still(mc)) return;
-		if (starting >= 0 && --starting < 0) {
+		// Not behind "Loading terrain", where nobody reads a message and there is no ground yet.
+		if (starting >= 0 && mc.gui.screen() == null && --starting < 0) {
 			for (KeyMapping key : List.of(menuKey, handKey)) tellClash(key);
 			for (String name : Config.get().autostart) {
 				try {
