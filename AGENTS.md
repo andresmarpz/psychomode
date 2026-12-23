@@ -29,8 +29,9 @@ The user plays Minecraft on this computer while you work, on a Realm with friend
   is ready. Rebase on `main` at the start and before handing over, not each time it moves.
 - **One slice at a time**: one feature, its test, one commit, then the next. 700 lines over Java, Rust, tools and five
   scripts, none of it run, is how `agents-loop` ended up unusable.
-- Shared code (`act/`, `nav/`, `lib.ts`, `base.ts`, `guard.ts`) needs the full live suite before it is handed over.
-  Say which shared files you change, so nobody else edits them meanwhile.
+- Before a hand-over run the live tests that touch what you changed, at 1x. The full suite is for the coordinating thread:
+  once for all that landed together. Five threads with a suite of 25 minutes each kept every test game busy for hours.
+- Say which shared files (`act/`, `nav/`, `lib.ts`, `base.ts`, `guard.ts`) you change, so nobody else edits them meanwhile.
 - `git add` files by name. Commit what works at once. Say a push is out only after it is.
 - A thread tells the coordinating one when a slice is ready: branch, commit, suites passed on that commit, what is not
   verified, shared files changed. Then it goes on with the next slice.
@@ -131,11 +132,14 @@ $env:JAVA_HOME='C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot'; $en
 | `node dev/game.mjs build build devClasses`, then `node dev/game.mjs installed` | The real jar beside copies of the user's mods. For `test` and `down` then set `$env:PSYCHOMODE_RUN='run/installed'` |
 | `gradlew tearHost`, then in `dev/tear`: `npm.cmd ci`, `node node_modules\bun\install.js`, `node run.mjs` | Tear properties |
 
-- Order: type check and unit tests, then one live test, then the full suite once before a commit to shared code.
-- **In the background**: native builds (8 to 14 minutes cold, 2 to 5 after a change), and the full live suite (11 minutes).
+- Order: type check and unit tests, then one live test, then those that touch the change. Look for a fault at `speed=4`,
+  prove the repair at 1x.
+- A fault that shows late in a long job: `node dev/game.mjs save <name>` shortly before it, then `load` for each try,
+  instead of the 19 minutes that a house takes to get there.
+- **In the background**: native builds (8 to 14 minutes cold, 2 to 5 after a change), and the full live suite (25 minutes).
   A command in front is cut off at 10.
-- **The computer is shared**: one build and three test games at a time, over all threads. `build` and `up` wait for a place
-  and run below normal priority; never build another way beside them. `down` as soon as you stop testing.
+- **The computer is shared**: one build and four test games at a time, over all threads, and three while the user plays.
+  `build` and `up` wait for a place and run below normal priority; never build another way beside them. `down` as soon as you stop testing.
 - In a new worktree, first copy `native/target` and `native/mcp/target` from another one with `robocopy /E`: the first build
   then takes a minute. No edits to sources while a build runs.
 - Batch changes to the native interface. Each costs a rebuild and makes older libraries useless.

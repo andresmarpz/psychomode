@@ -48,8 +48,10 @@ async function call(name, args = {}) {
 }
 const text = async (name, args) => (await call(name, args)).text
 
-/** Beside the player's own game this computer has room for so many test games and builds, of all copies together. */
-const ROOM = { game: +(process.env.PSYCHOMODE_GAMES ?? 3), build: 1 }
+/** This computer has room for so many test games and builds, of all copies together; for one game less while the player plays. */
+const ROOM = { game: +(process.env.PSYCHOMODE_GAMES ?? 4), build: 1 }
+/** Whether the player's own game runs. Test games and Gradle are java.exe. When it can't be told, it does. */
+const playing = () => { try { return windows && /javaw\.exe/i.test(execFileSync('tasklist', ['/FI', 'IMAGENAME eq javaw.exe', '/NH'], { windowsHide: true }).toString()) } catch { return true } }
 const alive = (pid) => { try { return process.kill(pid, 0) } catch { return false } }
 const places = (kind) => Array.from({ length: ROOM[kind] }, (_, i) => join(tmpdir(), 'psychomode-slots', `${kind}-${i}.json`))
 const holder = (file) => { try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return null } }
@@ -82,7 +84,9 @@ async function turn(kind, dir, ticket) {
   for (let told = false; ; told = true) {
     try { utimesSync(join(dir, ticket), new Date(), new Date()) } catch { writeFileSync(join(dir, ticket), root) }
     const before = waiting(kind).indexOf(ticket)
-    if (before <= 0) for (const file of places(kind)) {
+    const free = places(kind)
+    if (before <= 0 && kind === 'game' && free.length > 1 && playing()) free.pop()
+    if (before <= 0) for (const file of free) {
       const by = holder(file)
       if (by && by.root !== root && !alive(by.pid) && !(kind === 'game' && plays(by.root))) {
         // Looking for its game takes a second or more, and someone else may have the place by now.
