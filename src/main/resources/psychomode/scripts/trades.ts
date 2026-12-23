@@ -1,5 +1,5 @@
 // @library
-// What librarians sell and how likely it is, stalls for villagers, and a way for rails. It never asks the game anything,
+// What librarians sell and how likely it is, and stalls for villagers. It never asks the game anything,
 // so it also runs outside of it; hall.ts gives it what there is.
 
 // ---------- books ----------
@@ -71,80 +71,73 @@ export const heldBy = <V extends { offers: Offer[] }>(w: Want, all: V[]) => {
 // ---------- stalls ----------
 
 interface Place { x: number; y: number; z: number }
-/** `cell` is where the villager stands, `front` the way in, which is shut in the end. */
-export interface Stall { cell: Place; lectern: Place; front: Place; torch: Place; walls: Place[] }
+/**
+ * `cell` is where the villager stands, `gate` the way in. While he comes a block stands at `stopper`, before the
+ * lectern: then the cell is the only place from which he reaches it.
+ */
+export interface Stall { cell: Place; lectern: Place; gate: Place; stopper: Place; torch: Place; walls: Place[] }
 export type Side = 'north' | 'south' | 'east' | 'west'
-const TO: Record<Side, [number, number]> = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] }
+export const TO: Record<Side, [number, number]> = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] }
+export const BACK: Record<Side, Side> = { north: 'south', south: 'north', east: 'west', west: 'east' }
+/** A row of stalls: its first corner, where it is open to, and how many. */
+export interface Row { at: Place; open: Side; count: number }
 /** How long a row is: a wall, then two cells with their lecterns between them, and so on. */
 export const long = (count: number) => Math.floor(count / 2) * 5 + (count % 2) * 3 + 1
 
 /**
  * A row of stalls, open to one side, two and two with their lecterns side by side, so that one can see to both from
  * between them. The lectern stands beside the villager: he reaches it and no other, and where it was he can't get out,
- * as there is a block above. Over the front one sees his face.
+ * as there is a block above. Over the gate one sees his face, and he can't jump it. Every block has one before it in
+ * the list, or the floor, to be put against.
  */
-export function row(at: Place, open: Side, count: number): Stall[] {
+export function row({ at, open, count }: Row): Stall[] {
   const [fx, fz] = TO[open], [rx, rz] = [-fz, fx], out: Stall[] = []
   const p = (right: number, up: number, front: number) => ({ x: at.x + rx * right + fx * front, y: at.y + up, z: at.z + rz * right + fz * front })
   for (let i = 0; i < count; i++) {
     // The second of two is the first in a mirror.
     const pair = Math.floor(i / 2) * 5, second = i % 2 === 1, cell = pair + (second ? 4 : 1), lectern = pair + (second ? 3 : 2), wall = pair + (second ? 5 : 0), last = i === count - 1 && !second
-    const column = (r: number) => [p(r, 0, 0), p(r, 1, 0)]
+    const column = (r: number, front = 0) => [p(r, 0, front), p(r, 1, front)]
     out.push({
-      cell: p(cell, 0, 0), lectern: p(lectern, 0, 0), front: p(cell, 0, 1), torch: p(wall, 0, 1),
-      walls: [...column(wall), p(cell, 0, -1), p(cell, 1, -1), p(lectern, 0, -1), p(lectern, 1, 0), p(cell, 2, 0), ...(last ? column(lectern + 1) : [])],
+      cell: p(cell, 0, 0), lectern: p(lectern, 0, 0), gate: p(cell, 0, 1), stopper: p(lectern, 0, 1), torch: p(wall, 0, 1),
+      walls: [...column(wall), ...column(cell, -1), ...column(lectern, -1), p(lectern, 1, 0), ...(last ? column(lectern + 1) : [])],
     })
   }
   return out
 }
 /** All a row takes, with the way in front of it: what has to be free, and what has to be floor. */
-export function footprint(at: Place, open: Side, count: number, aisle = 3) {
+export function footprint({ at, open, count }: Row, aisle = 3) {
   const [fx, fz] = TO[open], [rx, rz] = [-fz, fx], free: Place[] = [], floor: Place[] = []
-  for (let r = 0; r < long(count); r++) for (let f = -1; f <= aisle; f++) {
+  // The way first: that is where most places fail.
+  for (let r = 0; r < long(count); r++) for (let f = aisle; f >= -1; f--) {
     const x = at.x + rx * r + fx * f, z = at.z + rz * r + fz * f
     floor.push({ x, y: at.y - 1, z })
     for (let up = 0; up < 3; up++) free.push({ x, y: at.y + up, z })
   }
   return { free, floor }
 }
-
-// ---------- rails ----------
-
 /**
- * A way for rails from one block to another, both on it: up and down only straight on, few turns, and none beside another
- * part of itself, as they would join there. Null when there is none.
+ * Where a row fits: the longest one of up to so many stalls, and of those the one nearest to `near`. `what` tells free
+ * from floor and all else. `kept` are places that have to stay open, such as the way before other stalls.
  */
-export function railway(from: Place, to: Place, free: (x: number, y: number, z: number) => boolean, most = 4000): Place[] | null {
-  interface Node { x: number; y: number; z: number; d: number; slope: number; cost: number; far: number; back: Node | null }
-  const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]]
-  const open: Node[] = [{ ...from, d: -1, slope: 0, cost: 0, far: 0, back: null }], best = new Map<string, number>()
-  for (let n = 0; open.length && n < most; n++) {
-    let k = 0
-    for (let i = 1; i < open.length; i++) if (open[i].cost + open[i].far < open[k].cost + open[k].far) k = i
-    const [at] = open.splice(k, 1)
-    if (at.x === to.x && at.y === to.y && at.z === to.z && !at.slope) {
-      const out: Place[] = []
-      for (let i: Node | null = at; i; i = i.back) out.unshift({ x: i.x, y: i.y, z: i.z })
-      return out
-    }
-    DIRS.forEach(([dx, dz], d) => {
-      if (at.d >= 0 && (d + 2) % 4 === at.d) return
-      // A slope goes straight on at both ends.
-      if (at.slope && d !== at.d) return
-      for (const dy of [0, 1, -1]) {
-        if (dy && at.d >= 0 && d !== at.d) continue
-        const x = at.x + dx, y = at.y + dy, z = at.z + dz
-        if (!free(x, y, z)) continue
-        // Not beside itself.
-        let beside = false
-        for (let b = at.back; b && !beside; b = b.back) beside = Math.abs(b.x - x) + Math.abs(b.z - z) <= 1 && Math.abs(b.y - y) <= 1
-        if (beside) continue
-        const cost = at.cost + 1 + (at.d >= 0 && d !== at.d ? 1.5 : 0) + (dy ? 1 : 0), key = `${x} ${y} ${z} ${d} ${dy}`
-        if ((best.get(key) ?? Infinity) <= cost) continue
-        best.set(key, cost)
-        open.push({ x, y, z, d, slope: dy, cost, far: Math.abs(to.x - x) + Math.abs(to.z - z), back: at })
+export async function findRow(area: { from: Place; to: Place }, most: number, near: Place, what: (x: number, y: number, z: number) => 'free' | 'floor' | 'other', kept: Set<string>, pause: () => unknown): Promise<Row | null> {
+  const { from, to } = area, within = (p: Place) => p.x >= from.x && p.x <= to.x && p.z >= from.z && p.z <= to.z && p.y <= to.y
+  for (let count = most; count > 0; count--) {
+    let best: Row | null = null, least = Infinity
+    for (let y = from.y; y <= to.y - 2; y++) for (let x = from.x; x <= to.x; x++) {
+      for (let z = from.z; z <= to.z; z++) for (const open of Object.keys(TO) as Side[]) {
+        if (what(x, y, z) !== 'free' || what(x, y - 1, z) !== 'floor') break
+        const all = { at: { x, y, z }, open, count }, [fx, fz] = TO[open], half = (long(count) - 1) / 2
+        const far = Math.hypot(x - fz * half - near.x, y - near.y, z + fx * half - near.z)
+        if (far >= least) continue
+        const { free, floor } = footprint(all)
+        if (!free.every((p) => within(p) && what(p.x, p.y, p.z) === 'free') || !floor.every((p) => what(p.x, p.y, p.z) === 'floor')) continue
+        if (row(all).some((s) => [...s.walls, s.cell, s.gate, s.lectern, s.stopper, s.torch].some((p) => kept.has(`${p.x} ${p.y} ${p.z}`)))) continue
+        best = all
+        least = far
       }
-    })
+      if (x % 16 === 0) await pause()
+    }
+    if (best) return best
   }
   return null
 }

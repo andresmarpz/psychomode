@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { LEVELS, UNSOLD, chance, footprint, heldBy, parseWants, railway, rolls, row, type Offer, type Side } from '../../main/resources/psychomode/scripts/trades.ts'
+import { LEVELS, UNSOLD, chance, findRow, footprint, heldBy, long, parseWants, rolls, row, type Offer, type Side } from '../../main/resources/psychomode/scripts/trades.ts'
 import { dice } from './game.ts'
 
 test('reads wishes', () => {
@@ -37,35 +37,42 @@ test('knows the odds', () => {
   }
 })
 
+const key = (p: { x: number; y: number; z: number }) => `${p.x} ${p.y} ${p.z}`
 test('stalls keep villagers in and lecterns apart', () => {
   for (const open of ['north', 'south', 'east', 'west'] as Side[]) for (const count of [1, 2, 3, 4, 7]) {
-    const stalls = row({ x: 10, y: 64, z: -5 }, open, count), key = (p: { x: number; y: number; z: number }) => `${p.x} ${p.y} ${p.z}`
-    const solid = new Set(stalls.flatMap((s) => [...s.walls, s.front]).map(key)), lecterns = stalls.map((s) => s.lectern)
+    const one = { at: { x: 10, y: 64, z: -5 }, open, count }, stalls = row(one)
+    const solid = new Set(stalls.flatMap((s) => s.walls).map(key)), gates = new Set(stalls.map((s) => key(s.gate))), lecterns = stalls.map((s) => s.lectern), { free } = footprint(one)
     for (const s of stalls) {
-      // Around the cell nothing two blocks high is open, also when the lectern is gone.
-      for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) assert.ok([0, 1].some((up) => solid.has(key({ x: s.cell.x + x, y: s.cell.y + up, z: s.cell.z + z }))), open)
-      assert.ok(!solid.has(key(s.cell)) && !solid.has(key({ ...s.cell, y: s.cell.y + 1 })) && !solid.has(key(s.lectern)) && solid.has(key({ ...s.cell, y: s.cell.y + 2 })))
+      for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const [low, high] = [0, 1].map((up) => key({ x: s.cell.x + x, y: s.cell.y + up, z: s.cell.z + z }))
+        // A wall of two, the gate, or where the lectern is a hole that is too low for him.
+        assert.ok(gates.has(low) || solid.has(high) && (solid.has(low) || low === key(s.lectern)), `${open} ${count} ${low}`)
+      }
+      assert.ok([s.cell, { ...s.cell, y: s.cell.y + 1 }, s.lectern, s.gate, { ...s.gate, y: s.gate.y + 1 }, s.stopper, s.torch].every((p) => !solid.has(key(p))))
       const far = (l: typeof s.cell) => Math.abs(l.x - s.cell.x) + Math.abs(l.y - s.cell.y) + Math.abs(l.z - s.cell.z)
       assert.deepEqual(lecterns.filter((l) => far(l) <= 1), [s.lectern])
-      for (const l of lecterns) assert.ok(solid.has(key({ ...l, y: l.y + 1 })) || l !== s.lectern)
-      // His face and the lectern are open to the front.
-      for (const p of [{ ...s.front, y: s.front.y + 1 }, s.torch]) assert.ok(!solid.has(key(p)))
-      const { free } = footprint({ x: 10, y: 64, z: -5 }, open, count)
-      assert.ok([...s.walls, s.cell, s.lectern, s.front, s.torch].every((p) => free.some((f) => key(f) === key(p))))
+      assert.ok([...s.walls, s.cell, s.lectern, s.gate, s.stopper, s.torch].every((p) => free.some((f) => key(f) === key(p))))
+      // Each block has something to be put against, without the lectern.
+      const there = new Set<string>()
+      for (const w of s.walls) {
+        assert.ok(w.y === 64 || [[1, 0, 0], [-1, 0, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].some(([x, y, z]) => there.has(key({ x: w.x + x, y: w.y + y, z: w.z + z }))), key(w))
+        there.add(key(w))
+      }
     }
+    assert.equal(solid.size, stalls.flatMap((s) => s.walls).length - 2 * Math.floor((count - 1) / 2), 'only the walls between two pairs are shared')
   }
 })
 
-test('finds a way for rails', () => {
-  const walls = new Set(['3 0 -1', '3 0 0', '3 0 1', '3 0 2'])
-  const free = (x: number, y: number, z: number) => Math.abs(x) < 12 && Math.abs(z) < 12 && (x < 6 ? y === 0 : y === 1) && !walls.has(`${x} ${y} ${z}`)
-  const way = railway({ x: 0, y: 0, z: 0 }, { x: 9, y: 1, z: 0 }, free)!
-  assert.ok(way && way.length < 20, JSON.stringify(way))
-  way.forEach((p, i) => {
-    const a = way[i - 1], b = way[i + 1]
-    if (a) assert.equal(Math.abs(a.x - p.x) + Math.abs(a.z - p.z), 1)
-    if (a && b && (a.y !== p.y || b.y !== p.y)) assert.ok(a.x + b.x === 2 * p.x && a.z + b.z === 2 * p.z, 'straight on at a slope')
-    for (const [j, o] of way.entries()) if (Math.abs(i - j) > 1) assert.ok(Math.abs(o.x - p.x) + Math.abs(o.z - p.z) > 1, 'not beside itself')
-  })
-  assert.equal(railway({ x: 0, y: 0, z: 0 }, { x: 30, y: 0, z: 0 }, free), null)
+test('finds room for a row', async () => {
+  const area = { from: { x: 0, y: 63, z: 0 }, to: { x: 20, y: 68, z: 9 } }, pillar = new Set(['10 64 5'])
+  const what = (x: number, y: number, z: number) => y <= 63 ? 'floor' : pillar.has(`${x} ${y} ${z}`) ? 'other' : 'free'
+  const first = (await findRow(area, 8, { x: 10, y: 64, z: 0 }, what, new Set(), () => {}))!
+  assert.ok(first && first.count >= 6, JSON.stringify(first))
+  const taken = new Set(row(first).flatMap((s) => [...s.walls, s.cell, s.gate, s.lectern, s.torch]).map(key)), way = new Set(footprint(first).free.map(key).filter((k) => !taken.has(k)))
+  assert.ok(!footprint(first).free.some((p) => pillar.has(key(p))))
+  const next = await findRow(area, 8, { x: 10, y: 64, z: 0 }, (x, y, z) => taken.has(`${x} ${y} ${z}`) ? 'other' : what(x, y, z), way, () => {})
+  if (next) for (const s of row(next)) for (const p of [...s.walls, s.cell, s.gate]) assert.ok(!taken.has(key(p)) && !way.has(key(p)))
+  assert.equal(await findRow({ from: area.from, to: { x: 3, y: 68, z: 3 } }, 4, area.from, what, new Set(), () => {}), null)
+  assert.equal(long(1), 4)
+  assert.equal(long(4), 11)
 })
