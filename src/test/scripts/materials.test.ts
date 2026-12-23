@@ -72,6 +72,27 @@ test('touches nothing outside of the areas, nor where it is told to keep out', a
   assert.ok(g.stored().cobblestone >= 55, tail(g))
 })
 
+test('comes back for its things after a death, also when it is cut off then', async () => {
+  for (let seed = 1; seed <= +(process.env.SEEDS ?? 40); seed++) {
+    const d = dice(seed), some = (n: number) => Math.floor(d() * n)
+    const g = base([{ oak_log: 90, cobblestone: 100 }, { raw_iron: 40, coal: 9 }, {}, {}, {}])
+    const before = g.count('iron_axe')
+    let cuts = 0
+    g.dies = 40 + some(2500)
+    while (!(await g.run('materials.ts', { ...OPTIONS, items: '2 hopper, 30 glass, 40 smooth_stone' }, cuts < 5 ? 50 + some(900) : Infinity))) { cuts++; if (g.dies === Infinity && some(4) === 0) g.dies = g.time + some(900) }
+    const s = g.stored()
+    assert.ok(before === 1 && s.hopper >= 2 && s.glass >= 30 && s.smooth_stone >= 40, `seed ${seed} ${JSON.stringify(s)}\n${tail(g)}`)
+    clean(g)
+  }
+})
+
+test('says so when it cannot get to the chests', async () => {
+  const g = base([{ oak_log: 10 }])
+  g.fill({ x: 1, y: 1, z: -5 }, { x: 60, y: 6, z: 30 }, 'stone'); g.fill({ x: -5, y: 1, z: -5 }, { x: 0, y: 6, z: 30 }, 'stone')
+  g.box(0, 1, 0, 'chest[type=single]', { oak_log: 10 }); g.me = { x: 0.5, y: 40, z: 0.5 }
+  await assert.rejects(g.run('materials.ts', { ...OPTIONS, items: '4 oak_planks' }), { name: 'NoWay' })
+})
+
 test('can be cut off at any moment, again and again, and still gets there', async () => {
   for (let seed = 1; seed <= +(process.env.SEEDS ?? 40); seed++) {
     const d = dice(seed), some = (n: number) => Math.floor(d() * n)

@@ -177,7 +177,22 @@ const noted = async (cs: Chest[], act?: (c: Chest) => unknown) => {
     if (act) memory.set(place(c), { ...c, seen: 0 })
     try { await act?.(c) } finally { note(c) }
   })
-  for (const c of failed) lost.add(key(c))
+  await unreached(failed)
+}
+
+/** Leaves out what could not be got at in this run. When that is all there is, there is no use in going on. */
+async function unreached(places: Pos[]) {
+  if (!places.length) return
+  for (const p of places) lost.add(key(p))
+  const rest = reachable()
+  try {
+    if (!rest.length) throw fail('NoPath', '')
+    await player.goTo(rest, { see: true, minutes: 3 })
+  } catch (error) {
+    if (error.name !== 'NoPath') throw error
+    const { x, y, z } = player.state().block
+    throw fail('NoWay', `there is no way to the storage areas from ${x} ${y} ${z}; bring me there and start again`)
+  }
 }
 
 /** Looks into the chests that are not known, or were seen longer ago than some minutes. */
@@ -186,7 +201,7 @@ export async function survey(minutes = 30, show: (text: string) => void = () => 
   const old = reachable().filter((c) => c.seen < now() - minutes * 60)
   let n = 0
   const step = () => show(`looking into chest ${++n} of ${old.length}`)
-  for (const c of await visit(old, (c) => { step(); note(c) })) lost.add(key(c))
+  await unreached(await visit(old, (c) => { step(); note(c) }))
   return old.length
 }
 
@@ -375,7 +390,7 @@ interface Oven extends Pos { block: string; id: string; count: number; since: nu
 const OVENS = ['furnace']
 const oven = (p: Pos) => `furnace ${player.state().dimension} ${key(p)}`
 /** Furnaces that cook for a job. */
-const cooking = (): Oven[] => { const all = memory.get(), { dimension } = player.state(); return Object.keys(all).filter((k) => k.startsWith(`furnace ${dimension} `)).map((k) => all[k]) }
+const cooking = (): Oven[] => { const all = memory.get(), { dimension } = player.state(); return Object.keys(all).filter((k) => k.startsWith(`furnace ${dimension} `)).map((k) => all[k]).filter((o) => !lost.has(key(o))) }
 const done = (o: Oven) => now() >= o.since + o.count * 10 + 1
 const inOvens = () => { const out: Count = {}; for (const o of cooking()) add(out, o.id, o.count); return out }
 
@@ -394,8 +409,8 @@ async function empty(from: Oven[]) {
     if (raw || n < ready) memory.set(oven(o), { ...o, count: raw + ready - n, since: now() })
     else memory.set(oven(o))
   })
-  // One that is gone, or that somebody closed in, is given up.
-  for (const o of failed) if (world.loaded(o)) memory.set(oven(o))
+  for (const o of failed) if (world.loaded(o) && !world.is(o, 'furnace')) memory.set(oven(o))
+  await unreached(failed)
 }
 
 const burns = (id: string) => FUELS[id] ?? (id.endsWith('_planks') ? 1.5 : 0)
@@ -407,18 +422,21 @@ async function cook(step: Step, there: Count, free: Pos[]) {
   const raw = Object.keys(step.uses).filter((id) => id !== fuel && !burns(id) && there[id] > 0)
   if (!fuel || !raw.length) return 0
   const id = raw[0], each = burns(fuel)
-  let n = Math.min(step.uses[id], there[id], free.length * 64, Math.max(1, inventory.free() - 2) * stackOf(id), Math.floor(there[fuel] * each))
+  // As many as a fuel cooks to the end: two planks do three.
+  const unit = each === 1.5 ? 3 : each > 16 ? 8 : each
+  let n = Math.min(step.uses[id], there[id], free.length * Math.floor(64 / unit) * unit, Math.max(1, inventory.free() - 2) * stackOf(id), Math.floor(there[fuel] * each))
   if (n <= 0) return 0
-  const used = Math.min(free.length, Math.ceil(n / 8)), share = Math.min(64, Math.ceil(n / used / 8) * 8)
-  const parts: number[] = []
+  // The same for each furnace, so that all are done together; what is over goes to the one with the least.
+  const units = Math.floor(n / unit), used = Math.min(free.length, Math.ceil(n / unit)), parts: number[] = []
+  for (let i = 0; i < used; i++) parts.push((Math.floor(units / used) + (i < units % used ? 1 : 0)) * unit)
+  parts[used - 1] += n - units * unit
   let fuels = 0
-  for (let left = n; left > 0 && parts.length < used;) {
-    const part = Math.min(left, share), f = Math.ceil(part / each)
-    if (fuels + f > there[fuel]) break
-    parts.push(part)
+  parts.splice(0, parts.length, ...parts.filter((part) => {
+    const f = Math.ceil(part / each)
+    if (fuels + f > there[fuel]) return false
     fuels += f
-    left -= part
-  }
+    return part > 0
+  }))
   n = parts.reduce((a, b) => a + b, 0)
   const have = carried()
   await take({ [id]: n - (have[id] ?? 0), [fuel]: fuels - (have[fuel] ?? 0) })
@@ -435,7 +453,7 @@ async function cook(step: Step, there: Count, free: Pos[]) {
     if (k !== part) memory.set(oven(o), k ? { ...mine, count: k } : undefined)
     cooks += k
   })
-  failed.forEach((o) => lost.add(key(o)))
+  await unreached(failed)
   return cooks
 }
 
@@ -452,7 +470,7 @@ async function workbench() {
       return async () => {}
     } catch (error) {
       if (!LOST.includes(error.name)) throw error
-      near.forEach((t) => lost.add(key(t)))
+      await unreached(near)
     }
   }
   if (!inventory.count('crafting_table')) await inventory.craft('crafting_table', 1)
@@ -573,7 +591,17 @@ export class Getter {
   }
 
   /** Looks around, and says what there is to do. */
-  async look(minutes = 30) {
+  async look(minutes = 30): Promise<Plan> {
+    for (let deaths = 0; ; deaths++) {
+      try {
+        await this.job.revive()
+        return await this.around(minutes)
+      } catch (error) {
+        if (!this.job.dead() || deaths > 3) throw error
+      }
+    }
+  }
+  private async around(minutes: number) {
     this.job.show('looking around')
     if (!areas('storage').length) throw fail('NoArea', 'mark a storage area first, with the script Areas')
     await survey(minutes, (text) => this.job.show(text))
@@ -744,8 +772,9 @@ export class Getter {
 
   /** Gets it all. Returns what is still missing. */
   async run(): Promise<Plan> {
-    for (let failures = 0; ;) {
+    for (let failures = 0, deaths = 0; ;) {
       try {
+        if (await this.job.revive() && ++deaths > 3) throw fail('Died', 'died again and again; make it safer there first')
         const needs = this.needs(), p = await this.plan(), ready = cooking().filter(done)
         const goods = this.job.goods(), full = inventory.free() < 8 && total(goods) > 0
         if (full) await this.store()
@@ -765,7 +794,7 @@ export class Getter {
         } else return p
         failures = 0
       } catch (error) {
-        if (await this.job.revive()) continue
+        if (this.job.dead()) continue
         if (!LOST.includes(error.name) || ++failures > 4) throw error
         this.job.warn(`${error.name}: ${error.message}`)
         container.close()
@@ -780,6 +809,10 @@ export class Getter {
 export interface JobRecord { script: string; args: Record<string, any>; state: 'running' | 'done' | 'failed'; note: string; progress: number; began: number; changed: number; 
   /** What of the things carried is the player's; all that comes on top is the job's. */
   own: Count
+  /** Armor and what is in the other hand. */
+  worn: { slot: number; kind: string; count: number }[]
+  /** Where the character died, until it has been back there. */
+  died?: Pos & { dimension: string }
 }
 
 /** A job that goes on where it was when it is started again with the same options. */
@@ -787,17 +820,21 @@ export class Job {
   readonly script: string
   private record: JobRecord
   private saved = 0
-  private died: Pos | null = null
 
   constructor(script: string) {
     this.script = script
     const before = memory.get(`job ${script}`) as JobRecord | undefined
     const same = before && before.state === 'running' && JSON.stringify(before.args) === JSON.stringify(args)
     // Stopped a moment ago, it still knows what is whose. Later on, all that is carried is the player's.
-    const own = before && before.state === 'running' && now() - before.changed < 600 ? before.own : carried()
-    this.record = { script, args, state: 'running', note: '', progress: 0, began: same ? before.began : now(), changed: now(), own }
-    on('death', (at) => { this.died = at })
+    const { own, worn, died } = before && before.state === 'running' && now() - before.changed < 600 ? before : { own: carried(), worn: this.wears(), died: undefined }
+    this.record = { script, args, state: 'running', note: '', progress: 0, began: same ? before.began : now(), changed: now(), own, worn, died }
+    on('death', (at) => {
+      this.record.died = { ...at, dimension: player.state().dimension }
+      if (this.saved) this.save()
+    })
   }
+
+  private wears = () => inventory.items().filter((i) => i.slot >= 36).map((i) => ({ slot: i.slot, kind: kind(i), count: i.count }))
 
   private save() {
     this.goods()
@@ -825,27 +862,46 @@ export class Job {
   goods() {
     const have = carried(), { own } = this.record
     // What the player ate or the job used up of theirs is gone.
-    if (!this.died && !player.state().dead) for (const id in own) if ((have[id] ?? 0) < own[id]) own[id] = have[id] ?? 0
+    if (!this.dead()) {
+      for (const id in own) if ((have[id] ?? 0) < own[id]) own[id] = have[id] ?? 0
+      this.record.worn = this.wears()
+    }
     return minus(have, own)
   }
 
-  /** After a death: comes back, and fetches its things. False when the character is alive. */
+  /** Whether it died and was not back there yet. */
+  dead = () => !!this.record.died || player.state().dead
+
+  /** After a death: comes back, and fetches its things. False when there was none. */
   async revive() {
-    if (!this.died && !player.state().dead) return false
-    const at = this.died ?? player.pos()
+    if (!this.dead()) return false
+    const at = this.record.died ?? { ...player.pos(), dimension: player.state().dimension }
+    this.record.died = at
     this.show('died; going back for the things')
     await tick(20)
     if (player.state().dead) player.respawn()
     await until(() => !player.state().dead, 200)
-    this.died = null
     await tick(20)
     try {
+      if (player.state().dimension !== at.dimension) throw fail('NoPath', '')
       await player.goTo(at, { reach: 3, minutes: 4 })
       await pickUp('*', 10)
     } catch (error) {
       if (!LOST.includes(error.name)) throw error
       this.warn(`could not get back to ${Math.round(at.x)} ${Math.round(at.y)} ${Math.round(at.z)}, where the things are`)
     }
+    // What was worn goes on again; where that does not work it is still the player's.
+    const { worn, own } = this.record
+    for (const w of worn) {
+      const there = inventory.items().find((i) => i.slot < 36 && kind(i) === w.kind)
+      if (!there) continue
+      try { if (w.slot === 40) inventory.swap(there.slot, 40); else inventory.wear(there.slot) } catch { /* stays where it is */ }
+      await tick(3)
+      const n = Math.min(w.count, minus(carried(), own)[w.kind] ?? 0)
+      if (n) add(own, w.kind, n)
+    }
+    delete this.record.died
+    if (this.saved) this.save()
     return true
   }
 

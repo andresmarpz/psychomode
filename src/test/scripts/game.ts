@@ -50,6 +50,11 @@ export class Game {
   time = 0
   /** Ticks at which the run is cut off. */
   cut = Infinity
+  /** Tick at which the character dies, and where it comes back. */
+  dies = Infinity
+  spawn: Pos = { x: 10.5, y: 1, z: 8.5 }
+  dead = false
+  private mourners: ((at: Pos) => void)[] = []
   /** By a number for each place, as they are looked at a lot. */
   blocks = new Map<number, string>()
   boxes = new Map<string, Box>()
@@ -112,8 +117,17 @@ export class Game {
     for (let i = 0; i < ticks; i++) {
       this.time++
       for (const b of this.boxes.values()) if (b.type === 'furnace') this.cook(b)
+      if (this.time >= this.dies) this.die()
       if (this.time >= this.cut) return this.cutOff()
     }
+  }
+  private die() {
+    this.dies = Infinity
+    this.dead = true
+    this.open = null
+    this.log.push(`${String(this.time).padStart(6)} *** dies`)
+    this.inventory.forEach((s, i) => { if (s) this.drops.push({ ...whole(this.me), id: this.next++, item: s }); this.inventory[i] = null })
+    for (const f of this.mourners) f({ ...this.me })
   }
   private cook(b: Box) {
     if (b.fire > 0) b.fire--
@@ -131,9 +145,10 @@ export class Game {
     else b.slots[2] = { id: recipe.id, count: 1 }
   }
   /** Something that takes time; when the run is cut off it never comes back. */
-  private async takes<T>(ticks: number, fn: () => T): Promise<T> {
+  private async takes<T>(ticks: number, fn: () => T, idle = false): Promise<T> {
     if (this.time >= this.cut) return new Promise(() => {})
     this.pass(ticks)
+    if (this.dead && !idle && this.time < this.cut) throw error('Died')
     if (this.time >= this.cut) return new Promise(() => {})
     if (this.time > this.walls) throw new Error(`still not done after ${this.time} ticks: ${this.status}`)
     await null
@@ -182,9 +197,9 @@ export class Game {
     return {
       args,
       ticks: () => game.time,
-      tick: (n = 1) => game.takes(n, () => { game.collect(); return game.time }),
-      until: async (test: () => any, n = 200) => { for (let i = 0; ; i++) { const v = await test(); if (v) return v; if (i >= n) return null; await game.takes(1, () => 0) } },
-      on: () => () => {},
+      tick: (n = 1) => game.takes(n, () => { if (!game.dead) game.collect(); return game.time }, true),
+      until: async (test: () => any, n = 200) => { for (let i = 0; ; i++) { const v = await test(); if (v) return v; if (i >= n) return null; await game.takes(1, () => 0, true) } },
+      on: (event: string, f: (at: Pos) => void) => { if (event === 'death') game.mourners.push(f); return () => {} },
       region: (a: Pos, b: Pos) => {
         const size = { x: b.x - a.x + 1, y: b.y - a.y + 1, z: b.z - a.z + 1 }, palette: string[] = [], index = new Map<string, number>(), data = new Int32Array(size.x * size.y * size.z)
         for (let y = 0, i = 0; y < size.y; y++) for (let z = 0; z < size.z; z++) for (let x = 0; x < size.x; x++, i++) {
@@ -200,8 +215,9 @@ export class Game {
         set: (k: string, v?: any) => { if (game.time >= game.cut) return; if (v === undefined) delete game.memory[k]; else game.memory[k] = JSON.parse(JSON.stringify(v)) },
       },
       player: {
-        state: () => ({ ...game.me, block: whole(game.me), yaw: 0, pitch: 0, health: 20, food: 20, dead: false, dimension: 'overworld', sneaking: false }),
+        state: () => ({ ...game.me, block: whole(game.me), yaw: 0, pitch: 0, health: 20, food: 20, dead: game.dead, dimension: 'overworld', sneaking: false }),
         pos: () => ({ ...game.me }),
+        respawn: () => { game.dead = false; game.me = { ...game.spawn } },
         goTo: async (to: any, o: any = {}) => {
           const all = [to].flat().map((t: any) => t.y === undefined ? { ...t, y: 1 } : t)
           const found = all.map((t: Pos) => game.stand(t, o.reach ?? (o.see || o.build ? 3 : 1.5))).filter((s: any) => !!s).sort((a: any, b: any) => a.far - b.far)[0] as { at: Pos; far: number } | undefined
@@ -306,6 +322,7 @@ export class Game {
   /** Runs a script to its end, or until it is cut off after so many ticks. False when it was. */
   async run(script: string, args: Record<string, any>, ticks = Infinity) {
     this.open = null
+    this.mourners = []
     this.cut = this.time + ticks
     this.walls = this.time + 40_000
     this.log.push(`------ ${script}`)
