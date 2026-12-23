@@ -1,0 +1,50 @@
+// The panel and the settings, by what is on the screen.
+// @internals
+// @background
+import { arena, check, command, done } from './test/check.ts'
+import { click, key, open, press, shown } from './test/screen.ts'
+
+const mc = java.type('net.minecraft.client.Minecraft').getInstance()
+const mod = java.type('dev.psychomode.Psychomode'), Keys = java.type('net.minecraft.client.KeyMapping')
+const J = java.type('com.mojang.blaze3d.platform.InputConstants').KEY_J as number
+const is = (name: string) => !!open() && open().getClass().getSimpleName() === name
+
+await arena()
+await check('its key opens it', async () => { command('dev key j 2'); return await until(() => is('ScriptsScreen'), 20) === true })
+await check('it lists the scripts', () => { const s = shown(); return s.filter((t) => t === 'Run').length > 3 || s })
+await check('the same key closes it', async () => { const used = key(J); await tick(2); return used && !open() || [used, `${open()}`] })
+await check('a name with a j can be searched for', async () => {
+  command('dev key j 2')
+  await until(() => is('ScriptsScreen'), 20)
+  const before = shown().length
+  await press('Search')
+  key(J)
+  command('dev type jobs')
+  await tick(3)
+  const s = shown()
+  return is('ScriptsScreen') && s.includes('Run') && s.length < before || s
+})
+await check('settings', async () => { await press('Settings'); return is('SettingsScreen') && shown().some((t) => t.startsWith('Controls')) || shown() })
+await check('a key that does two things is shown', async () => {
+  const other = mc.options.keyAdvancements, before = java.get(other, 'key')
+  const text = () => shown().find((t) => t.startsWith('Controls')) ?? ''
+  const alone = text()
+  other.setKey(java.get(mod.handKey(), 'key'))
+  Keys.resetMapping()
+  await press('Done')
+  await press('Settings')
+  const both = text()
+  other.setKey(before)
+  Keys.resetMapping()
+  return !alone.includes('[') && both.includes('[') || [alone, both]
+})
+await check('it leads to the key binds and back', () => {
+  // They pause the game, and with it this script: there and back without waiting.
+  click('Controls')
+  const there = is('KeyBindsScreen')
+  open().onClose()
+  return there && is('SettingsScreen') && !shown().find((t) => t.startsWith('Controls'))!.includes('[') || shown()
+})
+command('dev esc', 'dev esc')
+await tick(3)
+done()
