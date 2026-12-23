@@ -22,7 +22,17 @@ export async function error(fn: () => unknown) {
   return 'no error'
 }
 
-export const command = (...commands: string[]) => commands.forEach((c) => player.command(c))
+export const command = (...commands: string[]) => commands.forEach((c) => psychomodeDev.command(c))
+
+let mark = 0
+/** Waits until all commands so far have done their work and the game here knows it, however far away the server is. */
+export async function settled() {
+  const now = `settled ${++mark}`
+  command(`title @s actionbar "${now}"`)
+  if (!(await until(() => ui.hud().actionbar === now, 400))) throw new Error('the commands had no effect')
+  // The server tells of blocks and items at the end of its tick.
+  await tick(2)
+}
 
 /** An empty stone floor, 31 blocks wide with its middle at 200 100 200, and the player on it with only these things. */
 export async function arena(items: Record<string, number> = {}, mode = 'survival') {
@@ -30,8 +40,8 @@ export async function arena(items: Record<string, number> = {}, mode = 'survival
   // A command overtakes the closing of a menu, and what it changes then is lost to the client.
   await tick(3)
   command('difficulty peaceful')
-  await tick(2)
-  if (player.state().dead) { player.respawn(); await tick(20) }
+  await settled()
+  if (player.state().dead) { player.respawn(); await until(() => !player.state().dead, 200); await settled() }
   // Nothing to fall from or through until the floor is there: in a new world that takes a while.
   command('gamemode spectator', 'tp @s 200.5 101 200.5 0 0', 'difficulty peaceful', 'time set noon', 'weather clear', 'effect clear @s', 'clear @s')
   // The server refuses to fill what it has not loaded yet, and the client can't see that: again until the floor is there.
@@ -44,7 +54,8 @@ export async function arena(items: Record<string, number> = {}, mode = 'survival
   command('kill @e[type=!player,distance=..60]', 'gamerule advance_time false', 'effect give @s instant_health 1 10', 'effect give @s saturation')
   command('tp @s 200.5 101 200.5 0 0', `gamemode ${mode}`)
   for (const [id, n] of Object.entries(items)) command(`give @s ${id} ${n}`)
-  await tick(10)
+  await settled()
+  await tick(8)
   await until(() => player.state().onGround && Object.entries(items).every(([id, n]) => inventory.count(id) >= n), 60)
 }
 

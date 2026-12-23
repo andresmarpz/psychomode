@@ -17,8 +17,12 @@ import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.argument;
 import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LevelSettings;
@@ -59,6 +63,15 @@ public final class DevWorld implements ClientModInitializer {
 			})))
 			.then(literal("load").then(argument("name", StringArgumentType.word()).executes(c -> {
 				Checkpoints.load(StringArgumentType.getString(c, "name"), System.getProperty("psychomode.world", "psychotest").split(":")[0]);
+				return 1;
+			})))
+			.then(literal("join").then(argument("address", StringArgumentType.greedyString()).executes(c -> {
+				String address = StringArgumentType.getString(c, "address");
+				Minecraft mc = Minecraft.getInstance();
+				mc.schedule(() -> {
+					if (mc.level != null) mc.disconnectFromWorld(Component.literal("join"));
+					ConnectScreen.startConnecting(new TitleScreen(), mc, ServerAddress.parseString(address), new ServerData("test", address, ServerData.Type.OTHER), false, null);
+				});
 				return 1;
 			})))
 			.then(literal("esc").executes(c -> {

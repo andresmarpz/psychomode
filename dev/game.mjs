@@ -7,6 +7,7 @@
 //   node dev/game.mjs speed <times>               runs the game's clock faster, or with 1 as usual
 //   node dev/game.mjs save|load <name>            keeps the world, the player and what scripts remember, or goes back to it
 //   node dev/game.mjs checkpoints                 whether a load brings back all of it, after a new start of the game too
+//   node dev/game.mjs server [delay=150] [jitter=15]   takes the game to a server of its own, so many ms away and back
 //   node dev/game.mjs installed                   the same with the jar in build/libs, outside Gradle, beside copies of the
 //                                                 player's own mods; for the other commands set PSYCHOMODE_RUN=run/installed
 //   node dev/game.mjs down                        stops it, and no other game
@@ -16,7 +17,7 @@
 //   node dev/game.mjs status|stop [name]
 //   node dev/game.mjs shot <file.png>
 //   node dev/game.mjs proxy                       asks it through psychomode-mcp.exe, as agents do
-//   node dev/game.mjs test [speed=4] [name ...]   runs the scripts in dev/tests; each must end with ALL OK. What goes to
+//   node dev/game.mjs test [speed=4 | delay=150] [name ...]   runs the scripts in dev/tests; each must end with ALL OK. What goes to
 //                                                 main passes without speed too: long searches for a way take more ticks then
 import { execFileSync, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
@@ -25,6 +26,7 @@ import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { write as schematics } from './schematics.mjs'
+import { EULA, accepted, state, tell } from './server.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const installed = process.argv[2] === 'installed'
@@ -131,6 +133,7 @@ async function build(tasks) {
 
 async function down() {
   await quit()
+  await closeServer()
   give('game')
 }
 
@@ -141,6 +144,48 @@ async function quit() {
   for (let i = 0; i < 20 && games().length; i++) await wait(1000)
   for (const pid of games()) process.kill(pid, 'SIGKILL')
   for (let i = 0; i < 20 && games().length; i++) await wait(500)
+}
+
+/** The server's processes of this folder; what it wrote down may be of one long gone, whose number is another's now. */
+function serverProcesses() {
+  if (!windows) return []
+  const list = "$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_Process -Filter \"Name = 'java.exe' or Name = 'node.exe'\" | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"
+  const dir = join(run, 'server').toLowerCase()
+  return execFileSync('powershell', ['-NoProfile', '-Command', list], { maxBuffer: 1 << 26, windowsHide: true }).toString().split('\n')
+    .filter((l) => l.toLowerCase().includes(join(dir, 'server.jar')) || l.toLowerCase().includes(`server.mjs ${run.toLowerCase()}`)).map((l) => parseInt(l))
+}
+
+async function closeServer() {
+  if (!existsSync(join(run, 'server')) || !serverProcesses().length) return
+  await tell(run, { stop: true })
+  for (let i = 0; i < 30 && serverProcesses().length; i++) await wait(1000)
+  for (const pid of serverProcesses()) process.kill(pid, 'SIGKILL')
+}
+
+/** Starts the server if there is none, takes the game there, and puts so many milliseconds between them. */
+async function server({ delay = 0, jitter = Math.round(delay / 10) }) {
+  if (!accepted(run)) throw new Error(EULA(run))
+  if (!/ at -?\d/.test(await text('status'))) throw new Error('the game is in no world')
+  if (!await tell(run, { delay: 0 })) {
+    const out = openSync(join(run, 'server', 'host.log'), 'w')
+    spawn(process.execPath, [join(root, 'dev/server.mjs'), run], { detached: true, windowsHide: true, stdio: ['ignore', out, out] }).unref()
+    for (let i = 0; !await tell(run, { delay: 0 }); i++) {
+      if (i === 180) throw new Error(`the server does not start: ${readFileSync(join(run, 'server', 'host.log'), 'utf8').slice(-1000)}`)
+      await wait(1000)
+    }
+  }
+  const { address } = state(run)
+  const there = async () => (await text('run', { name: 'dev server', code: '// @background\nworld.info().server', wait: 5 }).catch(() => '')).includes(address)
+  if (!await there()) {
+    await text('run', { name: 'dev server', code: `// @background\nplayer.command('dev join ${address}')`, wait: 2 }).catch(() => {})
+    for (let i = 0; !await there(); i++) {
+      if (i === 60) throw new Error(`the game does not get into the server: ${readFileSync(join(run, 'server', 'server.log'), 'utf8').split('\n').slice(-5).join('\n')}`)
+      await wait(1000)
+    }
+    await wait(3000)
+  }
+  await tell(run, { delay, jitter })
+  console.log(`on the server, ${delay} ms away and up to ${jitter} more`)
 }
 
 /** The game runs beside whatever its developer does: no window, no pointer taken, no sound. */
@@ -381,7 +426,9 @@ n`)
 }
 
 async function test(words) {
-  const names = words.filter((w) => !w.startsWith('speed=')), times = +(words.find((w) => w.startsWith('speed='))?.slice(6) ?? 1)
+  const far = words.find((w) => w.startsWith('delay='))
+  if (far) await server({ delay: +far.slice(6) })
+  const names = words.filter((w) => !/^(speed|delay)=/.test(w)), times = +(words.find((w) => w.startsWith('speed='))?.slice(6) ?? 1)
   const tests = join(root, 'dev', 'tests')
   // The bundled scripts as they are now, without a new start.
   const bundled = join(root, 'src/main/resources/psychomode/scripts')
@@ -393,7 +440,7 @@ async function test(words) {
   for (const file of files) {
     // Each time, as a test may set the clock itself.
     await speed(times)
-    const name = `test ${file.slice(0, -3)}`, begun = Date.now()
+    const name = `test ${file.slice(0, -3).replace('/', ' ')}`, begun = Date.now()
     const gone = (e) => `the game is gone: ${e.cause ?? e}`
     let now = await text('run', { code: readFileSync(join(tests, file), 'utf8'), wait: 60, name }).catch(gone), out = now
     const runs = () => /^.*: (running|waiting|paused) after/.test(now)
@@ -422,6 +469,7 @@ const commands = {
   save: () => checkpoint('save', rest[0]),
   load: () => checkpoint('load', rest[0]),
   checkpoints: () => checkpoints(true),
+  server: () => server(Object.fromEntries(rest.map((w) => w.split('=')).map(([k, v]) => [k, +v]))),
   run: async () => console.log(await text('run', { code: readFileSync(rest[0], 'utf8'), wait: +(rest[1] ?? 60), name: 'test' })),
   script: async () => console.log(await text('run', { script: rest[0], args: JSON.parse(rest[1] ?? '{}'), wait: +(rest[2] ?? 60) })),
   watch: () => watch(rest[0], +(rest[1] ?? 600)),
@@ -432,7 +480,7 @@ const commands = {
   test: () => test(rest),
 }
 if (!commands[what]) {
-  console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 20).map((l) => l.slice(3)).join('\n'))
+  console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 21).map((l) => l.slice(3)).join('\n'))
   process.exit(what ? 1 : 0)
 }
 await commands[what]()

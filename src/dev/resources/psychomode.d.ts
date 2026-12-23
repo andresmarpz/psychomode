@@ -1,5 +1,9 @@
 /** Only in the debug game. */
 declare const psychomodeDev: {
+  /** As player.command, without its limit. */
+  command(command: string): void
+  /** Types into the console of the test server. */
+  console(command: string): void
   above(at: At, by?: number): { at: Pos; all: Pos[] }
   /** Always fails, with NoLuck when it gets a text. */
   fail(text?: string): never

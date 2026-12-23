@@ -1,10 +1,17 @@
 package dev.psychomode.dev;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import dev.psychomode.engine.ScriptError;
 import dev.psychomode.plugin.Registry;
 import dev.psychomode.plugin.ScriptPlugin;
+import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 
+import java.io.IOException;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -14,9 +21,35 @@ import java.util.concurrent.TimeUnit;
 public final class DevPlugin implements ScriptPlugin {
 	private CompletableFuture<Object> waiting;
 
+	/** Types into the console of the server that dev/server.mjs runs. */
+	private static void console(String command) {
+		try {
+			var state = JsonParser.parseString(Files.readString(Minecraft.getInstance().gameDirectory.toPath().resolve("server/state.json"))).getAsJsonObject();
+			var line = new JsonObject();
+			line.add("token", state.get("token"));
+			line.addProperty("command", command);
+			try (Socket socket = new Socket("127.0.0.1", state.get("control").getAsInt())) {
+				socket.setSoTimeout(5000);
+				socket.getOutputStream().write((line + "\n").getBytes(StandardCharsets.UTF_8));
+				if (socket.getInputStream().read() != 'o') throw new ScriptError("the server's console does not answer");
+			}
+		} catch (IOException e) {
+			throw new ScriptError("there is no server: " + e.getMessage());
+		}
+	}
+
 	@Override
 	public void register(Registry registry) {
 		registry.now("above", c -> Map.of("at", c.block(0).above((int) c.num(1, 1)), "all", List.of(BlockPos.ZERO)));
+		// Sets up tests, so the limit for what scripts send does not count here.
+		registry.now("command", c -> {
+			Minecraft.getInstance().player.connection.sendCommand(c.text(0));
+			return null;
+		});
+		registry.now("console", c -> {
+			console(c.text(0));
+			return null;
+		});
 		registry.now("fail", c -> {
 			throw c.has(0) ? new ScriptError("NoLuck", c.text(0)) : new IllegalStateException("broken");
 		});

@@ -1,5 +1,5 @@
 // High up and at the edge: jumps, currents, digging down, and the hands when a menu is open or the blocks run out.
-import { arena, check, command, done } from './test/check.ts'
+import { arena, check, command, done, settled } from './test/check.ts'
 
 const at = (x: number, y: number, z: number) => ({ x, y, z })
 const hp = () => player.state().health
@@ -7,6 +7,7 @@ const here = () => [player.pos(), hp()]
 
 await arena()
 command('fill 200 120 204 200 120 211 stone', ...[[200, 202], [200, 200], [202, 200], [204, 200], [204, 202], [204, 204], [206, 204]].map(([x, z]) => `setblock ${x} 120 ${z} stone`), 'fill 206 120 206 206 120 210 stone', 'tp @s 200.5 121 210.5')
+await settled()
 await tick(10)
 await until(() => player.state().onGround && world.is(at(206, 120, 210), 'stone'), 60)
 for (const to of [at(206, 121, 210), at(200, 121, 211), at(206, 121, 210), at(200, 121, 211)]) {
@@ -15,6 +16,7 @@ for (const to of [at(206, 121, 210), at(200, 121, 211), at(206, 121, 210), at(20
 
 await arena({ cobblestone: 32 })
 command('fill 198 115 200 206 115 206 stone', 'tp @s 202.5 116 205.5', 'fill 198 116 200 206 116 200 water')
+await settled()
 await tick(120)
 await check('a current does not take it along', () => player.pos().y > 115.9 || here())
 for (const [x, z] of [[198, 206], [206, 206], [206, 201], [202, 206]]) {
@@ -25,6 +27,7 @@ command('fill 198 116 200 206 116 206 air')
 
 await arena({ diamond_pickaxe: 1, dirt: 10 })
 command('fill 200 101 200 200 109 200 stone', 'tp @s 200.5 110 200.5')
+await settled()
 await tick(5)
 await check('comes down from leaning over the edge', async () => {
   await player.goTo([{ ...at(200, 109, 201), block: 'dirt' }], { build: true })
@@ -35,6 +38,7 @@ await check('comes down from leaning over the edge', async () => {
 await arena({ stone: 5 })
 await check('goes on to a floor it has to put up', async () => {
   command('setblock 200 104 200 stone', 'tp @s 200.5 105 200.5')
+  await settled()
   await tick(5)
   await player.goTo(at(201, 105, 201), { place: 'stone' })
   const { x, y, z } = player.state().block
@@ -43,6 +47,7 @@ await check('goes on to a floor it has to put up', async () => {
 
 await arena({ stone: 16 })
 command('fill 199 101 199 201 101 201 hopper', 'tp @s 200.5 102 200.5')
+await settled()
 await tick(5)
 await check('climbs out of hoppers with blocks', async () => { await player.goTo(at(200, 108, 200), { place: 'stone', minutes: 1 }); return player.state().block.y === 108 && hp() === 20 || here() })
 
