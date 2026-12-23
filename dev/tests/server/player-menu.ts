@@ -73,6 +73,8 @@ async function races(held: number, after: number) {
   await tick(after)
   command('dev key left.shift 1')
   await until(() => player.state().paused, 5)
+  // Until the shift key is up: who sneaks with something in the hand opens nothing.
+  await tick(3)
   const inTime = player.state().paused && !container.state()
   let stayed = false
   if (inTime) {
@@ -90,7 +92,7 @@ const asked = ticks()
 await settled()
 if (ticks() - asked > 7) for (const held of [3, 0]) {
   const went: NonNullable<Awaited<ReturnType<typeof races>>>[] = []
-  for (const after of [3, 4, 5, 3, 4, 5]) { const w = await races(held, after); if (w) went.push(w) }
+  for (const after of [2, 3, 2, 3, 2, 3]) { const w = await races(held, after); if (w) went.push(w) }
   const what = `the player's own stays when a script's comes in between, button down for ${held}`
   console.log(`${what}: ${went.map((w) => `${w.stayed ? 'stays' : 'GONE'} (${w.seen})`).join(' | ')}`)
   await check(what, () => went.length >= 3 && went.every((w) => w.stayed) || went)
