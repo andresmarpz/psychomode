@@ -1,0 +1,685 @@
+// Places blocks: Java's act/Build and Placing. A block is put by clicking a face of a neighbour; which face and where on
+// it, `pm_act.lands` says, and the world is read for what came of it. `player.place` is a list of one. Only a cell that
+// the game would replace is put into, never a vine or a farm, and no stack that is more than its item is used up.
+namespace psychomode
+
+/// Ticks between two clicks: Java's eight a second.
+const CLICK_GAP: u64 = 3u64
+/// Ticks a chosen click has to get done.
+const CHOSEN_FOR: u64 = 14u64
+/// Clicks on one block that the world does not answer before it counts as refused.
+const TRIES: u64 = 10u64
+/// How many of the next blocks are looked at with `anyOrder`.
+const AHEAD_ANY: u64 = 10u64
+/// How many degrees being one further down the list is worth.
+const PER_PLACE: f64 = 1.5
+/// Degrees by which the look is off and must still give the same direction.
+const EDGE: f64 = 2.5
+
+/// One block to be.
+priv struct Spot {
+    x: i32
+    y: i32
+    z: i32
+    /// The block's id, or "" for any block of the filler items.
+    id: str
+    want: Vec<pm_act.Prop>
+    tries: u64 = 0u64
+    retry_at: u64 = 0u64
+    last: u32 = 0u32
+    /// The state of the cell when it was last judged, and what came of it: a wall of hundreds is looked at every tick,
+    /// and names cost. 0 is air, which these defaults are right for.
+    seen: u32 = 0u32
+    done: bool = false
+    way: Option<bool> = .None
+    free: bool = true
+    /// The same for the block below: whether it is a field or a path.
+    under: u32 = 0u32
+    field: bool = false
+}
+
+/// The click that the view is on its way to.
+priv struct Plan {
+    cell: (i32, i32, i32)
+    on: (i32, i32, i32)
+    face: u8
+    at: pm_act.Point
+    sneak: bool
+    /// It changes the block that is there, and places none.
+    uses: bool
+    since: u64
+}
+
+/// What one call of `place` or `build`, or a walk that places, keeps from tick to tick.
+pub struct Laying {
+    pub call: u64
+    left: Vec<Spot>
+    fill: Wanted
+    total: u64
+    /// Of `place`: it fails where `build` counts.
+    one: bool = false
+    patience: u64 = 10u64
+    any_order: bool = false
+    /// The character stays where it is, so a cell that it stands in is left alone. A walk that pillars does not.
+    stays: bool = false
+    age: u64 = 0u64
+    progress: u64 = 0u64
+    placed: u64 = 0u64
+    missing: Vec<str>
+    refused: Vec<str>
+    plan: Option<Plan> = .None
+    next_click: u64 = 0u64
+    /// Where the eyes pointed a tick ago: the server still has the head there.
+    was_yaw: f64 = 0.0
+    was_pitch: f64 = 0.0
+}
+
+priv fn empty_laying(call: u64) -> Laying {
+    Laying {
+        call: call,
+        left: Vec.new<Spot>(),
+        fill: Wanted { any: Vec.new<Choice>() },
+        total: 0u64,
+        missing: Vec.new<str>(),
+        refused: Vec.new<str>(),
+    }
+}
+
+/// Refuses what is no block of the game, as a script names it.
+priv fn check_state(mut c: Calls, state: str) needs { Game } fails { Wrong } {
+    let id: str = shortened(block_id(state), true)
+    if std.text.starts_with(id, "#") || std.text.contains(id, "*") {
+        fail Wrong { name: "TypeError".clone(), message: "a block to place is one block, not \"${state}\"".clone() }
+    }
+    if marrow.WorldRead.block_state_id("minecraft:${id}") is .None {
+        load_catalog(mut c)
+        fail Wrong { name: "TypeError".clone(), message: "\"${id}\" is no block${hint(c, id)}".clone() }
+    }
+    // Refuses a property or a value that the block does not have.
+    let _ = block_wish(pm_host.Value.Text(state.clone()))?
+}
+
+/// A block that was checked, at a place.
+priv fn spot_for(x: i32, y: i32, z: i32, state: str) -> Spot {
+    let want = Vec.new<pm_act.Prop>()
+    if properties(state) is .Some(with) {
+        for p in with { want.push(pm_act.Prop { key: p.key.clone(), value: p.value.clone() }) }
+    }
+    let id: str = shortened(block_id(state), true)
+    // Air is what a cell of state 0 has already.
+    let done: bool = id == "air"
+    Spot { x: x, y: y, z: z, id: move id, want: move want, done: done }
+}
+/// One block to put down from where the character stands, for a walk that builds: a state such as "oak_stairs" or
+/// "oak_log[axis=y]", or a list of items any of which will do, to stand on. Drive it with `place_for`.
+pub fn placing(mut c: Calls, call: u64, x: i32, y: i32, z: i32, what: pm_host.Value) -> Laying needs { Game } fails { Wrong } {
+    let out: Laying = empty_laying(call)
+    out.one = true
+    out.patience = 30u64
+    out.total = 1u64
+    if what is .Text(state) {
+        check_state(mut c, state)?
+        out.left.push(spot_for(x, y, z, state))
+    } else {
+        load_catalog(mut c)
+        out.fill = wanted(c, what)?
+        out.left.push(Spot { x: x, y: y, z: z, id: "".clone(), want: Vec.new<pm_act.Prop>() })
+    }
+    out
+}
+
+// ---------- what is there ----------
+
+priv fn state_id(state: u32) -> (str, Vec<Property>) needs { marrow.WorldRead } {
+    let text: str = state_text(state) ?? "".clone()
+    let with: Vec<Property> = properties(text) ?? Vec.new<Property>()
+    (block_id(text), move with)
+}
+
+priv fn prop_of(with: Vec<Property>, key: str) -> str {
+    for p in with {
+        if p.key == key { return p.value.clone() }
+    }
+    "".clone()
+}
+
+priv fn is_done(s: Spot, state: u32) -> bool needs { marrow.WorldRead } {
+    if state == marrow.BLOCK_UNLOADED { return false }
+    let f = facts_of(state)
+    if s.id == "" { return (f.flags & marrow.BLOCK_REPLACEABLE) == 0u32 && f.box_count > 0u32 }
+    let (id, with) = state_id(state)
+    if id != s.id { return false }
+    if id == "water" || id == "lava" { return (f.flags & marrow.BLOCK_FLUID_SOURCE) != 0u32 }
+    for p in s.want {
+        if prop_of(with, p.key) != p.value { return false }
+    }
+    true
+}
+
+/// Whether the block that is there gets to what is wanted with more clicks, nothing taken away: `.Some(true)` when
+/// another item goes into it, `.Some(false)` when it is only used.
+priv fn on_the_way(s: Spot, state: u32) -> Option<bool> needs { marrow.WorldRead } {
+    if s.id == "" || s.id == "water" || s.id == "lava" { return .None }
+    let (id, with) = state_id(state)
+    if id != s.id { return .None }
+    let more: bool = false
+    for p in s.want {
+        let has: str = prop_of(with, p.key)
+        if has == p.value { continue }
+        if p.key == "type" && p.value == "double" {
+            more = true
+        } else if pm_act.more(p.key) {
+            let low: u64 = try { std.num.parse_u64(has)? } catch { _ => return .None, }
+            let high: u64 = try { std.num.parse_u64(p.value)? } catch { _ => return .None, }
+            if low >= high { return .None }
+            more = true
+        } else if !pm_act.turned(s.id, p.key) {
+            return .None
+        }
+    }
+    .Some(more)
+}
+
+/// Whether the cell of this state may be filled: what the game would replace, but nothing that somebody put there.
+priv fn state_free(s: Spot, state: u32) -> bool needs { marrow.WorldRead } {
+    if state == 0u32 { return true }
+    let f = facts_of(state)
+    if (f.flags & marrow.BLOCK_REPLACEABLE) == 0u32 { return false }
+    let (id, with) = state_id(state)
+    if id == "vine" || id == "glow_lichen" || id == "sculk_vein" { return false }
+    !(id == "snow" && prop_of(with, "layers") != "1" && s.id != "snow")
+}
+
+/// Judges what is in the cell of spot `i`, unless it is what it was.
+priv fn judge(mut l: Laying, i: u64, state: u32) needs { marrow.WorldRead } {
+    if state == marrow.BLOCK_UNLOADED || state == l.left[i].seen { return }
+    let done: bool = if state == 0u32 { l.left[i].id == "air" } else { is_done(l.left[i], state) }
+    let way: Option<bool> = if state == 0u32 || done { .None } else { on_the_way(l.left[i], state) }
+    let free: bool = state_free(l.left[i], state)
+    l.left[i].seen = state
+    l.left[i].done = done
+    l.left[i].way = way
+    l.left[i].free = free
+}
+
+/// Whether a block put into the cell of spot `i` would turn the field or path below to dirt.
+priv fn on_field(mut l: Laying, i: u64, dim: i32) -> bool needs { marrow.WorldRead } {
+    if l.left[i].id != "" && !pm_act.solid(l.left[i].id) { return false }
+    let state: u32 = marrow.WorldRead.get_block(dim, l.left[i].x, l.left[i].y - 1i32, l.left[i].z)
+    if state != l.left[i].under {
+        let below: str = kind_of(state)
+        l.left[i].under = state
+        l.left[i].field = below == "farmland" || below == "dirt_path"
+    }
+    l.left[i].field
+}
+priv fn in_body(me: Stance, x: i32, y: i32, z: i32) -> bool {
+    let height: f64 = if (me.flags & marrow.PLAYER_FLAG_SNEAKING) != 0u32 { 1.5 } else { 1.8 }
+    let (ox, oy, oz): (f64, f64, f64) = (x.to_f64(), y.to_f64(), z.to_f64())
+    me.feet.x + 0.3 > ox && me.feet.x - 0.3 < ox + 1.0 && me.feet.y + height > oy && me.feet.y < oy + 1.0
+        && me.feet.z + 0.3 > oz && me.feet.z - 0.3 < oz + 1.0
+}
+
+priv fn entity_in(me: Stance, x: i32, y: i32, z: i32) -> bool needs { marrow.WorldRead } {
+    let (ox, oy, oz): (f64, f64, f64) = (x.to_f64(), y.to_f64(), z.to_f64())
+    for e in entities_near(me, 7.0) {
+        if e.x1 > ox && e.x0 < ox + 1.0 && e.y1 > oy && e.y0 < oy + 1.0 && e.z1 > oz && e.z0 < oz + 1.0 { return true }
+    }
+    false
+}
+// ---------- the item ----------
+
+priv fn fits_item(c: Calls, l: Laying, s: Spot, slot: u64) -> bool needs { marrow.Data, marrow.WorldRead } {
+    let hash: u64 = held(slot).hash
+    if hash == 0u64 { return false }
+    let named: bool = if s.id == "" { matches(c, l.fill, hash) } else { hash == id_hash(pm_act.item_of(s.id)) }
+    // A named, enchanted or filled stack is somebody's, not building stuff.
+    named && own_about(slot).plain
+}
+
+/// The slot with the item for a spot, the hand's before the others.
+priv fn item_slot(c: Calls, l: Laying, s: Spot) -> Option<u64> needs { marrow.Data, marrow.WorldRead } {
+    let selected: u64 = marrow.WorldRead.player_selected_slot(0u64).to_u64()
+    if fits_item(c, l, s, selected) { return .Some(selected) }
+    for slot in 0u64..CARRIED_SLOTS {
+        if fits_item(c, l, s, slot) { return .Some(slot) }
+    }
+    .None
+}
+
+priv fn item_name(s: Spot) -> str {
+    if s.id == "" { return "block to stand on".clone() }
+    pm_act.item_of(s.id)
+}
+
+// ---------- which click ----------
+
+/// The cell next to one, on the side of a face.
+priv fn cell_next(x: i32, y: i32, z: i32, face: u8) -> (i32, i32, i32) {
+    match face {
+        0u8 => (x, y - 1i32, z),
+        1u8 => (x, y + 1i32, z),
+        2u8 => (x, y, z - 1i32),
+        3u8 => (x, y, z + 1i32),
+        4u8 => (x - 1i32, y, z),
+        _ => (x + 1i32, y, z),
+    }
+}
+
+priv fn other_side(face: u8) -> u8 {
+    match face {
+        0u8 => 1u8,
+        1u8 => 0u8,
+        2u8 => 3u8,
+        3u8 => 2u8,
+        4u8 => 5u8,
+        _ => 4u8,
+    }
+}
+
+priv fn touching(eye: pm_act.Point, at: pm_act.Point, on: (i32, i32, i32), face: u8) -> pm_act.Touch {
+    let (yaw, pitch) = pm_act.angles(at.x - eye.x, at.y - eye.y, at.z - eye.z)
+    pm_act.Touch { face: face, x: at.x - on.0.to_f64(), y: at.y - on.1.to_f64(), z: at.z - on.2.to_f64(), yaw: yaw, pitch: pitch }
+}
+
+/// Whether a click so gives what the spot wants. `have` is the half of a slab that is there already.
+priv fn gives(s: Spot, have: str, t: pm_act.Touch) -> bool {
+    if s.id == "" || s.id == "water" || s.id == "lava" { return true }
+    if have != "" { return pm_act.completes(have, t) }
+    pm_act.click_gives(s.id, s.want.view_of(), t)
+}
+
+/// As `gives`, and not where a hair decides the direction.
+priv fn surely(s: Spot, have: str, t: pm_act.Touch) -> bool {
+    if !gives(s, have, t) { return false }
+    if !pm_act.looks_matter(s.want.view_of()) { return true }
+    for off in [-EDGE, EDGE] {
+        let turned = pm_act.Touch { face: t.face, x: t.x, y: t.y, z: t.z, yaw: t.yaw + off, pitch: t.pitch }
+        let tipped = pm_act.Touch { face: t.face, x: t.x, y: t.y, z: t.z, yaw: t.yaw, pitch: t.pitch + off }
+        if !gives(s, have, turned) || !gives(s, have, tipped) { return false }
+    }
+    true
+}
+
+/// The click on a face of `on` that needs the smallest turn and gives what is wanted.
+priv fn click_on(me: Stance, s: Spot, on: (i32, i32, i32), face: u8, have: str, uses: bool) -> Option<(Plan, f64)>
+    needs { marrow.WorldRead }
+{
+    let state: u32 = marrow.WorldRead.get_block(me.dim, on.0, on.1, on.2)
+    if state == marrow.BLOCK_UNLOADED { return .None }
+    let name: str = kind_of(state)
+    if air(name) { return .None }
+    let scene = block_scene(me.dim, me.eye, on.0, on.1, on.2, state)
+    scene.entities = entities_near(me, 6.0)
+    for found in pm_act.points_on(scene, me.eye, me.yaw, me.pitch, hand_reach(me.creative), face) {
+        let t: pm_act.Touch = touching(me.eye, found.point, on, face)
+        if !uses && !surely(s, have, t) { continue }
+        // A gate opened from behind turns around.
+        if uses && std.text.ends_with(s.id, "_fence_gate") && prop_of(state_id(state).1, "facing") == pm_act.opposite(pm_act.heading(t.yaw)) {
+            continue
+        }
+        let sneak: bool = !uses && (pm_act.opens(name) || (facts_of(state).flags & marrow.BLOCK_ENTITY) != 0u32)
+        return .Some((Plan { cell: (s.x, s.y, s.z), on: on, face: face, at: found.point, sneak: sneak, uses: uses, since: 0u64 }, found.cost))
+    }
+    .None
+}
+
+priv fn cheaper(a: Option<(Plan, f64)>, b: Option<(Plan, f64)>) -> Option<(Plan, f64)> {
+    let .Some((plan, cost)) = a else { return b }
+    let .Some((other, its)) = b else { return .Some((plan, cost)) }
+    if its < cost { .Some((other, its)) } else { .Some((plan, cost)) }
+}
+
+/// Faces of the cell's own block: to use it, or to put more into it.
+priv fn on_itself(me: Stance, s: Spot, have: str, uses: bool) -> Option<(Plan, f64)> needs { marrow.WorldRead } {
+    let best: Option<(Plan, f64)> = .None
+    for face in 0u8..6u8 {
+        best = cheaper(best, click_on(me, s, (s.x, s.y, s.z), face, have, uses))
+    }
+    best
+}
+
+/// Whether water or lava may be poured against a block: a plain full one, as a bucket fills stairs and the like.
+priv fn takes_no_water(dim: i32, at: (i32, i32, i32)) -> bool needs { marrow.WorldRead } {
+    let state: u32 = marrow.WorldRead.get_block(dim, at.0, at.1, at.2)
+    if state == marrow.BLOCK_UNLOADED { return false }
+    let f = facts_of(state)
+    let name: str = kind_of(state)
+    is_cube(f) && (f.flags & marrow.BLOCK_ENTITY) == 0u32 && !std.text.ends_with(name, "_leaves")
+        && !std.text.ends_with(name, "grate") && !std.text.ends_with(name, "roots")
+}
+
+priv fn click_for(me: Stance, s: Spot, state: u32) -> Option<(Plan, f64)> needs { marrow.WorldRead } {
+    if s.way is .Some(more) {
+        if !more { return on_itself(me, s, "", true) }
+        let (_, with) = state_id(state)
+        let have: str = if prop_of(with, "type") == "bottom" || prop_of(with, "type") == "top" { prop_of(with, "type") } else { "".clone() }
+        return on_itself(me, s, have, false)
+    }
+    let fluid: bool = s.id == "water" || s.id == "lava"
+    let best: Option<(Plan, f64)> = .None
+    for side in 0u8..6u8 {
+        let on = cell_next(s.x, s.y, s.z, side)
+        let next: u32 = marrow.WorldRead.get_block(me.dim, on.0, on.1, on.2)
+        if next == 0u32 || next == marrow.BLOCK_UNLOADED || (facts_of(next).flags & marrow.BLOCK_REPLACEABLE) != 0u32 { continue }
+        if fluid && !takes_no_water(me.dim, on) { continue }
+        best = cheaper(best, click_on(me, s, on, other_side(side), "", false))
+    }
+    // Grass, snow or water there can itself be clicked on.
+    if best is .None && !fluid && !air(kind_of(state)) { return on_itself(me, s, "", false) }
+    best
+}
+
+/// The first block, in order, that can be placed now; among the next few, the one with the smallest turn.
+priv fn choose_click(c: Calls, mut l: Laying, me: Stance) -> Option<Plan> needs { marrow.Data, marrow.WorldRead } {
+    let ahead: u64 = if l.any_order { AHEAD_ANY } else { 1u64 }
+    let near: f64 = hand_reach(me.creative) + 1.5
+    let best: Option<Plan> = .None
+    let least: f64 = 0.0
+    let seen: u64 = 0u64
+    // The slot found for the item of the spot before: most of a wall is one block.
+    let found: str = "".clone()
+    let has: bool = false
+    l.missing.clear()
+    for i in 0u64..l.left.len() {
+        let (x, y, z) = (l.left[i].x, l.left[i].y, l.left[i].z)
+        if l.left[i].retry_at > l.age { continue }
+        let middle = pm_act.Point { x: x.to_f64() + 0.5, y: y.to_f64() + 0.5, z: z.to_f64() + 0.5 }
+        if far_apart(me.eye, middle) > near || !marrow.WorldRead.is_loaded(me.dim, x >> 4i32, z >> 4i32) { continue }
+        let state: u32 = marrow.WorldRead.get_block(me.dim, x, y, z)
+        judge(mut l, i, state)
+        let way: Option<bool> = l.left[i].way
+        if way is .None && (!l.left[i].free || on_field(mut l, i, me.dim)) { continue }
+        let uses: bool = way is .Some(more) && !more
+        if !uses {
+            let what: str = item_name(l.left[i])
+            if listed(l.missing, what) { continue }
+            if !has || found != what {
+                if item_slot(c, l, l.left[i]) is .None {
+                    l.missing.push(move what)
+                    continue
+                }
+                found = what.clone()
+                has = true
+            }
+        }
+        if way is .None && (l.left[i].id == "" || pm_act.solid(l.left[i].id)) && (l.stays && in_body(me, x, y, z) || entity_in(me, x, y, z)) {
+            continue
+        }
+        let .Some((plan, _)) = click_for(me, l.left[i], state) else {
+            l.left[i].retry_at = l.age + 2u64
+            continue
+        }
+        let turn: f64 = pm_act.angle_to(me.eye, me.yaw, me.pitch, plan.at) + seen.to_f64() * PER_PLACE
+        if best is .None || turn < least {
+            least = turn
+            plan.since = l.age
+            best = .Some(plan)
+        }
+        seen += 1u64
+        if seen == ahead { break }
+    }
+    best
+}
+
+// ---------- the tick ----------
+
+priv fn spot_at(l: Laying, cell: (i32, i32, i32)) -> Option<u64> {
+    for i in 0u64..l.left.len() {
+        if l.left[i].x == cell.0 && l.left[i].y == cell.1 && l.left[i].z == cell.2 { return .Some(i) }
+    }
+    .None
+}
+
+priv fn called_spot(s: Spot) -> str { called(item_name(s), s.x, s.y, s.z) }
+
+priv fn why(me: Stance, s: Spot) -> str needs { marrow.WorldRead } {
+    let state: u32 = marrow.WorldRead.get_block(me.dim, s.x, s.y, s.z)
+    let (id, _) = state_id(state)
+    if id == s.id && on_the_way(s, state) is .None { return "it came out as ${state_text(state) ?? "something else"}".clone() }
+    if on_the_way(s, state) is .None {
+        if !state_free(s, state) { return "there is ${kind_of(state)}".clone() }
+        let below: str = kind_of(marrow.WorldRead.get_block(me.dim, s.x, s.y - 1i32, s.z))
+        if (s.id == "" || pm_act.solid(s.id)) && (below == "farmland" || below == "dirt_path") {
+            return "it would turn the ${below} below to dirt".clone()
+        }
+    }
+    if in_body(me, s.x, s.y, s.z) { return "you stand in it".clone() }
+    let middle = pm_act.Point { x: s.x.to_f64() + 0.5, y: s.y.to_f64() + 0.5, z: s.z.to_f64() + 0.5 }
+    if far_apart(me.eye, middle) > 6.0 { return "it is too far away".clone() }
+    let turned: str = if s.want.len() == 0u64 { "" } else { " with that direction" }
+    "no side of a neighbour that can be clicked gives it${turned}".clone()
+}
+
+priv fn texts(words: Vec<str>) -> pm_host.Value {
+    let out = Vec.new<pm_host.Value>()
+    for w in words { out.push(text(w.clone())) }
+    pm_host.Value.List(move out)
+}
+
+priv fn finish(l: Laying, me: Stance) -> Option<pm_host.Value> needs { marrow.WorldRead } fails { Wrong } {
+    if l.one {
+        if l.left.len() == 0u64 { return .Some(pm_host.Value.Bool(true)) }
+        if l.missing.len() > 0u64 {
+            fail Wrong { name: "NoItem".clone(), message: "no ${l.missing[0u64]} in the inventory".clone() }
+        }
+        fail Wrong { name: "Unreachable".clone(), message: "${called_spot(l.left[0u64])} can't be placed from here: ${why(me, l.left[0u64])}".clone() }
+    }
+    let out = object()
+    put(mut out, "placed", num(l.placed.to_f64()))
+    put(mut out, "left", num((l.left.len() + l.refused.len()).to_f64()))
+    put(mut out, "total", num(l.total.to_f64()))
+    put(mut out, "missing", texts(l.missing))
+    put(mut out, "refused", texts(l.refused))
+    .Some(record(move out))
+}
+
+/// Where on `on` the eyes point now, when they point at its face.
+priv fn pointed(me: Stance, on: (i32, i32, i32), face: u8, yaw: f64, pitch: f64) -> Option<pm_act.Touch>
+    needs { marrow.WorldRead }
+{
+    let turn: f64 = yaw * std.f64.PI / 180.0
+    let tip: f64 = pitch * std.f64.PI / 180.0
+    let end = pm_act.Point {
+        x: me.eye.x - std.f64.sin(turn) * std.f64.cos(tip) * 7.0,
+        y: me.eye.y - std.f64.sin(tip) * 7.0,
+        z: me.eye.z + std.f64.cos(turn) * std.f64.cos(tip) * 7.0,
+    }
+    let state: u32 = marrow.WorldRead.get_block(me.dim, on.0, on.1, on.2)
+    let parts = block_scene(me.dim, me.eye, on.0, on.1, on.2, state).target
+    for part in parts {
+        if pm_act.ray_box(me.eye, end, part) is .Some((along, hit)) && hit == face {
+            let at = pm_act.Point {
+                x: me.eye.x + (end.x - me.eye.x) * along,
+                y: me.eye.y + (end.y - me.eye.y) * along,
+                z: me.eye.z + (end.z - me.eye.z) * along,
+            }
+            return .Some(pm_act.Touch { face: face, x: at.x - on.0.to_f64(), y: at.y - on.1.to_f64(), z: at.z - on.2.to_f64(), yaw: yaw, pitch: pitch })
+        }
+    }
+    .None
+}
+
+/// Whether a click right now does what was planned.
+priv fn ready(l: Laying, me: Stance, plan: Plan, i: u64) -> bool needs { marrow.WorldRead } {
+    if l.age < l.next_click { return false }
+    let sneaking: bool = (me.flags & marrow.PLAYER_FLAG_SNEAKING) != 0u32
+    if plan.sneak && !sneaking || plan.uses && sneaking { return false }
+    let v = me.vitals
+    if v.target_kind != marrow.TARGET_BLOCK || v.target_bx != plan.on.0 || v.target_by != plan.on.1 || v.target_bz != plan.on.2 { return false }
+    if plan.uses { return true }
+    if (l.left[i].id == "" || pm_act.solid(l.left[i].id)) && in_body(me, l.left[i].x, l.left[i].y, l.left[i].z) { return false }
+    if v.target_face != plan.face { return false }
+    let state: u32 = marrow.WorldRead.get_block(me.dim, l.left[i].x, l.left[i].y, l.left[i].z)
+    let have: str = if l.left[i].way is .Some(_) { prop_of(state_id(state).1, "type") } else { "".clone() }
+    for (yaw, pitch) in [(me.yaw, me.pitch), (l.was_yaw, l.was_pitch)] {
+        let .Some(t) = pointed(me, plan.on, plan.face, yaw, pitch) else { return false }
+        if !gives(l.left[i], have, t) { return false }
+    }
+    true
+}
+
+priv fn lay_step(mut c: Calls, mut l: Laying) -> Option<pm_host.Value> needs { Game } fails { Wrong } {
+    let .Some(me) = body_now() else { fail Wrong { name: "NoWorld".clone(), message: "there is no world".clone() } }
+    // A menu the player opened, or a hand on its way to the item.
+    if screen_in_the_way(mut c) || hands_busy(c) { return .None }
+    l.age += 1u64
+    let i: u64 = 0u64
+    while i < l.left.len() {
+        // After the first look only what is near can have changed by this hand.
+        let middle = pm_act.Point { x: l.left[i].x.to_f64() + 0.5, y: l.left[i].y.to_f64() + 0.5, z: l.left[i].z.to_f64() + 0.5 }
+        if l.age > 1u64 && far_apart(me.eye, middle) > 20.0 {
+            i += 1u64
+            continue
+        }
+        judge(mut l, i, marrow.WorldRead.get_block(me.dim, l.left[i].x, l.left[i].y, l.left[i].z))
+        if l.left[i].done {
+            let _ = l.left.try_remove(i)
+            if l.age > 1u64 {
+                l.placed += 1u64
+                l.progress = l.age
+            }
+        } else {
+            i += 1u64
+        }
+    }
+    if l.left.len() == 0u64 { return finish(l, me)? }
+    if l.plan is .Some(plan) && (spot_at(l, plan.cell) is .None || l.age - plan.since > CHOSEN_FOR) {
+        if spot_at(l, plan.cell) is .Some(at) {
+            // A walk that pillars has its next chance with the next jump.
+            l.left[at].retry_at = l.age + (if l.stays { 10u64 } else { 0u64 })
+            // It aims, but never gets to click.
+            if l.patience < 200u64 && l.age - l.progress > l.patience + 50u64 { return finish(l, me)? }
+        }
+        l.plan = .None
+    }
+    if l.plan is .None { l.plan = choose_click(c, mut l, me) }
+    // Leaning over an edge.
+    let uses: bool = l.plan is .Some(p) && p.uses
+    let on_ground: bool = (me.flags & marrow.PLAYER_FLAG_ON_GROUND) != 0u32
+    if !uses && on_ground && under_of(me.dim, std.f64.floor(me.feet.x).to_i32(), std.f64.floor(me.feet.y - 0.1).to_i32(),
+        std.f64.floor(me.feet.z).to_i32()) is .Open
+    {
+        press_keys(mut c, 1u32 << marrow.ACTION_SNEAK)
+    }
+    let .Some(plan) = l.plan else {
+        let_view(mut c, l.call)
+        l.was_yaw = me.yaw
+        l.was_pitch = me.pitch
+        if l.age - l.progress > l.patience { return finish(l, me)? }
+        return .None
+    }
+    let .Some(at) = spot_at(l, plan.cell) else { return .None }
+    if !plan.uses {
+        // The last of it may have gone into the block before.
+        let .Some(slot) = item_slot(c, l, l.left[at]) else {
+            l.plan = .None
+            return .None
+        }
+        if slot != marrow.WorldRead.player_selected_slot(0u64).to_u64() {
+            take_up(mut c, pm_host.Value.Number(slot.to_f64()))?
+            if hands_busy(c) { return .None }
+        }
+    }
+    if plan.sneak { press_keys(mut c, 1u32 << marrow.ACTION_SNEAK) }
+    aim(mut c, l.call, HANDLES, plan.at)
+    let clicks: bool = ready(l, me, plan, at)
+    l.was_yaw = me.yaw
+    l.was_pitch = me.pitch
+    if !clicks { return .None }
+    marrow.InputWrite.action_click(marrow.ACTION_USE)
+    l.next_click = l.age + CLICK_GAP
+    l.plan = .None
+    let state: u32 = marrow.WorldRead.get_block(me.dim, l.left[at].x, l.left[at].y, l.left[at].z)
+    if state != l.left[at].last { l.left[at].tries = 0u64 }
+    l.left[at].last = state
+    l.left[at].retry_at = l.age + 4u64
+    l.left[at].tries += 1u64
+    if l.left[at].tries > TRIES {
+        let what: str = called_spot(l.left[at])
+        if l.one { fail Wrong { name: "Refused".clone(), message: "the server does not let ${what} be placed".clone() } }
+        l.refused.push(move what)
+        let _ = l.left.try_remove(at)
+    }
+    .None
+}
+
+/// One tick of a block that another action puts down: `.None` while at it, then true or the error that `place` would
+/// give. The call is that of the action, which so has the view meanwhile; it says `view_done` when it is through.
+pub fn place_for(mut c: Calls, mut l: Laying) -> Option<pm_host.Value> needs { Game } {
+    try {
+        lay_step(mut c, mut l)?
+    } catch {
+        Wrong { name, message } => .Some(pm_host.Value.Error { name: name, message: message }),
+    }
+}
+
+// ---------- calls ----------
+
+pub fn place_call(mut c: Calls, at: pm_host.Value, state: pm_host.Value) -> pm_host.Answer needs { Game, pm_host.Engine } {
+    let .Some((x, y, z)) = position(at) else { return fails_with("TypeError", "player.place takes a position and a block") }
+    let .Text(block) = state else { return fails_with("TypeError", "player.place takes a block such as \"stone\"") }
+    try {
+        let l: Laying = placing(mut c, c.call, std.f64.floor(x).to_i32(), std.f64.floor(y).to_i32(), std.f64.floor(z).to_i32(),
+            pm_host.Value.Text(block.clone()))?
+        l.stays = true
+        c.arms.layings.push(move l)
+        act(mut c, USES_HANDS, pm_host.Value.Null, 0u64)
+    } catch {
+        Wrong { name, message } => fails_with(name, message),
+    }
+}
+
+priv fn bad_list() -> Wrong {
+    Wrong { name: "TypeError".clone(), message: "player.build takes a list such as [{ x: 1, y: 64, z: 1, state: \"stone\" }]".clone() }
+}
+
+priv fn spots(mut c: Calls, blocks: pm_host.Value, mut into: Laying) needs { Game } fails { Wrong } {
+    let .List(items) = blocks else { fail bad_list() }
+    let checked: Vec<str> = Vec.new<str>()
+    for item in items {
+        let .Some((x, y, z)) = position(item) else { fail bad_list() }
+        let .Text(state) = get(item, "state") else { fail bad_list() }
+        if !listed(checked, state) {
+            check_state(mut c, state)?
+            checked.push(state.clone())
+        }
+        into.left.push(spot_for(std.f64.floor(x).to_i32(), std.f64.floor(y).to_i32(), std.f64.floor(z).to_i32(), state))
+    }
+    into.total = into.left.len()
+}
+
+pub fn build_call(mut c: Calls, blocks: pm_host.Value, options: pm_host.Value) -> pm_host.Answer needs { Game, pm_host.Engine } {
+    let l: Laying = empty_laying(c.call)
+    l.stays = true
+    if get(options, "patience") is .Number(n) && n >= 0.0 { l.patience = n.to_i64().to_u64() }
+    if get(options, "anyOrder") is .Bool(b) { l.any_order = b }
+    try {
+        spots(mut c, blocks, mut l)?
+        c.arms.layings.push(move l)
+        act(mut c, USES_HANDS, pm_host.Value.Null, 0u64)
+    } catch {
+        Wrong { name, message } => fails_with(name, message),
+    }
+}
+
+/// One tick of the call's placing, `.None` when the call places nothing.
+pub fn lay_job(mut c: Calls, j: Job) -> Option<Option<pm_host.Value>> needs { Game } {
+    let i: u64 = 0u64
+    while i < c.arms.layings.len() && c.arms.layings[i].call != j.call { i += 1u64 }
+    let .Some(l) = c.arms.layings.try_remove(i) else { return .None }
+    let out: Option<pm_host.Value> = place_for(mut c, mut l)
+    c.arms.layings.push(move l)
+    .Some(out)
+}
+
+pub fn lay_drop(mut c: Calls, call: u64) {
+    let i: u64 = 0u64
+    while i < c.arms.layings.len() {
+        if c.arms.layings[i].call == call {
+            let _ = c.arms.layings.try_remove(i)
+        } else {
+            i += 1u64
+        }
+    }
+}

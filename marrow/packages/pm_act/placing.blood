@@ -1,0 +1,213 @@
+// What a click with a block in the hand makes of it: the game's own placement rules, as far as Java's act/Placing.java
+// asks the game for them. Marrow cannot ask, so they are written out here, for the properties a player turns by where
+// they stand and click. Names are ids without "minecraft:". What a click does not decide, the world is read for after.
+namespace pm_act
+
+pub struct Prop { key: str, value: str }
+
+/// A click: the face of the block clicked, where on it as parts of that block, and where the eyes point.
+@derive(Copy)
+pub struct Touch { face: u8, x: f64, y: f64, z: f64, yaw: f64, pitch: f64 }
+
+priv fn ends(name: str, end: str) -> bool { std.text.ends_with(name, end) }
+
+priv fn starts(name: str, start: str) -> bool { std.text.starts_with(name, start) }
+
+/// The item that places a block.
+pub fn item_of(block: str) -> str {
+    let item: str = match block {
+        "wall_torch" => "torch",
+        "soul_wall_torch" => "soul_torch",
+        "copper_wall_torch" => "copper_torch",
+        "redstone_wall_torch" => "redstone_torch",
+        "redstone_wire" => "redstone",
+        "tripwire" => "string",
+        "water" => "water_bucket",
+        "lava" => "lava_bucket",
+        "wheat" => "wheat_seeds",
+        "beetroots" => "beetroot_seeds",
+        "carrots" => "carrot",
+        "potatoes" => "potato",
+        "melon_stem" => "melon_seeds",
+        "pumpkin_stem" => "pumpkin_seeds",
+        "cocoa" => "cocoa_beans",
+        "sweet_berry_bush" => "sweet_berries",
+        _ => "",
+    }
+    if item != "" { return item.clone() }
+    for (wall, plain) in [("_wall_hanging_sign", "_hanging_sign"), ("_wall_sign", "_sign"), ("_wall_banner", "_banner"), ("_wall_head", "_head"), ("_wall_skull", "_skull")] {
+        if ends(block, wall) {
+            let pieces: Vec<str> = std.text.split(block, wall)
+            return "${pieces[0u64]}${plain}"
+        }
+    }
+    block.clone()
+}
+
+/// A property that is set by using the block once it is there.
+pub fn turned(block: str, key: str) -> bool {
+    key == "delay" || key == "mode" || key == "open" || key == "note" || key == "inverted" || key == "powered" && block == "lever"
+}
+
+/// A property that goes up with another item put into the same block.
+pub fn more(key: str) -> bool {
+    key == "layers" || key == "candles" || key == "pickles" || key == "eggs" || key == "flower_amount" || key == "segment_amount"
+}
+
+/// Whether a click on the block does something else than place against it, unless one sneaks.
+pub fn opens(name: str) -> bool {
+    ends(name, "door") || ends(name, "_gate") || ends(name, "button") || name == "lever" || ends(name, "_bed") || ends(name, "cake")
+        || name == "note_block" || name == "repeater" || name == "comparator" || ends(name, "candle") || name == "flower_pot"
+        || starts(name, "potted_") || name == "composter" || ends(name, "anvil") || ends(name, "_table") || name == "daylight_detector"
+        || name == "respawn_anchor" || ends(name, "cauldron") || name == "dragon_egg" || name == "loom" || name == "stonecutter"
+        || name == "grindstone" || name == "bell"
+}
+
+/// Whether a block takes up its cell, so that nobody can stand where it is put.
+pub fn solid(name: str) -> bool {
+    !(ends(name, "torch") || ends(name, "_sign") || ends(name, "banner") || ends(name, "button") || name == "lever"
+        || ends(name, "rail") || name == "redstone_wire" || name == "tripwire" || ends(name, "_carpet") || ends(name, "sapling")
+        || ends(name, "pressure_plate") || name == "water" || name == "lava" || name == "ladder" || name == "vine")
+}
+
+/// The side a look along `yaw` goes to, as scripts name it.
+pub fn heading(yaw: f64) -> str {
+    let quarter: i64 = std.f64.floor(wrap(yaw) / 90.0 + 0.5).to_i64()
+    let name: str = match quarter {
+        0i64 => "south",
+        1i64 => "west",
+        -1i64 => "east",
+        _ => "north",
+    }
+    name.clone()
+}
+
+pub fn opposite(side: str) -> str {
+    let name: str = match side {
+        "north" => "south",
+        "south" => "north",
+        "west" => "east",
+        "east" => "west",
+        "up" => "down",
+        _ => "up",
+    }
+    name.clone()
+}
+
+priv fn clockwise(side: str) -> str {
+    let name: str = match side {
+        "north" => "east",
+        "east" => "south",
+        "south" => "west",
+        _ => "north",
+    }
+    name.clone()
+}
+
+/// The side that the eyes point to most, up and down among them.
+priv fn looking(yaw: f64, pitch: f64) -> str {
+    let flat: f64 = std.f64.cos(pitch * std.f64.PI / 180.0)
+    let up: f64 = -std.f64.sin(pitch * std.f64.PI / 180.0)
+    let turn: f64 = yaw * std.f64.PI / 180.0
+    let along: f64 = flat * std.f64.max(std.f64.abs(std.f64.sin(turn)), std.f64.abs(std.f64.cos(turn)))
+    if std.f64.abs(up) > along { return if up > 0.0 { "up".clone() } else { "down".clone() } }
+    heading(yaw)
+}
+
+priv fn upper_half(t: Touch) -> bool { t.face == DOWN || t.face != UP && t.y > 0.5 }
+
+priv fn standing_and_wall(block: str) -> (bool, bool) {
+    if ends(block, "hanging_sign") { return (false, false) }
+    let wall: bool = ends(block, "wall_torch") || ends(block, "_wall_sign") || ends(block, "_wall_banner")
+        || ends(block, "_wall_head") || ends(block, "_wall_skull")
+    let standing: bool = !wall && (ends(block, "torch") && block != "torchflower" || ends(block, "_sign") || ends(block, "_banner")
+        || (ends(block, "_head") && block != "piston_head") || ends(block, "_skull"))
+    (standing, wall)
+}
+
+/// What the property `key` of `block` comes to be with this click, or `.None` when a click does not decide it.
+priv fn comes_out(block: str, key: str, t: Touch) -> Option<str> {
+    let side: bool = t.face != DOWN && t.face != UP
+    if key == "axis" {
+        let axis: str = if !side { "y".clone() } else if t.face == WEST || t.face == EAST { "x".clone() } else { "z".clone() }
+        return .Some(axis)
+    }
+    if key == "half" && (ends(block, "_stairs") || ends(block, "trapdoor")) {
+        return .Some(if upper_half(t) { "top".clone() } else { "bottom".clone() })
+    }
+    if key == "type" && ends(block, "_slab") { return .Some(if upper_half(t) { "top".clone() } else { "bottom".clone() }) }
+    let button: bool = ends(block, "button") || block == "lever"
+    if key == "face" && (button || block == "grindstone") {
+        return .Some(if side { "wall".clone() } else if t.face == UP { "floor".clone() } else { "ceiling".clone() })
+    }
+    if key == "rotation" {
+        let skull: bool = ends(block, "_head") || ends(block, "_skull")
+        let turn: f64 = if skull { t.yaw } else { t.yaw + 180.0 }
+        let steps: i64 = std.f64.floor(turn * 16.0 / 360.0 + 0.5).to_i64()
+        return .Some("${(steps % 16i64 + 16i64) % 16i64}")
+    }
+    if key == "hinge" && ends(block, "_door") {
+        let toward: str = heading(t.yaw)
+        let left: bool = if toward == "east" { t.z <= 0.5 } else if toward == "west" { t.z >= 0.5 }
+            else if toward == "south" { t.x >= 0.5 } else { t.x <= 0.5 }
+        return .Some(if left { "left".clone() } else { "right".clone() })
+    }
+    if key != "facing" { return .None }
+    let clicked: str = face_name(t.face)
+    let ahead: str = heading(t.yaw)
+    if ends(block, "_stairs") || ends(block, "_door") || ends(block, "_fence_gate") || ends(block, "_bed") || ends(block, "campfire") {
+        return .Some(move ahead)
+    }
+    if button { return .Some(if side { move clicked } else { move ahead }) }
+    if ends(block, "trapdoor") { return .Some(if side { move clicked } else { opposite(ahead) }) }
+    if ends(block, "anvil") { return .Some(clockwise(ahead)) }
+    if block == "observer" { return .Some(looking(t.yaw, t.pitch)) }
+    if block == "barrel" || block == "dispenser" || block == "dropper" || ends(block, "piston") {
+        return .Some(opposite(looking(t.yaw, t.pitch)))
+    }
+    if block == "hopper" { return .Some(if side { opposite(clicked) } else { "down".clone() }) }
+    if ends(block, "shulker_box") || ends(block, "_rod") || ends(block, "amethyst_bud") || block == "amethyst_cluster" {
+        return .Some(move clicked)
+    }
+    let (_, wall) = standing_and_wall(block)
+    if wall || block == "ladder" || block == "tripwire_hook" { return .Some(move clicked) }
+    if block == "cocoa" { return .Some(opposite(clicked)) }
+    if ends(block, "furnace") || block == "smoker" || ends(block, "chest") || block == "lectern" || block == "carved_pumpkin"
+        || block == "jack_o_lantern" || block == "loom" || block == "stonecutter" || block == "beehive" || block == "bee_nest"
+        || ends(block, "glazed_terracotta") || block == "repeater" || block == "comparator" || block == "chiseled_bookshelf"
+        || block == "end_portal_frame"
+    {
+        return .Some(opposite(ahead))
+    }
+    .None
+}
+
+/// Whether this click places `block` with the properties asked for, as far as the click decides them.
+pub fn click_gives(block: str, want: [Prop], t: Touch) -> bool {
+    let side: bool = t.face != DOWN && t.face != UP
+    let (standing, wall) = standing_and_wall(block)
+    if standing && t.face != UP { return false }
+    if (wall || block == "ladder") && !side { return false }
+    for p in want {
+        if turned(block, p.key) || more(p.key) { continue }
+        // Two halves: either one first, and the other into it.
+        if p.key == "type" && p.value == "double" { continue }
+        if comes_out(block, p.key, t) is .Some(value) && value != p.value { return false }
+    }
+    true
+}
+
+/// Whether this click on a half slab makes it whole.
+pub fn completes(half: str, t: Touch) -> bool {
+    let side: bool = t.face != DOWN && t.face != UP
+    if half == "bottom" { return t.face == UP || side && t.y > 0.5 }
+    t.face == DOWN || side && t.y <= 0.5
+}
+
+/// Whether direction matters for any property asked, so that a click is not chosen where a hair decides.
+pub fn looks_matter(want: [Prop]) -> bool {
+    for p in want {
+        if p.key == "facing" || p.key == "rotation" { return true }
+    }
+    false
+}

@@ -1,0 +1,59 @@
+namespace pm_act
+
+priv fn touch(face: u8, y: f64, yaw: f64, pitch: f64) -> Touch { Touch { face: face, x: 0.5, y: y, z: 0.5, yaw: yaw, pitch: pitch } }
+
+priv fn want(key: str, value: str) -> Vec<Prop> {
+    let out = Vec.new<Prop>()
+    out.push(Prop { key: key.clone(), value: value.clone() })
+    out
+}
+
+priv fn places(block: str, key: str, value: str, t: Touch) -> bool { click_gives(block, want(key, value).view_of(), t) }
+
+test "stairs face the way one looks, and their half is where one clicks" {
+    // Yaw 0 looks south, 90 west, 180 north, 270 east.
+    assert heading(0.0) == "south" && heading(90.0) == "west" && heading(180.0) == "north" && heading(-90.0) == "east"
+    assert places("oak_stairs", "facing", "west", touch(UP, 1.0, 100.0, 30.0))
+    assert !places("oak_stairs", "facing", "east", touch(UP, 1.0, 100.0, 30.0))
+    assert places("oak_stairs", "half", "bottom", touch(UP, 1.0, 0.0, 0.0))
+    assert places("oak_stairs", "half", "top", touch(DOWN, 0.0, 0.0, 0.0))
+    assert places("oak_stairs", "half", "top", touch(NORTH, 0.75, 0.0, 0.0))
+    assert places("oak_slab", "type", "bottom", touch(NORTH, 0.25, 0.0, 0.0))
+}
+
+test "a log lies along the face that is clicked, and a chest looks back" {
+    assert places("oak_log", "axis", "y", touch(UP, 1.0, 0.0, 0.0))
+    assert places("oak_log", "axis", "x", touch(EAST, 0.5, 0.0, 0.0))
+    assert places("oak_log", "axis", "z", touch(SOUTH, 0.5, 0.0, 0.0))
+    assert places("chest", "facing", "north", touch(UP, 1.0, 0.0, 0.0))
+    assert places("furnace", "facing", "east", touch(UP, 1.0, 90.0, 0.0))
+    assert places("observer", "facing", "down", touch(UP, 1.0, 0.0, 80.0))
+    assert places("piston", "facing", "up", touch(UP, 1.0, 0.0, 80.0))
+    assert places("hopper", "facing", "down", touch(UP, 1.0, 0.0, 0.0))
+    assert places("hopper", "facing", "east", touch(WEST, 0.5, 0.0, 0.0))
+}
+
+test "what stands goes on top, and what hangs on a wall goes on its side" {
+    let none = Vec.new<Prop>()
+    assert click_gives("torch", none.view_of(), touch(UP, 1.0, 0.0, 0.0))
+    assert !click_gives("torch", none.view_of(), touch(NORTH, 0.5, 0.0, 0.0))
+    assert !click_gives("wall_torch", none.view_of(), touch(UP, 1.0, 0.0, 0.0))
+    assert places("wall_torch", "facing", "north", touch(NORTH, 0.5, 0.0, 0.0))
+    assert !click_gives("ladder", none.view_of(), touch(UP, 1.0, 0.0, 0.0))
+    assert click_gives("oak_sign", none.view_of(), touch(UP, 1.0, 0.0, 0.0))
+    assert places("oak_sign", "rotation", "8", touch(UP, 1.0, 0.0, 0.0))
+    assert places("lever", "face", "wall", touch(WEST, 0.5, 0.0, 0.0))
+    assert item_of("wall_torch") == "torch" && item_of("oak_wall_sign") == "oak_sign" && item_of("water") == "water_bucket"
+    assert item_of("cobblestone") == "cobblestone"
+}
+
+test "a half slab is made whole from its open side" {
+    assert completes("bottom", touch(UP, 0.5, 0.0, 0.0))
+    assert completes("bottom", touch(NORTH, 0.75, 0.0, 0.0))
+    assert !completes("bottom", touch(NORTH, 0.25, 0.0, 0.0))
+    assert completes("top", touch(DOWN, 0.5, 0.0, 0.0))
+    assert !completes("top", touch(UP, 1.0, 0.0, 0.0))
+    // A repeater's delay is set by using it, not by placing.
+    assert places("repeater", "delay", "3", touch(UP, 1.0, 0.0, 0.0))
+    assert opens("chest") == false && opens("crafting_table") && opens("oak_door") && !opens("stone")
+}

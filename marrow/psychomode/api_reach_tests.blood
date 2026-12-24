@@ -60,7 +60,8 @@ priv fn facing(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> (f64, f
 /// Tells the client what the crosshair is on.
 priv fn see(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, w: Ground) {
     let (yaw, pitch) = facing(sim)
-    let eye = pm_act.Point { x: 1.5, y: 65.62, z: -2.5 }
+    let sneaks: bool = (marrow.sim_mod_held_actions(sim) & (1u32 << marrow.ACTION_SNEAK)) != 0u32
+    let eye = pm_act.Point { x: 1.5, y: if sneaks { 65.27 } else { 65.62 }, z: -2.5 }
     let y: f64 = yaw * std.f64.PI / 180.0
     let p: f64 = pitch * std.f64.PI / 180.0
     let end = pm_act.Point {
@@ -71,7 +72,7 @@ priv fn see(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, w: Ground) {
     let vitals = marrow.player_vitals_empty()
     vitals.health = 20.0f32
     vitals.max_health = 20.0f32
-    vitals.flags = marrow.PLAYER_FLAG_ON_GROUND
+    vitals.flags = marrow.PLAYER_FLAG_ON_GROUND | (if sneaks { marrow.PLAYER_FLAG_SNEAKING } else { 0u32 })
     vitals.game_mode = 0u8
     let best: f64 = 2.0
     for c in w.cells {
@@ -433,4 +434,120 @@ test "no kind of air is in the way of a ray, and a plant still is for one that a
         assert met is .Hit(h) && h.x == 3i32
     }
     marrow.sim_close(move game)
+}
+
+const COBBLE: u32 = 7u32
+const FARMLAND: u32 = 8u32
+const COFFER: u32 = 9u32
+
+/// Makes a call that places, in a game that puts cobblestone against the face that use is clicked on. Gives the
+/// answer and the cells that got a block.
+priv fn building(name: str, move args: Vec<pm_host.Value>, aux: u64, below: u32) -> (str, Vec<(i32, i32, i32)>) {
+    let game = carrying()
+    let said: str = "".clone()
+    let made: Vec<(i32, i32, i32)> = Vec.new<(i32, i32, i32)>()
+    provide { marrow.SimHost(game) } {
+        let w = terrain()
+        standing(game, mut w)
+        let full: [f32; 6] = [0.0f32, 0.0f32, 0.0f32, 1.0f32, 1.0f32, 1.0f32]
+        marrow.sim_register_block_state(game, COBBLE, "minecraft:cobblestone", true, 0u32, 2.0f32, full)
+        marrow.sim_register_block_state(game, FARMLAND, "minecraft:farmland", true, 0u32, 0.6f32, full)
+        marrow.sim_register_block_state(game, COFFER, "minecraft:chest", true, marrow.BLOCK_ENTITY, 2.5f32, full)
+        if below == COFFER {
+            lay(game, mut w, 3i32, 64i32, -1i32, COFFER)
+        } else if below != STONE {
+            lay(game, mut w, 3i32, 63i32, -1i32, below)
+        }
+        if aux != 999u64 { give(game, 0u64, stack("cobblestone", 64i64, aux)) }
+        tell(game)
+        see(game, w)
+        let h = Host.new("")
+        h.calls.tick = 10u64
+        let state = calling(name, 5u64, move args)
+        drive_scripted(state, mut h)
+        let progress: u32 = 0u32
+        for _ in 0u32..300u32 {
+            if h.calls.jobs.len() == 0u64 { break }
+            pass(game, mut w, state, mut h, mut progress)
+            if (marrow.sim_action_clicks(game) & (1u32 << marrow.ACTION_USE)) != 0u32 {
+                let seen = std.sync.Shared.with_mutex<marrow.SimState, Option<marrow.PlayerVitals>>(game,
+                    |mut st: marrow.SimState| -> Option<marrow.PlayerVitals> { st.local_player_vitals })
+                if seen is .Some(v) && v.target_kind == marrow.TARGET_BLOCK {
+                    if marrow.WorldRead.get_block(0i32, v.target_bx, v.target_by, v.target_bz) == COFFER {
+                        // Without sneaking the click would open it.
+                        assert (marrow.sim_mod_held_actions(game) & (1u32 << marrow.ACTION_SNEAK)) != 0u32
+                    }
+                    let (x, y, z) = cell_next(v.target_bx, v.target_by, v.target_bz, v.target_face)
+                    lay(game, mut w, x, y, z, COBBLE)
+                    made.push((x, y, z))
+                }
+                std.sync.Shared.with_mutex<marrow.SimState, ()>(game, |mut st: marrow.SimState| { st.action_clicks = 0u32 })
+                see(game, w)
+            }
+        }
+        assert h.calls.jobs.len() == 0u64
+        let after = std.sync.Mutex.into_inner(move state)
+        said = shown(after.given[after.given.len() - 1u64], 0u64)
+    }
+    marrow.sim_close(move game)
+    (said, move made)
+}
+
+priv fn cobble_at(x: f64, y: f64, z: f64) -> Vec<pm_host.Value> { these(cell_at(x, y, z), pm_host.Value.Text("cobblestone".clone())) }
+
+test "a block is placed where it is asked for, with one click" {
+    let (said, made) = building("player.place", cobble_at(3.0, 64.0, -1.0), 0u64, STONE)
+    assert said == "true"
+    assert made.len() == 1u64 && made[0u64].0 == 3i32 && made[0u64].1 == 64i32 && made[0u64].2 == -1i32
+}
+
+test "without the item, or with only a named one, nothing is clicked" {
+    for aux in [999u64, NAMED] {
+        let (said, made) = building("player.place", cobble_at(3.0, 64.0, -1.0), aux, STONE)
+        assert said == "NoItem: no cobblestone in the inventory"
+        assert made.len() == 0u64
+    }
+}
+
+test "nothing is put into a block, into the player or onto a field" {
+    let (said, made) = building("player.place", cobble_at(3.0, 63.0, -1.0), 0u64, STONE)
+    assert said == "Unreachable: cobblestone at 3 63 -1 can't be placed from here: there is stone" && made.len() == 0u64
+    let (mine, none) = building("player.place", cobble_at(1.0, 64.0, -3.0), 0u64, STONE)
+    assert mine == "Unreachable: cobblestone at 1 64 -3 can't be placed from here: you stand in it" && none.len() == 0u64
+    let (field, not) = building("player.place", cobble_at(3.0, 64.0, -1.0), 0u64, FARMLAND)
+    assert field == "Unreachable: cobblestone at 3 64 -1 can't be placed from here: it would turn the farmland below to dirt"
+    assert not.len() == 0u64
+}
+
+test "several blocks are built in the order given" {
+    let blocks = Vec.new<pm_host.Value>()
+    for x in [3.0f64, 2.0f64] {
+        let b = object()
+        put(mut b, "x", num(x))
+        put(mut b, "y", num(64.0))
+        put(mut b, "z", num(-1.0))
+        put(mut b, "state", pm_host.Value.Text("cobblestone".clone()))
+        blocks.push(record(move b))
+    }
+    let (said, made) = building("player.build", one(pm_host.Value.List(move blocks)), 0u64, STONE)
+    assert made.len() == 2u64 && made[0u64].0 == 3i32 && made[1u64].0 == 2i32
+    assert said == "{placed:2,left:0,total:2,missing:[],refused:[]}"
+}
+
+test "against a chest it clicks sneaking, so that no menu opens" {
+    let (said, made) = building("player.place", cobble_at(3.0, 65.0, -1.0), 0u64, COFFER)
+    assert said == "true"
+    assert made.len() == 1u64 && made[0u64].1 == 65i32
+}
+
+test "air that is wanted where there is air is there already" {
+    let blocks = Vec.new<pm_host.Value>()
+    let b = object()
+    put(mut b, "x", num(3.0))
+    put(mut b, "y", num(64.0))
+    put(mut b, "z", num(-1.0))
+    put(mut b, "state", pm_host.Value.Text("air".clone()))
+    blocks.push(record(move b))
+    let (said, made) = building("player.build", one(pm_host.Value.List(move blocks)), 0u64, STONE)
+    assert said == "{placed:0,left:0,total:1,missing:[],refused:[]}" && made.len() == 0u64
 }

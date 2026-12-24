@@ -62,6 +62,7 @@ pub fn Reach.new(call: u64) -> Reach {
 /// The hands and the head, shared by all scripts.
 pub struct Arms {
     pub reaches: Vec<Reach>
+    pub layings: Vec<Laying>
     camera: pm_act.Camera
     /// The call that the view follows, and how much that counts.
     owner: u64 = 0u64
@@ -69,12 +70,12 @@ pub struct Arms {
     last_frame: u64 = 0u64
 }
 
-pub fn Arms.new() -> Arms { Arms { reaches: Vec.new<Reach>(), camera: pm_act.Camera.new() } }
+pub fn Arms.new() -> Arms { Arms { reaches: Vec.new<Reach>(), layings: Vec.new<Laying>(), camera: pm_act.Camera.new() } }
 
 /// Whether a hand or a script has the view now: a walk leaves it alone then.
 pub fn reaching_view(c: Calls) -> bool { c.arms.owner != 0u64 }
 
-priv fn aim(mut c: Calls, call: u64, rank: u32, at: pm_act.Point) {
+fn aim(mut c: Calls, call: u64, rank: u32, at: pm_act.Point) {
     if c.arms.owner != 0u64 && c.arms.owner != call && c.arms.rank > rank { return }
     c.arms.owner = call
     c.arms.rank = rank
@@ -82,7 +83,7 @@ priv fn aim(mut c: Calls, call: u64, rank: u32, at: pm_act.Point) {
 }
 
 /// The view comes to rest by itself.
-priv fn let_view(mut c: Calls, call: u64) {
+fn let_view(mut c: Calls, call: u64) {
     if c.arms.owner != call { return }
     c.arms.owner = 0u64
     c.arms.camera.free()
@@ -107,7 +108,7 @@ pub fn reach_frame(mut c: Calls) needs { Game } {
 }
 
 /// The character as the client has it now.
-priv struct Stance {
+struct Stance {
     feet: pm_act.Point
     eye: pm_act.Point
     yaw: f64
@@ -118,7 +119,7 @@ priv struct Stance {
     vitals: marrow.PlayerVitals
 }
 
-priv fn body_now() -> Option<Stance> needs { marrow.Input, marrow.WorldRead } {
+fn body_now() -> Option<Stance> needs { marrow.Input, marrow.WorldRead } {
     let .Some(v) = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) else { return .None }
     let .Some(pose) = marrow.WorldRead.player_pose(marrow.LOCAL_PLAYER_ID) else { return .None }
     let (yaw, pitch): (f32, f32) = marrow.Input.view_angles()
@@ -138,10 +139,10 @@ priv fn body_now() -> Option<Stance> needs { marrow.Input, marrow.WorldRead } {
 
 // ---------- the blocks around ----------
 
-priv fn air(name: str) -> bool { name == "air" || name == "cave_air" || name == "void_air" }
+fn air(name: str) -> bool { name == "air" || name == "cave_air" || name == "void_air" }
 
 /// The name of a block state without `minecraft:` and properties.
-priv fn kind_of(state: u32) -> str needs { marrow.WorldRead } {
+fn kind_of(state: u32) -> str needs { marrow.WorldRead } {
     match state_name(state) {
         .Some(name) => shortened(name, false),
         .None => "unknown".clone(),
@@ -149,7 +150,7 @@ priv fn kind_of(state: u32) -> str needs { marrow.WorldRead } {
 }
 
 /// The collision boxes of a state, where they are in the world.
-priv fn add_boxes(mut into: Vec<pm_act.Aabb>, f: marrow.BlockFacts, x: i32, y: i32, z: i32) needs { marrow.WorldRead } {
+fn add_boxes(mut into: Vec<pm_act.Aabb>, f: marrow.BlockFacts, x: i32, y: i32, z: i32) needs { marrow.WorldRead } {
     let (ox, oy, oz): (f64, f64, f64) = (x.to_f64(), y.to_f64(), z.to_f64())
     for i in 0u32..f.box_count {
         let b: [f32; 6] = [0.0f32; 6]
@@ -162,7 +163,7 @@ priv fn add_boxes(mut into: Vec<pm_act.Aabb>, f: marrow.BlockFacts, x: i32, y: i
 }
 
 /// The boxes of the cells between two points, but for one cell; water and what one walks through are not in the way.
-priv fn blocks_between(dim: i32, a: pm_act.Point, b: pm_act.Point, skip: (i32, i32, i32)) -> Vec<pm_act.Aabb>
+fn blocks_between(dim: i32, a: pm_act.Point, b: pm_act.Point, skip: (i32, i32, i32)) -> Vec<pm_act.Aabb>
     needs { marrow.WorldRead }
 {
     let x0: i32 = std.f64.floor(std.f64.min(a.x, b.x)).to_i32() - 1i32
@@ -197,7 +198,7 @@ priv fn blocks_between(dim: i32, a: pm_act.Point, b: pm_act.Point, skip: (i32, i
 }
 
 /// What the game would not let the crosshair pass.
-priv fn entities_near(me: Stance, range: f64) -> Vec<pm_act.Aabb> needs { marrow.WorldRead } {
+fn entities_near(me: Stance, range: f64) -> Vec<pm_act.Aabb> needs { marrow.WorldRead } {
     let ids: [ai.EntityId; 64] = [ai.ENTITY_NULL; 64]
     let n: u32 = marrow.WorldRead.entity_query_box(me.dim,
         marrow.Vec3d { x: me.eye.x - range, y: me.eye.y - range, z: me.eye.z - range },
@@ -230,7 +231,7 @@ priv fn is_source(f: marrow.BlockFacts) -> bool {
 }
 
 /// A block and what stands before it, seen from `eye`.
-priv fn block_scene(dim: i32, eye: pm_act.Point, x: i32, y: i32, z: i32, state: u32) -> pm_act.Scene
+fn block_scene(dim: i32, eye: pm_act.Point, x: i32, y: i32, z: i32, state: u32) -> pm_act.Scene
     needs { marrow.WorldRead }
 {
     let (ox, oy, oz): (f64, f64, f64) = (x.to_f64(), y.to_f64(), z.to_f64())
@@ -298,9 +299,9 @@ priv fn on_block(me: Stance, x: i32, y: i32, z: i32) -> bool {
     v.target_kind == marrow.TARGET_BLOCK && v.target_bx == x && v.target_by == y && v.target_bz == z
 }
 
-priv fn called(name: str, x: i32, y: i32, z: i32) -> str { "${name} at ${x} ${y} ${z}" }
+fn called(name: str, x: i32, y: i32, z: i32) -> str { "${name} at ${x} ${y} ${z}" }
 
-priv fn far_apart(a: pm_act.Point, b: pm_act.Point) -> f64 {
+fn far_apart(a: pm_act.Point, b: pm_act.Point) -> f64 {
     std.f64.hypot(std.f64.hypot(a.x - b.x, a.y - b.y), a.z - b.z)
 }
 /// Turns towards the block of `r`. True once the game's crosshair is on it.
@@ -418,7 +419,7 @@ priv fn best_tool(c: Calls, state: u32, f: marrow.BlockFacts, block: str, must_d
     best
 }
 
-priv fn take_up(mut c: Calls, what: pm_host.Value) needs { Game } fails { Wrong } {
+fn take_up(mut c: Calls, what: pm_host.Value) needs { Game } fails { Wrong } {
     let answer: pm_host.Answer = hold_call(mut c, what)
     if answer is .Done(v) && v is .Error { name, message } {
         fail Wrong { name: name.clone(), message: message.clone() }
@@ -427,7 +428,7 @@ priv fn take_up(mut c: Calls, what: pm_host.Value) needs { Game } fails { Wrong 
 
 // ---------- mine ----------
 
-priv fn under_of(dim: i32, x: i32, y: i32, z: i32) -> pm_act.Under needs { marrow.WorldRead } {
+fn under_of(dim: i32, x: i32, y: i32, z: i32) -> pm_act.Under needs { marrow.WorldRead } {
     let f = facts_of(marrow.WorldRead.get_block(dim, x, y, z))
     if (f.flags & marrow.BLOCK_FLUID_LAVA) != 0u32 { return .Lava }
     if (f.flags & marrow.BLOCK_FLUID_WATER) != 0u32 && (f.flags & marrow.BLOCK_FLUID_SOURCE) != 0u32 { return .Holds }
@@ -658,8 +659,9 @@ pub fn awaits_menu(c: Calls) -> bool {
     false
 }
 
-/// One tick of `look`, `mine` or `interact`.
+/// One tick of `look`, `mine`, `interact`, `place` or `build`.
 pub fn reach_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
+    if lay_job(mut c, j) is .Some(out) { return out }
     let i: u64 = 0u64
     while i < c.arms.reaches.len() && c.arms.reaches[i].call != j.call { i += 1u64 }
     let .Some(r) = c.arms.reaches.try_remove(i) else { return .Some(pm_host.Value.Undefined) }
@@ -699,6 +701,7 @@ pub fn breaking(call: u64, x: i32, y: i32, z: i32) -> Reach {
 pub fn view_done(mut c: Calls, call: u64) { let_view(mut c, call) }
 
 pub fn reach_drop(mut c: Calls, j: Job) needs { marrow.Ui } {
+    lay_drop(mut c, j.call)
     let i: u64 = 0u64
     while i < c.arms.reaches.len() {
         if c.arms.reaches[i].call == j.call {
