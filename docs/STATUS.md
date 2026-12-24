@@ -88,6 +88,9 @@ busy computer; its cost to the picture was lost in the noise (`dev/bench/survey.
   about every second time on a busy computer: no way there, or drowned.
 - **Keeper and other jobs**: what the player picks up while a job carries things of its own may be put away with them.
   Keeper once lost 1 of 72 farmland, on a field with a ditch.
+- On Fabric, a sprint-jump over a one-wide gap turns the view about 180 degrees and back: `Walk.java` goes back to the
+  block it flew past. Seen in the game on 24 December 2026, while its walks were recorded for the port. `pm_walk` on
+  Marrow does not do it; the Java file is unchanged.
 - With a server 2500 ms away no menu opens for a script (0 of 24, `NoMenu`), at 1500 ms 23 of 24 do. Cause not known.
 - A tap of the player's use button within one tick, while a script's click is still being answered, may be missed: the
   menu they opened is then closed as the script's. Read from the code, not tried.
