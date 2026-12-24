@@ -1,6 +1,7 @@
 package dev.psychomode.api;
 
 import dev.psychomode.act.Items;
+import dev.psychomode.act.Names;
 import dev.psychomode.act.Sight;
 import dev.psychomode.engine.ScriptError;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
@@ -12,6 +13,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -278,8 +280,8 @@ final class WorldApi {
 		int limit = (int) o.num("limit", 64);
 		List<Predicate<String>> types = switch (o.get("type")) {
 			case null -> List.of(s -> true);
-			case List<?> many -> many.stream().map(t -> Items.pattern(t.toString())).toList();
-			case Object one -> List.of(Items.pattern(one.toString()));
+			case List<?> many -> many.stream().map(t -> kind(t.toString())).toList();
+			case Object one -> List.of(kind(one.toString()));
 		};
 		boolean hostile = o.flag("hostile", false), mustSee = o.flag("visible", false);
 		List<Entity> found = new ArrayList<>();
@@ -295,6 +297,15 @@ final class WorldApi {
 			if (!mustSee || Sight.clear(p, e)) out.add(entity(p, e));
 		}
 		return out;
+	}
+
+	/** A type of entity, or a pattern; a name that none has is an error. */
+	private static Predicate<String> kind(String name) {
+		Identifier id = Identifier.tryParse(name);
+		if (!name.contains("*") && (id == null || !BuiltInRegistries.ENTITY_TYPE.containsKey(id))) {
+			throw new ScriptError("TypeError", "\"" + name + "\" is no entity" + Names.hint(name, BuiltInRegistries.ENTITY_TYPE.keySet().stream().map(Items::shorten)));
+		}
+		return Items.pattern(name);
 	}
 
 	private static String type(Entity e) {

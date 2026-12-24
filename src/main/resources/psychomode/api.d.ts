@@ -22,7 +22,9 @@
 // Types of parameters are number, boolean, text and choice(a|b|c); scripts read them from `args`.
 //
 // Names of blocks, items and entities go without "minecraft:". Where many can match, a name may have "*" ("*_log"), be
-// a tag ("#logs"), have block properties ("wheat[age=7]"), or be a list of names.
+// a tag ("#logs"), have block properties ("wheat[age=7]"), or be a list of names. A name that the game and its mods don't
+// have is a TypeError that says what may have been meant; so is a property or a value that the block never has. A "*" or
+// a tag that matches nothing is no error. Items and blocks may differ: "potato" is the item, "potatoes" the block.
 // This file is all that a script can rely on. lib.ts, base.ts and the other scripts that come with the mod are for each
 // other, and what they export may change with every version: copy what you need into a file of your own.
 // When the player presses a movement key they take the controls: actions wait until they give them back.

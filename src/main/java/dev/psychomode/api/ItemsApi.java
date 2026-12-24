@@ -117,7 +117,7 @@ final class ItemsApi {
 		now("inventory.create", a -> {
 			LocalPlayer p = player();
 			if (!p.hasInfiniteMaterials()) throw new ScriptError("only in creative mode");
-			ItemStack s = a.has(1) ? new ItemStack(named(a.text(1)), (int) a.num(2, 1)) : ItemStack.EMPTY;
+			ItemStack s = a.has(1) ? new ItemStack(Items.named(a.text(1)), (int) a.num(2, 1)) : ItemStack.EMPTY;
 			int slot = menuSlot(a, (int) a.num(0));
 			p.inventoryMenu.getSlot(slot).setByPlayer(s);
 			Minecraft.getInstance().gameMode.handleCreativeModeItemAdd(s, slot);
@@ -204,7 +204,7 @@ final class ItemsApi {
 	}
 
 	private static Object about(Args a) {
-		Item item = named(a.text(0));
+		Item item = Items.named(a.text(0));
 		ItemStack s = new ItemStack(item);
 		Map<String, Object> out = map("id", Items.id(s), "name", s.getHoverName().getString(), "stack", s.getMaxStackSize());
 		if (s.isDamageableItem()) out.put("durability", s.getMaxDamage());
@@ -216,15 +216,6 @@ final class ItemsApi {
 		if (worn != null) out.put("worn", worn.slot().getName());
 		out.put("tags", item.builtInRegistryHolder().tags().map(t -> Items.shorten(t.location())).toList());
 		return out;
-	}
-
-	private static Item named(String id) {
-		Identifier key = Identifier.tryParse(id);
-		return key == null ? unknown(id) : BuiltInRegistries.ITEM.getOptional(key).orElseGet(() -> unknown(id));
-	}
-
-	private static Item unknown(String id) {
-		throw new ScriptError("NoItem", "there is no item " + id);
 	}
 
 	private static Object read(Args a) {
@@ -367,6 +358,7 @@ final class ItemsApi {
 		CraftPlan plan = new CraftPlan(id -> book.getOrDefault(id, List.of()), at, have);
 		wanted.forEach((id, n) -> {
 			if (!(n instanceof Number count)) throw a.bad(0, "items with their counts, such as { torch: 16 }");
+			Items.named(id.toString());
 			if (count.intValue() > 0) plan.make(id.toString(), count.intValue());
 		});
 		return map("steps", plan.steps().stream().map(s -> map("id", s.recipe().id(), "count", s.count(), "at", s.recipe().at(), "ticks", s.recipe().ticks() * s.count() / s.recipe().count(), "uses", s.uses())).toList(),

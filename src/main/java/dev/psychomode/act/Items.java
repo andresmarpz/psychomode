@@ -10,10 +10,14 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Predicate;
 
 /** Finding items in the inventory and holding them. */
@@ -29,19 +33,46 @@ public final class Items {
 		return id.getNamespace().equals("minecraft") ? id.getPath() : id.toString();
 	}
 
-	/** An item by id, {@code #tag} or {@code *} pattern; or any of a list. */
+	private static final Map<String, Predicate<ItemStack>> KNOWN = new HashMap<>();
+
+	/**
+	 * An item by id, {@code #tag} or {@code *} pattern; or any of a list. An id that no item has is an error, as nothing
+	 * would ever match it and nobody would know why. Each text is looked up once.
+	 */
 	public static Predicate<ItemStack> matching(Object what) {
 		if (what instanceof List<?> many) {
 			List<Predicate<ItemStack>> each = many.stream().map(Items::matching).toList();
 			return s -> each.stream().anyMatch(m -> m.test(s));
 		}
 		if (!(what instanceof String name)) throw new ScriptError("TypeError", "expected an item such as \"oak_log\", \"#logs\" or \"*_sword\"");
+		Predicate<ItemStack> known = KNOWN.get(name);
+		if (known != null) return known;
+		if (KNOWN.size() > 5000) KNOWN.clear();
+		KNOWN.put(name, known = one(name));
+		return known;
+	}
+
+	private static Predicate<ItemStack> one(String name) {
 		if (name.startsWith("#")) {
 			var tag = TagKey.create(Registries.ITEM, Identifier.parse(name.substring(1)));
 			return s -> s.is(tag);
 		}
+		if (!name.contains("*")) {
+			Item item = named(name);
+			return s -> !s.isEmpty() && s.getItem() == item;
+		}
 		Predicate<String> text = pattern(name);
 		return s -> !s.isEmpty() && text.test(id(s));
+	}
+
+	/** The item with this id, also one of a mod; or an error that says what may have been meant. */
+	public static Item named(String name) {
+		Identifier id = Identifier.tryParse(name);
+		Item item = id == null ? null : BuiltInRegistries.ITEM.getOptional(id).orElse(null);
+		if (item != null) return item;
+		Item of = id == null ? net.minecraft.world.item.Items.AIR : BuiltInRegistries.BLOCK.getOptional(id).map(Block::asItem).orElse(net.minecraft.world.item.Items.AIR);
+		throw new ScriptError("TypeError", "\"" + name + "\" is no item" + (of != net.minecraft.world.item.Items.AIR ? " but a block; its item is \"" + shorten(BuiltInRegistries.ITEM.getKey(of)) + "\""
+			: Names.hint(name, BuiltInRegistries.ITEM.keySet().stream().map(Items::shorten))));
 	}
 
 	/** Matches ids, with {@code *} for any run of characters. */

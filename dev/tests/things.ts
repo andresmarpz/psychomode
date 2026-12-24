@@ -9,7 +9,7 @@ const item = (id: string) => inventory.items().find((i) => i.id === id)
 await until(() => item('potion') && item('shulker_box') && player.state().level === 40, 60)
 await check('a potion and a filled box', () => item('potion')?.potion === 'strong_healing' && item('shulker_box')?.contents?.[0].count === 5 || inventory.items())
 await check('about an item', () => { const a = inventory.about('coal'); const b = inventory.about('iron_helmet'); return a.fuel === true && a.stack === 64 && b.worn === 'head' && b.durability === 165 && inventory.about('bread').food === 5 || [a, b] })
-await check('no such item', async () => { const e = await error(() => inventory.about('nothing')); return e.startsWith('NoItem') || e })
+await check('no such item', async () => { const e = await error(() => inventory.about('nothing')); return e.startsWith('TypeError') && e.includes('no item') || e })
 
 command('setblock 202 101 200 anvil', 'setblock 202 101 202 enchanting_table', 'setblock 198 101 202 stonecutter')
 await tick(5)
