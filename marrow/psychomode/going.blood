@@ -17,6 +17,8 @@ const SET_OFF_TICKS: i32 = 5i32
 const SET_OFF_GAIN: f64 = 24.0
 /// As Java's Walk: how many cells a search may look at.
 const MOST: i32 = 250000i32
+/// And when it may dig, as each cell then costs more.
+const MOST_DIGGING: i32 = 150000i32
 /// A pause in the frames after which the view has no speed left.
 const PAUSE_NS: u64 = 250000000u64
 /// The keys a walk can hold: forward, back, left, right, jump, sneak, sprint and use.
@@ -44,6 +46,12 @@ pub struct Trip {
     /// entity the one it is in, which mostly cannot be: NoPath.
     pub touch: bool = false
     spots: Option<Spots> = .None
+    /// What may be broken on the way: true, names, or nothing for no digging. And where, when the script listed places.
+    pub dig: pm_host.Value = .Undefined
+    pub dig_at: Vec<u64> = []
+    /// The block in the way that is being broken, and how many have been.
+    mining: Option<Reach> = .None
+    mined: u64 = 0u64
     /// Cells the walk came to rest in and could not get at anything from after all.
     bad: Vec<pm_nav.Pos> = []
     /// No cell there is from which one of the blocks can be got at.
@@ -54,6 +62,29 @@ pub struct Trip {
     moves: i32 = 0i32
 }
 
+fn digs(t: Trip) -> bool { !(t.dig is .Undefined) }
+
+/// What the trip may break, or `.None` when it may break nothing.
+fn digging_of(t: Trip) -> Option<Digging> needs { marrow.Data, marrow.WorldRead } {
+    if !digs(t) { return .None }
+    let d = Digging {}
+    if !(t.dig is .Bool(true)) {
+        // The names were read when the call was made. Should they not be now, nothing is broken, not anything.
+        let wish: Option<BlockWish> = try { .Some(block_wish(t.dig.clone())?) } catch { Wrong { .. } => .None, }
+        let .Some(w) = wish else { return .None }
+        d.sought = .Some(move w)
+    }
+    for i in 0u64..t.dig_at.len() { d.only.push(t.dig_at[i]) }
+    let selected: u64 = marrow.WorldRead.player_selected_slot(0u64).to_u64()
+    d.slots.push(selected)
+    if !in_creative() {
+        for slot in 0u64..CARRIED_SLOTS {
+            if slot != selected && held(slot).hash != 0u64 { d.slots.push(slot) }
+        }
+    }
+    .Some(move d)
+}
+
 /// Where a search is to end: a column, near some blocks, or a cell from which one can be got at.
 struct Target {
     flat: bool,
@@ -62,6 +93,7 @@ struct Target {
     /// The blocks to get at, and those of them that no chunk is loaded for.
     hand: Vec<pm_nav.Pos>,
     far: Vec<pm_nav.Pos>,
+    slope: pm_walk.Slope,
     near: pm_walk.Near<pm_walk.LevelTerrain<Cache>>,
     column: pm_walk.Column<pm_walk.LevelTerrain<Cache>>,
 }
@@ -85,7 +117,7 @@ impl pm_nav.Goal<pm_walk.LevelTerrain<Cache>> for Target {
 
     fn distance(mut g: Target, x: i32, y: i32, z: i32) -> f64 {
         if g.touch {
-            short_of_reach(x, y, z, g.hand.view_of(), pm_walk.Slope.walk())
+            short_of_reach(x, y, z, g.hand.view_of(), g.slope)
         } else if g.flat {
             pm_nav.Goal.distance(mut g.column, x, y, z)
         } else {
@@ -96,7 +128,8 @@ impl pm_nav.Goal<pm_walk.LevelTerrain<Cache>> for Target {
 
 /// The goal of a trip over these blocks. As in Java, a walk that was not told how near ends in one of the blocks, or
 /// beside them when nobody can stand in any.
-fn goal_of(t: Trip, mut world: pm_walk.LevelTerrain<Cache>) -> Target needs { marrow.WorldRead } {
+fn goal_of(t: Trip, mut world: pm_walk.LevelTerrain<Cache>) -> Target needs { marrow.Data, marrow.WorldRead } {
+    let slope: pm_walk.Slope = if digs(t) { pm_walk.Slope.work() } else { pm_walk.Slope.walk() }
     let targets: Vec<pm_nav.Pos> = Vec.new<pm_nav.Pos>()
     let reach: f64 = std.f64.max(0.0, t.within)
     let spots = Map.new<u64, bool>()
@@ -121,7 +154,10 @@ fn goal_of(t: Trip, mut world: pm_walk.LevelTerrain<Cache>) -> Target needs { ma
         for i in 0u64..t.targets.len() {
             let b = t.targets[i]
             world.blocks.need_around(b.x, b.y, b.z)
-            if pm_nav.Terrain.stand(mut world, b.x, b.y, b.z) || pm_nav.Terrain.cell(mut world, b.x, b.y, b.z).kind == pm_nav.Kind.Unknown {
+            let cell = pm_nav.Terrain.cell(mut world, b.x, b.y, b.z)
+            // Or it can dig its way in.
+            if pm_nav.Terrain.stand(mut world, b.x, b.y, b.z) || cell.kind == pm_nav.Kind.Unknown
+                || cell.dig >= 0.0f32 && !pm_nav.Terrain.cell(mut world, b.x, b.y - 1i32, b.z).open() {
                 targets.push(b)
             }
         }
@@ -139,7 +175,8 @@ fn goal_of(t: Trip, mut world: pm_walk.LevelTerrain<Cache>) -> Target needs { ma
         spots,
         hand,
         far,
-        near: pm_walk.Near.new<pm_walk.LevelTerrain<Cache>>(move targets, reach, pm_walk.Slope.walk()),
+        slope,
+        near: pm_walk.Near.new<pm_walk.LevelTerrain<Cache>>(move targets, reach, slope),
         column: pm_walk.Column.new<pm_walk.LevelTerrain<Cache>>(x, z, reach),
     }
 }
@@ -167,6 +204,8 @@ pub struct Legs {
     ticks: i32 = 0i32
     /// The speed the walker was last given.
     speed: (f64, f64, f64)
+    /// What the walker's last tick asked to have broken.
+    blocked: Option<pm_nav.Pos> = .None
     dim: i32 = 0i32
     last_frame: u64 = 0u64
     trace: bool = false
@@ -249,7 +288,7 @@ pub fn let_go() needs { marrow.InputWrite } {
 }
 
 /// One tick of the walker: looks at the blocks next to the body, and asks for the keys it answers with.
-fn drive_walker(mut c: Calls, felt: pm_walk.Sense) -> u32 needs { marrow.WorldRead } {
+fn drive_walker(mut c: Calls, felt: pm_walk.Sense) -> u32 needs { marrow.Data, marrow.WorldRead } {
     let s = felt
     let at = pm_walk.feet_cell(s)
     if c.legs.ticks % STALE == 0i32 { c.legs.near.blocks.clear(s.dim) }
@@ -267,7 +306,9 @@ fn drive_walker(mut c: Calls, felt: pm_walk.Sense) -> u32 needs { marrow.WorldRe
         s.under_water = b.fluid == .Water
     }
     c.legs.speed = (s.vx, s.vy, s.vz)
-    let keys: u32 = bits(c.legs.walker.tick(mut c.legs.near, s))
+    let asked = c.legs.walker.tick(mut c.legs.near, s)
+    c.legs.blocked = asked.mine
+    let keys: u32 = bits(asked)
     c.legs.ticks += 1i32
     // A click is a press that is let go of in the next tick.
     let use_key: u32 = 1u32 << marrow.ACTION_USE
@@ -275,14 +316,14 @@ fn drive_walker(mut c: Calls, felt: pm_walk.Sense) -> u32 needs { marrow.WorldRe
 }
 
 /// Searches for the way that the walk waits for, for as long as a tick may.
-fn think(mut c: Calls, i: u64, age: u64, s: pm_walk.Sense) needs { marrow.Core, marrow.WorldRead } {
+fn think(mut c: Calls, i: u64, age: u64, s: pm_walk.Sense) needs { marrow.Core, marrow.Data, marrow.WorldRead } {
     let .Some(ask) = c.legs.walker.wants() else {
         c.legs.search = .None
         return
     }
     let begun = marrow.Core.monotonic_ns()
     if c.legs.trips[i].touch {
-        if c.legs.trips[i].spots is .None { c.legs.trips[i].spots = .Some(Spots.new(s.dim, c.legs.trips[i].targets.view_of(), s)) }
+        if c.legs.trips[i].spots is .None { c.legs.trips[i].spots = .Some(Spots.new(s.dim, c.legs.trips[i].targets.view_of(), s, digging_of(c.legs.trips[i]))) }
         if c.legs.trips[i].spots.take() is .Some(found) {
             if !found.done { look_for_spots(mut found, s.dim, in_creative(), begun + SEARCH_NS) }
             let done: bool = found.done
@@ -303,10 +344,11 @@ fn think(mut c: Calls, i: u64, age: u64, s: pm_walk.Sense) needs { marrow.Core, 
     if fresh {
         let blocks = Cache.new()
         blocks.clear(s.dim)
+        if digging_of(c.legs.trips[i]) is .Some(d) { blocks.may_dig(move d) }
         blocks.need_around(ask.from.x, ask.from.y, ask.from.z)
         let world = pm_walk.LevelTerrain.new(move blocks)
         let goal = goal_of(c.legs.trips[i], mut world)
-        let planner = pm_nav.Planner.new(move world, false, 0i32, MOST)
+        let planner = pm_nav.Planner.new(move world, digs(c.legs.trips[i]), 0i32, if digs(c.legs.trips[i]) { MOST_DIGGING } else { MOST })
         planner.deepest(ask.deepest)
         planner.begin(ask.from.x, ask.from.y, ask.from.z, mut goal)
         c.legs.search = .Some(Search { planner, goal, ask })
@@ -363,6 +405,8 @@ fn set_off(mut c: Calls, i: u64, dim: i32) needs { marrow.Core } {
     c.legs.search = .None
     c.legs.trips[i].spots = .None
     c.legs.trips[i].nowhere = false
+    c.legs.trips[i].mining = .None
+    view_done(mut c, c.legs.trips[i].call)
     c.legs.near.blocks.clear(dim)
     c.legs.dim = dim
     c.legs.ticks = 0i32
@@ -374,13 +418,13 @@ fn walk_error(name: str, message: str) -> Option<pm_host.Value> {
 }
 
 /// What `goTo` gives when it is there.
-fn arrived(s: pm_walk.Sense, aim: Option<pm_nav.Pos>) -> Option<pm_host.Value> {
+fn arrived(s: pm_walk.Sense, aim: Option<pm_nav.Pos>, mined: u64) -> Option<pm_host.Value> {
     let out = object()
     put(mut out, "x", num(s.x))
     put(mut out, "y", num(s.y))
     put(mut out, "z", num(s.z))
     put(mut out, "placed", pm_host.Value.List(Vec.new<pm_host.Value>()))
-    put(mut out, "mined", num(0.0))
+    put(mut out, "mined", num(mined.to_f64()))
     put(mut out, "built", num(0.0))
     if aim is .Some(p) {
         let at = object()
@@ -448,15 +492,35 @@ pub fn walk_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
             let dz = a.z.to_f64() + 0.5 - s.z
             if c.legs.active == j.call && dx * dx + dy * dy + dz * dz < 2.5 * 2.5 {
                 c.legs.walker.finish(.Arrived)
-                return arrived(s, .None)
+                return arrived(s, .None, c.legs.trips[i].mined)
             }
             return walk_error("Gone", "that entity is gone")
         }
     }
     if c.legs.active != j.call || interrupted || s.dim != c.legs.dim { set_off(mut c, i, s.dim) }
+    // While a block in the way is being broken, mine has the character: no key that walks, and no step is judged.
+    if c.legs.trips[i].mining.take() is .Some(r) {
+        match mine_for(mut c, mut r) {
+            .None => {
+                c.legs.trips[i].mining = .Some(move r)
+                return .None
+            }
+            .Some(out) => {
+                view_done(mut c, j.call)
+                if out is .Error { .. } { return .Some(out.clone()) }
+                c.legs.trips[i].mined += 1u64
+                c.legs.near.blocks.clear(s.dim)
+                c.legs.ticks = 0i32
+            }
+        }
+    }
     let begun: u64 = if c.legs.trace { marrow.Core.monotonic_ns() } else { 0u64 }
     let keys: u32 = drive_walker(mut c, s)
     press_keys(mut c, keys)
+    if c.legs.walker.walking && c.legs.blocked is .Some(p) {
+        c.legs.trips[i].mining = .Some(breaking(j.call, p.x, p.y, p.z))
+        c.legs.walker.camera.stop()
+    }
     if c.legs.walker.walking { think(mut c, i, j.age, s) }
     if c.legs.trace {
         let ground: i32 = if s.on_ground { 1i32 } else { 0i32 }
@@ -467,8 +531,11 @@ pub fn walk_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
     if c.legs.walker.walking { return .None }
     match c.legs.walker.end {
         .Arrived => {
-            if !c.legs.trips[i].touch { return arrived(s, .None) }
-            if at_hand(s, c.legs.trips[i].targets.view_of()) is .Some(p) { return arrived(s, .Some(p)) }
+            let mined: u64 = c.legs.trips[i].mined
+            if !c.legs.trips[i].touch { return arrived(s, .None, mined) }
+            if at_hand(s, c.legs.trips[i].targets.view_of()) is .Some(p) { return arrived(s, .Some(p), mined) }
+            // Beside a buried block that it may dig there is nothing to see yet: whoever mines it digs on.
+            if digs(c.legs.trips[i]) && c.legs.trips[i].exact { return arrived(s, .None, mined) }
             // It came to rest off the middle, or a block has only now loaded: once more, to the middle of a cell.
             c.legs.trips[i].moves += 1i32
             if c.legs.trips[i].moves > MOST_MOVES { return walk_error("NoPath", NOWHERE) }
@@ -478,7 +545,7 @@ pub fn walk_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
             c.legs.active = 0u64
             .None
         },
-        .NoPath => walk_error("NoPath", if c.legs.trips[i].nowhere { NOWHERE } else { "there is no way there; digging and placing blocks on the way are not in the Marrow version yet" }),
+        .NoPath => walk_error("NoPath", if c.legs.trips[i].nowhere { NOWHERE } else if digs(c.legs.trips[i]) { "there is no way there" } else { "there is no way there without digging or placing blocks; a script may allow digging with { dig: true }, and placing is not in the Marrow version yet" }),
         // Something else moved the character: from there again.
         .Moved | .Screen => {
             c.legs.trips[i].moves += 1i32
@@ -498,6 +565,7 @@ pub fn walk_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
 
 /// Nobody waits for this call any more: it ended, was replaced, or its script did.
 pub fn walk_drop(mut c: Calls, call: u64) {
+    view_done(mut c, call)
     let i: u64 = 0u64
     while i < c.legs.trips.len() {
         if c.legs.trips[i].call == call {

@@ -665,6 +665,28 @@ pub fn reach_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
     out
 }
 
+/// What another action breaks a block with: `player.mine`'s own steps, `.None` while at it, then the block's name or
+/// the error that `mine` would give. The call is that of the action, which so has the view while it breaks.
+pub fn mine_for(mut c: Calls, mut r: Reach) -> Option<pm_host.Value> needs { Game } {
+    try {
+        mine_step(mut c, mut r)?
+    } catch {
+        Wrong { name, message } => .Some(pm_host.Value.Error { name: name, message: message }),
+    }
+}
+
+/// The start of that for one block.
+pub fn breaking(call: u64, x: i32, y: i32, z: i32) -> Reach {
+    let r: Reach = Reach.new(call)
+    r.bx = x
+    r.by = y
+    r.bz = z
+    r
+}
+
+/// The action is done with the view.
+pub fn view_done(mut c: Calls, call: u64) { let_view(mut c, call) }
+
 pub fn reach_drop(mut c: Calls, j: Job) needs { marrow.Ui } {
     let i: u64 = 0u64
     while i < c.arms.reaches.len() {

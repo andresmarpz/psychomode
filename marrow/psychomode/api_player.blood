@@ -341,7 +341,7 @@ fn go_to(mut c: Calls, to: pm_host.Value, options: pm_host.Value) -> pm_host.Ans
                     return fails_with("TypeError", "player.goTo: there is no option \"${f.key}\", only ${GO_OPTIONS}")
                 }
             }
-            for name in ["build", "dig", "place"] {
+            for name in ["build", "place"] {
                 if switched_on(get(options, name)) {
                     return fails_with("NotThere", "player.goTo: ${name} is not in the Marrow version of Psychomode yet")
                 }
@@ -357,6 +357,22 @@ fn go_to(mut c: Calls, to: pm_host.Value, options: pm_host.Value) -> pm_host.Ans
             }
             trip.exact = switched_on(get(options, "exact"))
             trip.touch = switched_on(get(options, "touch"))
+            let dig: pm_host.Value = get(options, "dig")
+            if switched_on(dig) {
+                if dig is .List(places) && !(places[0u64] is .Text(_)) {
+                    for place in places {
+                        if block_given(place) is .Some(b) { trip.dig_at.push(pm_nav.block_key(b.x, b.y, b.z)) }
+                    }
+                    trip.dig_at.sort()
+                    if trip.dig_at.len() > 0u64 { trip.dig = .Bool(true) }
+                } else if dig is .Text(_) || dig is .List(_) {
+                    // Read now, so that a name that is no block is refused at once.
+                    let _wish: BlockWish = try { block_wish(dig.clone())? } catch { w => return as_failure(w), }
+                    trip.dig = dig.clone()
+                } else {
+                    trip.dig = .Bool(true)
+                }
+            }
             trip.sprint = !(get(options, "sprint") is .Bool(false))
         }
         _ => return fails_with("TypeError", "player.goTo: argument 2 must be options such as { }"),
@@ -384,6 +400,8 @@ fn go_to(mut c: Calls, to: pm_host.Value, options: pm_host.Value) -> pm_host.Ans
         return bad_place(shown(to, 0u64))
     }
     if marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) is .None { return fails_with("NoWorld", "not in a world") }
+    // Who may dig needs the hands on the way.
+    let uses: u32 = if trip.dig is .Undefined { USES_LEGS } else { USES_LEGS | USES_HANDS }
     c.legs.trips.push(move trip)
-    act(mut c, USES_LEGS, pm_host.Value.Null, 0u64)
+    act(mut c, uses, pm_host.Value.Null, 0u64)
 }

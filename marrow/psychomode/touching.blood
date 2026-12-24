@@ -30,9 +30,10 @@ pub struct Spots {
     pub done: bool = false
 }
 
-pub fn Spots.new(dim: i32, targets: [pm_nav.Pos], s: pm_walk.Sense) -> Spots {
+pub fn Spots.new(dim: i32, targets: [pm_nav.Pos], s: pm_walk.Sense, move digging: Option<Digging>) -> Spots {
     let blocks = Cache.new()
     blocks.clear(dim)
+    if digging is .Some(d) { blocks.may_dig(move d) }
     let order: Vec<pm_nav.Pos> = Vec.new<pm_nav.Pos>()
     let far: Vec<f64> = Vec.new<f64>()
     for p in targets {
@@ -91,8 +92,23 @@ fn sure_from(mut s: Spots, dim: i32, t: pm_nav.Pos, x: i32, y: i32, z: i32, crea
     true
 }
 
+/// A buried block that may be dug is got at from the cells beside it, once the way there is dug: Java's `digs`.
+fn beside(mut s: Spots, t: pm_nav.Pos) {
+    let around: [(i32, i32, i32); 9] = [
+        (1i32, 0i32, 0i32), (-1i32, 0i32, 0i32), (0i32, 0i32, 1i32), (0i32, 0i32, -1i32),
+        (1i32, -1i32, 0i32), (-1i32, -1i32, 0i32), (0i32, -1i32, 1i32), (0i32, -1i32, -1i32), (0i32, -2i32, 0i32),
+    ]
+    for o in around {
+        let p = pm_nav.Pos { x: t.x + o.0, y: t.y + o.1, z: t.z + o.2 }
+        let key: u64 = pm_nav.block_key(p.x, p.y, p.z)
+        if s.seen.lookup(key) is .Some(_) { continue }
+        s.seen.insert(key, true)
+        s.cells.push(p)
+    }
+}
+
 /// Looks on for cells until it is through them all, or `until` on the clock. `done` says which.
-pub fn look_for_spots(mut s: Spots, dim: i32, creative: bool, until: u64) needs { marrow.Core, marrow.WorldRead } {
+pub fn look_for_spots(mut s: Spots, dim: i32, creative: bool, until: u64) needs { marrow.Core, marrow.Data, marrow.WorldRead } {
     let begun: u64 = marrow.Core.monotonic_ns()
     s.ticks += 1i32
     let all: u64 = s.order.len() * AROUND
@@ -114,6 +130,7 @@ pub fn look_for_spots(mut s: Spots, dim: i32, creative: bool, until: u64) needs 
                 continue
             }
             s.near.blocks.need(t.x - 6i32, t.y - BELOW - 1i32, t.z - 6i32, t.x + 6i32, t.y + 6i32, t.z + 6i32, false)
+            if pm_walk.Blocks.dig(mut s.near.blocks, t.x, t.y, t.z) >= 0.0f32 { beside(mut s, t) }
         }
         s.next += 1u64
         let x: i32 = t.x - 5i32 + (k % ACROSS_SPOTS).to_i64().to_i32()

@@ -163,8 +163,8 @@ test "goTo refuses what it does not know and what is not there yet" {
     let w = walk_world()
     go(state, mut w, 1u64, walk_to(0.0, 65.0, 20.0), walk_option("speed", num(2.0)))
     assert given(state) == "TypeError: player.goTo: there is no option \"speed\", only within, touch, build, exact, sprint, dig, place, avoid, seconds"
-    go(state, mut w, 2u64, walk_to(0.0, 65.0, 20.0), walk_option("dig", flag(true)))
-    assert given(state) == "NotThere: player.goTo: dig is not in the Marrow version of Psychomode yet"
+    go(state, mut w, 2u64, walk_to(0.0, 65.0, 20.0), walk_option("place", flag(true)))
+    assert given(state) == "NotThere: player.goTo: place is not in the Marrow version of Psychomode yet"
     go(state, mut w, 3u64, walk_to(0.0, 65.0, 20.0), walk_option("within", text("near")))
     assert given(state) == "TypeError: player.goTo: within must be a number"
     go(state, mut w, 4u64, text("home"), no_option())
@@ -412,5 +412,67 @@ test "goTo with touch passes by a chest that it sees only from a room nobody get
     list.push(walk_to(0.0, 65.0, 16.0))
     let (said, _, _, _): (str, i32, i32, i32) = walks_to_touch(state, mut w, pm_host.Value.List(move list))
     assert ends_at(said, 0i32, 65i32, 16i32)
+    close(move state, move w)
+}
+
+/// Stone all round the start and over it.
+priv fn boxed_in(w: Walk) {
+    for side in [(1i32, 0i32), (-1i32, 0i32), (0i32, 1i32), (0i32, -1i32)] {
+        put_blocks(w, (side.0, 65i32, side.1), (side.0, 66i32, side.1), 1u32)
+    }
+    put_blocks(w, (0i32, 67i32, 0i32), (0i32, 67i32, 0i32), 1u32)
+    for slot in 0u32..36u32 { marrow.sim_set_block_break_ticks(w.sim, marrow.LOCAL_PLAYER_ID, slot, 1u32, 20i32) }
+}
+
+test "goTo with dig breaks what is in the way and says how much" {
+    let state = script_state()
+    let w = walk_world()
+    boxed_in(w)
+    go(state, mut w, 1u64, walk_to(0.0, 65.0, 20.0), walk_option("dig", flag(true)))
+    let asked = 0u64
+    for _ in 0i32..200i32 {
+        let _ = tick(state, mut w)
+        if given(state) != "nothing" { break }
+        if w.host.calls.legs.trips[0u64].mining is .Some(r) {
+            // Somebody else has it broken at once.
+            let (x, y, z): (i32, i32, i32) = (r.bx, r.by, r.bz)
+            w.host.calls.legs.trips[0u64].mining = .Some(move r)
+            put_blocks(w, (x, y, z), (x, y, z), 0u32)
+            asked += 1u64
+        }
+        let n: u64 = w.host.calls.legs.walker.path.len()
+        if asked >= 2u64 && w.host.calls.legs.walker.complete && n > 0u64 {
+            let end = w.host.calls.legs.walker.path[n - 1u64]
+            moved(w, marrow.Vec3d { x: end.x.to_f64() + 0.5, y: end.y.to_f64(), z: end.z.to_f64() + 0.5 })
+        }
+    }
+    assert std.text.ends_with(given(state), "mined:2,built:0}")
+    close(move state, move w)
+}
+
+test "goTo digs nothing for an empty list, or one of places that cannot be read" {
+    for unreadable in [false, true] {
+        let state = script_state()
+        let w = walk_world()
+        boxed_in(w)
+        let list = Vec.new<pm_host.Value>()
+        if unreadable { list.push(flag(true)) }
+        go(state, mut w, 1u64, walk_to(0.0, 65.0, 20.0), walk_option("dig", pm_host.Value.List(move list)))
+        for _ in 0i32..30i32 { let _ = tick(state, mut w) }
+        assert starts(given(state), "NoPath: there is no way there without digging")
+        close(move state, move w)
+    }
+}
+
+test "goTo digs only at the places it is given" {
+    let state = script_state()
+    let w = walk_world()
+    boxed_in(w)
+    let list = Vec.new<pm_host.Value>()
+    // Far from the walls.
+    list.push(walk_to(5.0, 65.0, 5.0))
+    go(state, mut w, 1u64, walk_to(0.0, 65.0, 20.0), walk_option("dig", pm_host.Value.List(move list)))
+    for _ in 0i32..60i32 { let _ = tick(state, mut w) }
+    assert starts(given(state), "NoPath: there is no way there")
     close(move state, move w)
 }

@@ -15,11 +15,41 @@ pub struct Cache {
     at: Map<u64, u32>,
     ids: Vec<u16>,
     dim: i32 = 0i32,
+    /// What may be broken, when the walk may dig, and for each kind the ticks that takes, or -1.
+    digging: Option<Digging> = .None,
+    digs: Vec<f32> = [],
     /// Blocks read from the game, ever.
     reads: u64 = 0u64,
 }
 
 pub fn Cache.new() -> Cache { Cache { kinds: [], known: Map.new<u32, u16>(), at: Map.new<u64, u32>(), ids: [] } }
+
+/// What a walk may break: any of the blocks, or those sought, and those anywhere or only at some places.
+pub struct Digging {
+    pub sought: Option<BlockWish> = .None
+    pub only: Vec<u64> = []
+    /// The slots whose tools are tried, to know how long each block takes.
+    pub slots: Vec<u64> = []
+}
+
+/// Ticks to break a state with the best of the tools, or -1 where it has to stay.
+fn price(d: Digging, state: u32) -> f32 needs { marrow.Data, marrow.WorldRead } {
+    if d.sought is .Some(wish) {
+        let .Some(text) = state_text(state) else { return -1.0f32 }
+        if !is_sought(wish, text) { return -1.0f32 }
+    }
+    let states: [u32; 1] = [state; 1]
+    let least: i32 = -1i32
+    for slot in d.slots {
+        let out: [i32; 1] = [-1i32; 1]
+        let _ = marrow.WorldRead.block_break_ticks(marrow.LOCAL_PLAYER_ID, slot.to_u32(), states, mut out)
+        if out[0u64] >= 0i32 && (least < 0i32 || out[0u64] < least) { least = out[0u64] }
+    }
+    if least < 0i32 || least > 2000i32 { -1.0f32 } else { least.to_f32() }
+}
+
+/// Lets a cache that nothing was read into yet tell what may be broken.
+pub fn Cache.may_dig(mut c: Cache, move d: Digging) { c.digging = .Some(d) }
 
 /// Forgets every block, and reads `dim` from now on.
 pub fn Cache.clear(mut c: Cache, dim: i32) {
@@ -29,6 +59,17 @@ pub fn Cache.clear(mut c: Cache, dim: i32) {
 }
 
 impl pm_walk.Blocks for Cache {
+    fn dig(mut c: Cache, x: i32, y: i32, z: i32) -> f32 {
+        if c.digging.take() is .Some(d) {
+            let there: bool = d.only.len() == 0u64 || among(d.only.view_of(), pm_nav.block_key(x, y, z))
+            c.digging = .Some(move d)
+            if !there { return -1.0f32 }
+            let .Some(start) = c.at.lookup(pm_nav.block_key(x >> 3i32, y >> 3i32, z >> 3i32)) else { return -1.0f32 }
+            let kind = c.ids[start.to_u64() + (((y & 7i32) * 64i32 + (z & 7i32) * 8i32 + (x & 7i32)).to_u64())]
+            if kind != NONE_THERE { return c.digs[kind.to_u64()] }
+        }
+        -1.0f32
+    }
     fn block(mut c: Cache, x: i32, y: i32, z: i32) -> Option<pm_walk.Block> {
         let .Some(start) = c.at.lookup(pm_nav.block_key(x >> 3i32, y >> 3i32, z >> 3i32)) else { return .None }
         let kind = c.ids[start.to_u64() + (((y & 7i32) * 64i32 + (z & 7i32) * 8i32 + (x & 7i32)).to_u64())]
@@ -44,6 +85,17 @@ fn ends_with(text: str, end: str) -> bool {
         if a[a.len() - b.len() + i] != b[i] { return false }
     }
     true
+}
+
+/// Whether a key is in a list that is in order.
+fn among(keys: [u64], key: u64) -> bool {
+    let low = 0u64
+    let high = keys.len()
+    while low < high {
+        let middle = (low + high) / 2u64
+        if keys[middle] < key { low = middle + 1u64 } else { high = middle }
+    }
+    low < keys.len() && keys[low] == key
 }
 
 /// Whether a name is one of those in a list with spaces around each.
@@ -133,7 +185,7 @@ fn has_property(properties: str, pair: str) -> bool {
     false
 }
 /// Reads one brick from the game, over what was there.
-fn Cache.load(mut c: Cache, bx: i32, by: i32, bz: i32) needs { marrow.WorldRead } {
+fn Cache.load(mut c: Cache, bx: i32, by: i32, bz: i32) needs { marrow.Data, marrow.WorldRead } {
     let key = pm_nav.block_key(bx, by, bz)
     let start: u64 = if c.at.lookup(key) is .Some(s) {
         s.to_u64()
@@ -161,6 +213,14 @@ fn Cache.load(mut c: Cache, bx: i32, by: i32, bz: i32) needs { marrow.WorldRead 
                 } else if block_of(state) is .Some(b) {
                     kind = c.kinds.len().to_u16()
                     c.kinds.push(b)
+                    let ticks: f32 = if c.digging.take() is .Some(d) {
+                        let t: f32 = price(d, state)
+                        c.digging = .Some(move d)
+                        t
+                    } else {
+                        -1.0f32
+                    }
+                    c.digs.push(ticks)
                     c.known.insert(state, kind)
                 }
             }
@@ -171,7 +231,7 @@ fn Cache.load(mut c: Cache, bx: i32, by: i32, bz: i32) needs { marrow.WorldRead 
 
 /// Has every block of a box, both ends in it; `fresh` reads again what is there already.
 pub fn Cache.need(mut c: Cache, x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32, fresh: bool)
-needs { marrow.WorldRead } {
+needs { marrow.Data, marrow.WorldRead } {
     for by in (y0 >> 3i32)..(y1 >> 3i32) + 1i32 {
         for bz in (z0 >> 3i32)..(z1 >> 3i32) + 1i32 {
             for bx in (x0 >> 3i32)..(x1 >> 3i32) + 1i32 {
@@ -182,7 +242,7 @@ needs { marrow.WorldRead } {
 }
 
 /// Has what the planner reads when it looks from a cell: around it, and down every side where a fall could go.
-pub fn Cache.need_around(mut c: Cache, x: i32, y: i32, z: i32) needs { marrow.WorldRead } {
+pub fn Cache.need_around(mut c: Cache, x: i32, y: i32, z: i32) needs { marrow.Data, marrow.WorldRead } {
     c.need(x - 2i32, y - 6i32, z - 2i32, x + 2i32, y + 3i32, z + 2i32, false)
     for side in 0i32..4i32 {
         let sx = x + (if side == 0i32 { 1i32 } else if side == 1i32 { -1i32 } else { 0i32 })
