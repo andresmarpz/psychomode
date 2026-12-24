@@ -4,12 +4,59 @@ c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15
 t0 t1 t2 t3 t4 t5 t6 t7 t8 t9 t10 t11 t12 t13 t14 t15 t16 t17 t18 t19 t20 t21 t22 t23 
 thing 0/0/1 thing 1/1/2 thing 2/2/3 thing 3/3/4 thing 4/4/5 thing 5/5/6 thing 6/6/7 thing 7/7/8 thing 8/8/9 thing 9/9/10 thing 10/10/11 thing 11/11/12 
 exit true null
+=== classes
+2 3 11 2 a b:11 undefined
+true false function object
+a:3
+count name left later 
+3
+10 5 6
+exit true null
+=== errors
+Error plain object true false undefined
+TypeError typed object true true undefined
+undefined undefined string false false undefined
+TypeError Cannot read properties of null (reading 'x'). object true true undefined
+undefined undefined object false false 4
+RangeError without new object true false undefined
+returned | inner0 outer0 
+fell out | inner0 outer0 
+fell out | inner0 outer0 inner1 outer1 inner2 outer2 
+fell out | inner0 caught inner outer0 inner1 caught inner outer1 inner2 caught inner outer2 
+fell out | body inner0 outer0 body inner1 outer1 body inner2 outer2 
+passing
+got 1
+finally
+awaited later
+inside later
+ReferenceError
+RangeError Maximum call stack size exceeded
+taken apart
+exit false {kind=ExecutionFailure,message=TypeError: not caught,line=57.0,}
 === functions
 120
 1 2 3 2 6
 typed 1
 ran
 21
+exit true null
+=== generators
+0123
+0 false
+1 false
+end true
+undefined true
+first heard word undefined true
+n 0
+n 1
+n 2
+0
+10
+20
+100
+200
+1
+inside
 exit true null
 === loops
 a.b.c.
@@ -22,6 +69,18 @@ v 3
 5
 string 0
 string 1
+exit true null
+=== messages
+TypeError: Cannot read properties of null (reading 'x').
+TypeError: Cannot read properties of undefined (reading '0').
+TypeError: Cannot read properties of null (reading 'x').
+TypeError: Cannot read properties of undefined (reading 'f').
+TypeError: o.missing is not a function.
+TypeError: Cannot read properties of undefined (reading 'b').
+TypeError: The right-hand side of 'instanceof' is not callable.
+TypeError: The 'in' operator requires a data object on the right-hand side.
+TypeError: for...of requires an iterable value, received a number.
+TypeError: The called value is not a constructor.
 exit true null
 === operators
 1 7 6 -6 -2147483648 -4 15 -2147483648 1 0 2 -2
@@ -60,3 +119,12 @@ exit true null
 small small letter nothing other other
 zero fall | fall | 3 | 4 | 
 exit true null
+=== uncaught_async
+exit false {kind=ExecutionFailure,message=RangeError: too far,line=3.0,}
+=== uncaught_engine
+exit false {kind=ExecutionFailure,message=TypeError: Cannot read properties of undefined (reading 'y').,line=2.0,}
+=== uncaught_object
+exit false {kind=ExecutionFailure,message=Uncaught {"code":4,"why":"because"},line=1.0,}
+=== uncaught_text
+before
+exit false {kind=ExecutionFailure,message=Uncaught a text,line=2.0,}

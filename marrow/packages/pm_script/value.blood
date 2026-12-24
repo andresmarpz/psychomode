@@ -5,6 +5,8 @@ namespace pm_script
 
 /// A handle that names nothing.
 const NONE: u32 = 0xFFFF_FFFFu32
+/// A generator that is running.
+const RUNNING: u32 = 0xFFFF_FFFEu32
 /// What a script may make of one thing, as in the Rust engine: entries of an array, code units of a text.
 const MAX_ITEMS: u64 = 10_000_000
 const MAX_TEXT: u64 = 16_777_216
@@ -54,10 +56,14 @@ pub enum ObjKind {
     Error
     /// `code`: 0 pending, 1 fulfilled, 2 rejected; `vals[0]`: what with; `items`: who waits, as pairs.
     Promise
+    /// `code`: the coroutine with its frame, or `RUNNING`, or `NONE` once it is through.
+    Generator
 }
 
 pub struct Obj {
     pub kind: ObjKind
+    /// Where a property is looked for that the object does not have, or `NONE`.
+    pub proto: u32
     pub code: u32
     /// Names of the properties, as interned texts, in the order they were added.
     pub keys: Vec<u32>
@@ -92,6 +98,9 @@ pub struct Coroutine {
     /// Where the awaited value goes.
     pub into: u32
     pub regs: Vec<Value>
+    pub receiver: Value
+    /// The handlers in force, as where they go and the register, among its own, for what was thrown.
+    pub handlers: Vec<(u32, u32)>
     pub live: bool
     pub mark: bool
 }
@@ -185,7 +194,7 @@ priv fn born_marked(h: Heap, pool: u64, at: u64) -> bool {
 
 priv fn empty_object(kind: ObjKind, code: u32) -> Obj {
     Obj {
-        kind, code, keys: Vec.new<u32>(), vals: Vec.new<Value>(), items: Vec.new<Value>(),
+        kind, code, proto: NONE, keys: Vec.new<u32>(), vals: Vec.new<Value>(), items: Vec.new<Value>(),
         table: Vec.new<Map<u32, u32>>(), mark: false,
     }
 }
@@ -349,7 +358,8 @@ pub fn cell(h: Heap, at: u32) -> Value {
 pub fn new_coroutine(mut h: Heap, move c: Coroutine) -> u32 {
     h.bytes += OBJECT_BYTES + c.regs.len() * VALUE_BYTES
     shade(mut h, Value.Obj(c.func))
-    shade(mut h, Value.Obj(c.promise))
+    if c.promise != NONE { shade(mut h, Value.Obj(c.promise)) }
+    shade(mut h, c.receiver)
     for i in 0u64..c.regs.len() { shade(mut h, c.regs[i]) }
     if (try h.free_coroutines.pop()).ok() is .Some(at) {
         let i: u64 = at.to_u64()
@@ -429,6 +439,12 @@ pub fn delete_property(mut h: Heap, object: u32, key: u32) {
     h.objects.at[b][o].keys = move keys
     h.objects.at[b][o].vals = move vals
     moved_down(mut h, object)
+}
+
+pub fn set_proto(mut h: Heap, object: u32, proto: u32) {
+    shade(mut h, Value.Obj(proto))
+    let i: u64 = object.to_u64()
+    h.objects.at[i >> 10u64][i & 1023u64].proto = proto
 }
 
 pub fn push_item(mut h: Heap, object: u32, v: Value) {

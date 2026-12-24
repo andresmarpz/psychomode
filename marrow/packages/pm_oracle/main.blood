@@ -18,6 +18,17 @@ struct Outcome {
     longest_step_ns: u64
 }
 
+/// Without the lines that say where an error was thrown from, which have columns that only the Rust engine knows.
+priv fn without_trace(s: str) -> str {
+    let out: str = "".clone()
+    for line in s.lines() {
+        if line.starts_with("    at ") { continue }
+        if out.len() > 0u64 { out.push("\n") }
+        out.push(line)
+    }
+    out
+}
+
 priv fn exit_text(value: pm_host.Value, depth: u64) -> str {
     if depth > 8u64 { return "..".clone() }
     match value {
@@ -25,7 +36,7 @@ priv fn exit_text(value: pm_host.Value, depth: u64) -> str {
         .Null => "null".clone(),
         .Bool(b) => "$b",
         .Number(n) => "$n",
-        .Text(s) => s.clone(),
+        .Text(s) => without_trace(s),
         .List(items) => {
             let out: str = "[".clone()
             for item in items {

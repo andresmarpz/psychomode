@@ -7,6 +7,17 @@ priv fn golden_file(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoErr
     std.sys.Fs.read_text("golden/$name") ?? std.sys.Fs.read_text("../../golden/$name")?
 }
 
+/// Without the lines that say where an error was thrown from.
+priv fn without_trace(s: str) -> str {
+    let out: str = ""
+    for line in s.lines() {
+        if line.starts_with("    at ") { continue }
+        if out.len() > 0u64 { out.push("\n") }
+        out.push(line)
+    }
+    out
+}
+
 /// A value as `pm_oracle` writes it.
 priv fn oracle_text(value: pm_host.Value) -> str {
     match value {
@@ -14,7 +25,7 @@ priv fn oracle_text(value: pm_host.Value) -> str {
         .Null => "null",
         .Bool(b) => "$b",
         .Number(n) => "$n",
-        .Text(s) => s.clone(),
+        .Text(s) => without_trace(s),
         .List(items) => {
             let out: str = "["
             for item in items {

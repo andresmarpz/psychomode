@@ -73,6 +73,14 @@ pub fn mark_slice(mut h: Heap, budget: u64) {
                 let keys: u64 = h.objects.at[b][at].keys.len()
                 let vals: u64 = h.objects.at[b][at].vals.len()
                 let all: u64 = keys + vals + h.objects.at[b][at].items.len()
+                if w.from == 0u64 {
+                    let proto: u32 = h.objects.at[b][at].proto
+                    if proto != NONE { reach(mut h, Value.Obj(proto)) }
+                    let code: u32 = h.objects.at[b][at].code
+                    if h.objects.at[b][at].kind == ObjKind.Generator && code < RUNNING {
+                        reach(mut h, Value.Co(code))
+                    }
+                }
                 let to: u64 = std.num.min(all, w.from + h.at_once)
                 // Under what it holds, so that the list stays short.
                 if to < all { h.work.push(Work { value: w.value, from: to }) }
@@ -106,7 +114,11 @@ pub fn mark_slice(mut h: Heap, budget: u64) {
                 let at: u64 = c.to_u64() & 1023u64
                 if h.coroutines.at[b][at].live {
                     reach(mut h, Value.Obj(h.coroutines.at[b][at].func))
-                    reach(mut h, Value.Obj(h.coroutines.at[b][at].promise))
+                    if h.coroutines.at[b][at].promise != NONE {
+                        reach(mut h, Value.Obj(h.coroutines.at[b][at].promise))
+                    }
+                    let receiver: Value = h.coroutines.at[b][at].receiver
+                    reach(mut h, receiver)
                     for i in 0u64..h.coroutines.at[b][at].regs.len() {
                         let x: Value = h.coroutines.at[b][at].regs[i]
                         reach(mut h, x)

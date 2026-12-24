@@ -23,6 +23,10 @@ const NATIVE_ERROR: u32 = 2u32
 const NATIVE_TICK: u32 = 3u32
 const NATIVE_TICKS: u32 = 4u32
 const NATIVE_PUSH: u32 = 5u32
+const NATIVE_NEXT: u32 = 6u32
+/// The constructors of errors; which one is in `ERROR_NAMES` at their number less this.
+const NATIVE_NEW_ERROR: u32 = 16u32
+const ERROR_NAMES: [str; 5] = ["Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError"]
 
 // What a promise does for one that waits for it.
 const RESUME: u32 = 0u32
@@ -47,6 +51,22 @@ struct Activation {
     into: u64
     /// The promise of an async function, or `NONE`.
     promise: u32
+    /// Called by `new`: a result that is no object is replaced by `this`.
+    construct: bool
+    /// The generator whose frame this is, or `NONE`.
+    gen: u32
+    /// For a generator that a loop asks: where the caller goes on once it is through. Else `NONE`.
+    done_to: u32
+}
+
+/// A `try` that is in force.
+@derive(Copy)
+struct Handler {
+    /// How many calls were on the stack.
+    depth: u64
+    pc: u32
+    /// The register for what was thrown, among all registers.
+    into: u64
 }
 
 const NO_REGISTER: u64 = 0xFFFF_FFFFu64
@@ -93,6 +113,11 @@ pub struct Script {
     /// The longest one slice of a collection took.
     pub longest_slice_ns: u64
     stack: Vec<Activation>
+    handlers: Vec<Handler>
+    /// The line of the last `throw`.
+    thrown_line: u32
+    /// Where generators find `next`.
+    generator_methods: u32
     registers: Vec<Value>
     jobs: Vec<Job>
     next_job: u64
@@ -154,6 +179,17 @@ priv fn set_up(mut s: Script, functions: Vec<HostFunction>) {
     native(mut s, console, "debug", NATIVE_LOG)
     native(mut s, console, "warn", NATIVE_WARN)
     native(mut s, console, "error", NATIVE_ERROR)
+    s.generator_methods = new_object(mut s.heap, .Plain, 0u32)
+    native(mut s, s.generator_methods, "next", NATIVE_NEXT)
+    let base: u32 = 0u32
+    for i in 0u64..ERROR_NAMES.len() {
+        let f: u32 = new_object(mut s.heap, .Native, NATIVE_NEW_ERROR + i.to_u32())
+        define(mut s, s.globals, ERROR_NAMES[i], Value.Obj(f))
+        let proto: u32 = new_object(mut s.heap, .Plain, 0u32)
+        define(mut s, f, "prototype", Value.Obj(proto))
+        // All of them are errors.
+        if i == 0u64 { base = proto } else { set_proto(mut s.heap, proto, base) }
+    }
     native(mut s, s.globals, "tick", NATIVE_TICK)
     native(mut s, s.globals, "ticks", NATIVE_TICKS)
     for i in 0u64..functions.len() {
@@ -181,7 +217,7 @@ priv fn set_up(mut s: Script, functions: Vec<HostFunction>) {
 /// A script that is ready to run, or one with the reason it did not load.
 pub fn new_script(id: u64, source: str, args: pm_host.Value, functions: Vec<HostFunction>) -> Script {
     let s: Script = Script {
-        id, heap: Heap.new(), codes: Vec.new<Code>(), caches: Vec.new<u32>(), pc: 0u64, longest_slice_ns: 0u64, stress: 0u64, since_step: 0u64, stack: Vec.new<Activation>(), registers: Vec.new<Value>(),
+        id, heap: Heap.new(), codes: Vec.new<Code>(), caches: Vec.new<u32>(), pc: 0u64, longest_slice_ns: 0u64, stress: 0u64, since_step: 0u64, stack: Vec.new<Activation>(), handlers: Vec.new<Handler>(), generator_methods: 0u32, thrown_line: 0u32, registers: Vec.new<Value>(),
         jobs: Vec.new<Job>(), next_job: 0u64, timers: Vec.new<Timer>(), calls: Vec.new<OpenCall>(), globals: 0u32,
         array_methods: 0u32, length_name: 0u32, main: 0u32, ticks: 0u64, busy_ns: 0u64, waiting_register: 0u64, busy: false,
         paused: false, fault: .None,
@@ -205,7 +241,8 @@ pub fn new_script(id: u64, source: str, args: pm_host.Value, functions: Vec<Host
     let code: u32 = (s.codes.len() - 1).to_u32()
     let func: u32 = new_object(mut s.heap, .Function, code)
     enter_registers(mut s, code.to_u64(), 0u64, 0u64)
-    s.stack.push(Activation { code, pc: 0u32, func, base: 0u64, into: NO_REGISTER, promise: s.main })
+    s.stack.push(Activation { code, pc: 0u32, func, base: 0u64, into: NO_REGISTER, promise: s.main, construct: false,
+        gen: NONE, done_to: NONE })
     s
 }
 
@@ -218,8 +255,16 @@ priv fn grow(mut registers: Vec<Value>, to: u64) {
 // ---------- errors ----------
 
 /// A new error object, with the line that runs.
+pub fn thrown_line(s: Script) -> u32 { s.thrown_line }
+
+/// A new error object, with the line that runs.
 pub fn make_error(mut s: Script, name: str, message: str) -> Value {
     let e: u32 = new_object(mut s.heap, .Error, 0u32)
+    let class: u32 = intern(mut s.heap, name)
+    if own(s, s.globals, class) is .Obj(f) {
+        let word: u32 = intern(mut s.heap, "prototype")
+        if own(s, f, word) is .Obj(proto) { set_proto(mut s.heap, e, proto) }
+    }
     let n: Value = text_value(mut s, name)
     define(mut s, e, "name", n)
     let m: Value = text_value(mut s, message)
@@ -447,6 +492,27 @@ priv fn own(s: Script, o: u32, name: u32) -> Value {
     if at == NONE { Value.Undefined } else { s.heap.objects.at[b][i].vals[at.to_u64()] }
 }
 
+/// The property as the object has it or one of those it looks in.
+priv fn find_up(mut s: Script, object: u32, name: u32) -> Value {
+    let at: u32 = object
+    let left: u64 = 1000u64
+    while at != NONE && left > 0u64 {
+        if find(s.heap, at, name) != NONE { return own(s, at, name) }
+        let i: u64 = at.to_u64()
+        at = s.heap.objects.at[i >> 10u64][i & 1023u64].proto
+        left -= 1
+    }
+    let kind: ObjKind = kind_of(s, object)
+    if kind == ObjKind.Generator { return own(s, s.generator_methods, name) }
+    // A function has its `prototype` from the first time it is asked for.
+    if kind == ObjKind.Function && name == intern(mut s.heap, "prototype") {
+        let proto: u32 = new_object(mut s.heap, .Plain, 0u32)
+        set_property(mut s.heap, object, name, Value.Obj(proto))
+        return Value.Obj(proto)
+    }
+    Value.Undefined
+}
+
 priv fn get(mut s: Script, object: Value, key: Value) -> Value fails { Thrown } {
     match object {
         .Obj(o) => {
@@ -460,7 +526,7 @@ priv fn get(mut s: Script, object: Value, key: Value) -> Value fails { Thrown } 
                 return own(s, o, name)
             }
             let name: u32 = name_of(mut s, key)?
-            own(s, o, name)
+            find_up(mut s, o, name)
         }
         .Str(t) => {
             let name: u32 = name_of(mut s, key)?
@@ -469,7 +535,7 @@ priv fn get(mut s: Script, object: Value, key: Value) -> Value fails { Thrown } 
         .Undefined | .Null => {
             let what: str = to_text(mut s, key, 0u64)?.to_str()
             let of_what: str = to_text(mut s, object, 0u64)?.to_str()
-            fail type_error(mut s, "cannot read property '$what' of $of_what")
+            fail type_error(mut s, "Cannot read properties of $of_what (reading '$what').")
         }
         _ => Value.Undefined,
     }
@@ -488,7 +554,7 @@ priv fn get_field(mut s: Script, object: Value, name: u32, cache: u64) -> Value 
             return s.heap.objects.at[b][i].vals[at]
         }
         let found: u32 = find(s.heap, o, name)
-        if found == NONE { return Value.Undefined }
+        if found == NONE { return find_up(mut s, o, name) }
         s.caches[cache] = found
         return s.heap.objects.at[b][i].vals[found.to_u64()]
     }
@@ -516,7 +582,7 @@ priv fn set(mut s: Script, object: Value, key: Value, v: Value) fails { Thrown }
     let .Obj(o) = object else {
         let what: str = to_text(mut s, key, 0u64)?.to_str()
         let of_what: str = to_text(mut s, object, 0u64)?.to_str()
-        fail type_error(mut s, "cannot set property '$what' of $of_what")
+        fail type_error(mut s, "Cannot read properties of $of_what (reading '$what').")
     }
     if kind_of(s, o) == ObjKind.Array {
         let b: u64 = o.to_u64() >> 10u64
@@ -606,7 +672,16 @@ pub fn refuse(mut s: Script, promise: u32, value: Value) {
 
 /// Leaves calls until an async one takes the error as its rejection.
 priv fn throw_value(mut s: Script, value: Value) {
-    while (try s.stack.pop()).ok() is .Some(a) {
+    loop {
+        if s.handlers.len() > 0 && s.handlers[s.handlers.len() - 1].depth == s.stack.len() {
+            let .Some(h) = (try s.handlers.pop()).ok() else { return }
+            let top: u64 = s.stack.len() - 1
+            s.stack[top].pc = h.pc
+            s.registers[h.into] = value
+            return
+        }
+        let .Some(a) = (try s.stack.pop()).ok() else { return }
+        if a.gen != NONE { set_code(mut s, a.gen, NONE) }
         if a.promise == NONE { continue }
         refuse(mut s, a.promise, value)
         if a.into != NO_REGISTER {
@@ -617,25 +692,8 @@ priv fn throw_value(mut s: Script, value: Value) {
     }
 }
 
-// ---------- jobs ----------
-
 priv fn resume_coroutine(mut s: Script, at: u32, value: Value, rejected: bool) {
-    let b: u64 = at.to_u64() >> 10u64
-    let c: u64 = at.to_u64() & 1023u64
-    let code: u32 = s.heap.coroutines.at[b][c].code
-    let pc: u32 = s.heap.coroutines.at[b][c].pc
-    let func: u32 = s.heap.coroutines.at[b][c].func
-    let promise: u32 = s.heap.coroutines.at[b][c].promise
-    let into: u32 = s.heap.coroutines.at[b][c].into
-    let count: u64 = s.heap.coroutines.at[b][c].regs.len()
-    grow(mut s.registers, count)
-    for i in 0u64..count {
-        let v: Value = s.heap.coroutines.at[b][c].regs[i]
-        s.registers[i] = v
-    }
-    free_coroutine(mut s.heap, at)
-    s.stack.push(Activation { code, pc, func, base: 0u64, into: NO_REGISTER, promise })
-    s.pc = pc.to_u64()
+    let into: u32 = take_back(mut s, at, 0u64, NO_REGISTER, NONE, NONE)
     if rejected {
         throw_value(mut s, value)
     } else {
@@ -702,6 +760,7 @@ pub fn outcome(s: Script) -> Option<(Value, bool)> {
 priv fn reach_roots(mut s: Script) {
     reach(mut s.heap, Value.Obj(s.globals))
     reach(mut s.heap, Value.Obj(s.array_methods))
+    reach(mut s.heap, Value.Obj(s.generator_methods))
     reach(mut s.heap, Value.Obj(s.main))
     reach(mut s.heap, Value.Str(s.length_name))
     for i in 0u64..s.codes.len() {
@@ -721,6 +780,9 @@ priv fn reach_stack(mut s: Script) {
         let a: Activation = s.stack[i]
         reach(mut s.heap, Value.Obj(a.func))
         if a.promise != NONE { reach(mut s.heap, Value.Obj(a.promise)) }
+        if a.gen != NONE { reach(mut s.heap, Value.Obj(a.gen)) }
+        // `this` lies under the frame.
+        if a.base > 0u64 { reach(mut s.heap, s.registers[a.base - 1]) }
         used = std.num.max(used, a.base + s.codes[a.code.to_u64()].registers.to_u64())
     }
     // What lies above the deepest call is left over and must not be looked at again.
@@ -814,6 +876,24 @@ priv fn call_native(mut s: Script, which: u32, this: Value, first: u64, n: u64, 
         s.registers[into] = Value.Obj(p)
     } else if which == NATIVE_TICKS {
         s.registers[into] = Value.Num(s.ticks.to_f64())
+    } else if which >= NATIVE_NEW_ERROR {
+        let message: str = if n > 0 && !(s.registers[first] is .Undefined) {
+            to_text(mut s, s.registers[first], 0u64)?.to_str()
+        } else {
+            ""
+        }
+        s.registers[into] = make_error(mut s, ERROR_NAMES[(which - NATIVE_NEW_ERROR).to_u64()], message)
+    } else if which == NATIVE_NEXT {
+        let .Obj(generator) = this else { fail type_error(mut s, "next of something that is no generator") }
+        if kind_of(s, generator) != ObjKind.Generator {
+            fail type_error(mut s, "next of something that is no generator")
+        }
+        if code_of(s, generator) == NONE {
+            s.registers[into] = step_result(mut s, Value.Undefined, true)
+        } else {
+            let sent: Value = if n > 0 { s.registers[first] } else { Value.Undefined }
+            ask(mut s, generator, sent, first + 1, into, NONE)?
+        }
     } else if which == NATIVE_PUSH {
         let .Obj(o) = this else { fail type_error(mut s, "push of something that is no array") }
         if kind_of(s, o) != ObjKind.Array { fail type_error(mut s, "push of something that is no array") }
@@ -860,14 +940,14 @@ priv fn call(mut s: Script, d: u32, base_register: u32, n: u32, functions: Vec<H
     let base: u64 = a.base + base_register.to_u64()
     let into: u64 = a.base + d.to_u64()
     let count: u64 = n.to_u64()
-    let .Obj(o) = s.registers[base] else { fail type_error(mut s, "this is not a function") }
+    let .Obj(o) = s.registers[base] else { fail not_a_function(mut s) }
     let b: u64 = o.to_u64() >> 10u64
     let at: u64 = o.to_u64() & 1023u64
     let kind: ObjKind = s.heap.objects.at[b][at].kind
     let which: u32 = s.heap.objects.at[b][at].code
     if kind == ObjKind.Native { return call_native(mut s, which, s.registers[base + 1], base + 2, count, into)? }
     if kind == ObjKind.Host { return .Some(call_host(mut s, which, base + 2, count, into, functions, mut next_call)?) }
-    if kind != ObjKind.Function { fail type_error(mut s, "this is not a function") }
+    if kind != ObjKind.Function { fail not_a_function(mut s) }
     if s.stack.len() >= MAX_DEPTH { fail error(mut s, "RangeError", "Maximum call stack size exceeded") }
     let code: u64 = which.to_u64()
     if s.codes[code].rest {
@@ -879,22 +959,75 @@ priv fn call(mut s: Script, d: u32, base_register: u32, n: u32, functions: Vec<H
         count = named + 1
     }
     enter_registers(mut s, code, base + 2, count)
+    if s.codes[code].is_generator {
+        // It does not run until it is asked: its frame is put away as it is.
+        let count_of: u64 = s.codes[code].registers.to_u64()
+        let regs: Vec<Value> = Vec.with_capacity<Value>(count_of)
+        for i in 0u64..count_of { regs.push(s.registers[base + 2 + i]) }
+        let generator: u32 = new_object(mut s.heap, .Generator, NONE)
+        let c: u32 = new_coroutine(mut s.heap, Coroutine {
+            code: which, pc: 0u32, func: o, promise: NONE, into: NONE, regs: move regs,
+            receiver: s.registers[base + 1], handlers: Vec.new<(u32, u32)>(), live: true, mark: false,
+        })
+        set_code(mut s, generator, c)
+        s.registers[into] = Value.Obj(generator)
+        return .None
+    }
     let promise: u32 = if s.codes[code].is_async { new_object(mut s.heap, .Promise, 0u32) } else { NONE }
-    s.stack.push(Activation { code: which, pc: 0u32, func: o, base: base + 2, into, promise })
+    s.stack.push(Activation {
+        code: which, pc: 0u32, func: o, base: base + 2, into, promise, construct: false, gen: NONE, done_to: NONE,
+    })
     s.pc = 0u64
     .None
+}
+
+priv fn not_a_function(mut s: Script) -> Thrown {
+    let code: u64 = s.stack[s.stack.len() - 1].code.to_u64()
+    let name: str = s.codes[code].called.lookup((s.pc - 1).to_u32()) ?? "The called value"
+    type_error(mut s, "$name is not a function.")
+}
+
+/// What a value is called where a message names its kind.
+priv fn kind_name(s: Script, v: Value) -> str {
+    match v {
+        .Undefined | .Hole | .Cell(_) | .Co(_) => "undefined",
+        .Null => "null",
+        .Bool(_) => "boolean",
+        .Num(_) => "number",
+        .Str(_) => "string",
+        .Obj(_) => "object",
+    }
+}
+
+priv fn not_iterable(mut s: Script, v: Value) -> Thrown {
+    let kind: str = kind_name(s, v)
+    type_error(mut s, "for...of requires an iterable value, received a $kind.")
+}
+
+/// Takes the frame on top off the stack and puts it away, with its handlers. `into`: the register that what it is
+/// resumed with goes to.
+priv fn put_away(mut s: Script, a: Activation, into: u32) -> u32 {
+    let count: u64 = s.codes[a.code.to_u64()].registers.to_u64()
+    let regs: Vec<Value> = Vec.with_capacity<Value>(count)
+    for i in 0u64..count { regs.push(s.registers[a.base + i]) }
+    let handlers: Vec<(u32, u32)> = Vec.new<(u32, u32)>()
+    let first: u64 = s.handlers.len()
+    while first > 0u64 && s.handlers[first - 1].depth > s.stack.len() { first -= 1 }
+    for i in first..s.handlers.len() {
+        let h: Handler = s.handlers[i]
+        handlers.push((h.pc, (h.into - a.base).to_u32()))
+    }
+    s.handlers.truncate(first)
+    new_coroutine(mut s.heap, Coroutine {
+        code: a.code, pc: s.pc.to_u32(), func: a.func, promise: a.promise, into, regs: move regs,
+        receiver: Value.Undefined, handlers: move handlers, live: true, mark: false,
+    })
 }
 
 /// Takes the running async function off the stack until what it awaits settles.
 priv fn suspend(mut s: Script, into: u32, awaited: Value) {
     let .Some(a) = (try s.stack.pop()).ok() else { return }
-    let count: u64 = s.codes[a.code.to_u64()].registers.to_u64()
-    let regs: Vec<Value> = Vec.with_capacity<Value>(count)
-    for i in 0u64..count { regs.push(s.registers[a.base + i]) }
-    let c: u32 = new_coroutine(mut s.heap, Coroutine {
-        code: a.code, pc: s.pc.to_u32(), func: a.func, promise: a.promise, into, regs: move regs, live: true,
-        mark: false,
-    })
+    let c: u32 = put_away(mut s, a, into)
     if a.into != NO_REGISTER { s.registers[a.into] = Value.Obj(a.promise) }
     if awaited is .Obj(p) && kind_of(s, p) == ObjKind.Promise {
         then(mut s, p, RESUME, Value.Co(c))
@@ -902,6 +1035,64 @@ priv fn suspend(mut s: Script, into: u32, awaited: Value) {
         enqueue(mut s, RESUME, Value.Co(c), awaited, false)
     }
 }
+
+/// Puts a frame that was put away back on the stack at `base`, and gives the register, among its own, that it waits
+/// for a value in, or `NONE` when it has not run yet.
+priv fn take_back(mut s: Script, at: u32, base: u64, into: u64, gen: u32, done_to: u32) -> u32 {
+    let b: u64 = at.to_u64() >> 10u64
+    let c: u64 = at.to_u64() & 1023u64
+    let code: u32 = s.heap.coroutines.at[b][c].code
+    let pc: u32 = s.heap.coroutines.at[b][c].pc
+    let func: u32 = s.heap.coroutines.at[b][c].func
+    let promise: u32 = s.heap.coroutines.at[b][c].promise
+    let waits: u32 = s.heap.coroutines.at[b][c].into
+    let receiver: Value = s.heap.coroutines.at[b][c].receiver
+    let count: u64 = s.heap.coroutines.at[b][c].regs.len()
+    grow(mut s.registers, base + count)
+    for i in 0u64..count {
+        let v: Value = s.heap.coroutines.at[b][c].regs[i]
+        s.registers[base + i] = v
+    }
+    if base > 0u64 { s.registers[base - 1] = receiver }
+    s.stack.push(Activation { code, pc, func, base, into, promise, construct: false, gen, done_to })
+    for i in 0u64..s.heap.coroutines.at[b][c].handlers.len() {
+        let (to, register) = s.heap.coroutines.at[b][c].handlers[i]
+        s.handlers.push(Handler { depth: s.stack.len(), pc: to, into: base + register.to_u64() })
+    }
+    free_coroutine(mut s.heap, at)
+    s.pc = pc.to_u64()
+    waits
+}
+
+priv fn set_code(mut s: Script, object: u32, code: u32) {
+    let i: u64 = object.to_u64()
+    s.heap.objects.at[i >> 10u64][i & 1023u64].code = code
+}
+
+priv fn code_of(s: Script, object: u32) -> u32 {
+    let i: u64 = object.to_u64()
+    s.heap.objects.at[i >> 10u64][i & 1023u64].code
+}
+
+/// `{ value, done }`.
+priv fn step_result(mut s: Script, value: Value, done: bool) -> Value {
+    let o: u32 = new_object(mut s.heap, .Plain, 0u32)
+    define(mut s, o, "value", value)
+    define(mut s, o, "done", Value.Bool(done))
+    Value.Obj(o)
+}
+
+/// Runs a generator on to its next `yield`. A loop asks with `done_to`, and then `into` gets the bare value.
+priv fn ask(mut s: Script, generator: u32, sent: Value, base: u64, into: u64, done_to: u32) fails { Thrown } {
+    let at: u32 = code_of(s, generator)
+    if at == RUNNING { fail type_error(mut s, "Generator is already running") }
+    if s.stack.len() >= MAX_DEPTH { fail error(mut s, "RangeError", "Maximum call stack size exceeded") }
+    set_code(mut s, generator, RUNNING)
+    let waits: u32 = take_back(mut s, at, base, into, generator, done_to)
+    if waits != NONE { s.registers[base + waits.to_u64()] = sent }
+}
+
+// ---------- the loop ----------
 
 // ---------- the loop ----------
 
@@ -1180,10 +1371,55 @@ priv fn execute(mut s: Script, functions: Vec<HostFunction>, mut next_call: u64,
                     }
                     break
                 }
-                .Return { s: from } => {
+                .Try { to, r } =>
+                    s.handlers.push(Handler { depth: s.stack.len(), pc: to, into: b + r.to_u64() }),
+                .EndTry => {
+                    let _ = (try s.handlers.pop()).ok()
+                }
+                .Throw { s: from } => {
+                    s.thrown_line = s.codes[code].lines[s.pc - 1]
+                    fail Thrown { value: s.registers[b + from.to_u64()] }
+                }
+                .New { d, base, n } => {
+                    s.stack[top].pc = s.pc.to_u32()
+                    if construct(mut s, d, base, n, functions, mut next_call)? is .Some(why) { return .Some(why) }
+                    if poll(mut s, mut budget) is .Some(why) {
+                        s.stack[s.stack.len() - 1].pc = s.pc.to_u32()
+                        return .Some(why)
+                    }
+                    break
+                }
+                .InstanceOf { d, a: x, b: y } => {
+                    let r: bool = instance_of(mut s, s.registers[b + x.to_u64()], s.registers[b + y.to_u64()])?
+                    s.registers[b + d.to_u64()] = Value.Bool(r)
+                }
+                .This { d } => s.registers[b + d.to_u64()] = if b > 0u64 { s.registers[b - 1] } else { Value.Undefined },
+                .Yield { d, s: from } => {
                     let v: Value = s.registers[b + from.to_u64()]
                     s.stack.truncate(top)
-                    if a.promise != NONE {
+                    // A frame that goes back keeps its `this` where it put it.
+                    let frame: Activation = a
+                    let c: u32 = put_away(mut s, frame, d)
+                    set_code(mut s, a.gen, c)
+                    s.registers[a.into] = if a.done_to != NONE { v } else { step_result(mut s, v, false) }
+                    break
+                }
+                .Return { s: from } => {
+                    let v: Value = s.registers[b + from.to_u64()]
+                    if a.construct && !(v is .Obj(_)) { v = s.registers[b - 1] }
+                    while s.handlers.len() > 0 && s.handlers[s.handlers.len() - 1].depth >= s.stack.len() {
+                        let _ = (try s.handlers.pop()).ok()
+                    }
+                    s.stack.truncate(top)
+                    if a.gen != NONE {
+                        set_code(mut s, a.gen, NONE)
+                        if a.done_to != NONE {
+                            let caller: u64 = s.stack.len() - 1
+                            s.stack[caller].pc = a.done_to
+                        } else {
+                            s.registers[a.into] = step_result(mut s, v, true)
+                        }
+                    } else if a.promise != NONE {
                         fulfil(mut s, a.promise, v)
                         if a.into != NO_REGISTER { s.registers[a.into] = Value.Obj(a.promise) }
                     } else if a.into != NO_REGISTER {
@@ -1285,9 +1521,22 @@ priv fn execute(mut s: Script, functions: Vec<HostFunction>, mut next_call: u64,
                     let .Num(place) = s.registers[b + it.to_u64() + 1] else { fail type_error(mut s, "no place") }
                     let i: u64 = place.to_u64()
                     let done: bool = true
+                    if over is .Obj(generator) && kind_of(s, generator) == ObjKind.Generator {
+                        if code_of(s, generator) == NONE {
+                            s.pc = to.to_u64()
+                            continue
+                        }
+                        s.stack[top].pc = s.pc.to_u32()
+                        // Above the frame of the loop, with a place for its `this`.
+                        let above: u64 = b + s.codes[code].registers.to_u64() + 1
+                        ask(mut s, generator, Value.Undefined, above, b + d.to_u64(), to)?
+                        s.stack[s.stack.len() - 1].pc = s.pc.to_u32()
+                        if poll(mut s, mut budget) is .Some(why) { return .Some(why) }
+                        break
+                    }
                     match over {
                         .Obj(o) => {
-                            if kind_of(s, o) != ObjKind.Array { fail type_error(mut s, "object is not iterable") }
+                            if kind_of(s, o) != ObjKind.Array { fail not_iterable(mut s, over) }
                             if i < items_of(s, o) {
                                 s.registers[b + d.to_u64()] = item_of(s, o, i)
                                 s.registers[b + it.to_u64() + 1] = Value.Num(place + 1.0)
@@ -1305,7 +1554,7 @@ priv fn execute(mut s: Script, functions: Vec<HostFunction>, mut next_call: u64,
                                 done = false
                             }
                         }
-                        _ => fail type_error(mut s, "object is not iterable"),
+                        _ => fail not_iterable(mut s, over),
                     }
                     if done { s.pc = to.to_u64() }
                 }
@@ -1332,6 +1581,50 @@ priv fn execute(mut s: Script, functions: Vec<HostFunction>, mut next_call: u64,
             }
         }
     }
+    .None
+}
+
+priv fn instance_of(mut s: Script, value: Value, of_what: Value) -> bool fails { Thrown } {
+    let .Obj(f) = of_what else { fail type_error(mut s, "The right-hand side of 'instanceof' is not callable.") }
+    let kind: ObjKind = kind_of(s, f)
+    if !(kind == ObjKind.Function || kind == ObjKind.Native) {
+        fail type_error(mut s, "The right-hand side of 'instanceof' is not callable.")
+    }
+    let .Obj(o) = value else { return false }
+    let word: u32 = intern(mut s.heap, "prototype")
+    let .Obj(wanted) = find_up(mut s, f, word) else { return false }
+    let at: u32 = o
+    let left: u64 = 1000u64
+    while left > 0u64 {
+        let i: u64 = at.to_u64()
+        at = s.heap.objects.at[i >> 10u64][i & 1023u64].proto
+        if at == NONE { return false }
+        if at == wanted { return true }
+        left -= 1
+    }
+    false
+}
+
+/// `new`: the function runs with a new object as `this`.
+priv fn construct(mut s: Script, d: u32, base_register: u32, n: u32, functions: Vec<HostFunction>,
+    mut next_call: u64) -> Option<Run> fails { Thrown } {
+    let a: Activation = s.stack[s.stack.len() - 1]
+    let base: u64 = a.base + base_register.to_u64()
+    let .Obj(f) = s.registers[base] else { fail type_error(mut s, "The called value is not a constructor.") }
+    let kind: ObjKind = kind_of(s, f)
+    if kind == ObjKind.Native && code_of(s, f) >= NATIVE_NEW_ERROR {
+        return call(mut s, d, base_register, n, functions, mut next_call)?
+    }
+    if kind != ObjKind.Function { fail type_error(mut s, "The called value is not a constructor.") }
+    let code: u64 = code_of(s, f).to_u64()
+    if s.codes[code].is_async || s.codes[code].is_generator { fail type_error(mut s, "The called value is not a constructor.") }
+    let word: u32 = intern(mut s.heap, "prototype")
+    let made: u32 = new_object(mut s.heap, .Plain, 0u32)
+    s.registers[base + 1] = Value.Obj(made)
+    if find_up(mut s, f, word) is .Obj(proto) { set_proto(mut s.heap, made, proto) }
+    if call(mut s, d, base_register, n, functions, mut next_call)? is .Some(why) { return .Some(why) }
+    let top: u64 = s.stack.len() - 1
+    s.stack[top].construct = true
     .None
 }
 
@@ -1453,8 +1746,7 @@ priv fn copy_properties(mut s: Script, into: u32, from: Value, without: Vec<u32>
 
 priv fn has(mut s: Script, object: Value, key: Value) -> bool fails { Thrown } {
     let .Obj(o) = object else {
-        let what: str = to_text(mut s, key, 0u64)?.to_str()
-        fail type_error(mut s, "cannot use 'in' to look for '$what' in this")
+        fail type_error(mut s, "The 'in' operator requires a data object on the right-hand side.")
     }
     if kind_of(s, o) == ObjKind.Array {
         if index_of(mut s, key) is .Some(i) { return i < items_of(s, o) }

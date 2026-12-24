@@ -12,6 +12,8 @@ pub struct Decl {
     /// Where the declaration stands in the list of nodes: a use before it has to be checked when it runs.
     pub node: u32
     pub register: u32
+    /// Used anywhere; only asked of `this`.
+    pub used: bool
 }
 
 pub struct Names {
@@ -20,6 +22,8 @@ pub struct Names {
     pub of_node: Vec<u32>
     /// A use that may run before its declaration did.
     pub early: Vec<bool>
+    /// For each function that has a `this` of its own: its declaration and one.
+    pub this_of: Vec<u32>
     priv visible: Vec<u32>
     priv done: Vec<bool>
 }
@@ -30,7 +34,7 @@ priv fn declare(mut n: Names, t: Tree, node: u32, name: str, func: u32, constant
             fail LoadFault { message: "`$name` is declared twice", line: t.nodes[node.to_u64()].line }
         }
     }
-    n.decls.push(Decl { name: name.clone(), func, captured: false, constant, node, register: 0u32 })
+    n.decls.push(Decl { name: name.clone(), func, captured: false, constant, node, register: 0u32, used: false })
     n.done.push(false)
     let d: u32 = (n.decls.len() - 1).to_u32()
     n.visible.push(d)
@@ -44,6 +48,7 @@ priv fn use_name(mut n: Names, t: Tree, node: u32, func: u32) {
         let d: u64 = n.visible[i].to_u64()
         if n.decls[d].name != t.nodes[node.to_u64()].text { continue }
         if n.decls[d].func != func { n.decls[d].captured = true }
+        n.decls[d].used = true
         n.of_node[node.to_u64()] = d.to_u32() + 1u32
         if !n.done[d] { n.early[node.to_u64()] = true }
         return
@@ -126,6 +131,16 @@ priv fn walk(mut n: Names, t: Tree, node: u32, func: u32) fails { LoadFault } {
                 declare(mut n, t, node, name, node, false, mark)?
                 n.done[n.decls.len() - 1] = true
             }
+            // Every function but an arrow has a `this` of its own, which arrows inside it see.
+            if !t.nodes[at].op.ends_with("arrow") {
+                n.decls.push(Decl {
+                    name: "this", func: node, captured: false, constant: true, node, register: 0u32, used: false,
+                })
+                n.done.push(true)
+                let d: u32 = (n.decls.len() - 1).to_u32()
+                n.visible.push(d)
+                n.this_of[at] = d + 1u32
+            }
             let from: u64 = n.visible.len()
             for i in 0u64..t.nodes[at].list.len() {
                 let p: u32 = t.nodes[at].list[i]
@@ -150,6 +165,19 @@ priv fn walk(mut n: Names, t: Tree, node: u32, func: u32) fails { LoadFault } {
                 for i in 0u64..t.nodes[case].list.len() { walk(mut n, t, t.nodes[case].list[i], func)? }
             }
             n.visible.truncate(mark)
+        }
+        .Try => {
+            walk(mut n, t, t.nodes[at].a, func)?
+            let param: u32 = t.nodes[at].d
+            if param != 0u32 {
+                let first: u64 = n.decls.len()
+                declare_target(mut n, t, param, func, false, mark)?
+                declared(mut n, first)
+                walk(mut n, t, t.nodes[param.to_u64()].b, func)?
+            }
+            walk(mut n, t, t.nodes[at].b, func)?
+            n.visible.truncate(mark)
+            walk(mut n, t, t.nodes[at].c, func)?
         }
         .ForOf => {
             let target: u32 = t.nodes[at].a
@@ -201,7 +229,7 @@ priv fn walk(mut n: Names, t: Tree, node: u32, func: u32) fails { LoadFault } {
 pub fn resolve_names(t: Tree) -> Names fails { LoadFault } {
     let n: Names = Names {
         decls: Vec.new<Decl>(), of_node: Vec.filled(t.nodes.len(), 0u32), early: Vec.filled(t.nodes.len(), false),
-        visible: Vec.new<u32>(), done: Vec.new<bool>(),
+        this_of: Vec.filled(t.nodes.len(), 0u32), visible: Vec.new<u32>(), done: Vec.new<bool>(),
     }
     walk(mut n, t, t.root, 0u32)?
     n

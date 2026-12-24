@@ -220,18 +220,17 @@ test "numbers and strings are JavaScript's" {
 
 test "an error of the game is thrown into the script, and one not caught ends it with its line" {
     assert script_says("const a = 1\n\nfail()", 2u64)
-        == "exit 1 false {kind=NoBlock message=no such block line=3 column=0 suggestions=[] }"
+        == "exit 1 false {kind=ExecutionFailure message=NoBlock: no such block line=3 column=0 suggestions=[] }"
     assert script_says("const x = null\nx.y", 1u64)
-        == "exit 1 false {kind=TypeError message=cannot read property 'y' of null line=2 column=0 suggestions=[] }"
+        == "exit 1 false {kind=ExecutionFailure message=TypeError: Cannot read properties of null (reading 'y'). line=2 column=0 suggestions=[] }"
 }
 
 test "what is not supported fails at load with its name and line" {
-    assert script_says("const a = 1\nclass A {}", 1u64)
-        == "exit 1 false {kind=SyntaxError message=not supported: `class` line=2 column=0 suggestions=[] }"
-    assert script_says("try {} finally {}", 1u64).contains("not supported: `try`")
-    assert script_says("new Map()", 1u64).contains("not supported: `new`")
+    assert script_says("const a = 1\nclass A extends B {}", 1u64)
+        == "exit 1 false {kind=SyntaxError message=not supported: `extends` line=2 column=0 suggestions=[] }"
+    assert script_says("enum A { b }", 1u64).contains("not supported: `enum`")
+    assert script_says("const o = { get x() { return 1 } }", 1u64).contains("not supported: getters and setters")
 }
-
 priv fn loops_for_ever(state: std.sync.Mutex<State>) fails { pm_host.LoadError, pm_host.ValueError } {
     provide { Engine.Blood(state) } {
         let h: Heard = heard()

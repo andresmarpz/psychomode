@@ -71,6 +71,13 @@ pub enum Kind {
     Chain
     /// `text`: pattern, line break, flags.
     Regex
+    /// `a` the block, `b` the `catch` block, `c` the `finally` block, `d` what `catch` names; `b`, `c`, `d` may be 0.
+    Try
+    Throw
+    /// `a`: what is constructed, `list`: the arguments.
+    New
+    /// `a`: what is given, or 0.
+    Yield
 }
 
 pub struct Node {
@@ -98,6 +105,8 @@ struct Parser {
     at: u64
     nodes: Vec<Node>
     depth: u64
+    /// For the names of the statements that a class is written out to.
+    hidden: u64
 }
 
 priv fn node(mut p: Parser, kind: Kind, line: u32) -> u32 {
@@ -308,10 +317,161 @@ priv fn read_statement_inner(mut p: Parser) -> u32 fails { LoadFault } {
         skip_type_declaration(mut p)?
         return node(mut p, .Empty, line)
     }
-    for word in ["class", "try", "throw", "import", "export", "var", "enum", "namespace", "declare"] {
+    if is_word(p, 0u64, "class") { return read_class(mut p)? }
+    if eat_word(mut p, "try") { return read_try(mut p, line)? }
+    if eat_word(mut p, "throw") {
+        let n: u32 = node(mut p, .Throw, line)
+        let value: u32 = read_expression(mut p)?
+        end_statement(mut p)?
+        p.nodes[n.to_u64()].a = value
+        return n
+    }
+    for word in ["import", "export", "var", "enum", "namespace", "declare"] {
         if is_word(p, 0u64, word) { fail unsupported(p, "`$word`") }
     }
     read_expression_statement(mut p)?
+}
+
+priv fn read_try(mut p: Parser, line: u32) -> u32 fails { LoadFault } {
+    let n: u32 = node(mut p, .Try, line)
+    let body: u32 = read_block(mut p)?
+    p.nodes[n.to_u64()].a = body
+    if eat_word(mut p, "catch") {
+        if eat(mut p, "(") {
+            let d: u32 = declarator(mut p)?
+            skip_annotation(mut p)?
+            expect(mut p, ")")?
+            p.nodes[n.to_u64()].d = d
+        }
+        let handler: u32 = read_block(mut p)?
+        p.nodes[n.to_u64()].b = handler
+    }
+    if eat_word(mut p, "finally") {
+        let last: u32 = read_block(mut p)?
+        p.nodes[n.to_u64()].c = last
+    }
+    if p.nodes[n.to_u64()].b == 0u32 && p.nodes[n.to_u64()].c == 0u32 {
+        fail fault(p, "expected `catch` or `finally`")
+    }
+    n
+}
+
+priv fn name_node(mut p: Parser, name: str, line: u32) -> u32 {
+    let n: u32 = node(mut p, .Name, line)
+    p.nodes[n.to_u64()].text = name.clone()
+    n
+}
+
+priv fn member_node(mut p: Parser, of_node: u32, name: str, line: u32) -> u32 {
+    let n: u32 = node(mut p, .Member, line)
+    p.nodes[n.to_u64()].a = of_node
+    p.nodes[n.to_u64()].text = name.clone()
+    n
+}
+
+priv fn assign_node(mut p: Parser, to: u32, from: u32, line: u32) -> u32 {
+    let n: u32 = node(mut p, .Assign, line)
+    p.nodes[n.to_u64()].a = to
+    p.nodes[n.to_u64()].b = from
+    p.nodes[n.to_u64()].op = "="
+    n
+}
+
+/// One more `const` of a statement that declares, with this value.
+priv fn add_declarator(mut p: Parser, statement: u32, name: str, value: u32, line: u32) {
+    let d: u32 = node(mut p, .Declarator, line)
+    p.nodes[d.to_u64()].text = name.clone()
+    p.nodes[d.to_u64()].a = value
+    p.nodes[statement.to_u64()].list.push(d)
+}
+
+/// Whether the word here only says something about the member that follows it.
+priv fn is_modifier(p: Parser) -> bool {
+    let word: bool = is_word(p, 0u64, "public") || is_word(p, 0u64, "private") || is_word(p, 0u64, "protected")
+        || is_word(p, 0u64, "readonly") || is_word(p, 0u64, "override") || is_word(p, 0u64, "static")
+    let next: Token = p.tokens[std.num.min(p.at + 1, p.tokens.len() - 1)]
+    word && (next.kind == Tk.Name || next.kind == Tk.Text || (next.kind == Tk.Punct && next.text == "*"))
+}
+
+/// A class is written out as what it stands for: a function that sets the fields of `this` and runs the constructor,
+/// its methods put into `prototype`, and its static members set on the function.
+priv fn read_class(mut p: Parser) -> u32 fails { LoadFault } {
+    let line: u32 = line_of(p)
+    read_advance(mut p)
+    let name: str = take_name(mut p)?
+    if is_punct(p, 0u64, "<") { skip_brackets(mut p)? }
+    if eat_word(mut p, "implements") {
+        skip_type(mut p)?
+        while eat(mut p, ",") { skip_type(mut p)? }
+    }
+    if is_word(p, 0u64, "extends") { fail unsupported(p, "`extends`") }
+    let statement: u32 = node(mut p, .Declare, line)
+    p.nodes[statement.to_u64()].op = "const"
+    let constructor: u32 = node(mut p, .Function, line)
+    let body: u32 = node(mut p, .Block, line)
+    p.nodes[constructor.to_u64()].a = body
+    add_declarator(mut p, statement, name, constructor, line)
+    let own: Vec<u32> = Vec.new<u32>()
+    let written: u32 = 0u32
+    expect(mut p, "{")?
+    while !eat(mut p, "}") {
+        if eat(mut p, ";") { continue }
+        let at: u32 = line_of(p)
+        let fixed: bool = false
+        while is_modifier(p) {
+            if is_word(p, 0u64, "static") { fixed = true }
+            read_advance(mut p)
+        }
+        let is_async: bool = is_word(p, 0u64, "async") && p.tokens[p.at + 1].kind != Tk.Punct
+        if is_async { read_advance(mut p) }
+        let is_generator: bool = eat(mut p, "*")
+        if p.tokens[p.at].kind != Tk.Name { fail unsupported(p, "this member of a class") }
+        if (is_word(p, 0u64, "get") || is_word(p, 0u64, "set")) && p.tokens[p.at + 1].kind == Tk.Name {
+            fail unsupported(p, "getters and setters")
+        }
+        let member: str = take_name(mut p)?
+        let _ = eat(mut p, "?")
+        let _ = eat(mut p, "!")
+        if member == "constructor" && !fixed {
+            parameters(mut p, constructor)?
+            let block: u32 = read_block(mut p)?
+            written = block
+        } else if is_punct(p, 0u64, "(") || is_punct(p, 0u64, "<") {
+            let op: str = if is_async { "async method" } else if is_generator { "generator method" } else { "method" }
+            let f: u32 = function_rest(mut p, at, op)?
+            let holder: u32 = name_node(mut p, name, at)
+            let target: u32 = if fixed { holder } else { member_node(mut p, holder, "prototype", at) }
+            let to: u32 = member_node(mut p, target, member, at)
+            let value: u32 = assign_node(mut p, to, f, at)
+            p.hidden += 1u64
+            add_declarator(mut p, statement, "%class${p.hidden}", value, at)
+        } else {
+            if eat(mut p, ":") { skip_type(mut p)? }
+            let initial: u32 = if eat(mut p, "=") {
+                assignment(mut p)?
+            } else {
+                node(mut p, .Undefined, at)
+            }
+            end_statement(mut p)?
+            if fixed {
+                let holder: u32 = name_node(mut p, name, at)
+                let to: u32 = member_node(mut p, holder, member, at)
+                let value: u32 = assign_node(mut p, to, initial, at)
+                p.hidden += 1u64
+                add_declarator(mut p, statement, "%class${p.hidden}", value, at)
+            } else {
+                let holder: u32 = name_node(mut p, "this", at)
+                let to: u32 = member_node(mut p, holder, member, at)
+                let value: u32 = assign_node(mut p, to, initial, at)
+                let each: u32 = node(mut p, .ExpressionStatement, at)
+                p.nodes[each.to_u64()].a = value
+                own.push(each)
+            }
+        }
+    }
+    if written != 0u32 { own.push(written) }
+    for s in own { p.nodes[body.to_u64()].list.push(s) }
+    statement
 }
 
 priv fn skip_type_declaration(mut p: Parser) fails { LoadFault } {
@@ -577,10 +737,11 @@ priv fn function_statement(mut p: Parser) -> u32 fails { LoadFault } {
     let line: u32 = line_of(p)
     let is_async: bool = eat_word(mut p, "async")
     read_advance(mut p)
-    if is_punct(p, 0u64, "*") { fail unsupported(p, "generators") }
+    let is_generator: bool = eat(mut p, "*")
+    if is_generator && is_async { fail unsupported(p, "async generators") }
     let name: str = take_name(mut p)?
     let n: u32 = node(mut p, .FunctionStatement, line)
-    let f: u32 = function_rest(mut p, line, if is_async { "async" } else { "" })?
+    let f: u32 = function_rest(mut p, line, if is_async { "async" } else if is_generator { "generator" } else { "" })?
     p.nodes[n.to_u64()].text = move name
     p.nodes[n.to_u64()].a = f
     n
@@ -715,8 +876,26 @@ priv fn arrow(mut p: Parser) -> u32 fails { LoadFault } {
 
 priv fn assignment(mut p: Parser) -> u32 fails { LoadFault } {
     enter(mut p)?
-    let n: u32 = if arrow_ahead(p) { arrow(mut p)? } else { assignment_rest(mut p)? }
+    let n: u32 = if is_word(p, 0u64, "yield") {
+        read_yield(mut p)?
+    } else if arrow_ahead(p) {
+        arrow(mut p)?
+    } else {
+        assignment_rest(mut p)?
+    }
     p.depth -= 1
+    n
+}
+
+priv fn read_yield(mut p: Parser) -> u32 fails { LoadFault } {
+    let n: u32 = node(mut p, .Yield, line_of(p))
+    read_advance(mut p)
+    if is_punct(p, 0u64, "*") { fail unsupported(p, "`yield*`") }
+    if !(p.tokens[p.at].newline || p.tokens[p.at].kind == Tk.End || is_punct(p, 0u64, ";") || is_punct(p, 0u64, ")")
+        || is_punct(p, 0u64, "]") || is_punct(p, 0u64, "}") || is_punct(p, 0u64, ",") || is_punct(p, 0u64, ":")) {
+        let value: u32 = assignment(mut p)?
+        p.nodes[n.to_u64()].a = value
+    }
     n
 }
 
@@ -804,7 +983,6 @@ priv fn binary(mut p: Parser, least: u32) -> u32 fails { LoadFault } {
         let level: u32 = precedence(p)
         if level < least || level == 0u32 { break }
         let op: str = p.tokens[p.at].text.clone()
-        if op == "instanceof" { fail unsupported(p, "`$op`") }
         let line: u32 = line_of(p)
         read_advance(mut p)
         // `**` groups to the right.
@@ -852,9 +1030,6 @@ priv fn unary(mut p: Parser) -> u32 fails { LoadFault } {
             p.nodes[n.to_u64()].op = word.clone()
             return n
         }
-    }
-    for word in ["new", "yield"] {
-        if is_word(p, 0u64, word) { fail unsupported(p, "`$word`") }
     }
     if is_word(p, 0u64, "typeof") || is_word(p, 0u64, "await") {
         let is_await: bool = is_word(p, 0u64, "await")
@@ -1026,13 +1201,16 @@ priv fn primary(mut p: Parser) -> u32 fails { LoadFault } {
             if word == "function" || (word == "async" && is_word(p, 1u64, "function")) {
                 let is_async: bool = eat_word(mut p, "async")
                 read_advance(mut p)
-                if is_punct(p, 0u64, "*") { fail unsupported(p, "generators") }
+                let is_generator: bool = eat(mut p, "*")
+                if is_generator && is_async { fail unsupported(p, "async generators") }
                 let name: str = if p.tokens[p.at].kind == Tk.Name { take_name(mut p)? } else { "" }
-                let f: u32 = function_rest(mut p, line, if is_async { "async" } else { "" })?
+                let op: str = if is_async { "async" } else if is_generator { "generator" } else { "" }
+                let f: u32 = function_rest(mut p, line, op)?
                 p.nodes[f.to_u64()].text = move name
                 return f
             }
-            if word == "class" || word == "this" || word == "super" { fail unsupported(p, "`$word`") }
+            if word == "class" || word == "super" { fail unsupported(p, "`$word`") }
+            if word == "new" { return read_new(mut p, line)? }
             let kind: Kind = if word == "true" { Kind.True }
                 else if word == "false" { Kind.False }
                 else if word == "null" { Kind.Null }
@@ -1056,6 +1234,32 @@ priv fn primary(mut p: Parser) -> u32 fails { LoadFault } {
         }
         .TemplateMiddle | .TemplateTail | .End => fail fault(p, "expected a value"),
     }
+}
+
+/// `new`, what it constructs, which may be a member of something, and the arguments.
+priv fn read_new(mut p: Parser, line: u32) -> u32 fails { LoadFault } {
+    read_advance(mut p)
+    enter(mut p)?
+    let of_node: u32 = primary(mut p)?
+    while eat(mut p, ".") {
+        let name: str = take_name(mut p)?
+        of_node = member_node(mut p, of_node, name, line)
+    }
+    if is_punct(p, 0u64, "<") { skip_brackets(mut p)? }
+    let n: u32 = node(mut p, .New, line)
+    p.nodes[n.to_u64()].a = of_node
+    if eat(mut p, "(") {
+        while !eat(mut p, ")") {
+            let argument: u32 = element(mut p)?
+            p.nodes[n.to_u64()].list.push(argument)
+            if !eat(mut p, ",") {
+                expect(mut p, ")")?
+                break
+            }
+        }
+    }
+    p.depth -= 1
+    n
 }
 
 priv fn array_literal(mut p: Parser, line: u32) -> u32 fails { LoadFault } {
@@ -1086,6 +1290,17 @@ priv fn object_literal(mut p: Parser, line: u32) -> u32 fails { LoadFault } {
         }
         let at: u32 = line_of(p)
         let property: u32 = node(mut p, .Property, at)
+        // `async name()` and `*name()` are methods; `async: 1` is a property.
+        let op: str = "method"
+        if is_word(p, 0u64, "async") && (p.tokens[p.at + 1].kind == Tk.Name) {
+            read_advance(mut p)
+            op = "async method"
+        } else if eat(mut p, "*") {
+            op = "generator method"
+        }
+        if (is_word(p, 0u64, "get") || is_word(p, 0u64, "set")) && p.tokens[p.at + 1].kind == Tk.Name {
+            fail unsupported(p, "getters and setters")
+        }
         let kind: Tk = p.tokens[p.at].kind
         let key: u32 = 0u32
         let short: bool = false
@@ -1114,8 +1329,8 @@ priv fn object_literal(mut p: Parser, line: u32) -> u32 fails { LoadFault } {
                 value = with_default(mut p, value)?
                 p.nodes[property.to_u64()].op = "="
             }
-        } else if is_punct(p, 0u64, "(") {
-            fail unsupported(p, "methods in object literals")
+        } else if is_punct(p, 0u64, "(") || is_punct(p, 0u64, "<") {
+            value = function_rest(mut p, at, op)?
         } else {
             expect(mut p, ":")?
             value = assignment(mut p)?
@@ -1133,7 +1348,7 @@ priv fn object_literal(mut p: Parser, line: u32) -> u32 fails { LoadFault } {
 
 /// The body of a script is that of an async function without parameters.
 pub fn parse(source: str) -> Tree fails { LoadFault } {
-    let p: Parser = Parser { tokens: lex(source)?, at: 0u64, nodes: Vec.new<Node>(), depth: 0u64 }
+    let p: Parser = Parser { tokens: lex(source)?, at: 0u64, nodes: Vec.new<Node>(), depth: 0u64, hidden: 0u64 }
     // Node 0 means none.
     let _ = node(mut p, .Empty, 1u32)
     let root: u32 = node(mut p, .Function, 1u32)

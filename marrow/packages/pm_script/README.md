@@ -54,18 +54,23 @@ JSON.
 
 ## The language so far
 
-Variables with patterns, functions (named or not, arrows, `async`, default and rest parameters), `if`, the loops
-(`for`, `for of`, `for in`, `while`, `do`), `switch`, `break`, `continue`, `return`, all the operators but
-`instanceof`, `?.`, spread, `await`, and TypeScript's types, which are read over. Of the library: `console`, `tick`,
-`ticks`, `args`, `NaN`, `Infinity`, the host functions, `length` and `push`. A regular expression can be written but
-has no methods yet.
+Variables with patterns; functions (named or not, arrows, `async`, `function*`, default and rest parameters); classes
+with fields, `static` members and methods; `this`, `new`, `instanceof`; object literals with methods; `if`, the loops,
+`switch`, `try`, `catch`, `finally`, `throw`; all the operators, `?.`, spread, `await`, `yield`; and TypeScript's
+types, which are read over. Of the library: `console`, `tick`, `ticks`, `args`, `NaN`, `Infinity`, the errors, the
+host functions, `length`, `push` and a generator's `next`. A regular expression can be written but has no methods yet.
 
-The rest fails at load with a message that names it and its line: `class`, `this`, `new`, `try`, `throw`, generators,
-`import`, `export`, labels, `instanceof`, methods in object literals, holes in arrays.
+The rest fails at load with a message that names it and its line: `import`, `export`, `extends` and `super`, getters
+and setters, `yield*`, `async function*`, spread after `new`, a class as an expression, `var`, `enum`, `namespace`,
+labels, holes in arrays.
 
-`for of` goes over arrays and texts. Assigning to a `const` fails at load, where the Rust engine fails when the line
-runs.
+Where it differs from the Rust engine:
 
+- `new` works on a plain function; the Rust engine takes only classes. A class can be called without `new`.
+- A class is written out as a function and assignments, so its methods are seen by `for in` over its `prototype`.
+- A generator does not bind its parameters until it is first asked. It can't be spread or destructured yet.
+- The message of an uncaught error has no `at ..` lines, as columns are not kept.
+- Assigning to a `const` fails at load, where the Rust engine fails when the line runs.
 ## The golden file
 
 `marrow/golden/script/*.ts` are programs; `marrow/golden/script.txt` is what the Rust engine says to them, written by

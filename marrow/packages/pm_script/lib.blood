@@ -191,20 +191,25 @@ priv fn report(mut s: Script, value: Value, thrown: bool) -> (bool, pm_host.Valu
             if value is .Undefined { return (true, pm_host.Value.Null) }
             return (true, to_wire(mut s, value, 0u64)?)
         }
-        let kind: str = "Error"
+        // As the Rust engine: every throw that nothing catches is an `ExecutionFailure`.
         let message: str = ""
-        let line: f64 = 0.0
+        let line: f64 = thrown_line(s).to_f64()
         if value is .Obj(o) && kind_of(s, o) == ObjKind.Error {
             let name: Value = property(mut s, o, "name")
-            kind = to_text(mut s, name, 0u64)?.to_str()
+            message = to_text(mut s, name, 0u64)?.to_str()
             let said: Value = property(mut s, o, "message")
-            message = to_text(mut s, said, 0u64)?.to_str()
+            let detail: str = to_text(mut s, said, 0u64)?.to_str()
+            if detail.len() > 0 {
+                message.push(": ")
+                message.push(detail)
+            }
             let at: Value = property(mut s, o, "line")
             if at is .Num(n) { line = n }
         } else {
-            message = shown(mut s, value)?
+            message = "Uncaught "
+            message.push(shown(mut s, value)?)
         }
-        (false, error_report(mut s, kind, message, line))
+        (false, error_report(mut s, "ExecutionFailure", message, line))
     } catch {
         Thrown { .. } => (false, error_report(mut s, "Error", "the script's value can't be given back", 0.0)),
     }
