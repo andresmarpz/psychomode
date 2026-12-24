@@ -29,9 +29,50 @@ pub fn open_menu() -> Option<marrow.MenuInfo> needs { marrow.Ui } {
     .Some(info)
 }
 
-/// For whoever opens a menu for a script: `container.state().script` says so for as long as that menu is open.
-pub fn opened_by_script(mut c: Calls, container_id: i32) {
-    remember(mut c, "container.script", num(container_id.to_f64()))
+/// Ticks after a script's click in which a menu that opens counts as its own.
+const OPENS_WITHIN: f64 = 60.0
+
+/// A script has just clicked at something that may open a menu.
+pub fn menu_asked_by(mut c: Calls, script: u64) {
+    remember(mut c, "container.asker", num(script.to_f64()))
+    remember(mut c, "container.asked", num(c.tick.to_f64()))
+}
+
+/// Tells the menus that scripts opened from the player's: `container.state().script` says so, and only those are closed
+/// when the hands are needed.
+fn watch_menu(mut c: Calls) needs { marrow.Ui } {
+    let .Some(info) = open_menu() else {
+        if recall(c, "container.seen") is .Number(_) {
+            remember(mut c, "container.seen", pm_host.Value.Undefined)
+            remember(mut c, "container.script", pm_host.Value.Undefined)
+        }
+        return
+    }
+    let id: f64 = info.container_id.to_f64()
+    if recall(c, "container.seen") is .Number(n) && n == id { return }
+    remember(mut c, "container.seen", num(id))
+    let ours: bool = recall(c, "container.asked") is .Number(at) && c.tick.to_f64() - at <= OPENS_WITHIN && !c.paused
+    remember(mut c, "container.script", if ours { num(id) } else { pm_host.Value.Undefined })
+    remember(mut c, "container.asked", pm_host.Value.Undefined)
+}
+
+fn menu_is_ours(c: Calls) -> bool needs { marrow.Ui } {
+    let .Some(info) = open_menu() else { return false }
+    recall(c, "container.script") is .Number(n) && n == info.container_id.to_f64()
+}
+
+/// Whether an open screen keeps an action from its work. A menu that a script left open is closed for it; one that the
+/// player opened is theirs, and the action waits.
+pub fn screen_in_the_way(mut c: Calls) -> bool needs { Game } {
+    if !marrow.Ui.gui_screen_open() { return false }
+    if !hands_busy(c) && c.moving.is_none() && c.trading.is_none() && menu_is_ours(c) { close_safely(mut c) }
+    true
+}
+
+/// A script that failed or was stopped leaves no menu behind. After a normal end it stays, as whoever called the script
+/// may go on with it.
+pub fn close_menu_of(mut c: Calls, script: u64) needs { Game } {
+    if menu_is_ours(c) && recall(c, "container.asker") is .Number(n) && n == script.to_f64() { close_safely(mut c) }
 }
 
 pub fn container_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer>
@@ -350,6 +391,7 @@ pub fn container_drop(mut c: Calls, j: Job) needs { Game } {
 }
 
 pub fn container_tick(mut c: Calls) needs { Game } {
+    watch_menu(mut c)
     halt_tick(mut c)
     picked_tick(mut c)
     close_tick(mut c)
@@ -386,9 +428,7 @@ fn halt_tick(mut c: Calls) needs { Game } {
 
 /// Closes the open menu if a script opened it and nothing is on the cursor.
 fn close_own(mut c: Calls) needs { Game } {
-    let .Some(info) = open_menu() else { return }
-    let ours: bool = recall(c, "container.script") is .Number(n) && n == info.container_id.to_f64()
-    if ours && marrow.Ui.menu_carried().amount <= 0i64 {
+    if menu_is_ours(c) && marrow.Ui.menu_carried().amount <= 0i64 {
         let _ = marrow.Ui.close_local_screen()
         c.hands.closed_at = c.tick
     }

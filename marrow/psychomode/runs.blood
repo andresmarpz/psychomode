@@ -196,6 +196,7 @@ pub fn ended(mut c: Calls, id: u64, move result: pm_host.Value) needs { Game, pm
         }
     }
     body_forget(mut c, id)
+    if result is .Error { .. } { close_menu_of(mut c, id) }
     // What it learned is not lost if the game ends now.
     memory_flush(mut c)
     forget_later(mut c, id, 0u64)

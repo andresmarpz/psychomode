@@ -467,7 +467,7 @@ pub fn walk_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
     let interrupted: bool = c.tick > c.legs.ran_at + 1u64
     c.legs.ran_at = c.tick
     // No key is held into a screen, nor while the hands are at the inventory.
-    if marrow.Ui.gui_screen_open() || hands_busy(c) { return .None }
+    if screen_in_the_way(mut c) || hands_busy(c) { return .None }
     let .Some(s) = sense() else { return walk_error("NoWorld", "not in a world") }
     let settled: bool = s.on_ground || s.in_water || s.flying
     if c.legs.trips[i].entity is .Some(id) {

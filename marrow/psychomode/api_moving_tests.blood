@@ -359,3 +359,48 @@ test "a click and a button are passed on, and a wrong one says what is right" {
     assert asks(sim, mut h, "container.button", one(num(1.0))) == "null"
     marrow.sim_close(move sim)
 }
+
+test "an action closes a menu that a script left open, and waits for one that the player opened" {
+    for ours in [true, false] {
+        let sim = at_chest(stacks(), stacks())
+        marrow.sim_set_gui_screen(sim, true, 1u32)
+        let h = Host.new("")
+        h.calls.tick = 100u64
+        provide { marrow.SimHost(sim) } {
+            if ours { menu_asked_by(mut h.calls, 1u64) }
+            container_tick(mut h.calls)
+            assert screen_in_the_way(mut h.calls)
+            assert open_menu().is_none() == ours
+        }
+        marrow.sim_close(move sim)
+    }
+}
+
+test "a menu that opens long after a script's click is the player's" {
+    let sim = at_chest(stacks(), stacks())
+    let h = Host.new("")
+    h.calls.tick = 100u64
+    provide { marrow.SimHost(sim) } {
+        menu_asked_by(mut h.calls, 1u64)
+        h.calls.tick = 161u64
+        container_tick(mut h.calls)
+        close_menu_of(mut h.calls, 1u64)
+        assert open_menu().is_some()
+    }
+    marrow.sim_close(move sim)
+}
+
+test "a script that fails closes its own menu and not that of another" {
+    let sim = at_chest(stacks(), stacks())
+    let h = Host.new("")
+    h.calls.tick = 100u64
+    provide { marrow.SimHost(sim) } {
+        menu_asked_by(mut h.calls, 1u64)
+        container_tick(mut h.calls)
+        close_menu_of(mut h.calls, 2u64)
+        assert open_menu().is_some()
+        close_menu_of(mut h.calls, 1u64)
+        assert open_menu().is_none()
+    }
+    marrow.sim_close(move sim)
+}

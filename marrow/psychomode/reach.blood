@@ -23,6 +23,7 @@ const EYE_SNEAKS: f64 = 1.27
 /// What one call of `look` or `mine` keeps from tick to tick.
 pub struct Reach {
     pub call: u64
+    script: u64 = 0u64
     /// Of `look`: an entity, a point, or a direction.
     pub entity: Option<u64> = .None
     pub point: Option<pm_act.Point> = .None
@@ -439,7 +440,7 @@ priv fn mine_step(mut c: Calls, mut r: Reach) -> Option<pm_host.Value> needs { G
         fail Wrong { name: "Unreachable".clone(), message: "the block at ${r.bx} ${r.by} ${r.bz} is in no loaded chunk".clone() }
     }
     // A menu the player opened, or a hand on its way to the tool.
-    if marrow.Ui.gui_screen_open() || hands_busy(c) { return .None }
+    if screen_in_the_way(mut c) || hands_busy(c) { return .None }
     let state: u32 = marrow.WorldRead.get_block(me.dim, r.bx, r.by, r.bz)
     let name: str = kind_of(state)
     if r.before == "" { r.before = name.clone() }
@@ -531,7 +532,7 @@ priv fn interact_step(mut c: Calls, mut r: Reach) -> Option<pm_host.Value> needs
         return .None
     }
     // A menu the player opened, or a hand on its way to the item.
-    if marrow.Ui.gui_screen_open() || hands_busy(c) { return .None }
+    if screen_in_the_way(mut c) || hands_busy(c) { return .None }
     if r.age == 0u64 && r.tool is .Text(item) {
         take_up(mut c, pm_host.Value.Text(item.clone()))?
         r.age = 1u64
@@ -550,6 +551,7 @@ priv fn interact_step(mut c: Calls, mut r: Reach) -> Option<pm_host.Value> needs
         marrow.InputWrite.action_click(marrow.ACTION_USE)
         r.clicked = true
         r.clicked_at = r.age
+        menu_asked_by(mut c, r.script)
     } else if r.age > AIM_TICKS * (r.tries + 1u64) {
         let what: str = if r.entity is .Some(_) {
             "that entity".clone()
@@ -631,6 +633,7 @@ pub fn mine_call(mut c: Calls, at: pm_host.Value, options: pm_host.Value) -> pm_
 
 pub fn interact_call(mut c: Calls, at: pm_host.Value, options: pm_host.Value) -> pm_host.Answer needs { Game, pm_host.Engine } {
     let r: Reach = Reach.new(c.call)
+    r.script = c.script
     r.tool = get(options, "item")
     if get(options, "menu") is .Bool(b) { r.menu = b }
     let id: pm_host.Value = if at is .Number(_) { at.clone() } else { get(at, "id") }

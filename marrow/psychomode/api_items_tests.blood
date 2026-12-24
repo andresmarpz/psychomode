@@ -260,7 +260,8 @@ test "a chest is read: its own slots only" {
     slots[27u64] = stack("oak_log", 1i64, 0u64)
     show_menu(sim, "generic_9x3", 36u32, slots, Vec.new<i32>())
     assert asks(sim, mut h, "container.state", none()) == "{type:\"generic_9x3\",script:false,size:27,items:[{id:\"stone\",count:12,slot:2},{id:\"iron_pickaxe\",count:1,durability:210,slot:26}]}"
-    opened_by_script(mut h.calls, 3i32)
+    menu_asked_by(mut h.calls, 1u64)
+    provide { marrow.SimHost(sim) } { container_tick(mut h.calls) }
     assert std.text.contains(asks(sim, mut h, "container.state", none()), "script:true")
     marrow.sim_close(move sim)
 }

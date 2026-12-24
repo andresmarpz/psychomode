@@ -480,6 +480,15 @@ pub fn close_tick(mut c: Calls) needs { Game } {
     c.hands.closing = false
 }
 
+/// Closes the menu as `container.close` does, unless what is on the cursor would fall out.
+pub fn close_safely(mut c: Calls) needs { Game } {
+    let now: Option<View> = view()
+    let .Some(v) = now else { return }
+    if v.cursor.count > 0u32 && anywhere(c, v, Vec.new<u64>()).is_none() { return }
+    c.hands.closing = true
+    close_tick(mut c)
+}
+
 pub fn close_call(mut c: Calls) -> pm_host.Answer needs { Game } fails { Wrong } {
     let now: Option<View> = view()
     let .Some(v) = now else { return done(pm_host.Value.Null) }
