@@ -31,6 +31,7 @@ and the builder's last words changed: `ways`, `edges`, `builder` and `storing` p
 | Memory of a world, places, chests seen, what failed where | Unit tests; live `places`, `chests`; `dev/memory.mjs`: a damaged file, another world of the same name, closing at once |
 | An error in the mod itself stops all scripts and lets go of the keys | `dev/broken.mjs` |
 | An update keeps the player's scripts, settings, areas and token | `dev/update.mjs` |
+| Pictures of `.litematic` files, by a program of its own that is not in the jar | `blood test` in `tools/render`, 93 tests; samples by eye. [What was tried and what wasn't](../tools/render/README.md#what-was-tried-and-what-wasnt) |
 | Wire format, planner, who holds the character | `dev/tear` and `native/tests/wire.rs`; each caught a planted bug, and two real ones |
 | The real jar beside 16 other mods | `calls`, `takeover`, `storing` on `3dba06a` |
 | The real jar with only Fabric API, in a new world | [The first ten minutes](FIRST-STEPS.md), step by step (`f998be2`, and what landed as `6e03169`), all screens at three sizes (`bf5dc92`) |

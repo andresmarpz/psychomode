@@ -10,7 +10,7 @@ As of 24 December 2026. Whoever lands a branch changes its row.
 |---|---|---|---|
 | Reading an area: `world.survey` and its text map | `survey` | ready | after the alpha |
 | Saving an area as `.litematic`: `schematic.save` | `save-area`, on `survey` | ready | after `survey` |
-| Pictures of `.litematic` files | `renderer` | draws; how agents get it is open | after the alpha |
+| Pictures of `.litematic` files | `render-ship` | ready, but for its way to agents | after `save-area` |
 | A field harvested in one flowing walk | `harvest` | parked; its last changes never ran in the game | after the alpha |
 | A second player in the live tests | `second-player` | the player works, its test isn't on `main` | after the alpha |
 | Trading hall | `autopilot` | parked, see [AUTOPILOT.md](AUTOPILOT.md#the-trading-hall) | not planned |
@@ -23,9 +23,11 @@ As of 24 December 2026. Whoever lands a branch changes its row.
    on purpose. `docs/handoff/base.md` has what earlier ones showed.
 2. **An agent** does five small jobs with nothing but the eight tools. It is to be told when its code was not checked.
 3. The real jar in a real `.minecraft`, started by the launcher, with a real agent program.
-4. **Land what is ready**: `survey`, then `save-area` with its page on the format, `docs/LITEMATIC.md`, then `renderer`.
-   The renderer still needs a way to agents, a download of its own that the mod never fetches unasked; the C runtime
-   linked in; and the licences of what it is built of.
+4. **Land what is ready**: `survey`, then `save-area` with its page on the format, `docs/LITEMATIC.md`, then
+   `render-ship`. The renderer still needs a way to agents: a download of its own in each release, with its SHA-256,
+   that the mod names but never fetches unasked. Before that, try it on a computer without build tools, and settle what
+   [its licences](../tools/render/THIRD-PARTY.md#may-it-be-handed-out) leave open about Microsoft's runtime. Then
+   pictures beside screenshots of the game, and a file with entities from Litematica itself.
 5. **`schematic.check`**: a plan against the world before anything is built. `schematic.open` is slow on large files: 15
    s for 100 x 100 x 384 blocks, as it makes an object for each cell, air too.
 6. **How it looks** when it moves, below.
