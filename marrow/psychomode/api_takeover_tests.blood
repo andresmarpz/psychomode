@@ -41,7 +41,7 @@ priv fn take(state: std.sync.Mutex<pm_host.Script>, sim: std.sync.Shared<std.syn
     provide { pm_host.Engine.Scripted(state), marrow.SimHost(sim) } { take_over(mut h.calls) }
 }
 
-priv fn give_back(state: std.sync.Mutex<pm_host.Script>, sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host) {
+priv fn controls_back(state: std.sync.Mutex<pm_host.Script>, sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host) {
     provide { pm_host.Engine.Scripted(state), marrow.SimHost(sim) } { resume(mut h.calls) }
 }
 
@@ -165,7 +165,7 @@ priv fn taken_move(
     assert quiet == 0u64
     assert asks(sim, mut h, "container.state", none()) != "null"
     // Given back, the move goes on to its end.
-    give_back(state, sim, mut h)
+    controls_back(state, sim, mut h)
     for _ in 0u64..400u64 {
         if h.calls.jobs.len() == 0u64 { break }
         h.calls.tick += 1u64
