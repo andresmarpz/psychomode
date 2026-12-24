@@ -17,12 +17,16 @@ The number of live tests in `dev/tests` that end in `ALL OK` on Marrow at 1x, ou
 as nothing runs there yet. Unit tests and type checks are not part of it. A test that can't pass by design is listed here
 with the reason, not left out silently.
 
+- `internals`: tests the `java` object, which Marrow does not get.
+- `chests`, `disturbed`, `late`, `menus` and `panel` use `java` in places. They count, and need another way to do that.
+
 ## What Marrow lacks
 
 Read at `76347e50` (v0.3.2). A mod sees the game through 11 services with 153 operations. Mixins and Java are closed to
 it, and the documentation asks for missing hooks to be added to Marrow's own host. We keep a pinned fork for that, as
-patches in `marrow/patches` on the commit in `marrow/UPSTREAM`. They name nothing of Psychomode, so that they can be offered
-upstream; sending them there needs the user's word.
+patches in `marrow/patches` on the commit in `marrow/UPSTREAM`. They name nothing of Psychomode and go
+upstream as pull requests once they are proven; faults and gaps we meet there become issues. The user wants both. The
+coordinating thread sends them, after a look for one that is there already, and without names or paths of this computer.
 
 | Psychomode needs | Marrow has |
 |---|---|
@@ -33,7 +37,7 @@ upstream; sending them there needs the user's word.
 | What the player would do on a server | `WorldWrite` acts on the server's side, which only single-player has. Never use it |
 | Chat, sounds, block changes, server answers as events | Some hooks |
 | The engine's library | A mod has no native code of its own |
-| `java`, the internals for scripts | Nothing, and against its design. Open |
+| `java`, the internals for scripts | Nothing, and against its design. Left out: only Fabric has them |
 
 ## Layers
 
