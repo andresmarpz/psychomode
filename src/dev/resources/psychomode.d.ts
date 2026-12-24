@@ -25,6 +25,13 @@ declare const psychomodeDev: {
    * keeps pictures there, 30 a second, each called by its millisecond.
    */
   motion(on: boolean, name?: string): string
+  /** Milliseconds, with fractions, to measure with. */
+  now(): number
+  /** Notes the time of something between trace(true) and trace(false), which writes all marks to trace.txt in the game's folder. */
+  mark(what: string): void
+  trace(on: boolean): void
+  /** The most frames a second, as when the game is minimised (10); 0 for what the game wants. */
+  frames(most: number): void
   /** Whether the last call of never was given up. */
   cancelled(): boolean
 }
