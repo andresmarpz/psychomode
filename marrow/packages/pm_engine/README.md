@@ -46,35 +46,19 @@ A script that never awaits makes about 20000 calls in its first `pump` before th
 the direct build did the same.
 ## Can a Marrow mod carry and call it?
 
-Not on Marrow as it is (`76347e50`). On a fork, yes.
+Not on Marrow as it is (`ee1e7279` and its `main`, `ef340ee4`): `marrow fuse` writes `fused_pack` without
+`allow_ffi`, `bmod_entry` provides only `marrow.*` services, and a hook can't provide an `extern service` for itself.
 
-**Tried** (by hand, Windows, Blood 0.0.22): a workspace shaped like the one `marrow fuse --compile` writes, with a mod
-package and a `fused_pack` built `--cdylib --rt-prefix bmod`. A C program loaded the result, and the mod loaded
-`psychomode.dll` from a path, ran a script and got 42, with all of the following. Builds without `allow_ffi`, and
-with the mod providing the services itself, were refused.
+With the patch in `marrow/patches`, yes. A mod's `marrow.blood` lists `extern_services: ["pm_engine.Native", ...]`, its
+`package.blood` depends on `pm_engine` with `allow_ffi: true`, `pm_wire` and `pm_engine` sit in the mods folder as
+`Library` entries, and `marrow fuse --compile` needs `--allow-host-caps`. `marrow build` needs no flag.
 
-- The mod declares `ffi: Ffi { symbols: [...] }` and depends on `pm_engine` with `allow_ffi: true`.
-- `fused_pack` depends on the mod **and on `pm_engine`** with `allow_ffi: true`.
-- `bmod_entry`, an `@export`, does `provide { pm_engine.Native, <the mod's own extern service> }`, and everything
-  between it and the mod's function has them in `needs`.
+**Tried** (Windows, Blood 0.0.22, both commits with the patch): the real `marrow fuse --compile` packed such a mod,
+and Marrow's runtime library, driven from Java as its `NativeE2eTest` does, loaded the pack and dispatched
+`ClientTick`. The hook loaded `psychomode.dll`, ran a TypeScript script that called back and returned 42, with no
+trap. No Minecraft ran.
 
-This was tried with the earlier build, which called back into the mod.
-
-`c_sources` of a dependency are compiled into the `.bmod`. No `caps` are needed.
-
-**What stops it unchanged** (from the sources):
-
-- `gen_fused_pack_package` (`cli/cmd_fuse_inspect.blood`) writes `Dep { caps: [] }` with no `allow_ffi`.
-- A hook is called as `<mod>.on_<hook>()` with only `marrow.*` services provided
-  (`packages/core/manifest/codegen.blood`).
-  A function can't `provide` an `extern service` for itself, and can't call an `@c_fn` or `@export` to get a root.
-
-**What the fork would change**, naming nothing of Psychomode, and only with `--allow-host-caps` as it is native code:
-
-1. The manifest lists the mod's extern services.
-2. The generator writes `allow_ffi: true` and the direct deps into `fused_pack/package.blood`.
-3. `bmod_entry` provides the listed services and passes them down the dispatch to the hooks.
-
+`init` binds the engine to the thread that called it, so all hooks that use it must run on that one.
 ## Carrying the library
 
 It is 20.8 MB. One `Assets.read_asset` gives at most 16 MiB and takes no offset, so it can't be one asset; publishing
@@ -83,4 +67,4 @@ folder, and pass its path to `load`. Or split it into two assets and let the mod
 
 ## Not tried
 
-`marrow fuse` itself, the game, Linux and macOS, and a hot reload.
+The game, Linux and macOS, and a hot reload.

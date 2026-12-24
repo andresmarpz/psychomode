@@ -1,6 +1,6 @@
-From e615957bcfab0e85f114a98dee32d76cd8860016 Mon Sep 17 00:00:00 2001
+From e907197d706b7ce9599f072d7db732048a1310d5 Mon Sep 17 00:00:00 2001
 From: andresmarpz <78830288+andresmarpz@users.noreply.github.com>
-Date: Thu, 24 Dec 2026 06:09:50 -0300
+Date: Thu, 24 Dec 2026 07:28:51 -0300
 Subject: [PATCH] feat(cli, manifest): let fused mods provide their own extern
  services to hooks
 
@@ -8,13 +8,13 @@ A mod lists them in extern_services. The .bmod entry provides them, their packag
 fusing needs --allow-host-caps.
 ---
  cli/cmd_fuse_inspect.blood           | 80 +++++++++++++++++++++++++++-
- cli/mod_preflight.blood              | 33 +++++++++++-
+ cli/mod_preflight.blood              | 56 ++++++++++++++++++-
  packages/core/manifest/codegen.blood | 73 ++++++++++++++++++++-----
  packages/core/manifest/lib.blood     | 29 ++++++++++
  packages/core/manifest/parser.blood  | 25 ++++++++-
  packages/core/manifest/tests.blood   | 47 +++++++++++++++-
  site/content/docs/quickstart.md      | 18 +++++++
- 7 files changed, 287 insertions(+), 18 deletions(-)
+ 7 files changed, 310 insertions(+), 18 deletions(-)
 
 diff --git a/cli/cmd_fuse_inspect.blood b/cli/cmd_fuse_inspect.blood
 index 55d58197..b9d6b470 100644
@@ -133,22 +133,43 @@ index 55d58197..b9d6b470 100644
 +    }
 +}
 diff --git a/cli/mod_preflight.blood b/cli/mod_preflight.blood
-index 8e817254..8e247169 100644
+index 8e817254..62d26630 100644
 --- a/cli/mod_preflight.blood
 +++ b/cli/mod_preflight.blood
-@@ -463,6 +463,11 @@ pub fn verify_mod_hook_capabilities(mod_dir: str, m: manifest.ModManifest) -> Re
+@@ -388,6 +388,20 @@ pub fn scan_mod_hook_sigs(mod_dir: str) -> Vec<HookFnSig> needs { std.sys.Fs } {
+     out
+ }
+ 
++// A namespace writes its own service by its short name, so `Native` matches a listed `mymod.Native`.
++// Which package it really is, the compiler checks.
++priv fn mpf_is_listed_service(listed: [str], name: str) -> bool {
++    let tail: str = ".${name}"
++    let i: u64 = 0u64
++    while i < listed.len() {
++        if listed[i] == name || listed[i].ends_with(tail) {
++            return true
++        }
++        i += 1u64
++    }
++    false
++}
++
+ priv fn mpf_format_dotted_caps(csv: str) -> str {
+     let parts: Vec<str> = csv.split(",")
+     let b: std.bytes.Bytes = std.bytes.Bytes.new()
+@@ -463,6 +477,11 @@ pub fn verify_mod_hook_capabilities(mod_dir: str, m: manifest.ModManifest) -> Re
                          if manifest.legacy_service_replacement_hint(svc) is .Some(hint) {
                              return .Err("${file_ref}:${line}: '${fname}' uses legacy service '${svc}'; ${hint}")
                          }
 +                        // Listed services are provided by the fused entry, not by a capability.
-+                        if str_vec_contains(m.extern_services, svc) {
++                        if mpf_is_listed_service(m.extern_services, svc) {
 +                            ni += 1u64
 +                            continue
 +                        }
                          match manifest.svc_bit_from_name(svc) {
                              .Some(sbit) => {
                                  if (granted & sbit) == 0u64 {
-@@ -471,7 +476,7 @@ pub fn verify_mod_hook_capabilities(mod_dir: str, m: manifest.ModManifest) -> Re
+@@ -471,7 +490,7 @@ pub fn verify_mod_hook_capabilities(mod_dir: str, m: manifest.ModManifest) -> Re
                                  }
                              },
                              .None => {
@@ -157,7 +178,7 @@ index 8e817254..8e247169 100644
                              },
                          }
                          ni += 1u64
-@@ -665,3 +670,29 @@ test "cli_mod_preflight_hook_caps_and_examples" {
+@@ -665,3 +684,38 @@ test "cli_mod_preflight_hook_caps_and_examples" {
          }
      }
  }
@@ -185,6 +206,15 @@ index 8e817254..8e247169 100644
 +                assert false
 +            },
 +        }
++        // Its own service, by the short name it has inside its namespace.
++        assert fs_write_text(pjoin(dir, "marrow.blood"), "Mod {\n    id: \"demo\"\n    version: \"0.1.0\"\n    mc: [\"26.4.1\"]\n    hooks: [.ClientTick]\n    extern_services: [\"demo.Native\"]\n}\n")
++        assert fs_write_text(pjoin(dir, "lib.blood"), "namespace demo\npub fn on_client_tick() needs { Native } {}\n")
++        match check_mod_dir_manifest_hooks(dir) {
++            .Ok { .. } => (),
++            .Err { .. } => assert false,
++        }
++        assert mpf_is_listed_service(["greet.Native"], "Native")
++        assert !mpf_is_listed_service(["greet.Native"], "ative") && !mpf_is_listed_service(["greet.Native"], "other.Native")
 +    }
 +}
 diff --git a/packages/core/manifest/codegen.blood b/packages/core/manifest/codegen.blood
@@ -517,7 +547,7 @@ index 8eac387e..f5e735bb 100644
 +    assert emit_fused_bmod_shim("fused_pack", "fused_pack", [bad], [0u32], []) == ""
 +}
 diff --git a/site/content/docs/quickstart.md b/site/content/docs/quickstart.md
-index ff68e216..333f3abd 100644
+index ff68e216..94c77e59 100644
 --- a/site/content/docs/quickstart.md
 +++ b/site/content/docs/quickstart.md
 @@ -71,6 +71,24 @@ When you launch Minecraft with `--agent --headless`, `marrow drive` can open you
@@ -537,10 +567,10 @@ index ff68e216..333f3abd 100644
 +}
 +```
 +
-+- Name each service as `package.Service`, and write it the same way in the hook's `needs`.
++- Name each service as `package.Service`. A hook's `needs` writes it that way, or just `Service` inside that namespace.
 +- A shared library package goes in the mods folder next to the mod, with a `marrow.blood` that starts with `Library`.
 +- The `.bmod` entry provides every listed service to the hooks of the pack. Its package gets `allow_ffi`.
-+- It is native code with the game's full rights, so `marrow fuse --compile` needs `--allow-host-caps`.
++- It is native code with the game's full rights, so `marrow fuse --compile` needs `--allow-host-caps`. `marrow build` allows it, as it does host capabilities.
 +
  ## All 46 CLI commands {#commands}
  
