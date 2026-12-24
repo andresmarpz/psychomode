@@ -125,6 +125,17 @@ test('tells why it ended short, and stops when nothing more fits', async () => {
   assert.equal(await why(full, {}), 'inventory full')
 })
 
+test('fails with a reason when it got none at all, and not when it got some or has enough', async () => {
+  const field = (closed = false) => { const g = new Game(); g.fill({ x: -5, y: 0, z: -5 }, { x: 30, y: 0, z: 10 }, 'dirt'); g.fill({ x: 6, y: 1, z: 0 }, { x: 8, y: 1, z: 0 }, 'oak_log'); g.closed = () => closed; return g }
+  const enough = field()
+  enough.give('birch_log', 64)
+  await assert.rejects(field().run('gather.ts', { ...OPTIONS, block: 'birch_log' }), { name: 'NoItem', message: 'found no birch log to take in the open within 48 blocks; try again where there is some' })
+  await assert.rejects(land().run('gather.ts', { ...OPTIONS, range: 12, builds: 'no' }), { name: 'NoItem', message: 'every log here looks like part of a building, so it was left alone' })
+  await assert.rejects(field(true).run('gather.ts', OPTIONS), { name: 'NoPath', message: 'there is no way to any log here without digging' })
+  await field().run('gather.ts', OPTIONS)
+  await enough.run('gather.ts', { ...OPTIONS, block: 'birch_log' })
+})
+
 test('takes what is dry first, and what is under water when there is nothing else', async () => {
   const g = new Game()
   g.fill({ x: -5, y: 0, z: -5 }, { x: 40, y: 0, z: 10 }, 'dirt')
@@ -150,7 +161,8 @@ test('digs its way to buried stone, but not with an area to keep out of nearby',
   const near = under(), far = under()
   near.memory.areas = [area('keep out', [30, -9, 0], [40, 9, 9])]
   far.memory.areas = [area('keep out', [55, -9, 0], [60, 9, 9])]
-  for (const g of [near, far]) await g.run('gather.ts', { ...OPTIONS, block: 'stone', count: 3, dig: true })
+  await assert.rejects(near.run('gather.ts', { ...OPTIONS, block: 'stone', count: 3, dig: true }), { name: 'NoItem' })
+  await far.run('gather.ts', { ...OPTIONS, block: 'stone', count: 3, dig: true })
   assert.deepEqual([near.dug, near.count('cobblestone')], [0, 0])
   assert.ok(far.dug > 0 && far.count('cobblestone') === 3, far.log.join('\n'))
 })

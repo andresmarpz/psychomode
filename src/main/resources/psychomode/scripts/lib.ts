@@ -463,7 +463,7 @@ export function matches(names: Names, id: string) {
 
 // ---------- making things ----------
 
-const failure = (name: string, message: string) => Object.assign(new Error(message), { name })
+export const failure = (name: string, message: string) => Object.assign(new Error(message), { name })
 
 /** Blocks to work at nearby, the nearest first, but none in areas to keep out of. */
 async function workplaces(block: string, range = 16, most = 8) {
