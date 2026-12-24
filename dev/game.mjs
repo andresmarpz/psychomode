@@ -113,7 +113,8 @@ async function turn(kind, dir, ticket, now, first) {
     try { utimesSync(join(dir, ticket), new Date(), new Date()) } catch { writeFileSync(join(dir, ticket), me) }
     const before = waiting(kind).indexOf(ticket)
     const free = places(kind)
-    if (before <= 0 && kind === 'game' && free.length > 1 && playing()) free.pop()
+    // Two, also for one with a limit of its own: it would hold up the line while a place is free.
+    if (before <= 0 && kind === 'game' && free.length > 2 && playing()) free.length = 2
     if (before <= 0) for (const file of free) {
       const by = holder(file)
       if (by && by.root !== me && !alive(by.pid) && !(kind === 'game' && plays(by.root))) {
