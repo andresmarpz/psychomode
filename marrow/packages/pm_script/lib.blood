@@ -10,7 +10,7 @@ namespace pm_script
 pub struct Limits {
     /// Computing this long without waiting for anything means the script is stuck.
     pub stuck_ms: u64 = 20_000u64
-    pub heap_bytes: u64 = 268_435_456u64
+    pub heap_bytes: u64 = 536_870_912u64
 }
 /// What the engine waits for a reply to.
 @derive(Copy)
@@ -43,13 +43,15 @@ pub struct State {
     priv next_script: u64
     priv next_call: u64
     pub limits: Limits
+    /// The longest one slice of a collection has taken in any script, for measurements.
+    pub longest_slice_ns: u64
 }
 
 /// The engine of one mod, before `load`.
 pub fn State.new() -> State {
     State {
         loaded: false, functions: Vec.new<HostFunction>(), scripts: Vec.new<Script>(), commands: Vec.new<Command>(),
-        cancelled: Vec.new<u64>(), next_script: 0u64, next_call: 0u64, limits: Limits {},
+        cancelled: Vec.new<u64>(), next_script: 0u64, next_call: 0u64, longest_slice_ns: 0u64, limits: Limits {},
     }
 }
 
@@ -184,7 +186,7 @@ priv fn report(mut s: Script, value: Value, thrown: bool) -> (bool, pm_host.Valu
         let kind: str = "Error"
         let message: str = ""
         let line: f64 = 0.0
-        if value is .Obj(o) && s.heap.objects[o.to_u64()].kind == ObjKind.Error {
+        if value is .Obj(o) && kind_of(s, o) == ObjKind.Error {
             let name: Value = property(mut s, o, "name")
             kind = to_text(mut s, name, 0u64)?.to_str()
             let said: Value = property(mut s, o, "message")
@@ -236,6 +238,7 @@ priv fn advance(mut e: State) -> pm_host.Step {
         }
         let deadline_ns: u64 = e.commands[top].deadline_ns
         let asked: Run = run(mut e.scripts[i], e.functions, mut e.next_call, deadline_ns, e.limits)
+        e.longest_slice_ns = std.num.max(e.longest_slice_ns, e.scripts[i].longest_slice_ns)
         match move asked {
             .Idle => {
                 if outcome(e.scripts[i]) is .Some(done) {

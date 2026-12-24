@@ -257,7 +257,7 @@ test "an endless loop stops at the budget each pump, and in the end for good" {
 }
 
 test "too deep a recursion and too much memory end the script, not the mod" {
-    assert script_says("function f() { f() }\nf()", 2u64).contains("too much recursion")
+    assert script_says("function f() { f() }\nf()", 2u64).contains("Maximum call stack size exceeded")
     let state: std.sync.Mutex<State> = engine_with(Limits { heap_bytes: 2_000_000u64 })
     let out: str = run_for(state, "const all = []\nfor (;;) all.push({ a: 'x' + all.length })", 1000u64)
     assert out.contains("out of memory")

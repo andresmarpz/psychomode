@@ -1,0 +1,167 @@
+namespace pm_oracle
+
+// Runs script files in the Rust engine (through `pm_engine`) or in ours, so that the two can be compared: the times of
+// marrow/golden/script_bench, and the golden answers. A program and not a test, as it needs the built Rust library.
+//
+//     pm_oracle rust|blood <psychomode.dll> <a scripts folder> <file.ts>..
+
+/// What one script did.
+struct Outcome {
+    said: str
+    ok: bool
+    /// From `start` to its exit.
+    ns: u64
+    /// The longest one `pump` or `resume` took.
+    longest_step_ns: u64
+}
+
+priv fn exit_text(value: pm_host.Value, depth: u64) -> str {
+    if depth > 8u64 { return "..".clone() }
+    match value {
+        .Undefined => "undefined".clone(),
+        .Null => "null".clone(),
+        .Bool(b) => "$b",
+        .Number(n) => "$n",
+        .Text(s) => s.clone(),
+        .List(items) => {
+            let out: str = "[".clone()
+            for item in items {
+                out.push(exit_text(item, depth + 1u64))
+                out.push(",")
+            }
+            out.push("]")
+            out
+        }
+        .Map(fields) => {
+            let out: str = "{".clone()
+            for f in fields {
+                if f.key == "suggestions" || f.key == "column" { continue }
+                out.push(f.key)
+                out.push("=")
+                out.push(exit_text(f.value, depth + 1u64))
+                out.push(",")
+            }
+            out.push("}")
+            out
+        }
+        .Error { name, message } => "$name: $message",
+        .Bytes(_) | .Ints(_) => "bytes".clone(),
+    }
+}
+
+/// Starts a script and pumps until it ends, or for `seconds`.
+priv fn play(name: str, code: str, seconds: u64) -> Outcome needs { pm_host.Engine } fails { pm_host.ValueError } {
+    let said: str = "".clone()
+    let ok: bool = false
+    let ended: bool = false
+    let longest: u64 = 0u64
+    let from: u64 = std.perf.now_ns()
+    let _ = pm_host.Engine.start(name, code, pm_host.Value.Null)?
+    while !ended && std.perf.now_ns() - from < seconds * 1_000_000_000u64 {
+        let entered: u64 = std.perf.now_ns()
+        let step: pm_host.Step = pm_host.Engine.pump(false, 1_000u64)
+        longest = std.num.max(longest, std.perf.now_ns() - entered)
+        loop {
+            match step {
+                .Done { .. } => break,
+                .Log { level, text, .. } => {
+                    if level != 0u32 { said.push("$level ") }
+                    said.push(text)
+                    said.push("\n")
+                    step = pm_host.Engine.resume()
+                }
+                .Exit { ok: fine, value, .. } => {
+                    ok = fine
+                    ended = true
+                    said.push("exit $fine ")
+                    said.push(exit_text(value, 0u64))
+                    said.push("\n")
+                    step = pm_host.Engine.resume()
+                }
+                .Call { .. } | .Cancel { .. } => step = pm_host.Engine.resume(),
+                .Text { .. } => step = pm_host.Engine.answer_text(""),
+            }
+        }
+    }
+    Outcome { said: move said, ok, ns: std.perf.now_ns() - from, longest_step_ns: longest }
+}
+
+/// The number after `// @ops`, or 0.
+priv fn operations(source: str) -> u64 {
+    for line in source.lines() {
+        if !line.starts_with("// @ops ") { continue }
+        return try {
+            std.num.parse_u64(line[8u64..line.len()])?
+        } catch {
+            std.Malformed { .. } => 0u64,
+            std.Overflow { .. } => 0u64,
+        }
+    }
+    0u64
+}
+
+priv fn each(files: [str]) needs { pm_host.Engine, std.sys.Fs, std.sys.Stdio }
+    fails { pm_host.ValueError, std.sys.IoError, std.Malformed }
+{
+    for file in files {
+        let code: str = std.sys.Fs.read_text(file)?
+        let out: Outcome = play("bench.ts", code, 120u64)?
+        let ops: u64 = operations(code)
+        let ms: u64 = out.ns / 1_000_000u64
+        let tenths: u64 = if ops > 0u64 { out.ns * 10u64 / ops } else { 0u64 }
+        let line: str = "${file}: ${tenths / 10u64}.${tenths % 10u64} ns/op, ${ms} ms\n${out.said}"
+        std.sys.Stdio.write_out(line)?
+        let steps: str = "longest step ${out.longest_step_ns / 1000u64} us\n"
+        std.sys.Stdio.write_out(steps)?
+    }
+}
+
+/// A layer can't borrow a local of `main`, so the state comes in as a parameter.
+priv fn ours(state: std.sync.Mutex<pm_script.State>, dir: str, files: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    provide { pm_script.Engine.Blood(state) } {
+        try {
+            pm_host.Engine.load("", dir)?
+            each(files)?
+            0u8
+        } catch {
+            pm_host.LoadError.Unavailable { .. } | pm_host.LoadError.Twice => 1u8,
+            pm_host.ValueError.TooDeep | pm_host.ValueError.TooLong => 1u8,
+            std.sys.IoError { .. } => 1u8,
+            std.Malformed { .. } => 1u8,
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args: Vec<str> = std.os.args()
+    if args.len() < 4u64 {
+        std.sys.Stdio.eprintln("pm_oracle rust|blood <psychomode.dll> <scripts folder> <file.ts>..")
+        return 2u8
+    }
+    let files: [str] = args.view_of()[3u64..args.len()]
+    try {
+        if args[0u64] == "rust" {
+            provide { pm_engine.Native, pm_engine.Engine.Rust(args[1u64]) } {
+                pm_host.Engine.load("", args[2u64])?
+                each(files)?
+            }
+        } else {
+            let state: std.sync.Mutex<pm_script.State> = std.sync.Mutex.new(pm_script.State.new())
+            let status: u8 = ours(state, args[2u64], files)
+            let after: pm_script.State = std.sync.Mutex.into_inner(move state)
+            let line: str = "longest slice of a collection ${after.longest_slice_ns / 1000u64} us\n"
+            try { std.sys.Stdio.write_out(line)? } catch { std.sys.IoError { .. } => return 1u8, }
+            if status != 0u8 { return status }
+        }
+        0u8
+    } catch {
+        pm_host.LoadError.Unavailable { why } => {
+            std.sys.Stdio.eprintln(why)
+            1u8
+        }
+        pm_host.LoadError.Twice => 1u8,
+        pm_host.ValueError.TooDeep | pm_host.ValueError.TooLong => 1u8,
+        std.sys.IoError { .. } => 1u8,
+        std.Malformed { .. } => 1u8,
+    }
+}

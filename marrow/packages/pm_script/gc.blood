@@ -1,0 +1,224 @@
+namespace pm_script
+
+//! Mark and sweep in slices. While marking, whatever is written into the heap is marked too (`shade`, which every
+//! write calls), and what is made then counts as reached; the registers are looked at again at the end. So a script
+//! runs between two slices of a collection.
+
+/// Entries of one large thing that are looked into at once.
+const AT_ONCE: u64 = 1024
+
+/// Marks a value and puts it on the list to be looked into.
+pub fn reach(mut h: Heap, v: Value) {
+    match v {
+        .Str(t) => {
+            let i: u64 = t.to_u64()
+            if !h.texts.at[i >> 10u64][i & 1023u64].mark {
+                h.texts.at[i >> 10u64][i & 1023u64].mark = true
+                if h.texts.at[i >> 10u64][i & 1023u64].pending { h.work.push(Work { value: v, from: 0u64 }) }
+            }
+        }
+        .Obj(o) => {
+            let i: u64 = o.to_u64()
+            if !h.objects.at[i >> 10u64][i & 1023u64].mark {
+                h.objects.at[i >> 10u64][i & 1023u64].mark = true
+                h.work.push(Work { value: v, from: 0u64 })
+            }
+        }
+        .Cell(c) => {
+            let i: u64 = c.to_u64()
+            if h.cell_state.at[i >> 10u64][i & 1023u64] == 1u8 {
+                h.cell_state.at[i >> 10u64][i & 1023u64] = 2u8
+                h.work.push(Work { value: v, from: 0u64 })
+            }
+        }
+        .Co(c) => {
+            let i: u64 = c.to_u64()
+            if !h.coroutines.at[i >> 10u64][i & 1023u64].mark {
+                h.coroutines.at[i >> 10u64][i & 1023u64].mark = true
+                h.work.push(Work { value: v, from: 0u64 })
+            }
+        }
+        _ => {}
+    }
+}
+
+/// To be called for every value that is written into the heap.
+pub fn shade(mut h: Heap, v: Value) {
+    if h.phase == 1u32 { reach(mut h, v) }
+}
+
+/// Follows what was reached, for about `units` entries, with a list of its own: a deep structure must not run out of
+/// stack.
+pub fn mark_slice(mut h: Heap, budget: u64) {
+    let units: u64 = budget
+    while units > 0u64 {
+        let .Some(w) = (try h.work.pop()).ok() else { break }
+        let done: u64 = 1u64
+        match w.value {
+            .Obj(o) => {
+                let b: u64 = o.to_u64() >> 10u64
+                let at: u64 = o.to_u64() & 1023u64
+                let keys: u64 = h.objects.at[b][at].keys.len()
+                let vals: u64 = h.objects.at[b][at].vals.len()
+                let all: u64 = keys + vals + h.objects.at[b][at].items.len()
+                let to: u64 = std.num.min(all, w.from + AT_ONCE)
+                // Under what it holds, so that the list stays short.
+                if to < all { h.work.push(Work { value: w.value, from: to }) }
+                for i in w.from..to {
+                    let x: Value = if i < keys {
+                        Value.Str(h.objects.at[b][at].keys[i])
+                    } else if i < keys + vals {
+                        h.objects.at[b][at].vals[i - keys]
+                    } else {
+                        h.objects.at[b][at].items[i - keys - vals]
+                    }
+                    reach(mut h, x)
+                }
+                if to > w.from { done = to - w.from }
+            }
+            .Str(t) => {
+                let i: u64 = t.to_u64()
+                if h.texts.at[i >> 10u64][i & 1023u64].pending {
+                    let left: u32 = h.texts.at[i >> 10u64][i & 1023u64].left
+                    let right: u32 = h.texts.at[i >> 10u64][i & 1023u64].right
+                    reach(mut h, Value.Str(left))
+                    reach(mut h, Value.Str(right))
+                }
+            }
+            .Cell(c) => {
+                let x: Value = cell(h, c)
+                reach(mut h, x)
+            }
+            .Co(c) => {
+                let b: u64 = c.to_u64() >> 10u64
+                let at: u64 = c.to_u64() & 1023u64
+                if h.coroutines.at[b][at].live {
+                    reach(mut h, Value.Obj(h.coroutines.at[b][at].func))
+                    reach(mut h, Value.Obj(h.coroutines.at[b][at].promise))
+                    for i in 0u64..h.coroutines.at[b][at].regs.len() {
+                        let x: Value = h.coroutines.at[b][at].regs[i]
+                        reach(mut h, x)
+                    }
+                    done = 1u64 + h.coroutines.at[b][at].regs.len()
+                }
+            }
+            _ => {}
+        }
+        units -= std.num.min(units, done)
+    }
+}
+
+pub fn all_marked(h: Heap) -> bool {
+    h.work.len() == 0
+}
+
+pub fn begin_marking(mut h: Heap) {
+    h.phase = 1u32
+}
+
+/// From marking, whose list is empty, to sweeping.
+pub fn begin_sweep(mut h: Heap) {
+    h.phase = 2u32
+    h.swept = [0u64, 0u64, 0u64, 0u64]
+    h.live_bytes = 0u64
+    h.bytes_at_sweep = h.bytes
+}
+
+/// Frees what was not reached, for about `units` places. True when the collection is through.
+pub fn sweep_slice(mut h: Heap, budget: u64) -> bool {
+    let units: u64 = budget
+    while units > 0u64 && h.swept[0u64] < h.objects.len {
+        let i: u64 = h.swept[0u64]
+        let b: u64 = i >> 10u64
+        let at: u64 = i & 1023u64
+        h.swept[0u64] = i + 1u64
+        units -= 1
+        if h.objects.at[b][at].kind == ObjKind.Free {
+            h.objects.at[b][at].mark = false
+        } else if h.objects.at[b][at].mark {
+            h.objects.at[b][at].mark = false
+            h.live_bytes += OBJECT_BYTES + (h.objects.at[b][at].keys.len() + h.objects.at[b][at].vals.len()
+                + h.objects.at[b][at].items.len()) * VALUE_BYTES
+        } else {
+            h.objects.at[b][at] = empty_object(.Free, 0u32)
+            h.free_objects.push(i.to_u32())
+            h.objects_live -= 1
+        }
+    }
+    if units == 0u64 { return false }
+    h.swept[0u64] = std.u64.MAX
+    while units > 0u64 && h.swept[1u64] < h.texts.len {
+        let i: u64 = h.swept[1u64]
+        let b: u64 = i >> 10u64
+        let at: u64 = i & 1023u64
+        h.swept[1u64] = i + 1u64
+        units -= 1
+        if !h.texts.at[b][at].live {
+            h.texts.at[b][at].mark = false
+        } else if h.texts.at[b][at].mark {
+            h.texts.at[b][at].mark = false
+            h.live_bytes += TEXT_BYTES + size_of_text(h.texts.at[b][at].text)
+        } else {
+            if h.texts.at[b][at].interned {
+                match h.texts.at[b][at].text {
+                    .Ascii(s) => {
+                        let _ = h.names.remove(s.clone())
+                    }
+                    .Wide(wide) => {
+                        let _ = h.wide_names.remove(written_out(wide))
+                    }
+                }
+            }
+            h.texts.at[b][at] = Slot {
+                text: pm_text.Text.new(), len: 0u64, pending: false, left: 0u32, right: 0u32, interned: false,
+                live: false, mark: false,
+            }
+            h.free_texts.push(i.to_u32())
+            h.texts_live -= 1
+        }
+    }
+    if units == 0u64 { return false }
+    h.swept[1u64] = std.u64.MAX
+    while units > 0u64 && h.swept[2u64] < h.cells.len {
+        let i: u64 = h.swept[2u64]
+        let b: u64 = i >> 10u64
+        let at: u64 = i & 1023u64
+        h.swept[2u64] = i + 1u64
+        units -= 1
+        let state: u8 = h.cell_state.at[b][at]
+        if state == 2u8 {
+            h.cell_state.at[b][at] = 1u8
+            h.live_bytes += VALUE_BYTES
+        } else if state == 1u8 {
+            h.cell_state.at[b][at] = 0u8
+            h.cells.at[b][at] = Value.Undefined
+            h.free_cells.push(i.to_u32())
+        }
+    }
+    if units == 0u64 { return false }
+    h.swept[2u64] = std.u64.MAX
+    while units > 0u64 && h.swept[3u64] < h.coroutines.len {
+        let i: u64 = h.swept[3u64]
+        let b: u64 = i >> 10u64
+        let at: u64 = i & 1023u64
+        h.swept[3u64] = i + 1u64
+        units -= 1
+        if !h.coroutines.at[b][at].live {
+            h.coroutines.at[b][at].mark = false
+        } else if h.coroutines.at[b][at].mark {
+            h.coroutines.at[b][at].mark = false
+            h.live_bytes += OBJECT_BYTES + h.coroutines.at[b][at].regs.len() * VALUE_BYTES
+        } else {
+            free_coroutine(mut h, i.to_u32())
+        }
+    }
+    if units == 0u64 { return false }
+    h.phase = 0u32
+    // What was allocated during the sweep is on top of what survived it.
+    h.bytes = h.live_bytes + h.bytes.saturating_sub(h.bytes_at_sweep)
+    h.collect_at = std.num.max(h.bytes * 2u64, FIRST_COLLECTION)
+    h.collections += 1
+    h.objects_at = h.objects_live + MAX_OBJECTS.saturating_sub(h.objects_live) / 2u64
+    h.texts_at = h.texts_live + MAX_TEXTS.saturating_sub(h.texts_live) / 2u64
+    true
+}

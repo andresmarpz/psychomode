@@ -9,5 +9,6 @@ Workspace {
         "packages/pm_walk",
         "packages/pm_sim",
         "packages/pm_script",
+        "packages/pm_oracle",
     ]
 }

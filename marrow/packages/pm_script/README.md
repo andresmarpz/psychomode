@@ -14,15 +14,17 @@ closures, so compiling to closures is not possible; an instruction is an enum wi
 
 **Values.** A `Value` is 16 bytes and copied: `undefined`, `null`, a bool, an `f64`, or the place of a text, object,
 cell or waiting function in the script's heap. Arrays, functions, errors and promises are objects of one struct with a
-kind. Property names are interned texts, so a lookup compares numbers: a short list, a table from 9 properties on.
+kind. Property names are interned texts, so a lookup compares numbers: a short list, a table from 9 properties on, and each place in the
+source that names a property remembers where it found it last.
 Texts are `pm_text.Text`, so length and indexes are JavaScript's. A lone half of a surrogate pair still becomes U+FFFD when it is written in the source or crosses to the mod.
 
-**Memory.** Each script has its own heap: vectors of things, named by index, with a mark and sweep collector. Blood's
-ownership can't express the cycles a script makes, and reference counts would leak them. Nothing moves, so an index
-stays valid; an arena that only grows would not survive a keeper that runs for hours. The collector runs only between
-two instructions, where everything alive is in a register, cell or queue, so no code has to protect what it holds.
-It traces with a list of its own, not by recursion. Stopping a script drops its heap.
-
+**Memory.** Each script has its own heap: pools of things in blocks of 1024, named by index, with a mark and sweep
+collector. Blood's ownership can't express the cycles a script makes, and reference counts would leak them. Nothing
+moves, so an index stays valid. A collection goes in slices, at calls and rounds of loops, of at most about 0.8 ms of
+work each, one for every 64 KB a script allocates: while marking, every write into the heap marks what it writes, and
+the registers are looked at again before the sweep. It traces with a list of its own, not by recursion. A collection
+also begins when the number of objects or texts is half way to its limit. Stopping a script drops its heap.
+Text that grows by `+=` is kept in halves until somebody reads it.
 **Calls and steps.** All state of a running script is data: a stack of activations and one vector of registers. No
 script call is a Blood call, so the engine can leave after any instruction and come back: for a host call or a log line
 (a `Step`), when the time is up, or for `stop`. It follows that **no function of the engine may call back into a
@@ -36,15 +38,16 @@ promise is resolved with a promise. `tick(n)` is a promise that a pump of a late
 
 | | |
 |---|---|
-| time of a `pump` | `budget_us`; the clock is looked at every 1000 instructions, and the next pump goes on |
+| time of a `pump` | `budget_us`; the clock is looked at every 200 rounds of loops and calls, and the next pump goes on |
 | computing without waiting for anything | 20 s in all, then the script ends |
-| calls in one another | 2000, then `RangeError` in the script |
-| heap | 256 MB of each script, about counted |
-| one array, one text | 4 million entries, 16 MB, so one instruction can't take all |
+| calls in one another | 10,000, then `RangeError` in the script |
+| heap | 512 MB of each script, about counted; 2 million objects, 4 million texts |
+| one array, one text | 10 million entries, 16 million code units |
 | source | 4 MB; 200 statements or expressions in one another, as the parser and compiler recurse |
 
 An error of a script is a value that unwinds its frames; it never is a Blood trap. A trap would be a fault of the
-engine, and would also leave the mod's mutex poisoned.
+engine, and would also leave the mod's mutex poisoned: after one, the mod drops the `State` and makes a new one
+with `State.new()`, and calls `load` again. All scripts are gone with it.
 
 **Text.** Numbers and strings come from `pm_text`. `text.blood` still writes JSON strings itself, until `pm_text` has
 JSON.
@@ -61,9 +64,26 @@ The rest fails at load with a message that names it and its line: destructuring,
 `?.`, `for of`, `for in`, classes, `this`, `new`, `try`, `throw`, generators, regular expressions, `switch`, `do`,
 `import`, `export`, `delete`, `in`, `instanceof`, bit operators, methods in object literals.
 
+## Speed
+
+Measured on the shared Windows computer with `pm_oracle` (release), so give or take 30 %. The scripts are in
+`marrow/golden/script_bench`; Node with `node golden/ScriptBench.mjs`.
+
+| ns per operation | this | Rust engine | Node |
+|---|---|---|---|
+| a round of a loop with arithmetic | 57 | 31 | 3 |
+| a property access, object of 3 names | 20 | 19 | 1 |
+| a property access, object of 15 names | 20 | 18 | 1 |
+| push, read or write of an array entry | 65 | 35 | 4 |
+| a call of a small function | 71 | 58 | 4 |
+| `+=` while a text grows to 100 KB | 92 | 75 | 17 |
+
+With short-lived objects made over 10, 50 and 200 MB that stay alive, a slice of the collector took at most 2.1 ms and
+a step with a budget of 1 ms at most 3.4 ms (once 8.5 ms). The Rust engine's longest steps were 7.5, 34 and 78 ms.
+Not sliced: what one instruction does, the worst found being a `push` that moves an array of 9 million (35 ms).
+
 ## Not done
 
 - `wants` and `event` answer as if nobody listened; `on`, `next`, `until` and the rest of the prelude are not there.
 - A pure engine can't read the scripts folder that `load` names. Imports will need the mod to hand the sources over.
-- Nothing is compared with the Rust engine yet, and no speed is measured. Property access has no inline cache, and
-  adding to a text copies it, so building a long text in a loop is quadratic.
+- Nothing is compared with the Rust engine's answers yet.

@@ -1,0 +1,10 @@
+Package {
+    name: "pm_oracle"
+    version: "0.1.0"
+    entry: "pm_oracle.main"
+    deps: [
+        Dep { name: "pm_host", caps: [] },
+        Dep { name: "pm_engine", caps: [], allow_ffi: true },
+        Dep { name: "pm_script", caps: [] },
+    ]
+}
