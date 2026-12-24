@@ -117,7 +117,7 @@ One commit of its own, with what had to change and why in its body.
   crashed or was killed loses it.
 - There is no `run`, `script`, `status` or `test` until Psychomode itself runs there (step 3), and `test` also needs what
   `src/dev` gives the Fabric game. `up` copies `run/saves/psychotest`, which only a Fabric `up` makes.
-- The folders of Blood and LLVM may also stand in `run/marrow/tools.json`, as `{ "BLOOD_HOME": "â€¦", "LLVM_HOME": "â€¦" }`; a
+- The folders of Blood and LLVM may also stand in `run/marrow/tools.json`, as `{ "BLOOD_HOME": "…", "LLVM_HOME": "…" }`; a
   worktree without one reads the file of its checkout.
 - Blood and Clang are in no PATH. Every `blood` or `clang` call that compiles, checks or tests goes through
   `node dev/game.mjs room <program> <args>`, which waits for the one place for builds on this computer.
