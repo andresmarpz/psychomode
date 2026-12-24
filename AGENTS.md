@@ -171,6 +171,8 @@ $env:JAVA_HOME='C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot'; $en
 **The game**
 - 26.4.1 is not obfuscated. Signatures: `javap` on `~/.gradle/caches/fabric-loom/26.4.1/minecraft-client.jar`.
 - It uses SDL key codes, not GLFW: the left mouse button is 1.
+- A dead character makes every read of the world empty (Marrow mirrors the server's chunks, and there are none around
+  one): look at `player.state().dead` first. It was taken for a fault in Marrow and bisected over four versions.
 - An open screen blocks the hands. Close it before a test. Scripts that open screens need `// @background`.
 - After a menu closes, wait 3 ticks before a command that changes the inventory.
 - Mixins run before the mod is ready. Static block states in API classes load the registries too early for unit tests.

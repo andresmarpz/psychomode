@@ -336,7 +336,7 @@ async function marrowTest(names) {
 }
 
 /** Starts the game with Marrow and waits until it is in the test world; with `dry` it only says how. */
-async function marrowUp(words) {
+async function marrowUp(words, again = false) {
   const check = words.find((w) => marrow.CHECKS.includes(w))
   const unknown = words.filter((w) => w !== 'dry' && w !== 'now' && w !== check)
   if (unknown.length) throw new Error(`marrow up knows dry and now, not ${unknown.join(' ')}`)
@@ -403,7 +403,13 @@ async function marrowUp(words) {
         const { entries } = await marrow.ask(dir, '/logs').catch((e) => ({ entries: [{ level: 1, mod_id: 'dev', msg: e.message }] }))
         // A mod is there as mod_<its slot>; the runtime and the agent are only worth it when something is wrong.
         for (const e of entries.filter((e) => e.level > 0 || !['runtime', 'agent'].includes(e.mod_id))) console.log(marrow.logLine(e))
-        return
+        // Around a dead character the server holds no chunks, so Marrow shows none: every block reads as not loaded.
+        await marrowSay('gamerule immediate_respawn true')
+        if (!(await marrowSay('data get entity Tester Health')).some((l) => / data: 0\.0f$/.test(l))) return
+        if (again) throw new Error('the character of this world stays dead')
+        console.log('its character was saved dead; starting once more, which brings it back')
+        await marrowDown()
+        return await marrowUp(words, true)
       }
     }
     throw new Error(`not up:\n${readFileSync(said, 'utf8').slice(-1500)}`)
@@ -490,17 +496,20 @@ async function marrowConfig([key, ...value]) {
 async function marrowCmd(words) {
   if (!words.length) throw new Error('marrow cmd <command>')
   marrowRuns()
+  for (const line of await marrowSay(words.join(' '))) console.log(line)
+}
+
+/** Runs a command in the game and gives what the server replied, and what was logged meanwhile. */
+async function marrowSay(text) {
   const said = join(marrowGame, 'client.log'), from = statSync(said).size
   const { next_seq } = await marrow.ask(marrowGame, '/logs')
-  const text = words.join(' ')
   // With the slash it is run by the server itself, without one it would be said in the chat.
   await marrow.ask(marrowGame, '/act', { type: 'cmd', text: text.startsWith('/') ? text : `/${text}` })
   // The answer says only that it was taken; what the server replied is in the game's output.
   await wait(1000)
-  for (const [, line] of readFileSync(said).subarray(from).toString().matchAll(/\[Server thread\/\w+\]: (?:\[Not Secure\] )?(?:System chat: )?([^\r\n]*)/g)) console.log(line)
-  for (const e of (await marrow.ask(marrowGame, `/logs?since=${next_seq}`)).entries) console.log(marrow.logLine(e))
+  const lines = [...readFileSync(said).subarray(from).toString().matchAll(/\[Server thread\/\w+\]: (?:\[Not Secure\] )?(?:System chat: )?([^\r\n]*)/g)]
+  return [...lines.map((m) => m[1]), ...(await marrow.ask(marrowGame, `/logs?since=${next_seq}`)).entries.map(marrow.logLine)]
 }
-
 /** Runs any other compiler, such as Blood's, in the one place there is for a build. */
 async function room(words) {
   if (!words.length) throw new Error('room needs a program')
