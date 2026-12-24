@@ -70,6 +70,11 @@ Each needs the one before it. What is not proven here is not begun by many at on
 
 ## Moving the pin
 
+Marrow changes by the hour, and often has what we miss before we ask. So the pin moves often: before each round of live
+tests that follows new commits there, and at least once a day. Before anything is reported to Marrow or Psychoscript,
+fetch their newest `main`, read what is new since the pin, and see the fault or the gap again on that commit. A report
+names that commit. The same once more right before it is sent, if hours have passed.
+
 One commit of its own, with what had to change and why in its body.
 
 1. Fetch Marrow and take the commit: its newest `main`, or the oldest that has what is needed when `main` is broken for
