@@ -3,7 +3,8 @@ namespace render.scene
 
 /// The shape of what lies outside of every region, and of air.
 const NOTHING: u32 = 0
-
+/// How far a mark lies above its block.
+const ABOVE: f32 = 0.02
 
 /// A region at its place, with the number of a shape in each cell.
 struct Part {
@@ -163,6 +164,14 @@ priv fn placed(f: render.bake.Face, at: math.Vec3, kind: render.raster.Kind) -> 
     let k = f.corners
     for i in 0u64..4 { k[i].at = k[i].at.add(at) }
     render.raster.Quad { corners: k, texture: f.texture, light: f.light, kind }
+}
+
+/// Lays a mark on the top of each of these blocks. It is as bright at night as by day.
+pub fn Drawing.mark(mut d: Drawing, blocks: Vec<[i64; 3]>, texture: u64) {
+    for b in blocks {
+        let f = render.bake.cuboid(math.Vec3.ZERO, math.Vec3.new(1.0, 1.0 + ABOVE, 1.0), 1, texture)
+        d.panes.push(Pane { quad: placed(f, math.Vec3.new(b[0].to_f32(), b[1].to_f32(), b[2].to_f32()), .Clear), cell: [b[0], b[1] + 1, b[2]] })
+    }
 }
 
 /// What can be looked through, from the farthest to the nearest. On its way a ray never comes back nearer to the eye along

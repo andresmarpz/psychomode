@@ -150,6 +150,20 @@ priv fn crate(mut l: Library, colour: u32) -> u64 {
     keep(mut l, move key, render.raster.Texture { w: 16, h: 16, texels: move texels })
 }
 
+/// The mark for ground on which monsters can appear: red stripes, so that the ground can still be told.
+pub fn danger(mut l: Library) -> u64 {
+    let key = "danger#"
+    if l.by_name.lookup(key) is .Some(n) { return n }
+    let texels: Vec<u32> = []
+    for y in 0u64..16 {
+        for x in 0u64..16 {
+            let line = x == 0 || y == 0 || x == 15 || y == 15
+            texels.push(if line { 0xe0201080 } else if (x + y) % 8 < 3 { 0xe82020ff } else { 0x402020ff })
+        }
+    }
+    keep(mut l, move key, render.raster.Texture { w: 16, h: 16, texels: move texels })
+}
+
 /// The colour of a texture from far away.
 pub fn mean(t: render.raster.Texture) -> u32 {
     let sum: [u64; 3] = [0, 0, 0]

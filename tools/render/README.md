@@ -9,13 +9,23 @@ what it designs. It draws on the processor: no GPU, browser or window. It is wri
                                                                       above layer 3
     render draw GAME.jar FILE.litematic OUT.png --from 2.5,2.6,9.5 --to 8,2,3    from a point to a point
 
+    render draw GAME.jar FILE.litematic OUT.png --time night --dark    by the light of its lamps, with red stripes where
+                                                                      monsters can appear
+
 `render help` has the rest: sides and corners, the angle, the size, coordinates of the world (`--origin`), names at blocks
 (`--label`), and commands to look into files. All that it says about a picture, such as where the eye is and which names
 are hidden, it writes to its output.
 
 What it draws and what not:
 
-- Block models as the game has them, with its fixed shade by the direction of a face. No lamps, sun or shadows yet.
+- Block models as the game has them, with its fixed shade by the direction of a face.
+- Light by the rules of the game: 0 to 15 for each block, from the sky and from lamps, stopped by full blocks and by the
+  closed sides of slabs and stairs, with soft corners. `--time` chooses the colours. The shadows of the sun are not the
+  game's, which has none; `--flat` leaves all of it out.
+- What a block gives off and stops is in the game's code, not in its data. `glow.blood` derives it from the model and has
+  lists for the rest, for 26.4.1. Unknown blocks count as full ones without light, and the output names them.
+- The darkest places are brighter than in the game, and the night is darker than there: one has to see the plan, and to
+  see by its lamps.
 - Blocks that the game draws with code have no model in its jar: chests, banners, shulker boxes, heads, decorated pots
   and a few more. They become a box with a cross on each side, and the output names them. Blocks that the jar doesn't
   know become a magenta one.
@@ -23,7 +33,7 @@ What it draws and what not:
 - Grass, leaves and water have the colours of plains, whatever the biome will be.
 - Water and lava are flat in their block; the game slopes them where they flow.
 - Glass and water are drawn last, far ones first, each mixed with what is behind it. Water takes away more of it the
-  longer the way through the water is, so a map shows where a lake is deep. In the game this comes from its light.
+  longer the way through the water is, so a map shows where a lake is deep.
 
 ## Build
 
@@ -43,6 +53,9 @@ After a change to models or cameras, look at the result: `render sample OUT.lite
 fences, doors, rails and the like in a known order (`sample.blood` lists it). In its north-west corner five red blocks run
 east, two blue ones south and two green ones up, so a mirrored picture shows at once.
 
+For a new version of the game, `States.java` asks the game itself about every block state, and
+`render states GAME.jar LIST.tsv` says where `glow.blood` differs. The list is not to be committed.
+
 ## Files
 
 | | |
@@ -51,6 +64,8 @@ east, two blue ones south and two green ones up, so a mirrored picture shows at 
 | `state.blood` | Block states, and which models a blockstate file chooses for them |
 | `assets.blood` | Models and textures from a Minecraft jar. Never commit or ship one of them: they are Mojang's |
 | `bake.blood` | A block state as faces: elements, turns, `uvlock`, tints, and the sides that it covers |
+| `glow.blood`, `light.blood` | What a block does to light and whether monsters can stand on it; the levels in each cell, soft corners, dark places |
+| `hour.blood` | The colours of light at a time of day, and the sun |
 | `scene.blood` | All regions at their places, without the faces that nobody can see; water; the cut |
 | `camera.blood`, `draw.blood` | Views, and the `draw` command with its options and what it says |
 | `raster.blood` | Clipping, depth buffer, perspective-correct textures, glass and water, shrinking for smooth edges |
