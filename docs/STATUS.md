@@ -33,6 +33,7 @@ and the builder's last words changed: `ways`, `edges`, `builder` and `storing` p
 | An update keeps the player's scripts, settings, areas and token | `dev/update.mjs` |
 | Reading an area: `world.survey`, its text map, columns, villagers, what is not loaded | Live `survey`; unit tests on an invented land. A real area of 103 x 123 columns, once: heights and beds were those of a scan of its own |
 | Saving an area: `schematic.save`, and `schematic.open` without a place, by [the format](LITEMATIC.md) | Live `saving`; unit tests with random areas. Beside the user's mods Litematica 0.30.2 read every block with its properties, the block entities and the entities, and placed it where it stood |
+| Pictures of `.litematic` files, by a program of its own that is not in the jar | `blood test` in `tools/render`, 93 tests; samples by eye. [What was tried and what wasn't](../tools/render/README.md#what-was-tried-and-what-wasnt) |
 | Wire format, planner, who holds the character | `dev/tear` and `native/tests/wire.rs`; each caught a planted bug, and two real ones |
 | The real jar beside 16 other mods | `calls`, `takeover`, `storing` on `3dba06a` |
 | The real jar with only Fabric API, in a new world | [The first ten minutes](FIRST-STEPS.md), step by step (`f998be2`, and what landed as `6e03169`), all screens at three sizes (`bf5dc92`) |

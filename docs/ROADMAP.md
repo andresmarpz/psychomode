@@ -8,7 +8,6 @@ As of 24 December 2026. Whoever lands a branch changes its row.
 
 | What | Branch | State | Lands |
 |---|---|---|---|
-| Pictures of `.litematic` files | `renderer` | draws; how agents get it is open | after the alpha |
 | A field harvested in one flowing walk | `harvest` | parked; its last changes never ran in the game | after the alpha |
 | A second player in the live tests | `second-player` | the player works, its test isn't on `main` | after the alpha |
 | Trading hall | `autopilot` | parked, see [AUTOPILOT.md](AUTOPILOT.md#the-trading-hall) | not planned |
@@ -21,9 +20,10 @@ As of 24 December 2026. Whoever lands a branch changes its row.
    on purpose. `docs/handoff/base.md` has what earlier ones showed.
 2. **An agent** does five small jobs with nothing but the eight tools. It is to be told when its code was not checked.
 3. The real jar in a real `.minecraft`, started by the launcher, with a real agent program.
-4. **Land `renderer`.** It could take where a file stood from the file, by [the format](LITEMATIC.md), and has to leave
-   out `structure_void`. It still needs a way to agents, a download of its own that the mod never fetches unasked; the C
-   runtime linked in; and the licences of what it is built of.
+4. **The renderer's way to agents** (`tools/render`): a download of its own in each release, with its SHA-256, that the
+   mod names but never fetches unasked. Before that, try it on a computer without build tools, and settle what [its
+   licences](../tools/render/THIRD-PARTY.md#may-it-be-handed-out) leave open about Microsoft's runtime. Then pictures
+   beside screenshots of the game, and a file with entities from Litematica itself.
 5. **`schematic.check`**: a plan against the world before anything is built. `world.survey` with `columns` has the
    ground, also below water and buildings, and the depth of water; what it marks `?` or `%` is unknown, not free.
    **`schematic.open` faster on large files**: 14.9 s for 3.8 million cells. It makes an object for each cell, air too,
