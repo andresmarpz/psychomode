@@ -190,7 +190,13 @@ public final class Psychomode implements ClientModInitializer {
 	private static void turn(boolean frame) {
 		drive("running scripts", () -> Engine.pump(frame, frame ? FRAME_BUDGET : TICK_BUDGET));
 		turns++;
+		Soon.turned();
 		Safely.run("answering agents", Bridge::look);
+	}
+
+	/** For what an agent started or sent, when the next frame may be far. It has the time that a frame gives. */
+	static void between() {
+		if (!still(Minecraft.getInstance()) && !scripts.alive().isEmpty()) turn(true);
 	}
 
 	/** Says once that a key does something else too; again only when it is another key or another thing. */

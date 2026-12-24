@@ -91,6 +91,8 @@ public final class DevPlugin implements ScriptPlugin {
 			return rows;
 		});
 		registry.now("now", c -> System.nanoTime() / 1e6);
+		registry.now("between", c -> Trace.between = Boolean.TRUE.equals(c.get(0)));
+		registry.now("visits", c -> Trace.visits());
 		registry.now("frames", c -> {
 			Trace.frames = ((Number) c.get(0)).intValue();
 			return null;
