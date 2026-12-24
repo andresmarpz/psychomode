@@ -45,6 +45,22 @@ priv struct Machine {
     slots: Vec<i64> = []
     /// Two for each counted repetition: rounds begun, and where the last one began.
     regs: Vec<i64> = []
+    /// Where the search tries to match, and whether an attempt there is under way.
+    at: u64 = 0
+    running: bool = false
+    /// Where that attempt is in the program and the text, and whether it has to go back first.
+    pc: u64 = 0
+    pos: u64 = 0
+    failed: bool = false
+}
+
+/// How a search stopped.
+@derive(Copy)
+priv enum Stop {
+    Found
+    Nothing
+    /// The budget is used up; the machine holds where to go on.
+    Paused
 }
 
 priv fn keep(mut m: Machine, way: Back, budget: Budget) fails { RegexError } {
@@ -52,12 +68,9 @@ priv fn keep(mut m: Machine, way: Back, budget: Budget) fails { RegexError } {
     m.stack.push(way)
 }
 
-priv fn spend(mut budget: Budget, steps: u64) fails { RegexError } {
-    if budget.steps < steps {
-        budget.steps = 0
-        fail .TooManySteps
-    }
-    budget.steps -= steps
+/// Charging does not stop anything: the budget is looked at between two instructions, where all is in order to stop.
+priv fn spend(mut budget: Budget, steps: u64) {
+    budget.steps = if budget.steps < steps { 0 } else { budget.steps - steps }
 }
 
 priv fn line_end(c: u32) -> bool { c == 10 || c == 13 || c == 0x2028 || c == 0x2029 }
@@ -147,17 +160,22 @@ priv fn again<T: Unit + std.Copy>(re: Regex, text: [T], slots: Vec<i64>, group: 
     .Some(end)
 }
 
-/// Whether the pattern matches from `start`; then the slots say where.
-priv fn attempt<T: Unit + std.Copy>(re: Regex, text: [T], start: u64, mut m: Machine, mut budget: Budget) -> bool fails { RegexError } {
-    // A failed attempt has undone all it wrote, so the slots are as the search left them.
-    m.stack.clear()
-    let pc: u64 = 0
-    let pos = start
-    loop (failed: bool = false) {
+/// Goes on with the attempt that the machine holds, until it matches, fails or has used up the budget.
+priv fn attempt<T: Unit + std.Copy>(re: Regex, text: [T], from_pc: u64, from_pos: u64, from_failed: bool, mut m: Machine, mut budget: Budget) -> Stop fails { RegexError } {
+    let pc = from_pc
+    let pos = from_pos
+    loop (failed: bool = from_failed) {
+        if budget.steps == 0 {
+            m.running = true
+            m.pc = pc
+            m.pos = pos
+            m.failed = failed
+            return .Paused
+        }
         if failed {
             // Back to the last way that is still open.
-            if m.stack.is_empty() { return false }
-            spend(mut budget, 1)?
+            if m.stack.is_empty() { return .Nothing }
+            spend(mut budget, 1)
             let way = m.stack[m.stack.len() - 1]
             m.stack.truncate(m.stack.len() - 1)
             match way {
@@ -188,7 +206,7 @@ priv fn attempt<T: Unit + std.Copy>(re: Regex, text: [T], start: u64, mut m: Mac
                     continue(false)
                 }
                 .More { pc: run, pos: at, count } => {
-                    let .Run { what, max, back, .. } = re.prog[run] else { return false }
+                    let .Run { what, max, back, .. } = re.prog[run] else { return .Nothing }
                     if one(re, text, what, at, back) is .Some(next) {
                         if count + 1 < max { keep(mut m, Back.More { pc: run, pos: next, count: count + 1 }, budget)? }
                         pc = run + 1
@@ -199,7 +217,7 @@ priv fn attempt<T: Unit + std.Copy>(re: Regex, text: [T], start: u64, mut m: Mac
             }
             continue(true)
         }
-        spend(mut budget, 1)?
+        spend(mut budget, 1)
         match re.prog[pc] {
             .One { what, back } => {
                 let .Some(next) = one(re, text, what, pos, back) else { continue(true) }
@@ -214,7 +232,7 @@ priv fn attempt<T: Unit + std.Copy>(re: Regex, text: [T], start: u64, mut m: Mac
                     count += 1
                 }
                 if count < min {
-                    spend(mut budget, count / 4)?
+                    spend(mut budget, count / 4)
                     continue(true)
                 }
                 if greedy {
@@ -228,7 +246,7 @@ priv fn attempt<T: Unit + std.Copy>(re: Regex, text: [T], start: u64, mut m: Mac
                 } else if min < max {
                     keep(mut m, Back.More { pc, pos, count }, budget)?
                 }
-                spend(mut budget, count / 4)?
+                spend(mut budget, count / 4)
                 pc += 1
             }
             .Start => {
@@ -246,7 +264,7 @@ priv fn attempt<T: Unit + std.Copy>(re: Regex, text: [T], start: u64, mut m: Mac
             }
             .Backref { group, back } => {
                 let .Some(next) = again(re, text, m.slots, group, pos, back) else { continue(true) }
-                spend(mut budget, (if back { pos - next } else { next - pos }) / 4)?
+                spend(mut budget, (if back { pos - next } else { next - pos }) / 4)
                 pos = next
                 pc += 1
             }
@@ -279,7 +297,7 @@ priv fn attempt<T: Unit + std.Copy>(re: Regex, text: [T], start: u64, mut m: Mac
                         break
                     }
                 }
-                spend(mut budget, (m.stack.len() - i) / 4)?
+                spend(mut budget, (m.stack.len() - i) / 4)
                 if not {
                     // It was found, so this fails, and what it captured is undone.
                     while m.stack.len() > i {
@@ -327,7 +345,7 @@ priv fn attempt<T: Unit + std.Copy>(re: Regex, text: [T], start: u64, mut m: Mac
                 keep(mut m, Back.Reg { reg: 2 * reg + 1, old: m.regs[2 * reg + 1] }, budget)?
                 m.regs[2 * reg] = m.regs[2 * reg] + 1
                 m.regs[2 * reg + 1] = pos.to_i64()
-                spend(mut budget, (to - from) / 4)?
+                spend(mut budget, (to - from) / 4)
                 for slot in 2 * from..2 * to {
                     if m.slots[slot] >= 0 {
                         keep(mut m, Back.Slot { slot, old: m.slots[slot] }, budget)?
@@ -341,48 +359,76 @@ priv fn attempt<T: Unit + std.Copy>(re: Regex, text: [T], start: u64, mut m: Mac
                 if m.regs[2 * reg].to_u64() > min && m.regs[2 * reg + 1] == pos.to_i64() { continue(true) }
                 pc = head
             }
-            .Done => return true,
+            .Done => return .Found,
         }
         continue(false)
     }
 }
 
-/// The first match at or after `from`; under `y` only at `from`.
-priv fn search<T: Unit + std.Copy>(re: Regex, text: [T], from: u64, mut m: Machine, mut budget: Budget) -> bool fails { RegexError } {
-    let n = text.len()
+/// Makes the machine ready to search from `from`.
+priv fn start(re: Regex, input: Text, from: u64, mut m: Machine) {
+    // Under `u` a start between the halves of a pair is the start of the pair.
     let at = from
-    let skipped: u64 = 0
+    if re.unicode && at > 0 && at < input.len() && low_half(input.unit(at)) && high_half(input.unit(at - 1)) { at -= 1 }
+    m.at = at
+    m.running = false
+    m.stack.clear()
     for s in mut m.slots { s = -1 }
-    while at <= n {
-        if re.anchored && !re.sticky && at > 0 { return false }
-        if re.filtered && !re.sticky {
-            while at < n {
-                let c = Unit.wide<T>(text[at])
-                let can = if c < 64 {
-                    (re.first_low >> c.to_u64()) & 1 == 1
-                } else if c < 128 {
-                    (re.first_high >> (c.to_u64() - 64)) & 1 == 1
-                } else {
-                    re.first_other
-                }
-                if can { break }
-                at += 1
-                skipped += 1
-                if skipped % 16 == 0 { spend(mut budget, 1)? }
-            }
-            if at == n { return false }
-        }
-        if attempt(re, text, at, mut m, mut budget)? {
-            // What is made of a match grows with its groups.
-            spend(mut budget, re.groups / 4)?
-            return true
-        }
-        if re.sticky || at == n { return false }
-        at = if re.unicode { ahead(text, at, true).1 } else { at + 1 }
-    }
-    false
 }
 
+/// Looks for the first match at or after where the machine is; under `y` only there.
+priv fn search<T: Unit + std.Copy>(re: Regex, text: [T], mut m: Machine, mut budget: Budget) -> Stop fails { RegexError } {
+    let n = text.len()
+    while m.at <= n {
+        let pc: u64 = 0
+        let pos = m.at
+        let failed = false
+        if m.running {
+            m.running = false
+            pc = m.pc
+            pos = m.pos
+            failed = m.failed
+        } else {
+            if budget.steps == 0 { return .Paused }
+            if re.anchored && !re.sticky && m.at > 0 { return .Nothing }
+            if re.filtered && !re.sticky {
+                let begin = m.at
+                // As far as the budget pays for: a step for every 16 places passed over.
+                let stop_at = if budget.steps <= (n - begin) / 16 { begin + 16 * budget.steps } else { n }
+                let at = begin
+                while at < stop_at {
+                    let c = Unit.wide<T>(text[at])
+                    let can = if c < 64 {
+                        (re.first_low >> c.to_u64()) & 1 == 1
+                    } else if c < 128 {
+                        (re.first_high >> (c.to_u64() - 64)) & 1 == 1
+                    } else {
+                        re.first_other
+                    }
+                    if can { break }
+                    at += 1
+                }
+                spend(mut budget, (at - begin) / 16)
+                m.at = at
+                if budget.steps == 0 { return .Paused }
+                if at == n { return .Nothing }
+                pos = at
+            }
+            // A failed attempt has undone all it wrote, so the slots are as the search left them.
+            m.stack.clear()
+        }
+        let stop = attempt(re, text, pc, pos, failed, mut m, mut budget)?
+        if stop is .Paused { return stop }
+        if stop is .Found {
+            // What is made of a match grows with its groups.
+            spend(mut budget, re.groups / 4)
+            return stop
+        }
+        if re.sticky || m.at == n { return .Nothing }
+        m.at = if re.unicode { ahead(text, m.at, true).1 } else { m.at + 1 }
+    }
+    .Nothing
+}
 priv fn machine(re: Regex) -> Machine {
     let m = Machine {}
     for _ in 0..2 * (re.groups + 1) { m.slots.push(-1) }
@@ -390,23 +436,29 @@ priv fn machine(re: Regex) -> Machine {
     m
 }
 
-priv fn find(re: Regex, input: Text, from: u64, mut m: Machine, mut budget: Budget) -> bool fails { RegexError } {
-    if from > input.len() { return false }
-    // Under `u` a start between the halves of a pair is the start of the pair.
-    let at = from
-    if re.unicode && at > 0 && at < input.len() && low_half(input.unit(at)) && high_half(input.unit(at - 1)) { at -= 1 }
+priv fn run(re: Regex, input: Text, mut m: Machine, mut budget: Budget) -> Stop fails { RegexError } {
     match input {
         .Ascii(s) => {
             let bytes: [u8] = s
-            search(re, bytes, at, mut m, mut budget)?
+            search(re, bytes, mut m, mut budget)?
         }
         .Wide(u) => {
             let units: [u16] = u
-            search(re, units, at, mut m, mut budget)?
+            search(re, units, mut m, mut budget)?
         }
     }
 }
 
+/// Whether there is a match from `from`, decided now: a budget that runs out is an error.
+priv fn find(re: Regex, input: Text, from: u64, mut m: Machine, mut budget: Budget) -> bool fails { RegexError } {
+    if from > input.len() { return false }
+    start(re, input, from, mut m)
+    match run(re, input, mut m, mut budget)? {
+        .Found => true,
+        .Nothing => false,
+        .Paused => fail .TooManySteps,
+    }
+}
 priv fn ranges_of(m: Machine) -> Vec<Range> {
     let out: Vec<Range> = []
     for i in 0..m.slots.len() / 2 {
@@ -428,6 +480,52 @@ pub fn Regex.exec(re: Regex, input: Text, from: u64, mut budget: Budget) -> Opti
     let m = machine(re)
     if !find(re, input, from, mut m, mut budget)? { return .None }
     .Some(ranges_of(m))
+}
+
+/// A search that may take several turns, such as one a tick.
+pub struct Pending {
+    priv m: Machine
+    priv from: u64
+    priv length: u64
+}
+
+/// How far a search got.
+pub enum Progress {
+    /// The budget is used up: call `go_on` again, with more.
+    Later
+    /// Over: the match as `exec` gives it.
+    Done(Option<Vec<Range>>)
+}
+
+/// Sets up what `exec` does in one go, for `go_on` to do in several.
+pub fn Regex.begin(re: Regex, input: Text, from: u64) -> Pending {
+    let m = machine(re)
+    let length = input.len()
+    if from <= length { start(re, input, from, mut m) }
+    Pending { m, from, length }
+}
+
+/// Searches until there is an answer or the budget is used up, which is no error here. `re` and `input` are the ones
+/// of `begin`; a text of another length starts the search over. After `Done` it starts over too. `TooDeep` is still
+/// an error, and how many turns a script gets is the caller's to say.
+pub fn Regex.go_on(re: Regex, input: Text, mut p: Pending, mut budget: Budget) -> Progress fails { RegexError } {
+    if p.from > input.len() { return .Done(.None) }
+    if p.length != input.len() {
+        p.length = input.len()
+        start(re, input, p.from, mut p.m)
+    }
+    match run(re, input, mut p.m, mut budget)? {
+        .Paused => .Later,
+        .Found => {
+            let found = ranges_of(p.m)
+            start(re, input, p.from, mut p.m)
+            .Done(.Some(found))
+        }
+        .Nothing => {
+            start(re, input, p.from, mut p.m)
+            .Done(.None)
+        }
+    }
 }
 
 /// `test` of JavaScript without `g` or `y`.

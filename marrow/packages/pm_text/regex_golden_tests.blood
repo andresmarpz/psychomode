@@ -31,6 +31,16 @@ priv fn shown_ranges(groups: Vec<Range>) -> str {
     out
 }
 
+/// `exec` done in turns of `turn` steps.
+priv fn in_turns(re: Regex, input: Text, from: u64, turn: u64) -> Option<Vec<Range>> fails { RegexError } {
+    let p = re.begin(input, from)
+    for _ in 0u64..20_000_000 {
+        let budget = Budget.new(turn)
+        if re.go_on(input, mut p, mut budget)? is .Done(found) { return found.clone() }
+    }
+    fail .TooManySteps
+}
+
 /// The answer of this engine to a line of the golden file, written as the file writes Node's.
 priv fn answer(f: Vec<str>) -> str fails { RegexError, RangeError, std.Malformed, std.Overflow } {
     let kind = f[0]
@@ -40,8 +50,16 @@ priv fn answer(f: Vec<str>) -> str fails { RegexError, RangeError, std.Malformed
     let input = unescaped(f[3])
     let budget = Budget.new(10_000_000)
     if kind == "x" {
-        let found = re.exec(input, std.num.parse_u64(f[4])?, mut budget)?
-        return if found is .Some(groups) { shown_ranges(groups) } else { "-" }
+        let from = std.num.parse_u64(f[4])?
+        let found = re.exec(input, from, mut budget)?
+        let whole = if found is .Some(groups) { shown_ranges(groups) } else { "-" }
+        // Stopped after every step, and after every seventh, the answer is the same.
+        for turn in [1u64, 7] {
+            let again = in_turns(re, input, from, turn)?
+            let parts = if again is .Some(groups) { shown_ranges(groups) } else { "-" }
+            if parts != whole { return "in turns of $turn: $parts, at once: $whole" }
+        }
+        return whole
     }
     if kind == "a" {
         let out = ""

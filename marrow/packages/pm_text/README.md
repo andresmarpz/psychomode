@@ -54,8 +54,15 @@ patterns over 1 MB of text, but one that has to try every place takes far more: 
   round, so it ends in `TooDeep` past some 250,000 rounds, where Node goes on. `[ab]*` needs one.
 - Compiling is outside the budget: microseconds for the patterns of our scripts.
 
-## JSON
+### A match over several turns
 
+`begin(input, from)`, then `go_on(input, pending, budget)` until it says `.Done` with what `exec` would have said;
+`.Later` means that the budget ran out, and is no error. So a tick can give a match its few milliseconds and take it up
+again in the next. The text has to stay the same. Only `exec` can be done this way: `all`, `replace`, `split` and
+`search` still end in `TooManySteps`. How many turns a script gets is the engine's to say, and `TooDeep` stays an error.
+Passing over 16 places where no match can begin costs one step.
+
+## JSON
 `json_read(text)` is `JSON.parse` without a reviver: one `JsonNode` per value in the order of the text, a container
 before what it holds, with `key` and `end` (where the next one outside it begins). A name can be there twice: the engine
 sets them in order, which keeps JavaScript's place and value. So does a name that is a number, which JavaScript moves
