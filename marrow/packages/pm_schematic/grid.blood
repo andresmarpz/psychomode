@@ -1,0 +1,417 @@
+namespace pm_schematic
+
+// Where the blocks of a schematic go in the world, in sections of 16 by 16 by 16, so that a place is found at once and
+// the cells can be gone through from the bottom up without sorting them. Where regions lie in one another, a block
+// beats air, and of two blocks the later one stands.
+
+const SECTION: u64 = 4096
+const MOST_UNKNOWN: u64 = 100
+
+/// The sections of one z of one y, a range of `keys`.
+@derive(Copy)
+priv struct Row { from: u64, count: u64 }
+
+pub struct Grid {
+    pub looks: Vec<Look>
+    /// Which section of `cells` lies where.
+    places: Map<u64, u32>
+    /// The places, sorted: by y, then z, then x.
+    keys: Vec<u64>
+    /// Where each of `keys` starts in `cells`.
+    starts: Vec<u64>
+    rows: Vec<Row>
+    /// A range of `rows` for each y.
+    layers: Vec<Row>
+    /// 0 where there is nothing, else the number of the look plus one.
+    cells: Vec<u16>
+}
+
+fn Grid.new() -> Grid {
+    Grid { looks: [], places: Map.new<u64, u32>(), keys: [], starts: [], rows: [], layers: [], cells: [] }
+}
+
+fn section_key(x: i32, y: i32, z: i32) -> u64 {
+    let sx: u64 = ((x >> 4) + 2097152).to_u64()
+    let sy: u64 = ((y >> 4) + 524288).to_u64()
+    let sz: u64 = ((z >> 4) + 2097152).to_u64()
+    (sy << 44) | (sz << 22) | sx
+}
+
+fn key_x(key: u64) -> i32 { ((key & 4194303).to_u32().to_i32() - 2097152) * 16 }
+fn key_y(key: u64) -> i32 { ((key >> 44).to_u32().to_i32() - 524288) * 16 }
+fn key_z(key: u64) -> i32 { (((key >> 22) & 4194303).to_u32().to_i32() - 2097152) * 16 }
+
+fn inside(x: i32, y: i32, z: i32) -> u64 { ((y & 15) * 256 + (z & 15) * 16 + (x & 15)).to_u64() }
+
+/// The look there, if the schematic says anything of that place.
+pub fn Grid.at(g: Grid, x: i32, y: i32, z: i32) -> Option<u64> {
+    let .Some(section) = g.places.lookup(section_key(x, y, z)) else { return .None }
+    let c: u16 = g.cells[section.to_u64() * SECTION + inside(x, y, z)]
+    if c == 0 { .None } else { .Some(c.to_u64() - 1) }
+}
+
+/// What `schematic.state` answers.
+pub fn Grid.text_at(g: Grid, x: i32, y: i32, z: i32) -> Option<str> {
+    let .Some(look) = g.at(x, y, z) else { return .None }
+    .Some(if g.looks[look].air { "air".clone() } else { g.looks[look].text.clone() })
+}
+
+fn Grid.put(mut g: Grid, x: i32, y: i32, z: i32, look: u16) {
+    let key: u64 = section_key(x, y, z)
+    let section: u64 = if g.places.lookup(key) is .Some(s) {
+        s.to_u64()
+    } else {
+        let s: u64 = g.cells.len() / SECTION
+        g.places.insert(key, s.to_u32())
+        g.keys.push(key)
+        for _ in 0..4096 { g.cells.push(0u16) }
+        s
+    }
+    let at: u64 = section * SECTION + inside(x, y, z)
+    let there: u16 = g.cells[at]
+    if there != 0 && g.looks[there.to_u64() - 1].air == false && g.looks[look.to_u64() - 1].air { return }
+    g.cells[at] = look
+}
+
+fn Grid.order(mut g: Grid) {
+    g.keys.sort()
+    g.starts.clear()
+    g.rows.clear()
+    g.layers.clear()
+    for i in 0..g.keys.len() {
+        let key: u64 = g.keys[i]
+        g.starts.push((g.places.lookup(key) ?? 0u32).to_u64() * SECTION)
+        let new_layer: bool = i == 0 || (g.keys[i - 1] >> 44) != (key >> 44)
+        if new_layer || (g.keys[i - 1] >> 22) != (key >> 22) {
+            g.rows.push(Row { from: i, count: 0 })
+            if new_layer { g.layers.push(Row { from: g.rows.len() - 1, count: 0 }) }
+            g.layers[g.layers.len() - 1].count += 1
+        }
+        g.rows[g.rows.len() - 1].count += 1
+    }
+}
+
+/// Where a walk over the cells is: from the bottom up, in each layer in rows of growing z, there and back in x.
+@derive(Copy)
+pub struct Cursor {
+    layer: u64 = 0
+    y: u64 = 0
+    row: u64 = 0
+    z: u64 = 0
+    section: u64 = 0
+    x: u64 = 0
+}
+
+pub fn Cursor.new() -> Cursor { Cursor {} }
+
+/// One cell of the walk.
+@derive(Copy)
+pub struct Cell {
+    pub x: i32
+    pub y: i32
+    pub z: i32
+    pub look: u64
+}
+
+/// The next cell that the schematic says anything of.
+pub fn Grid.next(g: Grid, mut c: Cursor) -> Option<Cell> {
+    loop {
+        if c.layer >= g.layers.len() { return .None }
+        let layer: Row = g.layers[c.layer]
+        if c.y >= 16 {
+            c.y = 0
+            c.layer += 1
+            continue
+        }
+        if c.row >= layer.count {
+            c.row = 0
+            c.y += 1
+            continue
+        }
+        let row: Row = g.rows[layer.from + c.row]
+        if c.z >= 16 {
+            c.z = 0
+            c.row += 1
+            continue
+        }
+        let z: i32 = key_z(g.keys[row.from]) + c.z.to_u32().to_i32()
+        let back: bool = (z & 1) != 0
+        if c.section >= row.count {
+            c.section = 0
+            c.z += 1
+            continue
+        }
+        if c.x >= 16 {
+            c.x = 0
+            c.section += 1
+            continue
+        }
+        let n: u64 = row.from + (if back { row.count - 1 - c.section } else { c.section })
+        let lx: u64 = if back { 15 - c.x } else { c.x }
+        c.x += 1
+        let value: u16 = g.cells[g.starts[n] + c.y * 256 + c.z * 16 + lx]
+        if value == 0 { continue }
+        let key: u64 = g.keys[n]
+        return .Some(Cell {
+            x: key_x(key) + lx.to_u32().to_i32(),
+            y: key_y(key) + c.y.to_u32().to_i32(),
+            z: z,
+            look: value.to_u64() - 1,
+        })
+    }
+}
+
+/// How many of an item.
+pub struct Count {
+    pub item: str
+    pub count: u64
+}
+
+pub fn add_count(mut counts: Vec<Count>, item: str, n: u64) {
+    let i: u64 = 0
+    while i < counts.len() {
+        if counts[i].item == item {
+            counts[i].count += n
+            return
+        }
+        i += 1
+    }
+    counts.push(Count { item: item.clone(), count: n })
+}
+
+fn sort_counts(mut counts: Vec<Count>) {
+    counts.sort_by(|a: Count, b: Count| -> Ordering { std.bytes.cmp(a.item, b.item) })
+}
+
+/// What `schematic.open` answers about a schematic, but for `supports`.
+pub struct Summary {
+    pub from: (i32, i32, i32)
+    pub to: (i32, i32, i32)
+    /// Placed by hand, water in a block too.
+    pub blocks: u64 = 0
+    pub materials: Vec<Count>
+    /// Sorted; the game has no such blocks, and they are left out.
+    pub unknown: Vec<str>
+}
+
+/// Where a schematic goes: position 0 0 0 of the file to `at`, mirrored, then turned `turns` quarters clockwise.
+@derive(Copy)
+pub struct Put {
+    pub x: i32
+    pub y: i32
+    pub z: i32
+    pub mirror: u32 = 0
+    pub turns: u32 = 0
+}
+
+/// Puts a file together a piece at a time, as a script has few milliseconds in a tick.
+pub struct Loader {
+    file: File
+    put: Put
+    pub grid: Grid
+    part: u64 = 0
+    /// 0 the palette of the part, 1 its cells, 2 the order, 3 the sum, 4 done.
+    stage: u32 = 0
+    index: u64 = 0
+    /// The look of each entry of the part's palette plus one, 0 for one that is left out.
+    map: Vec<u16>
+    /// Looks that are there, by their state.
+    known: Map<str, u32>
+    per_look: Vec<u64>
+    unknown: Vec<str>
+    low: (i32, i32, i32)
+    high: (i32, i32, i32)
+    any: bool = false
+    pub summary: Summary
+}
+
+pub fn Loader.new(move file: File, put: Put) -> Loader {
+    Loader {
+        file: move file,
+        put: put,
+        grid: Grid.new(),
+        map: [],
+        known: Map.new<str, u32>(),
+        per_look: [],
+        unknown: [],
+        low: (put.x, put.y, put.z),
+        high: (put.x, put.y, put.z),
+        summary: Summary { from: (put.x, put.y, put.z), to: (put.x, put.y, put.z), materials: [], unknown: [] },
+    }
+}
+
+pub fn Loader.done(l: Loader) -> bool { l.stage == 4 }
+
+fn Loader.entry(mut l: Loader, ask: (str) -> Option<str>) {
+    let resolved: Option<State> = resolve(l.file.parts[l.part].palette[l.index], |name| ask(name))
+    let .Some(state) = move resolved else {
+        let name: str = l.file.parts[l.part].palette[l.index].name.clone()
+        if l.unknown.len() < MOST_UNKNOWN && !l.unknown.contains(name) { l.unknown.push(name) }
+        l.map.push(0u16)
+        return
+    }
+    if state.id == "minecraft:structure_void" {
+        l.map.push(0u16)
+        return
+    }
+    let turned: State = turned_state(state, l.put.mirror, l.put.turns, |name| ask(name))
+    let text: str = turned.text()
+    if l.known.lookup(text) is .Some(look) {
+        l.map.push(look.to_u64().to_u32().to_u16() + 1u16)
+        return
+    }
+    // A palette that does not fit in 16 bits has been refused when the file was read.
+    let look: u64 = l.grid.looks.len()
+    l.grid.looks.push(look_of(turned))
+    l.per_look.push(0)
+    l.known.insert(text, look.to_u32())
+    l.map.push(look.to_u32().to_u16() + 1u16)
+}
+
+fn Loader.cell(mut l: Loader, x: i32, y: i32, z: i32, entry: u64) fails { Bad } {
+    if entry >= l.map.len() { fail Bad.NoFile("the schematic is damaged: a block that is not in its palette".clone()) }
+    let look: u16 = l.map[entry]
+    if look == 0 { return }
+    let lx: i32 = if l.put.mirror == FRONT_BACK { -x } else { x }
+    let lz: i32 = if l.put.mirror == LEFT_RIGHT { -z } else { z }
+    let (tx, tz): (i32, i32) = match l.put.turns % 4 {
+        1 => (-lz, lx),
+        2 => (-lx, -lz),
+        3 => (lz, -lx),
+        _ => (lx, lz),
+    }
+    let wx: i64 = l.put.x.to_i64() + tx.to_i64()
+    let wy: i64 = l.put.y.to_i64() + y.to_i64()
+    let wz: i64 = l.put.z.to_i64() + tz.to_i64()
+    for n in [wx, wy, wz] {
+        if n > WORLD_END || n < -WORLD_END { fail Bad.NoFile("the schematic reaches out of the world".clone()) }
+    }
+    l.grid.put(wx.to_i32(), wy.to_i32(), wz.to_i32(), look)
+}
+
+/// Cells of the current part from `index`, at most `most`; how many were gone through.
+fn Loader.cells(mut l: Loader, most: u64) -> u64 fails { Bad } {
+    let done: u64 = 0
+    if l.file.listed {
+        while done < most && l.index < l.file.parts[l.part].spots.len() {
+            let s: Spot = l.file.parts[l.part].spots[l.index]
+            l.cell(s.x, s.y, s.z, s.entry.to_u64())?
+            l.index += 1
+            done += 1
+        }
+        return done
+    }
+    let total: u64 = l.file.parts[l.part].width * l.file.parts[l.part].height * l.file.parts[l.part].depth
+    if l.index >= total { return 0 }
+    let width: u64 = l.file.parts[l.part].width
+    let depth: u64 = l.file.parts[l.part].depth
+    let palette: u64 = l.file.parts[l.part].palette.len()
+    let bits: u32 = schematic.litematic_bits_per_entry(palette)
+    let x0: i64 = l.file.parts[l.part].x
+    let y0: i64 = l.file.parts[l.part].y
+    let z0: i64 = l.file.parts[l.part].z
+    let .Some(longs) = l.file.doc.as_longs(l.file.parts[l.part].states) else {
+        fail Bad.NoFile("the schematic is cut short".clone())
+    }
+    // Copied out a slice at a time: the longs belong to the file, which a cell's way into the grid must not touch.
+    let end: u64 = if total - l.index > most { l.index + most } else { total }
+    let entries: Vec<u32> = []
+    for i in l.index..end { entries.push(schematic.unpack_litematic_bits(longs, bits, i)) }
+    for e in entries {
+        let i: u64 = l.index
+        let x: i64 = x0 + (i % width).to_i64()
+        let z: i64 = z0 + (i / width % depth).to_i64()
+        let y: i64 = y0 + (i / width / depth).to_i64()
+        if e.to_u64() >= palette { fail Bad.NoFile("the schematic is damaged: a block that is not in its palette".clone()) }
+        l.cell(x.to_i32(), y.to_i32(), z.to_i32(), e.to_u64())?
+        l.index += 1
+        done += 1
+    }
+    done
+}
+
+fn Loader.tally(mut l: Loader, section: u64) {
+    let key: u64 = l.grid.keys[section]
+    let from: u64 = l.grid.starts[section]
+    for i in 0..4096 {
+        let value: u16 = l.grid.cells[from + i]
+        if value == 0 { continue }
+        let n: u32 = i.to_u32()
+        let x: i32 = key_x(key) + (n % 16).to_i32()
+        let z: i32 = key_z(key) + (n / 16 % 16).to_i32()
+        let y: i32 = key_y(key) + (n / 256).to_i32()
+        l.per_look[value.to_u64() - 1] += 1
+        if !l.any {
+            l.low = (x, y, z)
+            l.high = (x, y, z)
+            l.any = true
+        }
+        l.low = (if x < l.low.0 { x } else { l.low.0 }, if y < l.low.1 { y } else { l.low.1 }, if z < l.low.2 { z } else { l.low.2 })
+        l.high = (if x > l.high.0 { x } else { l.high.0 }, if y > l.high.1 { y } else { l.high.1 }, if z > l.high.2 { z } else { l.high.2 })
+    }
+}
+
+fn Loader.finish(mut l: Loader) {
+    for i in 0..l.per_look.len() {
+        let n: u64 = l.per_look[i]
+        if n == 0 || !l.grid.looks[i].wanted { continue }
+        l.summary.blocks += n
+        let amount: u64 = l.grid.looks[i].amount.to_u64()
+        add_count(mut l.summary.materials, l.grid.looks[i].item, n * amount)
+        if l.grid.looks[i].water_inside {
+            l.summary.blocks += n
+            add_count(mut l.summary.materials, "water_bucket", n)
+        }
+    }
+    sort_counts(mut l.summary.materials)
+    l.summary.from = l.low
+    l.summary.to = l.high
+    l.unknown.sort()
+    let unknown: Vec<str> = []
+    for u in l.unknown { unknown.push(u.clone()) }
+    l.summary.unknown = move unknown
+}
+
+/// Goes on with about `budget` cells' worth of work, and tells whether all is done. An entry of a palette counts as
+/// 16 cells, a section of the sum as 512.
+pub fn Loader.step(mut l: Loader, ask: (str) -> Option<str>, budget: u64) -> bool fails { Bad } {
+    let spent: u64 = 0
+    while spent < budget && l.stage < 4 {
+        if l.stage == 0 {
+            if l.part >= l.file.parts.len() {
+                l.stage = 2
+            } else if l.index >= l.file.parts[l.part].palette.len() {
+                l.stage = 1
+                l.index = 0
+            } else {
+                l.entry(|name| ask(name))
+                l.index += 1
+                spent += 16
+            }
+        } else if l.stage == 1 {
+            let did: u64 = l.cells(budget - spent)?
+            spent += did
+            if did == 0 {
+                l.stage = 0
+                l.part += 1
+                l.index = 0
+                l.map.clear()
+            }
+        } else if l.stage == 2 {
+            l.grid.order()
+            l.stage = 3
+            l.index = 0
+            spent += l.grid.keys.len()
+        } else {
+            if l.index >= l.grid.keys.len() {
+                l.finish()
+                l.stage = 4
+            } else {
+                l.tally(l.index)
+                l.index += 1
+                spent += 512
+            }
+        }
+    }
+    l.stage == 4
+}

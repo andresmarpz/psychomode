@@ -1,0 +1,191 @@
+namespace pm_schematic
+
+// What of a schematic is not yet so in the world: Java's `SchematicApi.todo` and `Placing.Want`. The world is asked
+// through `world`, one place at a time, which gives nothing where nothing is loaded.
+
+const MORE: str = " layers candles pickles eggs flower_amount segment_amount "
+const TURNED: str = " delay mode open note inverted "
+
+/// What is at a place in the world.
+pub struct Now {
+    /// The state, without "minecraft:".
+    pub state: State
+    /// Air, or air that looks like it: cave_air, void_air.
+    pub air: bool = false
+    /// The block is water or lava itself.
+    pub liquid: bool = false
+    /// A block could be placed over it.
+    pub replaceable: bool = false
+    /// The fluid here is still water, or still lava, in a block of it or in another one.
+    pub water_source: bool = false
+    pub lava_source: bool = false
+}
+
+/// A block that water can be poured into: one with a water or two of its own.
+pub fn takes_water(now: State) -> bool {
+    value_of(now.props.view_of(), "waterlogged").is_some() || listed_in(now.id, " kelp kelp_plant seagrass tall_seagrass ")
+}
+
+fn is(look: Look, now: Now) -> bool {
+    if now.state.text() == look.state { return true }
+    if look.liquid { return if look.block == "water" { now.water_source } else { now.lava_source } }
+    if now.state.id != look.block { return false }
+    for p in look.strict {
+        if (value_of(now.state.props.view_of(), p.key) ?? "".clone()) != p.value { return false }
+    }
+    true
+}
+
+/// Whether another item of the same goes into the block that is there.
+fn more(p: Prop, now: str) -> bool {
+    if p.key == "type" && p.value == "double" { return true }
+    listed_in(p.key, MORE) && number(now) < number(p.value)
+}
+
+fn turned(p: Prop, block: str) -> bool { listed_in(p.key, TURNED) || (p.key == "powered" && block == "lever") }
+
+/// Whether nothing has to be taken away to get from a block to this one.
+fn can_become(look: Look, now: Now) -> bool {
+    if look.liquid { return look.block == "water" && takes_water(now.state) }
+    if now.state.id != look.block { return false }
+    for p in look.strict {
+        let there: str = value_of(now.state.props.view_of(), p.key) ?? "".clone()
+        if there != p.value && !more(p, there) && !turned(p, look.block) { return false }
+    }
+    true
+}
+
+pub enum Kind {
+    Missing
+    Wrong
+    Extra
+}
+
+pub fn Kind.name(k: Kind) -> str {
+    match k {
+        .Missing => "missing".clone(),
+        .Wrong => "wrong".clone(),
+        .Extra => "extra".clone(),
+    }
+}
+
+pub struct Options {
+    pub limit: u64 = 256
+    pub min_y: i32 = -4096
+    pub max_y: i32 = 4096
+    /// What is only too much.
+    pub extra: bool = true
+    /// Only water and lava, or none of it.
+    pub fluid: Option<bool>
+    /// Only blocks that have something to be placed against and would stay.
+    pub ready: bool = false
+    pub near: Option<(i32, i32, i32)>
+}
+
+pub fn Options.new() -> Options { Options { fluid: .None, near: .None } }
+
+pub struct Found {
+    pub x: i32
+    pub y: i32
+    pub z: i32
+    /// The index of the look, or `Todo.water` for the water in a block.
+    pub look: u64
+    pub kind: Kind
+    /// What is there, without "minecraft:", for wrong and extra ones.
+    pub now: str
+    /// What sorting by `near` goes by.
+    priv far: f64 = 0.0
+    /// The place among all that were found, which keeps equally far ones as they were.
+    priv order: u64 = 0
+}
+
+pub struct Todo {
+    pub left: u64 = 0
+    pub unloaded: u64 = 0
+    /// What the missing and wrong ones take, by item name.
+    pub items: Vec<Count>
+    pub blocks: Vec<Found>
+}
+
+/// The number that `Found.look` has for the water in a block.
+pub const WATER: u64 = 0xFFFFFFFF
+
+fn distance(x: i32, y: i32, z: i32, near: (i32, i32, i32)) -> f64 {
+    let dx: f64 = (x - near.0).to_f64()
+    let dz: f64 = (z - near.2).to_f64()
+    std.f64.sqrt(dx * dx + dz * dz) + 4.0 * y.to_f64()
+}
+
+/// `world(x, y, z)` is what is there; `stays` whether a block could be placed there now and would stay.
+pub fn todo(
+    grid: Grid,
+    options: Options,
+    world: (i32, i32, i32) -> Option<Now>,
+    stays: (i32, i32, i32, u64) -> bool,
+) -> Todo {
+    let out = Todo { items: [], blocks: [] }
+    let water: Look = water_look()
+    // What has a block to place comes first, then what is only too much.
+    for pass in 0..2 {
+        if pass == 1 && !options.extra { break }
+        let cursor: Cursor = Cursor.new()
+        while grid.next(mut cursor) is .Some(cell) {
+            if cell.y < options.min_y || cell.y > options.max_y { continue }
+            let wet: bool = grid.looks[cell.look].water_inside
+            // The block, then the water in it.
+            for part in 0..2 {
+                if part == 1 && (!wet || pass == 1) { break }
+                let inner: bool = part == 1
+                let wanted: bool = inner || grid.looks[cell.look].wanted
+                if pass == 0 && !wanted { continue }
+                if pass == 1 && (grid.looks[cell.look].wanted || !grid.looks[cell.look].air) { continue }
+                if options.fluid is .Some(fluid) && wanted {
+                    let liquid: bool = inner || grid.looks[cell.look].liquid
+                    if liquid != fluid { continue }
+                }
+                let .Some(now) = world(cell.x, cell.y, cell.z) else {
+                    out.unloaded += 1
+                    continue
+                }
+                if inner && !takes_water(now.state) { continue }
+                let kind: Kind = Kind.Extra
+                if pass == 1 {
+                    if now.air || now.liquid { continue }
+                } else if inner {
+                    if is(water, now) { continue }
+                    kind = if now.replaceable || can_become(water, now) { Kind.Missing } else { Kind.Wrong }
+                    add_count(mut out.items, "water_bucket", 1)
+                } else {
+                    if is(grid.looks[cell.look], now) { continue }
+                    kind = if now.replaceable || can_become(grid.looks[cell.look], now) { Kind.Missing } else { Kind.Wrong }
+                    add_count(mut out.items, grid.looks[cell.look].item, grid.looks[cell.look].amount.to_u64())
+                }
+                out.left += 1
+                let look: u64 = if inner { WATER } else { cell.look }
+                if options.near.is_none() && out.blocks.len() >= options.limit { continue }
+                if options.ready && kind is .Missing && !stays(cell.x, cell.y, cell.z, look) { continue }
+                let far: f64 = if options.near is .Some(near) { distance(cell.x, cell.y, cell.z, near) } else { 0.0 }
+                let text: str = if kind is .Missing { "".clone() } else { now.state.text() }
+                out.blocks.push(Found { x: cell.x, y: cell.y, z: cell.z, look: look, kind: kind, now: text, far: far, order: out.blocks.len() })
+            }
+        }
+    }
+    if options.near.is_some() {
+        out.blocks.sort_by(|a: Found, b: Found| -> Ordering {
+            if a.far < b.far {
+                .Less
+            } else if a.far > b.far {
+                .Greater
+            } else if a.order < b.order {
+                .Less
+            } else if a.order > b.order {
+                .Greater
+            } else {
+                .Equal
+            }
+        })
+        out.blocks.truncate(options.limit)
+    }
+    out.items.sort_by(|a: Count, b: Count| -> Ordering { std.bytes.cmp(a.item, b.item) })
+    move out
+}

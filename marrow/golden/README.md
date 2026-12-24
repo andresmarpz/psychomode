@@ -28,6 +28,16 @@ javac -proc:none -cp "build/classes/java/main;$cp" -d $out marrow/golden/GoalsGo
 java -cp "build/classes/java/main;$cp;$out" GoalsGolden marrow/golden/goals.txt
 ```
 
+For `pm_schematic`, which runs the Java `SchematicApi` on blocks of the game itself. `$cp` is the classpath of the test
+game in `run/java.args` (it is too long for a command line, so give it in an argument file), `$hand` a folder with the
+schematics of `node dev/schematics.mjs $hand`. A third path gets every block state under every mirroring and turning
+(70 MB, not kept), to look into a difference:
+
+```powershell
+javac -proc:none -Xprefer:source -sourcepath src/main/java -cp $cp -d $out marrow/golden/SchematicGolden.java
+java -cp "$out;$cp" SchematicGolden marrow/golden/schematic.txt $hand
+```
+
 For the simulated body of `pm_sim`: `record_moves.ts` holds fixed keys on small courses in a Fabric test game
 (`up`, then `run marrow/golden/record_moves.ts 600`). The run's own output drops lines; take the 15 `name|...` lines
 from `run/logs/latest.log` into `moves.txt`.

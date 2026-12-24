@@ -1,0 +1,12 @@
+Package {
+    name: "pm_schematic"
+    version: "0.1.0"
+    caps: []
+    // Only the tests read files: the golden answers of the Java original.
+    test_caps: [.Fs, .Stdio, .Clock]
+    deps: [
+        // Marrow's: gzip with a limit, NBT with limits on depth and nodes, and Litematica's bit packing.
+        Dep { name: "nbt", caps: [] },
+        Dep { name: "schematic", caps: [] },
+    ]
+}

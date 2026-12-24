@@ -1,0 +1,169 @@
+namespace pm_schematic
+
+// What a palette entry is in the game at hand, and what a builder would do with it: Java's `chosen`, `Placing.item`
+// and `materials`. The game is asked through `ask`, which gives the complete text of a block state (`ns:path` for the
+// default one, or `ns:path[k=v,...]` with properties by name), or nothing when it has no such state.
+
+/// A block of the game.
+pub struct State {
+    /// With its namespace.
+    pub id: str
+    /// All of them, by name.
+    pub props: Vec<Prop>
+}
+
+/// `ns:path[k=v,...]` as parts.
+pub fn parse_state(text: str) -> State {
+    let pieces: Vec<str> = std.text.split(text, "[")
+    let props: Vec<Prop> = []
+    if pieces.len() > 1 {
+        let inner: Vec<str> = std.text.split(pieces[1u64], "]")
+        for pair in std.text.split(inner[0u64], ",") {
+            let kv: Vec<str> = std.text.split(pair, "=")
+            if kv.len() == 2 { props.push(Prop { key: kv[0u64].clone(), value: kv[1u64].clone() }) }
+        }
+    }
+    State { id: pieces[0u64].clone(), props: move props }
+}
+
+fn text_of(id: str, props: [Prop]) -> str {
+    let out: str = id.clone()
+    let before: str = "["
+    for p in props {
+        out.push(before)
+        out.push(p.key)
+        out.push("=")
+        out.push(p.value)
+        before = ","
+    }
+    if before == "," { out.push("]") }
+    out
+}
+
+/// Without `minecraft:`, as scripts have it.
+pub fn short_name(id: str) -> str {
+    if std.text.starts_with(id, "minecraft:") { id[10..id.len()].clone() } else { id.clone() }
+}
+
+pub fn State.text(s: State) -> str { text_of(s.id, s.props.view_of()) }
+
+/// The state an entry means: the block's default one with every property of the entry that the game has. Nothing for a
+/// block it doesn't have.
+pub fn resolve(entry: Entry, ask: (str) -> Option<str>) -> Option<State> {
+    let id: str = if std.text.contains(entry.name, ":") { entry.name.clone() } else { "minecraft:${entry.name}" }
+    if !plain(id, ":./-") { return .None }
+    let .Some(start) = ask(id) else { return .None }
+    let state: State = parse_state(start)
+    let i: u64 = 0
+    while i < state.props.len() {
+        let wanted: str = value_of(entry.props.view_of(), state.props[i].key) ?? state.props[i].value.clone()
+        if wanted != state.props[i].value {
+            let before: str = state.props[i].value.clone()
+            state.props[i].value = wanted
+            if ask(state.text()).is_none() { state.props[i].value = before }
+        }
+        i += 1
+    }
+    .Some(move state)
+}
+
+/// What mirroring, then `turns` quarters clockwise, make of a state; the state itself when the game has no such one.
+pub fn turned_state(state: State, mirror: u32, turns: u32, ask: (str) -> Option<str>) -> State {
+    let props: Vec<Prop> = turn_props(state.id, state.props.view_of(), mirror, turns)
+    let other: str = text_of(state.id, props.view_of())
+    if ask(other).is_none() { return State { id: state.id.clone(), props: turn_props(state.id, state.props.view_of(), MIRROR_NONE, 0) } }
+    State { id: state.id.clone(), props: move props }
+}
+
+/// The properties that decide how a block is placed. The rest follows from its neighbours, or from power.
+const CHOSEN: str = " facing axis half type rotation face hinge orientation attachment hanging vertical_direction layers candles pickles eggs flower_amount segment_amount delay mode inverted note open "
+/// Of which each is one more item in the same block.
+const COUNTED: str = " layers candles pickles eggs flower_amount segment_amount "
+const ALWAYS_WET: str = " seagrass tall_seagrass kelp kelp_plant "
+
+/// Whether a name is one of those in a list with spaces around each.
+pub fn listed_in(name: str, list: str) -> bool { std.text.contains(list, " ${name} ") }
+
+/// One kind of block of a schematic, as it goes in the world.
+pub struct Look {
+    /// The id, without "minecraft:".
+    pub block: str
+    /// The whole state, without "minecraft:".
+    pub state: str
+    /// As `schematic.state` gives it: only what a builder decides.
+    pub text: str
+    pub air: bool = false
+    /// Water or lava, which a bucket makes.
+    pub liquid: bool = false
+    /// Placed by hand: what has no item, and the upper halves of doors and beds, are made by the other.
+    pub wanted: bool = false
+    /// What must come out as it is.
+    pub strict: Vec<Prop>
+    /// Water that is in the block too, so it has a cell after it.
+    pub water_inside: bool = false
+    /// The item that makes it, "" when it is not wanted; and how many it takes.
+    pub item: str
+    pub amount: u32 = 1
+}
+
+fn is_air_id(id: str) -> bool { id == "air" || id == "cave_air" || id == "void_air" }
+
+/// The item that makes a block; "" when there is none.
+pub fn item_of(block: str) -> str {
+    for line in std.text.lines(ITEMS) {
+        let pair: Vec<str> = std.text.split(line, " ")
+        if pair.len() == 2 && pair[0u64] == block { return if pair[1u64] == "-" { "".clone() } else { pair[1u64].clone() } }
+    }
+    block.clone()
+}
+
+pub fn look_of(state: State) -> Look {
+    let block: str = short_name(state.id)
+    let whole: str = short_name(state.text())
+    let look = Look { block: block.clone(), state: whole.clone(), text: whole.clone(), strict: [], item: "".clone() }
+    if block == "water" || block == "lava" {
+        look.text = block.clone()
+        look.liquid = true
+        if (value_of(state.props.view_of(), "level") ?? "0".clone()) == "0" {
+            look.wanted = true
+            look.item = "${block}_bucket"
+        }
+        return move look
+    }
+    look.air = is_air_id(block)
+    if look.air { return move look }
+    let half: str = value_of(state.props.view_of(), "half") ?? "".clone()
+    let part: str = value_of(state.props.view_of(), "part") ?? "".clone()
+    let item: str = item_of(block)
+    if half == "upper" || part == "head" || item == "" { return move look }
+    look.wanted = true
+    let text: str = block.clone()
+    let before: str = "["
+    for p in state.props {
+        if !listed_in(p.key, CHOSEN) { continue }
+        if p.key == "half" && (p.value == "lower" || p.value == "upper") { continue }
+        // A chest's halves join by themselves; an iron door opens only by power.
+        if p.key == "type" && (std.text.ends_with(block, "chest")) { continue }
+        if p.key == "open" && std.text.starts_with(block, "iron_") { continue }
+        look.strict.push(Prop { key: p.key.clone(), value: p.value.clone() })
+        text.push(before)
+        text.push(p.key)
+        text.push("=")
+        text.push(p.value)
+        before = ","
+    }
+    if before == "," { text.push("]") }
+    look.text = text
+    look.item = item
+    look.water_inside = (value_of(state.props.view_of(), "waterlogged") ?? "".clone()) == "true" || listed_in(block, ALWAYS_WET)
+    for p in state.props {
+        if p.key == "type" && p.value == "double" { look.amount = 2 }
+        if listed_in(p.key, COUNTED) { look.amount = number(p.value) }
+    }
+    move look
+}
+
+/// The water in a block that takes some.
+pub fn water_look() -> Look {
+    Look { block: "water".clone(), state: "water[level=0]".clone(), text: "water".clone(), liquid: true, wanted: true, strict: [], item: "water_bucket".clone() }
+}

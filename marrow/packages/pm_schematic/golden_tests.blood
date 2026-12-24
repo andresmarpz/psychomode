@@ -1,0 +1,170 @@
+namespace pm_schematic
+
+// Against Java: marrow/golden/SchematicGolden.java wrote what `SchematicApi` does with every block and with a few files.
+
+priv fn golden() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, Malformed } {
+    let text = std.sys.Fs.read_text("golden/schematic.txt") ?? std.sys.Fs.read_text("../../golden/schematic.txt")?
+    text.split("\n").map { l => l.clone() }.filter { l => !l.is_empty() }
+}
+
+/// The game's `block_state_id` and `block_state_name`, out of the `S` lines.
+priv fn states_of(lines: Vec<str>) -> Map<str, str> {
+    let out: Map<str, str> = Map.new<str, str>()
+    for line in lines {
+        if !line.starts_with("S ") { continue }
+        let all: Vec<str> = std.text.split(line[2..line.len()].clone(), " ")
+        let first: str = all[0u64].clone()
+        out.insert(parse_state(first).id.clone(), first.clone())
+        for s in all { out.insert(s.clone(), s.clone()) }
+    }
+    out
+}
+
+priv fn known(states: Map<str, str>, name: str) -> Option<str> {
+    let found: Option<str> = states.lookup(name)
+    found
+}
+
+test "what a builder decides for a block is what Java decides" {
+    provide { std.sys.Host } {
+        let n: u64 = 0
+        let wrong: u64 = 0
+        for line in golden()? {
+            if !line.starts_with("C ") { continue }
+            n += 1
+            let f: Vec<str> = std.text.split(line[2..line.len()].clone(), "|")
+            let look = look_of(parse_state(f[0u64]))
+            let got = "${short_name(look.state)}|${look.text}|${if look.wanted { 1u64 } else { 0u64 }}|${if look.water_inside { 1u64 } else { 0u64 }}|${look.item}|${look.amount}"
+            let want = "${short_name(f[0u64])}|${f[1u64]}|${f[2u64]}|${f[3u64]}|${f[4u64]}|${f[5u64]}"
+            if got != want {
+                wrong += 1
+                if wrong < 12 { std.sys.Stdio.eprintln("want $want\ngot  $got") }
+            }
+        }
+        std.sys.Stdio.eprintln("chosen golden: $n blocks, $wrong differ")
+        assert n > 1000
+        assert wrong == 0
+    }
+}
+
+test "items of blocks are the game's" {
+    provide { std.sys.Host } {
+        let n: u64 = 0
+        for line in golden()? {
+            if !line.starts_with("I ") { continue }
+            n += 1
+            let f: Vec<str> = std.text.split(line, " ")
+            let want: str = if f[2u64] == "-" { "".clone() } else { f[2u64].clone() }
+            assert item_of(f[1u64]) == want
+        }
+        assert n > 50
+    }
+}
+
+test "mirroring and turning do what the game does" {
+    provide { std.sys.Host } {
+        let n: u64 = 0
+        let wrong: u64 = 0
+        for line in golden()? {
+            if !line.starts_with("T ") { continue }
+            n += 1
+            let f: Vec<str> = std.text.split(line[2..line.len()].clone(), "|")
+            let state = parse_state(f[0u64])
+            let mirror: u32 = number(f[1u64])
+            let turns: u32 = number(f[2u64])
+            let got = State { id: state.id.clone(), props: turn_props(state.id, state.props.view_of(), mirror, turns) }
+            if got.text() != f[3u64] {
+                wrong += 1
+                if wrong < 20 { std.sys.Stdio.eprintln("$line -> ${got.text()}") }
+            }
+        }
+        std.sys.Stdio.eprintln("turn golden: $n cases, $wrong differ")
+        assert n > 1000
+        assert wrong == 0
+    }
+}
+
+/// The lines Java would have written for the cells of a loaded schematic.
+priv fn cells_of(grid: Grid) -> Vec<str> {
+    let out: Vec<str> = []
+    let cursor: Cursor = Cursor.new()
+    while grid.next(mut cursor) is .Some(c) {
+        let wanted: u64 = if grid.looks[c.look].wanted { 1u64 } else { 0u64 }
+        let text: str = grid.looks[c.look].text.clone()
+        let state: str = grid.looks[c.look].state.clone()
+        out.push("${c.x} ${c.y} ${c.z} 0 $wanted $text $state")
+        if grid.looks[c.look].water_inside { out.push("${c.x} ${c.y} ${c.z} 1 1 water water[level=0]") }
+    }
+    out
+}
+
+/// A line of Java with the state named as scripts have it.
+priv fn without_namespace(line: str) -> str {
+    let f: Vec<str> = std.text.split(line, " ")
+    "${f[1u64]} ${f[2u64]} ${f[3u64]} ${f[4u64]} ${f[5u64]} ${f[6u64]} ${short_name(f[7u64])}"
+}
+
+priv fn load(move file: File, put: Put, states: Map<str, str>, budget: u64) -> Loader fails { Bad } {
+    let l = Loader.new(move file, put)
+    while !l.step(|name| known(states, name), budget)? {}
+    move l
+}
+
+test "files open as Java opens them" {
+    provide { std.sys.Host } {
+        let lines = golden()?
+        let states = states_of(lines)
+        let bytes: Vec<u8> = []
+        let cases: u64 = 0
+        let i: u64 = 0
+        while i < lines.len() {
+            if lines[i].starts_with("F ") { bytes = std.enc.base64_decode_vec(lines[i][2..lines[i].len()], .Standard)? }
+            if !lines[i].starts_with("R ") {
+                i += 1
+                continue
+            }
+            let f: Vec<str> = std.text.split(lines[i], " ")
+            let put = Put {
+                x: std.num.parse_i64(f[3u64])?.to_i32(),
+                y: std.num.parse_i64(f[4u64])?.to_i32(),
+                z: std.num.parse_i64(f[5u64])?.to_i32(),
+                mirror: number(f[1u64]),
+                turns: number(f[2u64]),
+            }
+            i += 1
+            let want: Vec<str> = []
+            let unknown: Vec<str> = []
+            let materials: Vec<str> = []
+            while i < lines.len() && (lines[i].starts_with("c ") || lines[i].starts_with("u ") || lines[i].starts_with("m ")) {
+                if lines[i].starts_with("c ") {
+                    want.push(without_namespace(lines[i]))
+                } else if lines[i].starts_with("u ") {
+                    unknown.push(lines[i][2..lines[i].len()].clone())
+                } else {
+                    materials.push(lines[i][2..lines[i].len()].clone())
+                }
+                i += 1
+            }
+            cases += 1
+            // In small steps and at once: the same.
+            let l = load(move read_file(bytes.view_of())?, put, states, if cases % 2 == 0 { 100u64 } else { 1000000u64 })?
+            let got = cells_of(l.grid)
+            assert got.len() == want.len()
+            for k in 0..got.len() { assert got[k] == want[k] }
+            assert l.summary.unknown.len() == unknown.len()
+            for u in unknown { assert l.summary.unknown.contains(u) }
+            assert l.summary.materials.len() == materials.len()
+            let blocks: u64 = 0
+            for k in 0..materials.len() {
+                let m = l.summary.materials[k].item.clone()
+                assert "$m ${l.summary.materials[k].count}" == materials[k]
+            }
+            for c in want {
+                if std.text.split(c, " ")[4u64] == "1" { blocks += 1 }
+            }
+            assert l.summary.blocks == blocks
+        }
+        std.sys.Stdio.eprintln("open golden: $cases openings")
+        assert cases == 24
+    }
+}

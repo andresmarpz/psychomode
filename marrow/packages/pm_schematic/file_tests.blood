@@ -1,0 +1,264 @@
+namespace pm_schematic
+
+// Files that are damaged or made to hurt, the order of a walk, `todo`, and the time a big one takes.
+
+priv fn gzip(raw: [u8]) -> Vec<u8> {
+    let scratch = std.compress.deflate.CompressScratch.new()
+    let out: Vec<u8> = []
+    let _ = std.compress.gzip.compress_with_scratch_into(raw, mut scratch, mut out)
+    out
+}
+
+priv fn xyz(mut doc: nbt.NbtDoc, parent: u32, name: str, x: i32, y: i32, z: i32) {
+    let c: u32 = doc.new_compound()
+    let _ = doc.put_int(c, "x", x)
+    let _ = doc.put_int(c, "y", y)
+    let _ = doc.put_int(c, "z", z)
+    let _ = doc.put_child(parent, name, c)
+}
+
+priv fn palette(mut doc: nbt.NbtDoc, parent: u32, names: [str]) {
+    let list: u32 = doc.new_list(nbt.TAG_COMPOUND)
+    for n in names {
+        let c: u32 = doc.new_compound()
+        let _ = doc.put_string(c, "Name", n)
+        let _ = doc.list_push(list, c)
+    }
+    let _ = doc.put_child(parent, "BlockStatePalette", list)
+}
+
+/// A .litematic of one region, its cells packed from `cells`.
+priv fn litematic(w: i32, h: i32, d: i32, names: [str], cells: Vec<u32>) -> Vec<u8> {
+    let doc = nbt.NbtDoc.new()
+    let r: u32 = doc.new_compound()
+    xyz(mut doc, r, "Position", 0, 0, 0)
+    xyz(mut doc, r, "Size", w, h, d)
+    palette(mut doc, r, names)
+    let longs: Vec<i64> = schematic.pack_litematic_bits(cells.view_of(), schematic.litematic_bits_per_entry(names.len()))
+    let _ = doc.put_long_array(r, "BlockStates", longs.view_of())
+    let all: u32 = doc.new_compound()
+    let _ = doc.put_child(all, "Main", r)
+    let _ = doc.put_child(doc.root, "Regions", all)
+    let raw: Vec<u8> = nbt.encode_nbt(doc)
+    gzip(raw.view_of())
+}
+
+priv fn cycle(n: u64, kinds: u32) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity<u32>(n)
+    for i in 0..n { out.push((i % kinds.to_u64()).to_u32()) }
+    out
+}
+
+const NAMES: [str; 4] = ["minecraft:air", "minecraft:stone", "minecraft:oak_planks", "minecraft:glass"]
+
+priv fn names() -> Vec<str> { ["minecraft:air", "minecraft:stone", "minecraft:oak_planks", "minecraft:glass"] }
+
+priv fn plain_states(name: str) -> Option<str> { .Some(name.clone()) }
+
+priv fn loaded(bytes: [u8], put: Put, budget: u64) -> Loader fails { Bad } {
+    let l = Loader.new(read_file(bytes)?, put)
+    while !l.step(|name| plain_states(name), budget)? {}
+    move l
+}
+
+priv fn refused(bytes: [u8]) -> str {
+    try {
+        let _ = loaded(bytes, Put { x: 0, y: 0, z: 0 }, 1000000)?
+        ""
+    } catch {
+        Bad.NoFile(m) => m.clone(),
+        Bad.TooBig(m) => m.clone(),
+    }
+}
+
+test "a file that is cut short, flipped or no schematic is refused, never a crash" {
+    let good = litematic(5, 4, 3, names().view_of(), cycle(60, 4))
+    assert refused(good.view_of()) == ""
+    for cut in 0..good.len() {
+        assert refused(good.view_of()[0u64..cut]) != ""
+    }
+    // Every byte changed in turn: taken or refused, but nothing traps.
+    let changed: Vec<u8> = good.clone()
+    for i in 0..good.len() {
+        changed[i] = good[i] ^ 0x55u8
+        let _ = refused(changed.view_of())
+        changed[i] = good[i]
+    }
+    let empty: Vec<u8> = []
+    assert refused(empty.view_of()) != ""
+    let text: Vec<u8> = std.bytes.of_str("not a schematic at all, only text")
+    assert refused(text.view_of()) != ""
+    let other = nbt.NbtDoc.new()
+    let _ = other.put_int(other.root, "Version", 7)
+    let raw: Vec<u8> = nbt.encode_nbt(other)
+    assert refused(gzip(raw.view_of()).view_of()) == "that is neither a Litematica file nor a vanilla structure"
+}
+
+test "lengths that lie are refused" {
+    // Fewer longs than the size asks for.
+    assert refused(litematic(100, 100, 100, names().view_of(), cycle(50, 4)).view_of()) == "the schematic is cut short"
+    // A size too big to multiply, and one too big to be allowed.
+    assert refused(litematic(30000000, 30000000, 30000000, names().view_of(), cycle(64, 4)).view_of()) != ""
+    assert refused(litematic(-30000000, 2, 2, names().view_of(), cycle(64, 4)).view_of()) != ""
+    // A cell that is in no palette: 3 bits for 5 kinds allow 7.
+    let five: Vec<str> = ["minecraft:air", "minecraft:stone", "minecraft:oak_planks", "minecraft:glass", "minecraft:dirt"]
+    let bad: Vec<u32> = [7u32, 0u32, 1u32, 2u32]
+    assert refused(litematic(4, 1, 1, five.view_of(), bad).view_of()) == "the schematic is damaged: a block that is not in its palette"
+    let none: Vec<str> = []
+    assert refused(litematic(2, 2, 2, none.view_of(), cycle(8, 1)).view_of()) != ""
+}
+
+test "a bomb and a tower of lists are refused" {
+    // 40 MB of nothing, packed into a few tens of KB.
+    let zeros: Vec<u8> = Vec.filled<u8>(41943040, 0u8)
+    zeros[0u64] = 10u8
+    let bomb = gzip(zeros.view_of())
+    assert bomb.len() < 200000
+    assert refused(bomb.view_of()) != ""
+    // Lists in lists, a thousand deep.
+    let deep: Vec<u8> = [10u8, 0u8, 0u8, 9u8, 0u8, 1u8, 'a']
+    for _ in 0..1000 {
+        deep.push(9u8)
+        for b in [0u8, 0u8, 0u8, 1u8] { deep.push(b) }
+    }
+    deep.push(0u8)
+    for _ in 0..4 { deep.push(0u8) }
+    deep.push(0u8)
+    assert refused(gzip(deep.view_of()).view_of()) == "the schematic is nested too deep"
+}
+
+test "a walk goes up, in rows there and back, also across sections and below zero" {
+    let l = try loaded(litematic(40, 3, 40, names().view_of(), cycle(4800, 4)).view_of(), Put { x: -20, y: -2, z: -20 }, 1000000)
+    let .Ok(l) = move l else {
+        assert false
+        return
+    }
+    let cursor = Cursor.new()
+    let n: u64 = 0
+    let last: (i32, i32, i32) = (-1000, -1000, -1000)
+    while l.grid.next(mut cursor) is .Some(c) {
+        if n > 0 {
+            let up = c.y > last.1
+            let row = c.y == last.1 && c.z > last.2
+            let along = c.y == last.1 && c.z == last.2 && (if (c.z & 1) == 0 { c.x == last.0 + 1 } else { c.x == last.0 - 1 })
+            assert up || row || along
+        }
+        last = (c.x, c.y, c.z)
+        n += 1
+    }
+    assert n == 4800
+    assert l.summary.from == (-20, -2, -20)
+    assert l.summary.to == (19, 0, 19)
+    assert l.summary.blocks == 3600
+}
+
+priv fn row_world(x: i32) -> Option<Now> {
+    if x == 0 { return .Some(now_of("air")) }
+    if x == 1 { return .Some(now_of("dirt")) }
+    if x == 2 { return .Some(now_of("oak_planks")) }
+    .None
+}
+
+priv fn now_of(state: str) -> Now {
+    let s = parse_state(state)
+    let water = s.id == "water"
+    let air = s.id == "air"
+    Now { state: move s, air: air, replaceable: air || water, liquid: water, water_source: water }
+}
+
+test "todo tells what is missing, wrong and too much" {
+    // stone, air, oak_planks, glass in a row.
+    let cells: Vec<u32> = [1u32, 0u32, 2u32, 3u32]
+    let l = try loaded(litematic(4, 1, 1, names().view_of(), cells).view_of(), Put { x: 0, y: 64, z: 0 }, 1000000)
+    let .Ok(l) = move l else {
+        assert false
+        return
+    }
+    let all = todo(l.grid, Options.new(), |x, y, z| row_world(x), |x, y, z, look| true)
+    assert all.left == 2
+    assert all.unloaded == 1
+    assert all.blocks.len() == 2
+    assert all.blocks[0u64].kind.name() == "missing"
+    assert all.blocks[1u64].kind.name() == "extra"
+    assert all.blocks[1u64].now == "dirt"
+    assert all.items.len() == 1 && all.items[0u64].item == "stone" && all.items[0u64].count == 1
+    let options = Options.new()
+    options.extra = false
+    assert todo(l.grid, options, |x, y, z| row_world(x), |x, y, z, look| true).left == 1
+}
+
+/// Two regions on the same two places: air and stone in the first, stone and glass in the second.
+priv fn two_regions() -> Vec<u8> {
+    let doc = nbt.NbtDoc.new()
+    let all: u32 = doc.new_compound()
+    for (name, first, second) in [("A", 0u32, 1u32), ("B", 1u32, 0u32)] {
+        let r: u32 = doc.new_compound()
+        xyz(mut doc, r, "Position", 0, 0, 0)
+        xyz(mut doc, r, "Size", 2, 1, 1)
+        let kinds: Vec<str> = ["minecraft:air", if name == "A" { "minecraft:stone" } else { "minecraft:glass" }]
+        palette(mut doc, r, kinds.view_of())
+        let cells: Vec<u32> = [first, second]
+        let longs: Vec<i64> = schematic.pack_litematic_bits(cells.view_of(), schematic.litematic_bits_per_entry(2u64))
+        let _ = doc.put_long_array(r, "BlockStates", longs.view_of())
+        let _ = doc.put_child(all, name, r)
+    }
+    let _ = doc.put_child(doc.root, "Regions", all)
+    let raw: Vec<u8> = nbt.encode_nbt(doc)
+    gzip(raw.view_of())
+}
+
+test "where regions overlap a block beats air, whichever comes first" {
+    let l = try loaded(two_regions().view_of(), Put { x: 0, y: 0, z: 0 }, 1000000)
+    let .Ok(l) = move l else {
+        assert false
+        return
+    }
+    assert (l.grid.text_at(0, 0, 0) ?? "".clone()) == "glass"
+    assert (l.grid.text_at(1, 0, 0) ?? "".clone()) == "stone"
+    assert l.summary.blocks == 2
+}
+
+/// How long the parts of opening and looking at 1,000,000 blocks take; run with `--release -k speed --show-output`.
+test "speed of a schematic of a million blocks" {
+    provide { std.sys.Host } {
+        let kinds: Vec<str> = []
+        for i in 0..24 { kinds.push("minecraft:block_$i") }
+        let cells: Vec<u32> = Vec.with_capacity<u32>(1000000)
+        let h: u64 = 1
+        for i in 0..1000000u64 {
+            h = h.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(1)
+            cells.push(if i % 3 == 0 { (h >> 40).to_u32() % 24 } else { 1u32 })
+        }
+        let bytes = litematic(100, 100, 100, kinds.view_of(), cells)
+        let start = std.sys.Clock.now()
+        let file = try read_file(bytes.view_of())
+        let .Ok(file) = move file else {
+            assert false
+            return
+        }
+        std.sys.Stdio.eprintln("read ${bytes.len()} bytes: ${(std.sys.Clock.now() - start) / 1000} us")
+        let l = Loader.new(move file, Put { x: 0, y: 0, z: 0 })
+        let steps: u64 = 0
+        let longest: u64 = 0
+        let whole: u64 = 0
+        loop {
+            let before = std.sys.Clock.now()
+            let done = try l.step(|name| plain_states(name), 8192)
+            let took = std.sys.Clock.now() - before
+            steps += 1
+            whole += took
+            if took > longest { longest = took }
+            let .Ok(d) = done else {
+                assert false
+                return
+            }
+            if d { break }
+        }
+        std.sys.Stdio.eprintln("load: $steps steps of 8192, ${whole / 1000000} ms, the longest ${longest / 1000} us")
+        start = std.sys.Clock.now()
+        let air = now_of("air")
+        let out = todo(l.grid, Options.new(), |x, y, z| .Some(now_of("air")), |x, y, z, look| true)
+        std.sys.Stdio.eprintln("todo over all, all missing: ${(std.sys.Clock.now() - start) / 1000000} ms, left ${out.left}")
+        assert out.left > 900000
+    }
+}

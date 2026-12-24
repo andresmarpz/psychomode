@@ -1,0 +1,307 @@
+namespace pm_schematic
+
+// A .litematic or a vanilla structure, read as far as is cheap: the palettes, the boxes and where it stood. The cells
+// are unpacked later, a part at a time (plan.blood). Files come from others, so every number in them is checked.
+
+/// The most a file may unpack to.
+pub const MOST_BYTES: u64 = 33554432
+/// How deep lists and compounds may be in one another, and how many tags a file may have.
+pub const MOST_DEEP: u32 = 64
+pub const MOST_TAGS: u32 = 1500000
+/// As `schematic.save` has it.
+pub const MOST_CELLS: u64 = 4000000
+pub const MOST_PARTS: u64 = 1024
+/// Over all palettes of a file.
+pub const MOST_ENTRIES: u64 = 65000
+/// No cell lies further from 0 than this, in the file or in the world.
+pub const WORLD_END: i64 = 30000000
+
+/// Why a file can't be opened. Java fails with `NoFile` for both.
+pub enum Bad {
+    NoFile(str)
+    TooBig(str)
+}
+
+pub fn Bad.message(b: Bad) -> str {
+    match b {
+        .NoFile(m) => m.clone(),
+        .TooBig(m) => m.clone(),
+    }
+}
+
+fn cut_short() -> Bad { Bad.NoFile("the schematic is cut short".clone()) }
+fn not_in_palette() -> Bad { Bad.NoFile("the schematic is damaged: a block that is not in its palette".clone()) }
+fn neither() -> Bad { Bad.NoFile("that is neither a Litematica file nor a vanilla structure".clone()) }
+
+/// One property of a block, as text.
+pub struct Prop {
+    pub key: str
+    pub value: str
+}
+
+/// A palette entry as the file has it: any version of the game, or another program, may have written it.
+pub struct Entry {
+    pub name: str
+    pub props: Vec<Prop>
+}
+
+/// One cell of a structure, which lists them.
+@derive(Copy)
+pub struct Spot {
+    pub x: i32
+    pub y: i32
+    pub z: i32
+    pub entry: u32
+}
+
+/// A region of a .litematic, or all of a structure.
+pub struct Part {
+    pub palette: Vec<Entry>
+    /// The lowest corner, counted from the origin of the file, and the size. 0 for a structure.
+    pub x: i64 = 0
+    pub y: i64 = 0
+    pub z: i64 = 0
+    pub width: u64 = 0
+    pub height: u64 = 0
+    pub depth: u64 = 0
+    /// The node of `BlockStates`.
+    pub states: u32 = 0
+    pub spots: Vec<Spot>
+}
+
+/// Where position 0 0 0 of the file stood; `dimension` is "" when the file doesn't say.
+pub struct Origin {
+    pub x: i32
+    pub y: i32
+    pub z: i32
+    pub dimension: str
+}
+
+pub struct File {
+    pub doc: nbt.NbtDoc
+    /// A structure lists its cells, a .litematic packs them.
+    pub listed: bool
+    pub data_version: i64
+    pub origin: Option<Origin>
+    pub parts: Vec<Part>
+}
+
+/// How many cells a file has, air included.
+pub fn File.cells(f: File) -> u64 {
+    let n: u64 = 0
+    for p in f.parts { n += if f.listed { p.spots.len() } else { p.width * p.height * p.depth } }
+    n
+}
+
+pub fn read_file(bytes: [u8]) -> File fails { Bad } {
+    let doc: nbt.NbtDoc = try {
+        nbt.decode_nbt_auto(bytes, MOST_BYTES, MOST_DEEP, MOST_TAGS)?
+    } catch {
+        nbt.NbtError.Truncated => fail cut_short(),
+        nbt.NbtError.MaxDepth => fail Bad.TooBig("the schematic is nested too deep".clone()),
+        nbt.NbtError.MaxNodes => fail Bad.TooBig("the schematic has too many tags".clone()),
+        _ => fail Bad.NoFile("the schematic can't be read: it is damaged or too big".clone()),
+    }
+    let root: u32 = doc.root
+    let version: i64 = whole(doc, root, "MinecraftDataVersion") ?? whole(doc, root, "DataVersion") ?? 0
+    let origin: Option<Origin> = origin_of(doc)
+    let parts: Vec<Part> = []
+    let listed = false
+    if field_of(doc, root, "Regions", nbt.TAG_COMPOUND) is .Some(all) {
+        let link: u32 = doc.nodes[all.to_u64()].first_child
+        let entries: u64 = 0
+        while link != nbt.NO_NODE {
+            if parts.len() >= MOST_PARTS { fail Bad.TooBig("the schematic has too many regions".clone()) }
+            let child: nbt.NbtChild = doc.children[link.to_u64()]
+            parts.push(part_of_region(doc, child.node, mut entries)?)
+            link = child.next
+        }
+    } else {
+        let .Some(palette) = doc.get_field(root, "palette") else { fail neither() }
+        let .Some(blocks) = doc.get_field(root, "blocks") else { fail neither() }
+        listed = true
+        let entries: u64 = 0
+        let part = Part { palette: palette_of(doc, palette, mut entries)?, spots: [] }
+        spots_of(doc, blocks, mut part)?
+        parts.push(move part)
+    }
+    let file = File { doc: move doc, listed: listed, data_version: version, origin: move origin, parts: move parts }
+    if file.cells() > MOST_CELLS { fail Bad.TooBig("a schematic may have 4000000 blocks".clone()) }
+    move file
+}
+
+fn field_of(doc: nbt.NbtDoc, compound: u32, name: str, tag: u8) -> Option<u32> {
+    let .Some(n) = doc.get_field(compound, name) else { return .None }
+    if doc.tag_of(n) != tag { return .None }
+    .Some(n)
+}
+
+fn whole(doc: nbt.NbtDoc, compound: u32, name: str) -> Option<i64> {
+    let .Some(n) = doc.get_field(compound, name) else { return .None }
+    doc.as_i64(n)
+}
+
+fn words(doc: nbt.NbtDoc, compound: u32, name: str) -> Option<str> {
+    let .Some(n) = doc.get_field(compound, name) else { return .None }
+    doc.as_str(n)
+}
+
+/// `{x, y, z}`, each 0 when it is not there. None of them is taken further out than the world goes.
+fn triple(doc: nbt.NbtDoc, compound: u32, name: str) -> (i64, i64, i64) fails { Bad } {
+    let .Some(at) = field_of(doc, compound, name, nbt.TAG_COMPOUND) else { return (0, 0, 0) }
+    let x: i64 = whole(doc, at, "x") ?? 0
+    let y: i64 = whole(doc, at, "y") ?? 0
+    let z: i64 = whole(doc, at, "z") ?? 0
+    for n in [x, y, z] {
+        if n > WORLD_END || n < -WORLD_END { fail Bad.NoFile("the schematic is damaged: a place out of the world".clone()) }
+    }
+    (x, y, z)
+}
+
+fn origin_of(doc: nbt.NbtDoc) -> Option<Origin> {
+    let .Some(ours) = field_of(doc, doc.root, "Psychomode", nbt.TAG_COMPOUND) else { return .None }
+    let .Some(at) = field_of(doc, ours, "Origin", nbt.TAG_COMPOUND) else { return .None }
+    let .Some(x) = whole(doc, at, "x") else { return .None }
+    let .Some(y) = whole(doc, at, "y") else { return .None }
+    let .Some(z) = whole(doc, at, "z") else { return .None }
+    for n in [x, y, z] {
+        if n > WORLD_END || n < -WORLD_END { return .None }
+    }
+    let dimension: str = words(doc, ours, "Dimension") ?? "".clone()
+    .Some(Origin { x: x.to_i32(), y: y.to_i32(), z: z.to_i32(), dimension: move dimension })
+}
+
+/// A negative size reaches back from the position, which it includes.
+fn part_of_region(doc: nbt.NbtDoc, node: u32, mut entries: u64) -> Part fails { Bad } {
+    let (px, py, pz) = triple(doc, node, "Position")?
+    let (w, h, d) = triple(doc, node, "Size")?
+    let palette: Vec<Entry> = if field_of(doc, node, "BlockStatePalette", nbt.TAG_LIST) is .Some(list) {
+        palette_of(doc, list, mut entries)?
+    } else {
+        []
+    }
+    let part = Part {
+        palette: move palette,
+        x: px + least(w + 1),
+        y: py + least(h + 1),
+        z: pz + least(d + 1),
+        width: size(w),
+        height: size(h),
+        depth: size(d),
+        spots: [],
+    }
+    let longs: u64 = if field_of(doc, node, "BlockStates", nbt.TAG_LONG_ARRAY) is .Some(n) {
+        part.states = n
+        doc.nodes[n.to_u64()].count.to_u64()
+    } else {
+        0
+    }
+    let bits: u64 = schematic.litematic_bits_per_entry(part.palette.len()).to_u64()
+    let room: u64 = longs * 64 / bits
+    let floor: u64 = part.width * part.depth
+    // One after the other, as three sides multiplied may be too much for a number.
+    let most: u64 = if room < MOST_CELLS { room } else { MOST_CELLS }
+    if floor > room || (floor > 0 && part.height > most / floor) {
+        if room < MOST_CELLS { fail cut_short() }
+        fail Bad.TooBig("a schematic may have 4000000 blocks".clone())
+    }
+    if floor > 0 && part.height > 0 && part.palette.len() == 0 { fail not_in_palette() }
+    move part
+}
+
+fn least(n: i64) -> i64 { if n < 0 { n } else { 0 } }
+fn size(n: i64) -> u64 { if n < 0 { (-n).to_u64() } else { n.to_u64() } }
+
+/// Letters that a block's name, a property and a value may have. Anything else would change what is asked of the game.
+fn plain(text: str, more: str) -> bool {
+    let b: [u8] = text
+    let extra: [u8] = more
+    if b.len() == 0 || b.len() > 256 { return false }
+    for c in b {
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' { continue }
+        let found = false
+        for e in extra {
+            if c == e { found = true }
+        }
+        if !found { return false }
+    }
+    true
+}
+
+/// The game writes small letters now; other programs may still write `Name` and `Properties` as it did before.
+fn palette_of(doc: nbt.NbtDoc, list: u32, mut entries: u64) -> Vec<Entry> fails { Bad } {
+    let out: Vec<Entry> = []
+    if doc.tag_of(list) != nbt.TAG_LIST { return move out }
+    let link: u32 = doc.nodes[list.to_u64()].first_child
+    while link != nbt.NO_NODE {
+        entries += 1
+        if entries > MOST_ENTRIES { fail Bad.TooBig("the schematic has too many kinds of blocks".clone()) }
+        let child: nbt.NbtChild = doc.children[link.to_u64()]
+        link = child.next
+        let node: u32 = child.node
+        // In a list of mixed kinds the game wraps what is no compound as {"": value}.
+        let bare: Option<u32> = if doc.tag_of(node) == nbt.TAG_STRING { .Some(node) } else { field_of(doc, node, "", nbt.TAG_STRING) }
+        if bare is .Some(s) {
+            out.push(Entry { name: doc.as_str(s) ?? "".clone(), props: [] })
+            continue
+        }
+        let name: str = words(doc, node, "id") ?? words(doc, node, "Name") ?? "".clone()
+        let props: Vec<Prop> = []
+        let holder: Option<u32> = match field_of(doc, node, "properties", nbt.TAG_COMPOUND) {
+            .Some(found) => .Some(found),
+            .None => field_of(doc, node, "Properties", nbt.TAG_COMPOUND),
+        }
+        if holder is .Some(p) {
+            let next: u32 = doc.nodes[p.to_u64()].first_child
+            while next != nbt.NO_NODE {
+                let one: nbt.NbtChild = doc.children[next.to_u64()]
+                next = one.next
+                let key: str = key_of(doc, one)
+                let value: str = doc.as_str(one.node) ?? "".clone()
+                if plain(key, "") && plain(value, "") && props.len() < 32 { props.push(Prop { key: move key, value: move value }) }
+            }
+        }
+        out.push(Entry { name: move name, props: move props })
+    }
+    move out
+}
+
+fn key_of(doc: nbt.NbtDoc, child: nbt.NbtChild) -> str {
+    let pool: [u8] = doc.strings.view_of()
+    let from: u64 = child.name_off
+    std.text.from_utf8_lossy(pool[from..from + child.name_len.to_u64()])
+}
+
+/// The number at `i` of a list of numbers, 0 when there is none.
+fn number_at(doc: nbt.NbtDoc, list: Option<u32>, i: u64) -> i64 {
+    let .Some(n) = list else { return 0 }
+    let link: u32 = doc.nodes[n.to_u64()].first_child
+    let at: u64 = 0
+    while link != nbt.NO_NODE {
+        let child: nbt.NbtChild = doc.children[link.to_u64()]
+        if at == i { return doc.as_i64(child.node) ?? 0 }
+        at += 1
+        link = child.next
+    }
+    0
+}
+
+fn spots_of(doc: nbt.NbtDoc, blocks: u32, mut part: Part) fails { Bad } {
+    if doc.tag_of(blocks) != nbt.TAG_LIST { return }
+    let link: u32 = doc.nodes[blocks.to_u64()].first_child
+    while link != nbt.NO_NODE {
+        let child: nbt.NbtChild = doc.children[link.to_u64()]
+        link = child.next
+        if doc.tag_of(child.node) != nbt.TAG_COMPOUND { continue }
+        let pos: Option<u32> = field_of(doc, child.node, "pos", nbt.TAG_LIST)
+        let x: i64 = number_at(doc, pos, 0)
+        let y: i64 = number_at(doc, pos, 1)
+        let z: i64 = number_at(doc, pos, 2)
+        for n in [x, y, z] {
+            if n > WORLD_END || n < -WORLD_END { fail Bad.NoFile("the schematic is damaged: a place out of the world".clone()) }
+        }
+        let state: i64 = whole(doc, child.node, "state") ?? 0
+        if state < 0 || state.to_u64() >= part.palette.len() { fail not_in_palette() }
+        part.spots.push(Spot { x: x.to_i32(), y: y.to_i32(), z: z.to_i32(), entry: state.to_u64().to_u32() })
+    }
+}

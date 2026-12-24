@@ -1,0 +1,164 @@
+namespace pm_schematic
+
+// What mirroring and rotating does to the properties of a block, as the game's `BlockState.mirror` and `rotate` do,
+// worked out from the names of the properties. Held against the game for every state (marrow/golden).
+
+pub const MIRROR_NONE: u32 = 0
+/// z turns round.
+pub const LEFT_RIGHT: u32 = 1
+/// x turns round.
+pub const FRONT_BACK: u32 = 2
+
+fn direction(d: str) -> Option<u32> {
+    if d == "north" { return .Some(0u32) }
+    if d == "east" { return .Some(1u32) }
+    if d == "south" { return .Some(2u32) }
+    if d == "west" { return .Some(3u32) }
+    .None
+}
+
+fn named_direction(n: u32) -> str {
+    if n == 0 { "north".clone() } else if n == 1 { "east".clone() } else if n == 2 { "south".clone() } else { "west".clone() }
+}
+
+fn rotated_direction(d: str, turns: u32) -> str {
+    let .Some(n) = direction(d) else { return d.clone() }
+    named_direction((n + turns) % 4)
+}
+
+fn mirrored_direction(d: str, mirror: u32) -> str {
+    let .Some(n) = direction(d) else { return d.clone() }
+    if (mirror == LEFT_RIGHT && n % 2 == 0) || (mirror == FRONT_BACK && n % 2 == 1) { return named_direction((n + 2) % 4) }
+    d.clone()
+}
+
+/// The sixteen ways a sign or banner stands, mirrored.
+fn mirrored_sixteenth(at: u32, mirror: u32) -> u32 {
+    if mirror == FRONT_BACK { (32 - at) % 16 } else if mirror == LEFT_RIGHT { (40 - at) % 16 } else { at }
+}
+
+/// `north_south`, `ascending_east`, `south_west`: the shape of a rail after its directions have changed.
+fn rail(shape: str, mirror: u32, turns: u32) -> str {
+    let parts: Vec<str> = std.text.split(shape, "_")
+    if parts.len() != 2 { return shape.clone() }
+    let first: str = rotated_direction(mirrored_direction(parts[0u64], mirror), turns)
+    let second: str = rotated_direction(mirrored_direction(parts[1u64], mirror), turns)
+    if parts[0u64] == "ascending" { return "ascending_${second}" }
+    let .Some(a) = direction(first) else { return shape.clone() }
+    let .Some(b) = direction(second) else { return shape.clone() }
+    if a % 2 == b % 2 { return if a % 2 == 0 { "north_south".clone() } else { "east_west".clone() } }
+    // North or south comes first.
+    if a % 2 == 0 { "${first}_${second}" } else { "${second}_${first}" }
+}
+
+pub fn value_of(props: [Prop], key: str) -> Option<str> {
+    for p in props {
+        if p.key == key { return .Some(p.value.clone()) }
+    }
+    .None
+}
+
+/// Changes a property that is there.
+fn set(mut props: Vec<Prop>, key: str, value: str) {
+    let i: u64 = 0
+    while i < props.len() {
+        if props[i].key == key { props[i].value = value.clone() }
+        i += 1
+    }
+}
+
+fn copies(props: [Prop]) -> Vec<Prop> {
+    let out: Vec<Prop> = []
+    for p in props { out.push(Prop { key: p.key.clone(), value: p.value.clone() }) }
+    move out
+}
+
+fn is_stairs(id: str) -> bool { std.text.ends_with(id, "_stairs") }
+fn is_door(id: str) -> bool { std.text.ends_with(id, "_door") }
+
+fn swapped_side(value: str) -> str {
+    if value == "left" { "right".clone() } else if value == "right" { "left".clone() } else { value.clone() }
+}
+
+/// Fire and chorus plants have sides, and the game leaves them as they are.
+fn unturned(id: str) -> bool { id == "minecraft:fire" || id == "minecraft:chorus_plant" }
+
+fn mirrored(id: str, props: [Prop], mirror: u32) -> Vec<Prop> {
+    let out: Vec<Prop> = copies(props)
+    // An anvil is turned but not mirrored.
+    if mirror == MIRROR_NONE || std.text.ends_with(id, "anvil") || unturned(id) { return move out }
+    let facing: str = value_of(props, "facing") ?? "".clone()
+    if is_stairs(id) {
+        let .Some(d) = direction(facing) else { return move out }
+        let across: bool = (mirror == LEFT_RIGHT && d % 2 == 0) || (mirror == FRONT_BACK && d % 2 == 1)
+        if !across { return move out }
+        set(mut out, "facing", named_direction((d + 2) % 4))
+        let shape: str = value_of(props, "shape") ?? "".clone()
+        let outer: bool = shape == "outer_left" || shape == "outer_right"
+        let inner: bool = shape == "inner_left" || shape == "inner_right"
+        if outer || (inner && mirror == LEFT_RIGHT) {
+            let kind: str = if outer { "outer".clone() } else { "inner".clone() }
+            let side: str = if std.text.ends_with(shape, "_left") { "right".clone() } else { "left".clone() }
+            set(mut out, "shape", "${kind}_${side}")
+        }
+        return move out
+    }
+    if facing != "" { set(mut out, "facing", mirrored_direction(facing, mirror)) }
+    if value_of(props, "rotation") is .Some(r) {
+        let at: u32 = number(r)
+        set(mut out, "rotation", "${mirrored_sixteenth(at, mirror)}")
+    }
+    for d in ["north", "east", "south", "west"] {
+        if value_of(props, d) is .Some(v) { set(mut out, mirrored_direction(d, mirror), v) }
+    }
+    if is_door(id) && !std.text.ends_with(id, "_trapdoor") {
+        let hinge: str = value_of(props, "hinge") ?? "".clone()
+        set(mut out, "hinge", swapped_side(hinge))
+    }
+    if value_of(props, "shape") is .Some(s) { set(mut out, "shape", rail(s, mirror, 0)) }
+    if value_of(props, "orientation") is .Some(o) { set(mut out, "orientation", turned_orientation(o, mirror, 0)) }
+    move out
+}
+
+fn turned_orientation(value: str, mirror: u32, turns: u32) -> str {
+    let parts: Vec<str> = std.text.split(value, "_")
+    if parts.len() != 2 { return value.clone() }
+    let a: str = rotated_direction(mirrored_direction(parts[0u64], mirror), turns)
+    let b: str = rotated_direction(mirrored_direction(parts[1u64], mirror), turns)
+    "${a}_${b}"
+}
+
+pub fn number(text: str) -> u32 {
+    let n: u32 = 0
+    let b: [u8] = text
+    for c in b {
+        if c < '0' || c > '9' || n > 100000 { return 0 }
+        n = n * 10 + (c - '0').to_u32()
+    }
+    n
+}
+
+fn rotated(props: [Prop], turns: u32) -> Vec<Prop> {
+    let out: Vec<Prop> = copies(props)
+    if turns == 0 { return move out }
+    if value_of(props, "facing") is .Some(f) { set(mut out, "facing", rotated_direction(f, turns)) }
+    if value_of(props, "axis") is .Some(a) && turns % 2 == 1 {
+        set(mut out, "axis", if a == "x" { "z".clone() } else if a == "z" { "x".clone() } else { a.clone() })
+    }
+    if value_of(props, "rotation") is .Some(r) { set(mut out, "rotation", "${(number(r) + 4 * turns) % 16}") }
+    for d in ["north", "east", "south", "west"] {
+        if value_of(props, d) is .Some(v) { set(mut out, rotated_direction(d, turns), v) }
+    }
+    if value_of(props, "shape") is .Some(s) && !std.text.ends_with(s, "_left") && !std.text.ends_with(s, "_right") {
+        set(mut out, "shape", rail(s, MIRROR_NONE, turns))
+    }
+    if value_of(props, "orientation") is .Some(o) { set(mut out, "orientation", turned_orientation(o, MIRROR_NONE, turns)) }
+    move out
+}
+
+/// The properties of a block mirrored, then turned `turns` quarters clockwise.
+pub fn turn_props(id: str, props: [Prop], mirror: u32, turns: u32) -> Vec<Prop> {
+    let flipped: Vec<Prop> = mirrored(id, props, mirror)
+    if unturned(id) { return move flipped }
+    rotated(flipped.view_of(), turns % 4)
+}

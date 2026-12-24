@@ -225,6 +225,8 @@ export function stageMod(root, src, ws, check, { testkit = false } = {}) {
   cpSync(join(root, 'marrow', 'psychomode'), join(ws, 'mods', 'psychomode'), { recursive: true })
   moved(join(ws, 'mods', 'psychomode'), 'psychomode', 'mods/psychomode')
   stageAssets(root, join(ws, 'mods', 'psychomode', 'assets', 'psychomode'))
+  // Where the tests of a package look for what the Java original made of its cases.
+  cpSync(join(root, 'marrow', 'golden', 'schematic.txt'), join(ws, 'golden', 'schematic.txt'))
   // Files of the testkit take the place of the mod's own of the same name.
   if (testkit) cpSync(join(root, 'marrow', 'testkit', 'psychomode'), join(ws, 'mods', 'psychomode'), { recursive: true })
   if (check) cpSync(join(root, 'marrow', check), join(ws, check), { recursive: true })
@@ -297,7 +299,8 @@ export async function makeMod(p, log, { test = true, check, testkit = false } = 
   try {
     // A check has nothing to test without a game.
     if (check) return await run(join(out, 'marrow.exe'), ['build', check, '--sdk', ws, '--db', `${db}-build`, '-o', join(out, `${check}.bmod.dll`)], ws)
-    if (test) await run(blood.exe, ['--no-color', '--db', db, 'test', 'psychomode'], ws)
+    // The package that reads schematics has its own tests: the mod's reach only the calls.
+    if (test) for (const what of ['pm_schematic', 'psychomode']) await run(blood.exe, ['--no-color', '--db', db, 'test', what], ws)
     const fuse = ['fuse', 'mods', '--compile', '--allow-host-caps', '--no-export-content', '--sdk', ws, '-o', join(out, testkit ? TEST_MOD : MOD)]
     await run(join(out, 'marrow.exe'), fuse, ws)
     checkScripts(root, readFileSync(join(out, testkit ? TEST_MOD : MOD)))
