@@ -73,6 +73,8 @@ pub struct Calls {
     pub mem: Memory
     /// What the server shows on the screen, gathered from the messages the client got.
     pub hud: HudSeen
+    /// The notices of `ui.toast` that wait or show.
+    pub toasts: Vec<Toast>
     /// Calls that wait for the hands, the oldest first.
     pub later: Vec<Later>
 }
@@ -104,6 +106,7 @@ pub fn Calls.new() -> Calls {
         care: pm_walk.LevelTerrain.new(Cache.new()),
         mem: Memory.new(),
         hud: HudSeen.new(),
+        toasts: Vec.new<Toast>(),
         legs: Legs.new(),
         later: Vec.new<Later>(),
     }

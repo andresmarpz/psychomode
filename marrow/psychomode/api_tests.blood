@@ -220,3 +220,73 @@ test "a yaw that counts on around the circle is brought within half a turn" {
     assert wrapped(180.0) == -180.0
     assert wrapped(12.5) == 12.5
 }
+
+/// The notices drawn at `ms` milliseconds: each line of text with its x and y.
+priv fn toasts_at(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host, ms: u64) -> str {
+    marrow.sim_advance_frame(sim)
+    provide { marrow.SimHost(sim) } {
+        toasts_draw(mut h.calls.toasts, 1u64 + ms * 1_000_000u64)
+    }
+    std.sync.Shared.with_mutex<marrow.SimState, str>(sim, |mut st: marrow.SimState| {
+        let out: str = "".clone()
+        for g in st.glyphs { out = "${out}${g.content}@${g.x.to_f64().to_i64()},${g.y.to_f64().to_i64()};" }
+        out
+    })
+}
+
+priv fn toast_said(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host, title: str, more: str) {
+    let args: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    args.push(text(title))
+    if more.len() != 0u64 { args.push(text(more)) }
+    provide { marrow.SimHost(sim) } {
+        let _ = ui_call(mut h.calls, "ui.toast", args)
+    }
+}
+
+test "ui.toast slides in from the right, stays five seconds and slides out, one below the other" {
+    let sim = marrow.sim_new()
+    let h = Host.new("")
+    let wide: i64 = provide { marrow.SimHost(sim) } { marrow.Ui.viewport().0.to_f64().to_i64() }
+    toast_said(sim, mut h, "Guard", "no food")
+    toast_said(sim, mut h, "Done", "")
+    // Not yet in: both stand just off the screen.
+    assert toasts_at(sim, mut h, 0u64) == "Guard@${wide + 18},7;no food@${wide + 18},19;Done@${wide + 18},44;"
+    assert toasts_at(sim, mut h, 600u64) == "Guard@${wide - 172},7;no food@${wide - 172},19;Done@${wide - 172},44;"
+    assert toasts_at(sim, mut h, 4999u64) == "Guard@${wide - 172},7;no food@${wide - 172},19;Done@${wide - 172},44;"
+    assert toasts_at(sim, mut h, 5600u64) == ""
+    assert h.calls.toasts.len() == 0u64
+    marrow.sim_close(move sim)
+}
+
+test "ui.toast wraps a long text and lets what finds no room wait" {
+    let sim = marrow.sim_new()
+    let h = Host.new("")
+    for i in 0u32..6u32 { toast_said(sim, mut h, "n${i}", "") }
+    let first = toasts_at(sim, mut h, 0u64)
+    assert std.text.split(first, ";").len() == 6u64
+    let after = toasts_at(sim, mut h, 5600u64)
+    assert std.text.starts_with(after, "n5@")
+    let lines: Vec<str> = Vec.new<str>()
+    provide { marrow.SimHost(sim) } {
+        toast_add(mut h.calls.toasts, "a title", "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty")
+    }
+    let long = toasts_at(sim, mut h, 20000u64)
+    assert std.text.split(long, ";").len() > 3u64
+    marrow.sim_close(move sim)
+}
+
+test "ui.toast takes a very long and an empty text, and nothing is drawn while none is up" {
+    let sim = marrow.sim_new()
+    let h = Host.new("")
+    assert toasts_at(sim, mut h, 0u64) == ""
+    let surfaces: u64 = std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut st: marrow.SimState| st.surfaces.len())
+    assert surfaces == 0u64
+    let long: str = "x".clone()
+    for i in 0u32..14u32 { long = "${long}${long} \n" }
+    toast_said(sim, mut h, long, long)
+    toast_said(sim, mut h, "", "")
+    let drawn = toasts_at(sim, mut h, 600u64)
+    assert std.text.split(drawn, ";").len() <= 33u64
+    assert h.calls.toasts.len() == 2u64
+    marrow.sim_close(move sim)
+}

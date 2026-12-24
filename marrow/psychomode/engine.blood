@@ -41,6 +41,13 @@ pub fn on_frame_begin()
     marrow.state_release<Mod>(move lease)
 }
 
+/// Draws what the mod shows over the game.
+pub fn on_hud_2d() needs { marrow.Core, marrow.Ui } {
+    let .Some(lease) = claim() else { return }
+    toasts_draw(mut lease.value.scripts.calls.toasts, marrow.Core.wall_time_ns())
+    marrow.state_release<Mod>(move lease)
+}
+
 pub fn on_shutdown()
     needs { marrow.Assets, marrow.Core, marrow.Data, marrow.Input, marrow.InputWrite, marrow.MenuWrite, marrow.Save, marrow.Ui, marrow.WorldRead, pm_engine.Native }
 {

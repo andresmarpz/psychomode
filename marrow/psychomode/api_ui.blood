@@ -11,6 +11,7 @@ pub fn ui_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host
             }
             .Some(done(pm_host.Value.Null))
         }
+        "ui.toast" => .Some(toast(mut c, arg(args, 0u64), arg(args, 1u64))),
         "ui.hud" => .Some(hud(c)),
         _ => .None,
     }
@@ -18,6 +19,16 @@ pub fn ui_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host
 pub fn ui_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } { .Some(pm_host.Value.Undefined) }
 pub fn ui_drop(mut c: Calls, j: Job) needs { Game } {}
 pub fn ui_tick(mut c: Calls) needs { Game } {}
+
+/// Scripts also say here why they stopped, so it goes to the game's log too.
+fn toast(mut c: Calls, title: pm_host.Value, more: pm_host.Value) -> pm_host.Answer needs { marrow.Core } {
+    let .Text(head) = title else { return fails_with("TypeError", "ui.toast: argument 1 must be a string") }
+    let under: str = if more is .Text(s) { s.clone() } else { "".clone() }
+    let said: str = if under.len() == 0u64 { head.clone() } else { "${head}: ${under}" }
+    marrow.Core.log(.Info, "psychomode: ${said}")
+    toast_add(mut c.toasts, head, under)
+    done(pm_host.Value.Null)
+}
 
 // ---------- what the server shows ----------
 

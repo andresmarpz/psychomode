@@ -1,0 +1,208 @@
+// `ui.toast`: the game's own notice at the top right, drawn by the mod, as Marrow tells no mod to add one.
+//
+// The box, the places of the text, the slide and the times are those of the game's `SystemToast`. The box is drawn from
+// rectangles in the colours of its sprite `toast/system`, which a mod can't name. It is drawn with the HUD, so an open
+// screen covers it.
+namespace psychomode
+
+const TOAST_SLIDE_NS: u64 = 600_000_000u64
+/// From when it came, the slide in included.
+const TOAST_STAY_NS: u64 = 5_000_000_000u64
+const TOAST_SLOT_HIGH: u64 = 32u64
+const TOAST_SLOTS: u64 = 5u64
+/// The most that are kept; the oldest that still wait give way.
+const TOASTS_KEPT: u64 = 32u64
+const TOAST_LINE_WIDE: f32 = 200.0f32
+/// The most of a title or a text that is kept, in bytes, and the most lines of it: more than a screen shows, and the game
+/// takes no longer run of text in one piece.
+const TOAST_BYTES: u64 = 1024u64
+const TOAST_LINES: u64 = 16u64
+
+const TOAST_OUTLINE: u32 = 0x000000FFu32
+const TOAST_EDGE: u32 = 0x286485FFu32
+const TOAST_FILL: u32 = 0x082C4CFFu32
+const TOAST_TITLE_COLOR: u32 = 0xFFFF00FFu32
+const TOAST_TEXT_COLOR: u32 = 0xFFFFFFFFu32
+
+pub struct Toast {
+    title: str,
+    more: str,
+    /// The lines of the title and then those of the text, once laid out.
+    lines: Vec<str>,
+    titles: u64 = 0u64,
+    wide: f32 = 0.0f32,
+    /// When it was first drawn, in nanoseconds; 0 while it waits for room.
+    since: u64 = 0u64,
+    /// The first of the slots that it takes.
+    slot: u64 = 0u64,
+}
+
+/// Puts a notice in line. It shows when there is room.
+pub fn toast_add(mut toasts: Vec<Toast>, title: str, more: str) {
+    if toasts.len() >= TOASTS_KEPT {
+        let i: u64 = 0u64
+        while i < toasts.len() && toasts[i].since != 0u64 { i += 1u64 }
+        if i < toasts.len() {
+            try { let _ = toasts.remove(i)? } catch { std.NotFound { .. } => {} }
+        }
+    }
+    toasts.push(Toast { title: toast_cut(title), more: toast_cut(more), lines: Vec.new<str>() })
+}
+
+/// The start of a text, cut between two characters.
+fn toast_cut(s: str) -> str {
+    if s.len() <= TOAST_BYTES { return s.clone() }
+    let end: u64 = TOAST_BYTES
+    while end > 0u64 && (s.byte(end) & 0xC0u8) == 0x80u8 { end -= 1u64 }
+    let bytes: Vec<u8> = Vec.new<u8>()
+    for i in 0u64..end { bytes.push(s.byte(i)) }
+    std.text.from_utf8_lossy(bytes[0u64..bytes.len()])
+}
+
+fn toast_high(t: Toast) -> u64 {
+    let texts: u64 = t.lines.len() - t.titles
+    20u64 + (std.num.max(t.titles, 1u64) - 1u64) * 12u64 + std.num.max(texts, 1u64) * 12u64
+}
+
+fn toast_slots(t: Toast) -> u64 { std.num.min((toast_high(t) + TOAST_SLOT_HIGH - 1u64) / TOAST_SLOT_HIGH, TOAST_SLOTS) }
+
+/// The first place from the top where `need` slots are free.
+fn toast_room(toasts: Vec<Toast>, need: u64) -> Option<u64> {
+    let first: u64 = 0u64
+    while first + need <= TOAST_SLOTS {
+        let free: bool = true
+        for t in toasts {
+            if t.since != 0u64 && t.slot < first + need && first < t.slot + toast_slots(t) { free = false }
+        }
+        if free { return .Some(first) }
+        first += 1u64
+    }
+    .None
+}
+
+/// The first `end` bytes of `s` from `from`. Control characters, which the game draws none of, become spaces.
+fn toast_piece(s: str, from: u64, end: u64) -> str {
+    let bytes: Vec<u8> = Vec.new<u8>()
+    for i in from..end {
+        let b: u8 = s.byte(i)
+        bytes.push(if b < 32u8 || b == 127u8 { 32u8 } else { b })
+    }
+    std.text.from_utf8_lossy(bytes[0u64..bytes.len()])
+}
+
+fn toast_width_of(s: str) -> f32 needs { marrow.Ui } {
+    if s.len() == 0u64 { return 0.0f32 }
+    marrow.Ui.measure_text(s, 0u8, 1.0f32, 0u8)
+}
+
+/// Breaks a text into lines of the game's width: at line ends, between words, and inside a word that is too long alone.
+fn toast_wrap(s: str, mut lines: Vec<str>) needs { marrow.Ui } {
+    for whole in std.text.split(s, "\n") {
+        let line: str = "".clone()
+        for word in std.text.split(whole, " ") {
+            let clean: str = toast_piece(word, 0u64, word.len())
+            let longer: str = if line.len() == 0u64 { clean.clone() } else { "${line} ${clean}" }
+            if toast_width_of(longer) <= TOAST_LINE_WIDE {
+                line = move longer
+                continue
+            }
+            if line.len() != 0u64 { lines.push(line.clone()) }
+            let from: u64 = 0u64
+            let end: u64 = 0u64
+            line = "".clone()
+            while end < clean.len() {
+                let next: u64 = end + 1u64
+                while next < clean.len() && (clean.byte(next) & 0xC0u8) == 0x80u8 { next += 1u64 }
+                if end > from && toast_width_of(toast_piece(clean, from, next)) > TOAST_LINE_WIDE {
+                    lines.push(toast_piece(clean, from, end))
+                    from = end
+                }
+                end = next
+            }
+            line = toast_piece(clean, from, end)
+        }
+        lines.push(move line)
+    }
+}
+
+/// The first `count` lines.
+fn toast_first(lines: Vec<str>, count: u64) -> Vec<str> {
+    let kept: Vec<str> = Vec.new<str>()
+    for i in 0u64..std.num.min(count, lines.len()) { kept.push(lines[i].clone()) }
+    kept
+}
+
+fn toast_lay_out(mut t: Toast) needs { marrow.Ui } {
+    toast_wrap(t.title, mut t.lines)
+    t.lines = toast_first(t.lines, TOAST_LINES)
+    t.titles = t.lines.len()
+    if t.more.len() != 0u64 { toast_wrap(t.more, mut t.lines) }
+    t.lines = toast_first(t.lines, t.titles + TOAST_LINES)
+    let widest: f32 = 160.0f32
+    for line in t.lines { widest = std.num.max(widest, toast_width_of(line)) }
+    t.wide = 30.0f32 + widest
+}
+
+/// How much of it has slid in, from 0 to 1, or `.None` when it has gone again.
+fn toast_shown_part(age: u64) -> Option<f32> {
+    if age >= TOAST_STAY_NS + TOAST_SLIDE_NS { return .None }
+    let going: bool = age >= TOAST_STAY_NS
+    let t: f32 = std.num.min((if going { age - TOAST_STAY_NS } else { age }).to_f64() / TOAST_SLIDE_NS.to_f64(), 1.0).to_f32()
+    .Some(if going { 1.0f32 - t * t } else { t * t })
+}
+
+fn toast_flat(x: f32, y: f32, w: f32, h: f32, color: u32) needs { marrow.Ui } {
+    marrow.Ui.surface(marrow.rect(x, y, w, h), marrow.SurfaceStyle {
+        mode: marrow.SURF_SOLID_RECT
+        rgba0: color
+        rgba1: 0u32
+        radius_px: 0u8
+        border_half_px: 0u8
+        uv: (0u16, 0u16, 0u16, 0u16)
+        aux: (0u8, 0u8, 0u8, 0u8)
+        flags: 0u8
+    })
+}
+
+fn toast_draw(t: Toast, x: f32, y: f32) needs { marrow.Ui } {
+    let h: f32 = toast_high(t).to_f64().to_f32()
+    toast_flat(x, y, t.wide, h, TOAST_OUTLINE)
+    toast_flat(x + 1.0f32, y + 1.0f32, t.wide - 2.0f32, h - 2.0f32, TOAST_EDGE)
+    toast_flat(x + 3.0f32, y + 3.0f32, t.wide - 6.0f32, h - 6.0f32, TOAST_FILL)
+    let alone: bool = t.lines.len() == t.titles
+    let row: f32 = y + (if alone { 12.0f32 } else { 7.0f32 })
+    let i: u64 = 0u64
+    for line in t.lines {
+        if line.len() != 0u64 {
+            let color: u32 = if i < t.titles { TOAST_TITLE_COLOR } else { TOAST_TEXT_COLOR }
+            marrow.Ui.glyph_run("psychomode.toast", line, x + 18.0f32, row, 0u8, 1.0f32, color, 0u8)
+        }
+        row += 12.0f32
+        i += 1u64
+    }
+}
+
+/// Draws the notices of this frame, at the time `now` in nanoseconds, and drops those that have gone.
+pub fn toasts_draw(mut toasts: Vec<Toast>, now: u64) needs { marrow.Ui } {
+    if toasts.len() == 0u64 { return }
+    let gone: u64 = TOAST_STAY_NS + TOAST_SLIDE_NS
+    toasts.retain { t => t.since == 0u64 || now < t.since + gone }
+    let i: u64 = 0u64
+    while i < toasts.len() {
+        if toasts[i].since == 0u64 {
+            if toasts[i].lines.len() == 0u64 { toast_lay_out(mut toasts[i]) }
+            // The first that finds no room holds back the rest, so that they show in the order in which they came.
+            let .Some(slot) = toast_room(toasts, toast_slots(toasts[i])) else { break }
+            toasts[i].slot = slot
+            toasts[i].since = std.num.max(now, 1u64)
+        }
+        i += 1u64
+    }
+    let screen: (f32, f32) = marrow.Ui.viewport()
+    for t in toasts {
+        if t.since == 0u64 { continue }
+        let .Some(part) = toast_shown_part(now - std.num.min(t.since, now)) else { continue }
+        let y: f32 = (t.slot * TOAST_SLOT_HIGH).to_f64().to_f32()
+        toast_draw(t, screen.0 - std.f32.floor(t.wide * part), y)
+    }
+}
