@@ -1,0 +1,522 @@
+/// Entities: villagers, frames, stands, boats and carts as the game's own classes in 26.4.1 have them, written anew, and boxes
+/// of the right size for all others.
+namespace render.beings
+
+/// The colour of the boxes, 0xBBGGRR.
+const BOX: u32 = 0x3a9be6
+const WHITE: u32 = 0xffffff
+const NONE: [f32; 3] = [0.0, 0.0, 0.0]
+/// How high above its place the models of living things have their origin.
+const TALL: f32 = 1.501
+
+/// An entity at its place in the scene.
+pub struct Being {
+    pub id: str
+    pub at: math.Vec3
+    /// The height above its feet where light is measured for all of it.
+    pub eye: f32
+    /// `NoModel` is a box of its size, `Unknown` one of a size that nobody knows here, `Invisible` nothing.
+    pub known: render.bake.Known
+    /// Their corners count as the scene does.
+    pub faces: Vec<render.bake.Face>
+    pub lacks: str
+}
+
+/// A number, or `usual` if it isn't there.
+priv fn number(t: render.nbt.Tag, key: str, usual: f32) -> f32 {
+    if t.get(key) is .Some(v) {
+        if v is .Int(n) { return n.to_f32() }
+        if v is .Real(x) { return x.to_f32() }
+    }
+    usual
+}
+
+priv fn text(t: render.nbt.Tag, key: str) -> str {
+    if t.get(key) is .Some(v) {
+        if v is .Text(s) { return render.state.bare(s.clone()) }
+    }
+    ""
+}
+
+/// The numbers of a list, such as a place or two angles. Those that are missing or senseless are as in `usual`.
+priv fn three(t: render.nbt.Tag, key: str, usual: [f32; 3]) -> [f32; 3] {
+    let out = usual
+    if t.get(key) is .Some(v) {
+        if v is .List(items) {
+            for i in 0..std.num.min(items.len(), 3) {
+                if items[i] is .Int(n) { out[i] = n.to_f32() }
+                if items[i] is .Real(x) {
+                    if x.abs() < 1_000_000.0 { out[i] = x.to_f32() }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether there is an item in a list or compound of them.
+priv fn holds(t: render.nbt.Tag, key: str) -> bool {
+    if t.get(key) is .Some(v) {
+        if v is .List(items) {
+            for i in 0..items.len() {
+                if items[i].get("id") is .Some(_) { return true }
+            }
+        }
+        if v is .Compound(entries) {
+            for i in 0..entries.len() {
+                if entries[i].value.get("id") is .Some(_) { return true }
+            }
+        }
+    }
+    false
+}
+
+/// `minecraft:x` and `x` are in the folder of the game, `mod:x` in that of the mod.
+priv fn within(folder: str, name: str) -> str {
+    let colon = name.find(":") ?? name.len()
+    if colon < name.len() { "${name[..colon]}:$folder/${name[colon + 1..]}" } else { "$folder/$name" }
+}
+
+/// Where the model of something living stands that looks along `yaw`: on its head, as those models are.
+priv fn alive(at: math.Vec3, yaw: f32) -> math.Mat4 {
+    render.rig.scaled(render.rig.stand(at.x, at.y, at.z, 180.0 - yaw), -1.0, -1.0, 1.0).mul(math.Mat4.from_translation(math.Vec3.new(0.0, 0.0 - TALL, 0.0)))
+}
+
+/// What a villager wears, one over the other: skin, clothes of its biome, those of its trade, and the badge of its level.
+priv fn clothes(mut l: render.bake.Library, t: render.nbt.Tag, baby: bool) -> u64 fails { render.assets.Error } {
+    let kind = "plains"
+    let trade = "none"
+    let level: f32 = 1.0
+    if t.get("VillagerData") is .Some(d) {
+        let named = text(d, "type")
+        if named.len() > 0 { kind = move named }
+        let job = text(d, "profession")
+        if job.len() > 0 { trade = move job }
+        level = number(d, "level", 1.0)
+    }
+    if baby {
+        return render.bake.layered(mut l, [render.bake.Layer { name: "entity/villager/villager_baby" }, render.bake.Layer { name: within("entity/villager/baby", kind) }])?
+    }
+    let layers: Vec<render.bake.Layer> = [render.bake.Layer { name: "entity/villager/villager" }]
+    let coat = within("entity/villager/type", kind)
+    if trade == "none" {
+        layers.push(render.bake.Layer { name: move coat })
+        return render.bake.layered(mut l, layers)?
+    }
+    let apron = within("entity/villager/profession", trade)
+    // Of two hats the one of the trade counts.
+    let own = render.bake.hat(l, apron)?
+    let bald = !(own == "none" || own == "partial" && render.bake.hat(l, coat)? != "full")
+    layers.push(render.bake.Layer { name: move coat, bald })
+    layers.push(render.bake.Layer { name: move apron })
+    if trade != "nitwit" {
+        let badge = ["stone", "iron", "gold", "emerald", "diamond"][std.f32.clamp(level - 1.0, 0.0, 4.0).to_u64()]
+        layers.push(render.bake.Layer { name: "entity/villager/profession_level/$badge" })
+    }
+    render.bake.layered(mut l, layers)?
+}
+
+priv fn villager(texture: u64, m: math.Mat4, pitch: f32) -> Vec<render.bake.Face> {
+    let r = render.rig.Rig.new(texture, 64.0, 64.0)
+    let all = render.rig.scaled(render.rig.pose(m, [0.0, TALL, 0.0], NONE), 0.9375, 0.9375, 0.9375)
+    let head = render.rig.pose(all, NONE, [pitch, 0.0, 0.0])
+    r.cube(head, [-4.0, -10.0, -4.0], [8.0, 10.0, 8.0], [0.0, 0.0])
+    r.cube(render.rig.pose(head, [0.0, -2.0, 0.0], NONE), [-1.0, -1.0, -6.0], [2.0, 4.0, 2.0], [24.0, 0.0])
+    r.cube_with(head, [-4.0, -10.0, -4.0], [8.0, 10.0, 8.0], [32.0, 0.0], 0.51, false, "")
+    r.cube(render.rig.pose(head, NONE, [-90.0, 0.0, 0.0]), [-8.0, -8.0, -6.0], [16.0, 16.0, 1.0], [30.0, 47.0])
+    let arms = render.rig.pose(all, [0.0, 3.0, -1.0], [-42.9718, 0.0, 0.0])
+    r.cube(arms, [-8.0, -2.0, -2.0], [4.0, 8.0, 4.0], [44.0, 22.0])
+    r.cube_with(arms, [4.0, -2.0, -2.0], [4.0, 8.0, 4.0], [44.0, 22.0], 0.0, true, "")
+    r.cube(arms, [-4.0, 2.0, -2.0], [8.0, 4.0, 4.0], [40.0, 38.0])
+    r.cube_with(render.rig.pose(all, [2.0, 12.0, 0.0], NONE), [-2.0, 0.0, -2.0], [4.0, 12.0, 4.0], [0.0, 22.0], 0.0, true, "")
+    r.cube(render.rig.pose(all, [-2.0, 12.0, 0.0], NONE), [-2.0, 0.0, -2.0], [4.0, 12.0, 4.0], [0.0, 22.0])
+    r.cube(all, [-4.0, 0.0, -3.0], [8.0, 12.0, 6.0], [16.0, 20.0])
+    r.cube_with(all, [-4.0, 0.0, -3.0], [8.0, 20.0, 6.0], [0.0, 38.0], 0.5, false, "")
+    r.faces
+}
+
+priv fn child(texture: u64, m: math.Mat4, pitch: f32) -> Vec<render.bake.Face> {
+    let r = render.rig.Rig.new(texture, 64.0, 64.0)
+    let head = render.rig.pose(m, [0.0, 16.0, 0.0], [pitch, 0.0, 0.0])
+    r.cube(head, [-4.0, -8.0, -3.5], [8.0, 8.0, 7.0], [0.0, 0.0])
+    r.cube(render.rig.pose(head, [0.0, -2.0, -4.0], NONE), [-1.0, 0.0, -0.5], [2.0, 2.0, 1.0], [23.0, 0.0])
+    r.cube_with(render.rig.pose(head, [0.0, -4.0, 0.0], NONE), [-4.0, -4.0, -3.5], [8.0, 8.0, 7.0], [0.0, 30.0], 0.3, false, "")
+    r.cube(render.rig.pose(head, [0.0, -4.5, 0.0], NONE), [-7.0, -0.5, -6.0], [14.0, 1.0, 12.0], [0.0, 45.0])
+    r.cube_with(render.rig.pose(m, [0.5, 24.0, 0.0], NONE), [-2.5, -8.0, -1.5], [4.0, 6.0, 3.0], [16.0, 21.0], 0.2, false, "")
+    r.cube(render.rig.pose(m, [1.0, 21.5, 0.0], NONE), [-1.0, -0.5, -1.0], [2.0, 3.0, 2.0], [0.0, 23.0])
+    r.cube(render.rig.pose(m, [-1.0, 21.5, 0.0], NONE), [-1.0, -0.5, -1.0], [2.0, 3.0, 2.0], [8.0, 23.0])
+    let hand = render.rig.pose(m, [-3.0, 18.9025, -0.9599], [-60.0, 0.0, 0.0])
+    r.cube(hand, [-1.0, -2.4925, -1.8401], [2.0, 4.0, 2.0], [36.0, 15.0])
+    r.cube(hand, [5.0, -2.4925, -1.8401], [2.0, 4.0, 2.0], [16.0, 15.0])
+    r.cube(render.rig.pose(m, [0.0, 18.4024, -1.8175], [-60.0, 0.0, 0.0]), [-2.0, -0.9924, -0.9825], [4.0, 2.0, 2.0], [24.0, 17.0])
+    r.cube(render.rig.pose(m, [0.0, 18.75, 0.0], NONE), [-2.0, -2.75, -1.5], [4.0, 5.0, 3.0], [0.0, 15.0])
+    r.faces
+}
+
+/// The parts of a small stand are half as large, but for its head, and stand on the same ground.
+priv fn halved(m: math.Mat4, small: bool, x: f32, y: f32, turn: [f32; 3]) -> math.Mat4 {
+    if !small { return render.rig.pose(m, [x, y, 0.0], turn) }
+    render.rig.scaled(render.rig.pose(m, [x * 0.5, y * 0.5 + 12.0, 0.0], turn), 0.5, 0.5, 0.5)
+}
+
+/// A stand for armour in the pose of its file; what it wears is not drawn.
+priv fn stand(mut l: render.bake.Library, t: render.nbt.Tag, m: math.Mat4, yaw: f32) -> Vec<render.bake.Face> fails { render.assets.Error } {
+    let r = render.rig.Rig.new(render.bake.texture(mut l, "entity/armorstand/armorstand", WHITE)?, 64.0, 64.0)
+    let small = number(t, "Small", 0.0) != 0.0
+
+    let turns: [[f32; 3]; 6] = [NONE, NONE, [-10.0, 0.0, -10.0], [-15.0, 0.0, 10.0], [-1.0, 0.0, -1.0], [1.0, 0.0, 1.0]]
+    if t.get("Pose") is .Some(pose) {
+        let names = ["Head", "Body", "LeftArm", "RightArm", "LeftLeg", "RightLeg"]
+        for i in 0u64..6 { turns[i] = three(pose, names[i], turns[i]) }
+    }
+    let head = render.rig.pose(m, if small { [0.0, 12.75, 0.0] } else { [0.0, 1.0, 0.0] }, turns[0])
+    if small { head = render.rig.scaled(head, 0.75, 0.75, 0.75) }
+    let thin: f32 = if small { 0.3333 } else { 0.0 }
+    r.cube(head, [-1.0 + thin, -7.0, -1.0 + thin], [2.0 - 2.0 * thin, 7.0, 2.0 - 2.0 * thin], [0.0, 0.0])
+    let body = halved(m, small, 0.0, 0.0, turns[1])
+    r.cube(body, [-6.0, 0.0, -1.5], [12.0, 3.0, 3.0], [0.0, 26.0])
+    r.cube(body, [-3.0, 3.0, -1.0], [2.0, 7.0, 2.0], [16.0, 0.0])
+    r.cube(body, [1.0, 3.0, -1.0], [2.0, 7.0, 2.0], [48.0, 16.0])
+    r.cube(body, [-4.0, 10.0, -1.0], [8.0, 2.0, 2.0], [0.0, 48.0])
+    if number(t, "ShowArms", 0.0) != 0.0 {
+        r.cube_with(halved(m, small, 5.0, 2.0, turns[2]), [0.0, -2.0, -1.0], [2.0, 12.0, 2.0], [32.0, 16.0], 0.0, true, "")
+        r.cube(halved(m, small, -5.0, 2.0, turns[3]), [-2.0, -2.0, -1.0], [2.0, 12.0, 2.0], [24.0, 0.0])
+    }
+    r.cube_with(halved(m, small, 1.9, 12.0, turns[4]), [-1.0, 0.0, -1.0], [2.0, 11.0, 2.0], [40.0, 16.0], 0.0, true, "")
+    r.cube(halved(m, small, -1.9, 12.0, turns[5]), [-1.0, 0.0, -1.0], [2.0, 11.0, 2.0], [8.0, 0.0])
+    if number(t, "NoBasePlate", 0.0) == 0.0 {
+        // It lies square to the blocks, wherever the stand looks.
+        r.cube(halved(m, small, 0.0, 12.0, [0.0, 0.0 - yaw, 0.0]), [-6.0, 11.0, -6.0], [12.0, 1.0, 12.0], [0.0, 32.0])
+    }
+    r.faces
+}
+
+/// A boat or a raft of that wood, with its paddles at rest, and with a chest if it has one.
+priv fn boat(mut l: render.bake.Library, id: str, at: math.Vec3, yaw: f32) -> Vec<render.bake.Face> fails { render.assets.Error } {
+    let chest = id.ends_with("_chest_boat") || id.ends_with("_chest_raft")
+    let raft = id.ends_with("raft")
+    let wood = id.replace("_chest", "").replace("_boat", "").replace("_raft", "")
+    let r = render.rig.Rig.new(render.bake.texture(mut l, "entity/${if chest { "chest_boat" } else { "boat" }}/$wood", WHITE)?, 128.0, if chest { 128.0 } else { 64.0 })
+    let m = render.rig.scaled(render.rig.stand(at.x, at.y + 0.375, at.z, 180.0 - yaw), -1.0, -1.0, 1.0)
+    m = render.rig.pose(m, NONE, [0.0, 90.0, 0.0])
+    let lift: f32 = if raft { -4.0 } else { -5.0 }
+    let left = render.rig.pose(m, [3.0, lift, 9.0], [-37.5, 37.87, 11.25])
+    let right = render.rig.pose(m, [3.0, lift, -9.0], [-37.5, 142.13, 11.25])
+    let one: [f32; 2] = if raft { [0.0, 24.0] } else { [62.0, 0.0] }
+    let two: [f32; 2] = if raft { [40.0, 24.0] } else { [62.0, 20.0] }
+    r.cube(left, [-1.0, 0.0, -5.0], [2.0, 2.0, 18.0], one)
+    r.cube(left, [-1.001, -3.0, 8.0], [1.0, 6.0, 7.0], one)
+    r.cube(right, [-1.0, 0.0, -5.0], [2.0, 2.0, 18.0], two)
+    r.cube(right, [0.001, -3.0, 8.0], [1.0, 6.0, 7.0], two)
+    if raft {
+        let floor = render.rig.pose(m, [0.0, -2.1, 1.0], [90.0, 0.0, 0.0])
+        r.cube(floor, [-14.0, -11.0, -4.0], [28.0, 20.0, 4.0], [0.0, 0.0])
+        r.cube(floor, [-14.0, -9.0, -8.0], [28.0, 16.0, 4.0], [0.0, 0.0])
+    } else {
+        r.cube(render.rig.pose(m, [0.0, 3.0, 1.0], [90.0, 0.0, 0.0]), [-14.0, -9.0, -3.0], [28.0, 16.0, 3.0], [0.0, 0.0])
+        r.cube(render.rig.pose(m, [0.0, 4.0, 9.0], NONE), [-14.0, -7.0, -1.0], [28.0, 6.0, 2.0], [0.0, 43.0])
+        r.cube(render.rig.pose(m, [0.0, 4.0, -9.0], [0.0, 180.0, 0.0]), [-14.0, -7.0, -1.0], [28.0, 6.0, 2.0], [0.0, 35.0])
+        r.cube(render.rig.pose(m, [-15.0, 4.0, 4.0], [0.0, 270.0, 0.0]), [-13.0, -7.0, -1.0], [18.0, 6.0, 2.0], [0.0, 19.0])
+        r.cube(render.rig.pose(m, [15.0, 4.0, 0.0], [0.0, 90.0, 0.0]), [-8.0, -7.0, -1.0], [16.0, 6.0, 2.0], [0.0, 27.0])
+    }
+    if chest {
+        let up: f32 = if raft { -5.1 } else { 0.0 }
+        let turn: [f32; 3] = [0.0, -90.0, 0.0]
+        r.cube(render.rig.pose(m, [-2.0, -5.0 + up, -6.0], turn), NONE, [12.0, 8.0, 12.0], [0.0, 76.0])
+        r.cube(render.rig.pose(m, [-2.0, -9.0 + up, -6.0], turn), NONE, [12.0, 4.0, 12.0], [0.0, 59.0])
+        r.cube(render.rig.pose(m, [-1.0, -6.0 + up, -1.0], turn), NONE, [2.0, 4.0, 1.0], [0.0, 59.0])
+    }
+    r.faces
+}
+
+/// What a cart carries, and how high it stands there in sixteenths.
+priv fn load(t: render.nbt.Tag, id: str) -> (str, f32) {
+    match id {
+        "chest_minecart" => ("chest[facing=north,type=single]", 8.0)
+        "furnace_minecart" => ("furnace[facing=north,lit=${number(t, "Fuel", 0.0) > 0.0}]", 6.0)
+        "hopper_minecart" => ("hopper[enabled=true,facing=down]", 1.0)
+        "tnt_minecart" => ("tnt[unstable=false]", 6.0)
+        "spawner_minecart" => ("spawner", 6.0)
+        "command_block_minecart" => ("command_block[conditional=false,facing=north]", 6.0)
+        _ => ("", 6.0)
+    }
+}
+
+/// All faces of a block, as the first of its looks.
+priv fn whole(mut l: render.bake.Library, state: str) -> Vec<render.bake.Face> fails { render.assets.Error } {
+    let out: Vec<render.bake.Face> = []
+    for part in render.bake.shape(mut l, state)?.parts { out.append_cloned(part[0].faces) }
+    out
+}
+
+priv fn cart(mut l: render.bake.Library, t: render.nbt.Tag, id: str, at: math.Vec3, turn: [f32; 3]) -> Vec<render.bake.Face> fails { render.assets.Error } {
+    let r = render.rig.Rig.new(render.bake.texture(mut l, "entity/minecart/minecart", WHITE)?, 64.0, 32.0)
+    let m = render.rig.pose(render.rig.stand(at.x, at.y + 0.375, at.z, 180.0 - turn[0]), NONE, [0.0, 0.0, 0.0 - turn[1]])
+    let (block, high) = load(t, id)
+    if t.get("DisplayState") is .Some(shown) {
+        block = render.litematic.state_name(shown) catch { _ => "" }
+    }
+    let k = render.rig.scaled(m, -1.0, -1.0, 1.0)
+    let side: [f32; 3] = [16.0, 8.0, 2.0]
+    let low: [f32; 3] = [-8.0, -9.0, -1.0]
+    r.cube(render.rig.pose(k, [0.0, 4.0, -7.0], [0.0, 180.0, 0.0]), low, side, [0.0, 0.0])
+    r.cube(render.rig.pose(k, [0.0, 4.0, 7.0], NONE), low, side, [0.0, 0.0])
+    r.cube(render.rig.pose(k, [9.0, 4.0, 0.0], [0.0, 90.0, 0.0]), low, side, [0.0, 0.0])
+    r.cube(render.rig.pose(k, [-9.0, 4.0, 0.0], [0.0, 270.0, 0.0]), low, side, [0.0, 0.0])
+    r.cube(render.rig.pose(k, [0.0, 4.0, 0.0], [90.0, 0.0, 0.0]), [-10.0, -8.0, -1.0], [20.0, 16.0, 2.0], [0.0, 10.0])
+    if block.len() > 0 {
+        let up = number(t, "DisplayOffset", high)
+        r.adopt(whole(mut l, block)?, render.rig.pose(render.rig.scaled(m, 0.75, 0.75, 0.75), [-8.0, up - 8.0, 8.0], [0.0, 90.0, 0.0]), 0)
+    }
+    r.faces
+}
+
+/// A frame with its item, in the middle of whose block `at` lies. What it can't show of the item is returned beside it.
+priv fn frame(mut l: render.bake.Library, t: render.nbt.Tag, glows: bool, at: math.Vec3) -> (Vec<render.bake.Face>, str) fails { render.assets.Error } {
+    let r = render.rig.Rig.new(0, 16.0, 16.0)
+    let facing = std.f32.clamp(number(t, "Facing", 0.0), 0.0, 5.0).to_u64()
+    let middle = math.Vec3.new(at.x.floor() + 0.5, at.y.floor() + 0.5, at.z.floor() + 0.5)
+    let m = if facing < 2 {
+        render.rig.pose(render.rig.pose(render.rig.stand(middle.x, middle.y, middle.z, 0.0), NONE, [if facing == 0 { 90.0 } else { -90.0 }, 0.0, 0.0]), NONE, [0.0, 180.0, 0.0])
+    } else {
+        render.rig.stand(middle.x, middle.y, middle.z, 180.0 - render.shapes.yaw(render.assets.SIDES[facing]))
+    }
+    let id = if t.get("Item") is .Some(item) { text(item, "id") } else { "" }
+    let map = id == "filled_map"
+    let bare = number(t, "Invisible", 0.0) != 0.0
+    let corner: [f32; 3] = [-8.0, -8.0, -8.0]
+    if !bare { r.adopt(whole(mut l, "${if glows { "glow_item_frame" } else { "item_frame" }}[map=$map]")?, render.rig.pose(m, corner, NONE), if glows { 5 } else { 0 }) }
+    if id.len() == 0 || id == "air" { return (r.faces, "") }
+    if map { return (r.faces, "with an empty map, as its picture is not in the file") }
+    let .Some(item) = render.bake.item(mut l, id)? else { return (r.faces, "without its $id") }
+    let k = render.rig.pose(m, [0.0, 0.0, if bare { 8.0 } else { 7.0 }], [0.0, 0.0, number(t, "ItemRotation", 0.0) * 45.0])
+    k = render.rig.scaled(k, 0.5, 0.5, 0.5)
+    // A block is half as large again, and an item turned to whoever looks at it.
+    k = if item.flat { render.rig.pose(k, NONE, [0.0, 180.0, 0.0]) } else { render.rig.scaled(k, 0.5, 0.5, 0.5) }
+    r.adopt(item.faces, render.rig.pose(k, corner, NONE), if glows { 15 } else { 0 })
+    (r.faces, "")
+}
+
+/// A painting, a pixel of its texture for a sixteenth of a block. Its place in the file is its middle.
+priv fn painting(mut l: render.bake.Library, t: render.nbt.Tag, at: math.Vec3) -> Option<Vec<render.bake.Face>> fails { render.assets.Error } {
+    let name = text(t, "variant")
+    if name.len() == 0 { return .None }
+    let n = render.bake.texture(mut l, within("painting", name), WHITE)?
+    let w = l.textures[n].w.to_f32()
+    let h = l.textures[n].h.to_f32()
+    let yaw = std.f32.clamp(number(t, "facing", 0.0), 0.0, 3.0).floor() * 90.0
+    let r = render.rig.Rig.new(n, w, h)
+    // Its front is the south side of a box without uv of its own.
+    let m = render.rig.stand(at.x, at.y, at.z, 0.0 - yaw)
+    r.adopt([render.bake.cuboid(math.Vec3.ZERO, math.Vec3.ONE, 3, n)], render.rig.scaled(render.rig.pose(m, [w * -0.5, h * -0.5, -0.5], NONE), w / 16.0, h / 16.0, 0.0625), 0)
+    let back = render.bake.texture(mut l, "painting/back", WHITE)?
+    let rest: Vec<render.bake.Face> = []
+    for side in [0u64, 1, 2, 4, 5] { rest.push(render.bake.cuboid(math.Vec3.ZERO, math.Vec3.ONE, side, back)) }
+    r.adopt(rest, render.rig.scaled(render.rig.pose(m, [w * -0.5, h * -0.5, -0.5], NONE), w / 16.0, h / 16.0, 0.0625), 0)
+    .Some(r.faces)
+}
+
+/// The entity of a tag as it stands at a place of the scene.
+pub fn look(mut l: render.bake.Library, t: render.nbt.Tag, at: math.Vec3) -> Being fails { render.assets.Error } {
+    let id = text(t, "id")
+    let out = Being { id: id.clone(), at, eye: 0.4, known: .Model, faces: [], lacks: "" }
+    if holds(t, "Passengers") { out.lacks = "without its riders" }
+    let turn = three(t, "Rotation", NONE)
+    if id is "marker" | "interaction" | "block_display" | "item_display" | "text_display" | "area_effect_cloud" | "lightning_bolt" {
+        out.known = .Invisible
+        return out
+    }
+    if id == "villager" {
+        let baby = number(t, "Age", 0.0) < 0.0
+        let worn = clothes(mut l, t, baby)?
+        out.eye = if baby { 0.8 } else { 1.62 }
+        out.faces = if baby { child(worn, alive(at, turn[0]), turn[1]) } else { villager(worn, alive(at, turn[0]), turn[1]) }
+        return out
+    }
+    if id == "wandering_trader" {
+        out.eye = 1.62
+        out.faces = villager(render.bake.texture(mut l, "entity/wandering_trader/wandering_trader", WHITE)?, alive(at, turn[0]), turn[1])
+        return out
+    }
+    if id == "armor_stand" {
+        out.eye = if number(t, "Small", 0.0) != 0.0 { 0.9 } else { 1.7 }
+        if holds(t, "equipment") || holds(t, "ArmorItems") || holds(t, "HandItems") { out.lacks = "without what it wears and holds" }
+        if number(t, "Invisible", 0.0) != 0.0 { out.known = .Invisible } else { out.faces = stand(mut l, t, alive(at, turn[0]), turn[0])? }
+        return out
+    }
+    if id is "boat" | "chest_boat" {
+        // Before 1.21.2 the wood stood beside it.
+        let wood = text(t, "Type")
+        if wood.len() == 0 { wood = "oak" }
+        out.faces = boat(mut l, "${wood}_$id", at, turn[0])?
+        return out
+    }
+    if !id.contains(":") && (id.ends_with("_boat") || id.ends_with("_raft")) {
+        out.faces = boat(mut l, id, at, turn[0])?
+        return out
+    }
+    if !id.contains(":") && (id == "minecart" || id.ends_with("_minecart")) {
+        out.faces = cart(mut l, t, id, at, turn)?
+        return out
+    }
+    if id is "item_frame" | "glow_item_frame" {
+        out.eye = 0.0
+        let (faces, lacks) = frame(mut l, t, id == "glow_item_frame", at)?
+        out.faces = move faces
+        out.lacks = move lacks
+        return out
+    }
+    if id == "painting" {
+        if painting(mut l, t, at)? is .Some(faces) {
+            out.eye = 0.0
+            out.faces = move faces
+            return out
+        }
+    }
+    out.known = .Unknown
+    let w: f32 = 0.6
+    let h: f32 = 1.8
+    for s in SIZES {
+        if s.0 != id { continue }
+        out.known = .NoModel
+        w = s.1
+        h = s.2
+    }
+    if id is "slime" | "magma_cube" {
+        w *= number(t, "Size", 0.0) + 1.0
+        h *= number(t, "Size", 0.0) + 1.0
+    } else if number(t, "Age", 0.0) < 0.0 || number(t, "IsBaby", 0.0) != 0.0 {
+        w *= 0.5
+        h *= 0.5
+    }
+    out.eye = h * 0.85
+    let r = render.rig.Rig.new(render.bake.crate(mut l, BOX), 16.0, 16.0)
+    let sides: Vec<render.bake.Face> = []
+    for side in 0u64..6 { sides.push(render.bake.cuboid(math.Vec3.ZERO, math.Vec3.ONE, side, r.texture)) }
+    r.adopt(sides, render.rig.scaled(render.rig.stand(at.x - w * 0.5, at.y, at.z - w * 0.5, 0.0), w, h, w), 0)
+    out.faces = r.faces.clone()
+    out
+}
+/// Width and height of all others, in blocks, from the game's own list for 26.4.1.
+const SIZES: [(str, f32, f32); 120] = [
+    ("evoker_fangs", 0.5, 0.8)
+    ("allay", 0.35, 0.6)
+    ("armadillo", 0.7, 0.65)
+    ("arrow", 0.5, 0.5)
+    ("axolotl", 0.75, 0.42)
+    ("bat", 0.5, 0.9)
+    ("bee", 0.55, 0.5)
+    ("blaze", 0.6, 1.8)
+    ("bogged", 0.6, 1.99)
+    ("breeze", 0.6, 1.77)
+    ("breeze_wind_charge", 0.312, 0.312)
+    ("camel", 1.7, 2.375)
+    ("camel_husk", 1.7, 2.375)
+    ("cat", 0.6, 0.7)
+    ("cave_spider", 0.7, 0.5)
+    ("chicken", 0.4, 0.7)
+    ("cod", 0.5, 0.3)
+    ("copper_golem", 0.49, 0.98)
+    ("cow", 0.9, 1.4)
+    ("creaking", 0.9, 2.7)
+    ("creeper", 0.6, 1.7)
+    ("cushion", 1.0, 0.25)
+    ("dolphin", 0.9, 0.6)
+    ("donkey", 1.396, 1.5)
+    ("dragon_fireball", 1.0, 1.0)
+    ("drowned", 0.6, 1.95)
+    ("egg", 0.25, 0.25)
+    ("elder_guardian", 1.998, 1.998)
+    ("enderman", 0.6, 2.9)
+    ("endermite", 0.4, 0.3)
+    ("ender_dragon", 16.0, 8.0)
+    ("ender_pearl", 0.25, 0.25)
+    ("end_crystal", 2.0, 2.0)
+    ("evoker", 0.6, 1.95)
+    ("experience_bottle", 0.25, 0.25)
+    ("experience_orb", 0.5, 0.5)
+    ("eye_of_ender", 0.25, 0.25)
+    ("falling_block", 0.98, 0.98)
+    ("fireball", 1.0, 1.0)
+    ("firework_rocket", 0.25, 0.25)
+    ("fox", 0.6, 0.7)
+    ("frog", 0.5, 0.5)
+    ("frostbite", 0.6, 1.95)
+    ("ghast", 4.0, 4.0)
+    ("happy_ghast", 4.0, 4.0)
+    ("giant", 3.6, 12.0)
+    ("glow_squid", 0.8, 0.8)
+    ("goat", 0.9, 1.3)
+    ("guardian", 0.85, 0.85)
+    ("hoglin", 1.396, 1.4)
+    ("horse", 1.396, 1.6)
+    ("husk", 0.6, 1.95)
+    ("ice_ball", 0.25, 0.25)
+    ("illusioner", 0.6, 1.95)
+    ("iron_golem", 1.4, 2.7)
+    ("item", 0.25, 0.25)
+    ("leash_knot", 0.375, 0.5)
+    ("llama", 0.9, 1.87)
+    ("llama_spit", 0.25, 0.25)
+    ("magma_cube", 0.52, 0.52)
+    ("mannequin", 0.6, 1.8)
+    ("mooshroom", 0.9, 1.4)
+    ("mule", 1.396, 1.6)
+    ("nautilus", 0.875, 0.95)
+    ("ocelot", 0.6, 0.7)
+    ("ominous_item_spawner", 0.25, 0.25)
+    ("panda", 1.3, 1.25)
+    ("parched", 0.6, 1.99)
+    ("parrot", 0.5, 0.9)
+    ("phantom", 0.9, 0.5)
+    ("pig", 0.9, 0.9)
+    ("piglin", 0.6, 1.95)
+    ("piglin_brute", 0.6, 1.95)
+    ("pillager", 0.6, 1.95)
+    ("polar_bear", 1.4, 1.4)
+    ("splash_potion", 0.25, 0.25)
+    ("lingering_potion", 0.25, 0.25)
+    ("pufferfish", 0.7, 0.7)
+    ("rabbit", 0.49, 0.6)
+    ("ravager", 1.95, 2.2)
+    ("salmon", 0.7, 0.4)
+    ("sheep", 0.9, 1.3)
+    ("shulker", 1.0, 1.0)
+    ("shulker_bullet", 0.312, 0.312)
+    ("silverfish", 0.4, 0.3)
+    ("skeleton", 0.6, 1.99)
+    ("skeleton_horse", 1.396, 1.6)
+    ("slime", 0.52, 0.52)
+    ("small_fireball", 0.312, 0.312)
+    ("sniffer", 1.9, 1.75)
+    ("snowball", 0.25, 0.25)
+    ("snow_golem", 0.7, 1.9)
+    ("spectral_arrow", 0.5, 0.5)
+    ("spider", 1.4, 0.9)
+    ("squid", 0.8, 0.8)
+    ("stray", 0.6, 1.99)
+    ("strider", 0.9, 1.7)
+    ("sulfur_cube", 0.49, 0.49)
+    ("tadpole", 0.4, 0.3)
+    ("tnt", 0.98, 0.98)
+    ("trader_llama", 0.9, 1.87)
+    ("trident", 0.5, 0.5)
+    ("tropical_fish", 0.5, 0.4)
+    ("turtle", 1.2, 0.4)
+    ("vex", 0.4, 0.8)
+    ("vindicator", 0.6, 1.95)
+    ("warden", 0.9, 2.9)
+    ("wind_charge", 0.312, 0.312)
+    ("witch", 0.6, 1.95)
+    ("wither", 0.9, 3.5)
+    ("wither_skeleton", 0.7, 2.4)
+    ("wither_skull", 0.312, 0.312)
+    ("wolf", 0.6, 0.85)
+    ("zoglin", 1.396, 1.4)
+    ("zombie", 0.6, 1.95)
+    ("zombie_horse", 1.396, 1.6)
+    ("zombie_nautilus", 0.875, 0.95)
+    ("zombie_villager", 0.6, 1.95)
+    ("zombified_piglin", 0.6, 1.95)
+    ("fishing_bobber", 0.25, 0.25)
+]

@@ -282,6 +282,82 @@ pub fn drawn() -> Vec<u8> {
     close(mut b)
 }
 
+/// The size of the floor with entities, and the way that something looks which looks north, east, south and west.
+const LIVED: [u64; 3] = [34, 5, 24]
+const YAWS: [str; 4] = ["180.0", "270.0", "0.0", "90.0"]
+
+/// An entity with its feet in the middle of a block's floor, with more fields of its compound.
+priv fn Stage.live(mut s: Stage, x: u64, y: str, z: u64, id: str, yaw: str, more: str) {
+    s.extras.entities.push("{'id':'${if id.contains(":") { id.clone() } else { "minecraft:$id" }}','Pos':[$x.5,$y,$z.5],'Rotation':[$yaw,0.0]${if more.len() > 0 { "," } else { "" }}$more}")
+}
+
+/// A frame at the side of a block that lies behind it, in the cell x, y, z. `facing` counts as `render.assets.SIDES`.
+priv fn Stage.hang(mut s: Stage, x: u64, y: u64, z: u64, facing: u64, id: str, more: str) {
+    let near = ["96875", "03125"][facing % 2]
+    let at: [str; 3] = ["$x.5", "$y.5", "$z.5"]
+    if facing < 2 { at[1] = "$y.$near" } else if facing < 4 { at[2] = "$z.$near" } else { at[0] = "$x.$near" }
+    s.extras.entities.push("{'id':'minecraft:$id','Pos':[${at[0]},${at[1]},${at[2]}],'Facing':$facing${if more.len() > 0 { "," } else { "" }}$more}")
+}
+
+/// Entities, in rows from north to south; four of a kind look north, east, south and west.
+pub fn lived() -> Vec<u8> {
+    let s = Stage.new(LIVED)
+    let trades: [str; 15] = ["none", "nitwit", "armorer", "butcher", "cartographer", "cleric", "farmer", "fisherman", "fletcher", "leatherworker", "librarian", "mason", "shepherd", "toolsmith", "weaponsmith"]
+    let biomes: [str; 7] = ["plains", "desert", "jungle", "savanna", "snow", "swamp", "taiga"]
+    for i in 0u64..4 { s.live(1 + i * 2, "1.0", 2, "villager", YAWS[i], "'VillagerData':{'type':'minecraft:plains','profession':'minecraft:librarian','level':5}") }
+    for i in 0u64..4 { s.live(10 + i * 2, "1.0", 2, "villager", YAWS[i], "'Age':-100,'VillagerData':{'type':'minecraft:${biomes[i]}','profession':'minecraft:none','level':1}") }
+    s.live(19, "1.0", 2, "wandering_trader", "0.0", "")
+    // On a slab, half a block up, and beside the middle of its block.
+    s.put(22, 1, 2, "oak_slab[type=bottom]")
+    s.live(22, "1.5", 2, "villager", "45.0", "")
+    s.live(25, "1.0", 2, "cow", "0.0", "")
+    s.live(27, "1.0", 2, "sheep", "0.0", "'Age':-5")
+    s.live(29, "1.0", 2, "iron_golem", "0.0", "")
+    s.live(31, "1.0", 2, "other:beast", "0.0", "")
+    s.live(32, "1.0", 2, "marker", "0.0", "")
+    for i in 0u64..15 { s.live(1 + i * 2, "1.0", 5, "villager", "0.0", "'VillagerData':{'type':'minecraft:${biomes[i % 7]}','profession':'minecraft:${trades[i]}','level':${i % 5 + 1}}") }
+    // Frames around a block, on its top and below another one, and then a wall of them.
+    let sword = "'Item':{'id':'minecraft:diamond_sword','count':1}"
+    s.put(3, 1, 9, "stone_bricks")
+    s.put(3, 2, 9, "stone_bricks")
+    s.hang(3, 2, 8, 2, "item_frame", sword)
+    s.hang(4, 2, 9, 5, "item_frame", sword)
+    s.hang(3, 2, 10, 3, "item_frame", sword)
+    s.hang(2, 2, 9, 4, "item_frame", sword)
+    s.hang(3, 3, 9, 1, "item_frame", sword)
+    s.put(6, 4, 9, "stone_bricks")
+    s.hang(6, 3, 9, 0, "item_frame", sword)
+    let things: [str; 16] = ["", "stone", "oak_stairs", "diamond_sword", "bow", "clock", "chest", "red_banner", "creeper_head", "filled_map", "leather_boots", "shield", "torch", "grass_block", "furnace", "oak_sign"]
+    for i in 0u64..16 {
+        s.put(9 + i, 1, 8, "oak_planks")
+        s.put(9 + i, 2, 8, "oak_planks")
+        s.hang(9 + i, 2, 9, 3, if i == 3 { "glow_item_frame" } else { "item_frame" }, if i == 0 { "" } else { "'Item':{'id':'minecraft:${things[i]}','count':1}" })
+    }
+    for i in 0u64..8 { s.hang(9 + i, 1, 9, 3, "item_frame", "'ItemRotation':$i,$sword") }
+    s.hang(18, 1, 9, 3, "item_frame", "'Invisible':1,$sword")
+    for i in 0u64..4 { s.live(1 + i * 2, "1.0", 13, "armor_stand", YAWS[i], "'ShowArms':1") }
+    s.live(10, "1.0", 13, "armor_stand", "0.0", "'Small':1")
+    s.live(12, "1.0", 13, "armor_stand", "30.0", "'ShowArms':1,'NoBasePlate':1,'Pose':{'RightArm':[-90.0,0.0,0.0],'LeftArm':[0.0,0.0,-90.0],'Head':[20.0,0.0,0.0],'RightLeg':[-30.0,0.0,0.0]}")
+    s.live(14, "1.0", 13, "armor_stand", "0.0", "'equipment':{'head':{'id':'minecraft:iron_helmet','count':1}}")
+    for i in 0u64..4 { s.live(2 + i * 4, "1.0", 17, ["oak_boat", "spruce_boat", "cherry_chest_boat", "acacia_boat"][i], YAWS[i], "") }
+    s.live(18, "1.0", 17, "bamboo_raft", "0.0", "")
+    s.live(22, "1.0", 17, "bamboo_chest_raft", "270.0", "")
+    s.live(26, "1.0", 17, "boat", "0.0", "'Type':'birch'")
+    let carts: [str; 7] = ["minecart", "chest_minecart", "furnace_minecart", "hopper_minecart", "tnt_minecart", "spawner_minecart", "command_block_minecart"]
+    for i in 0u64..7 {
+        s.put(1 + i * 2, 1, 21, "rail[shape=north_south]")
+        s.live(1 + i * 2, "1.0625", 21, carts[i], "90.0", "")
+    }
+    for x in 17u64..20 { s.put(x, 1, 21, "rail[shape=east_west]") }
+    s.live(18, "1.0625", 21, "chest_minecart", "0.0", "")
+    // Of 32 x 32 pixels, so its middle lies between four blocks.
+    for i in 0u64..4 { s.put(27 + i % 2, 1 + i / 2, 8, "oak_planks") }
+    s.extras.entities.push("{'id':'minecraft:painting','Pos':[28.0,2.0,9.03125],'facing':0,'variant':'minecraft:match'}")
+    let b = begin()
+    put_region_with(mut b, "lived", [0, 0, 0], [LIVED[0].to_i64(), LIVED[1].to_i64(), LIVED[2].to_i64()], s.cells, s.extras)
+    close(mut b)
+}
+
 /// The rows on a floor, and in their north-west corner a mark in a region of its own, with negative sizes: five red
 /// blocks to the east, two blue ones to the south, two green ones upwards.
 pub fn file() -> Vec<u8> {
