@@ -49,19 +49,22 @@ import static dev.psychomode.api.Args.player;
 final class ItemsApi {
 	private ItemsApi() {}
 
+	private static List<Object> items(int from, int to) {
+		LocalPlayer p = player();
+		List<Object> out = new ArrayList<>();
+		for (int i = from; i <= to; i++) {
+			ItemStack s = p.getInventory().getItem(i);
+			if (s.isEmpty()) continue;
+			Map<String, Object> item = item(s);
+			item.put("slot", i);
+			out.add(item);
+		}
+		return out;
+	}
+
 	static void register() {
-		now("inventory.items", a -> {
-			LocalPlayer p = player();
-			List<Object> out = new ArrayList<>();
-			for (int i = 0; i <= 40; i++) {
-				ItemStack s = p.getInventory().getItem(i);
-				if (s.isEmpty()) continue;
-				Map<String, Object> item = item(s);
-				item.put("slot", i);
-				out.add(item);
-			}
-			return out;
-		});
+		now("inventory.items", a -> items(0, 35));
+		now("inventory.worn", a -> items(36, 40));
 		now("inventory.count", a -> {
 			Predicate<ItemStack> what = Items.matching(a.name(0));
 			LocalPlayer p = player();

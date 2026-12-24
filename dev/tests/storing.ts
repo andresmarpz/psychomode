@@ -33,7 +33,7 @@ await check('and nobody touched the one outside', () => !memory.get('chest overw
 memory.set('areas', marked)
 
 await arena({ iron_helmet: 1, diamond_helmet: 1, leather_boots: 1 })
-await check('puts on the best armor', () => { const put = dress(); return put.join() === 'diamond_helmet,leather_boots' && inventory.items().some((i) => i.slot === 39 && i.id === 'diamond_helmet') && inventory.count('iron_helmet') === 1 || put })
+await check('puts on the best armor', () => { const put = dress(); return put.join() === 'diamond_helmet,leather_boots' && inventory.worn().some((i) => i.slot === 39 && i.id === 'diamond_helmet') && inventory.items().every((i) => i.slot < 36 && i.id !== 'diamond_helmet') && inventory.count('iron_helmet') === 1 || put })
 
 await arena({ iron_pickaxe: 1 })
 command('fill 203 101 203 203 108 203 cobblestone', 'fill 204 108 203 207 108 203 cobblestone')

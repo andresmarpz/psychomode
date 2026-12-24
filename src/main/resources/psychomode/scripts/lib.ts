@@ -436,7 +436,7 @@ export async function fetch(items: Record<string, number>, range = 24, near?: Po
 export async function stash(items: Names = '*', options: { keep?: Record<string, number>; range?: number; near?: Pos } = {}) {
   const spare = () => {
     const out: Record<string, number> = {}
-    for (const i of inventory.items()) if (i.slot < 36 && matches(items, i.id)) out[i.id] = (out[i.id] ?? 0) + i.count
+    for (const i of inventory.items()) if (matches(items, i.id)) out[i.id] = (out[i.id] ?? 0) + i.count
     for (const id in out) if ((out[id] -= options.keep?.[id] ?? 0) <= 0) delete out[id]
     return out
   }
@@ -636,7 +636,7 @@ export async function make(item: string, count = 1, options: { range?: number } 
       const left = goal - inventory.count(item)
       if (left <= 0) return true
       const have: Record<string, number> = {}
-      for (const s of inventory.items()) if (s.slot < 36 && s.id !== item) have[s.id] = (have[s.id] ?? 0) + s.count
+      for (const s of inventory.items()) if (s.id !== item) have[s.id] = (have[s.id] ?? 0) + s.count
       // Planned again after each step, as a table or furnace on the way takes something too.
       const { steps: [step], missing } = inventory.plan({ [item]: left }, { have })
       if (Object.keys(missing).length || !step) return false
@@ -808,9 +808,8 @@ export function dress() {
   const put: string[] = []
   const rank = (id: string) => { const n = METALS.findIndex((m) => id.startsWith(m)); return n < 0 ? 5.5 : n }
   for (const [slot, piece] of [[39, 'helmet'], [38, 'chestplate'], [37, 'leggings'], [36, 'boots']] as const) {
-    const items = inventory.items()
-    const worn = items.find((i) => i.slot === slot)
-    const [best] = items.filter((i) => i.slot < 36 && i.id.endsWith(`_${piece}`)).sort((a, b) => rank(a.id) - rank(b.id))
+    const worn = inventory.worn().find((i) => i.slot === slot)
+    const [best] = inventory.items().filter((i) => i.id.endsWith(`_${piece}`)).sort((a, b) => rank(a.id) - rank(b.id))
     if (!best || worn && (worn.id === 'elytra' || rank(worn.id) <= rank(best.id))) continue
     inventory.wear(best.slot)
     put.push(best.id)
@@ -888,7 +887,7 @@ export async function ride(to: { x: number; z: number }, options: { reach?: numb
  * it up; without them it glides as far as it gets. False when it came down more than `reach` blocks away.
  */
 export async function fly(to: { x: number; z: number }, options: { height?: number; reach?: number; minutes?: number } = {}) {
-  if (!inventory.items().some((i) => i.slot === 38 && i.id === 'elytra')) inventory.wear('elytra')
+  if (!inventory.worn().some((i) => i.slot === 38 && i.id === 'elytra')) inventory.wear('elytra')
   const left = () => { const { x, z } = player.pos(); return Math.hypot(to.x + 0.5 - x, to.z + 0.5 - z) }
   for (let i = 0; i < 3 && !player.state().gliding; i++) {
     if (player.state().onGround) await player.press('jump', 2)

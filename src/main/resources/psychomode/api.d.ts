@@ -252,9 +252,11 @@ interface Recipe {
 }
 
 declare const inventory: {
-  /** Slots 0-8 are the hotbar, 9-35 the rest, 36-39 boots to helmet, 40 the other hand. */
+  /** What is carried: slots 0-8 are the hotbar, 9-35 the rest. Armor and the other hand are in worn(). */
   items(): (Item & { slot: number })[]
-  /** How many there are, without armor and the other hand. */
+  /** What is worn: slots 36-39 are boots to helmet, 40 is the other hand. */
+  worn(): (Item & { slot: number })[]
+  /** How many are carried, as in items(). */
   count(item: Names): number
   /** Empty slots. */
   free(): number

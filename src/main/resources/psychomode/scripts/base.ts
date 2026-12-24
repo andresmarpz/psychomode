@@ -188,7 +188,7 @@ export async function survey(minutes = 30, show: (text: string) => void = () => 
 /** What is in the inventory, without armor and the other hand. */
 export function carried() {
   const out: Count = {}
-  for (const i of inventory.items()) if (i.slot < 36) add(out, kind(i), i.count)
+  for (const i of inventory.items()) add(out, kind(i), i.count)
   return out
 }
 
@@ -207,7 +207,7 @@ export async function takeKind(k: string, count: number) {
 export async function putKind(k: string, count: number) {
   let left = count
   while (left > 0) {
-    const i = inventory.items().filter((i) => i.slot < 36 && kind(i) === k).sort((a, b) => a.count - b.count)[0]
+    const i = inventory.items().filter((i) => kind(i) === k).sort((a, b) => a.count - b.count)[0]
     const n = i ? await container.put(i.slot, Math.min(left, i.count)) : 0
     if (!n) break
     left -= n
@@ -987,7 +987,7 @@ export class Job {
     })
   }
 
-  private wears = () => inventory.items().filter((i) => i.slot >= 36).map((i) => ({ slot: i.slot, kind: kind(i), count: i.count }))
+  private wears = () => inventory.worn().map((i) => ({ slot: i.slot, kind: kind(i), count: i.count }))
 
   private save() {
     this.goods()
@@ -1059,7 +1059,7 @@ export class Job {
     // What was worn goes on again; where that does not work it is still the player's.
     const { worn, own } = this.record
     for (const w of worn) {
-      const there = inventory.items().find((i) => i.slot < 36 && kind(i) === w.kind)
+      const there = inventory.items().find((i) => kind(i) === w.kind)
       if (!there) continue
       try { if (w.slot === 40) inventory.swap(there.slot, 40); else inventory.wear(there.slot) } catch { /* stays where it is */ }
       await tick(3)

@@ -309,7 +309,8 @@ export class Game {
         eat: () => game.takes(1, () => false),
       },
       inventory: {
-        items: () => game.inventory.flatMap(stackOut),
+        items: () => game.inventory.slice(0, 36).flatMap(stackOut),
+        worn: () => game.inventory.flatMap((s, i) => i < 36 ? [] : stackOut(s, i)),
         count: (id: string | string[]) => game.count(id),
         free: () => game.inventory.slice(0, 36).filter((s) => !s).length,
         about: (id: string) => { if (!stackSize(id)) throw error('Error', `no item ${id}`); return { id, stack: stackSize(id), durability: LASTS[id], tags: [], ...(/^(bread|cooked_beef|rotten_flesh)$/.test(id) && { food: 5 }), ...(/planks|_log|stone$|glass|dirt|gravel|stairs/.test(id) && { block: id }) } },
