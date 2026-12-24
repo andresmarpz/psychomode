@@ -1,0 +1,493 @@
+namespace pm_script
+
+//! Arrays, objects, maps and sets.
+
+priv fn array_method(mut s: Script, name: str, this: Value, a: Args) -> Value fails { Thrown } {
+    let .Obj(o) = this else { fail type_error(mut s, "$name of something that is no array") }
+    if kind_of(s, o) != ObjKind.Array { fail type_error(mut s, "$name of something that is no array") }
+    let high: u64 = o.to_u64() >> 10u64
+    let low: u64 = o.to_u64() & 1023u64
+    let length: u64 = items_of(s, o)
+    match name {
+        "pop" => {
+            if length == 0u64 { return Value.Undefined }
+            let last: Value = item_of(s, o, length - 1)
+            s.heap.objects.at[high][low].items.truncate(length - 1)
+            last
+        }
+        "shift" => {
+            if length == 0u64 { return Value.Undefined }
+            let first: Value = item_of(s, o, 0u64)
+            let _ = (try s.heap.objects.at[high][low].items.remove(0u64)).ok()
+            moved_down(mut s.heap, o)
+            first
+        }
+        "unshift" => {
+            if length + a.n > MAX_ITEMS { fail error(mut s, "RangeError", "Invalid array length") }
+            let items: Vec<Value> = Vec.with_capacity<Value>(length + a.n)
+            for i in 0u64..a.n { items.push(arg(s, a, i)) }
+            for i in 0u64..length { items.push(item_of(s, o, i)) }
+            replace_items(mut s, o, move items)
+            number(length + a.n)
+        }
+        "splice" => {
+            let from: u64 = from_end(int_arg(mut s, a, 0u64, 0)?, length)
+            let count: u64 = if a.n == 0u64 { 0u64 } else if a.n == 1u64 { length - from } else {
+                std.num.clamp(int_arg(mut s, a, 1u64, 0)?, 0, (length - from).to_i64()).to_u64()
+            }
+            let added: u64 = a.n.saturating_sub(2u64)
+            if length - count + added > MAX_ITEMS { fail error(mut s, "RangeError", "Invalid array length") }
+            let taken: Vec<Value> = Vec.new<Value>()
+            for i in from..from + count { taken.push(item_of(s, o, i)) }
+            let items: Vec<Value> = Vec.with_capacity<Value>(length - count + added)
+            for i in 0u64..from { items.push(item_of(s, o, i)) }
+            for i in 0u64..added { items.push(arg(s, a, i + 2u64)) }
+            for i in from + count..length { items.push(item_of(s, o, i)) }
+            replace_items(mut s, o, move items)
+            array_of(mut s, taken)?
+        }
+        "slice" => {
+            let from: u64 = from_end(int_arg(mut s, a, 0u64, 0)?, length)
+            let to: u64 = from_end(int_arg(mut s, a, 1u64, std.i64.MAX)?, length)
+            let out: Vec<Value> = Vec.new<Value>()
+            for i in from..std.num.max(from, to) { out.push(item_of(s, o, i)) }
+            array_of(mut s, out)?
+        }
+        "concat" => {
+            let out: Vec<Value> = Vec.new<Value>()
+            for i in 0u64..length { out.push(item_of(s, o, i)) }
+            for i in 0u64..a.n {
+                let more: Value = arg(s, a, i)
+                if more is .Obj(m) && kind_of(s, m) == ObjKind.Array {
+                    if out.len() + items_of(s, m) > MAX_ITEMS { fail error(mut s, "RangeError", "Invalid array length") }
+                    for k in 0u64..items_of(s, m) { out.push(item_of(s, m, k)) }
+                } else {
+                    out.push(more)
+                }
+            }
+            array_of(mut s, out)?
+        }
+        "join" => {
+            let between: pm_text.Text = if arg(s, a, 0u64) is .Undefined { pm_text.Text.from_str(",") }
+                else { text_arg(mut s, a, 0u64)? }
+            let out: pm_text.Text = pm_text.Text.new()
+            for i in 0u64..length {
+                if i > 0u64 { out.push(between) }
+                let item: Value = item_of(s, o, i)
+                if !nullish(item) { out.push(to_text(mut s, item, 1u64)?) }
+                if out.len() > MAX_TEXT { fail error(mut s, "RangeError", "Invalid string length") }
+            }
+            string_value(mut s, move out)
+        }
+        "indexOf" => {
+            let wanted: Value = arg(s, a, 0u64)
+            for i in from_end(int_arg(mut s, a, 1u64, 0)?, length)..length {
+                if same(mut s, item_of(s, o, i), wanted) { return number(i) }
+            }
+            Value.Num(-1.0)
+        }
+        "lastIndexOf" => {
+            let wanted: Value = arg(s, a, 0u64)
+            let i: u64 = length
+            while i > 0u64 {
+                i -= 1
+                if same(mut s, item_of(s, o, i), wanted) { return number(i) }
+            }
+            Value.Num(-1.0)
+        }
+        "includes" => {
+            // Unlike `===`, this finds NaN.
+            let wanted: Value = arg(s, a, 0u64)
+            let nan: bool = if wanted is .Num(x) { x != x } else { false }
+            for i in from_end(int_arg(mut s, a, 1u64, 0)?, length)..length {
+                let item: Value = item_of(s, o, i)
+                if nan {
+                    if item is .Num(y) && y != y { return Value.Bool(true) }
+                } else if same(mut s, item, wanted) {
+                    return Value.Bool(true)
+                }
+            }
+            Value.Bool(false)
+        }
+        "reverse" => {
+            let items: Vec<Value> = Vec.with_capacity<Value>(length)
+            for i in 0u64..length { items.push(item_of(s, o, length - 1 - i)) }
+            replace_items(mut s, o, move items)
+            this
+        }
+        "fill" => {
+            let v: Value = arg(s, a, 0u64)
+            let from: u64 = from_end(int_arg(mut s, a, 1u64, 0)?, length)
+            let to: u64 = from_end(int_arg(mut s, a, 2u64, std.i64.MAX)?, length)
+            for i in from..std.num.max(from, to) {
+                shade_write(mut s.heap, v, ITEM_WRITE)
+                s.heap.objects.at[high][low].items[i] = v
+            }
+            this
+        }
+        "at" => {
+            let i: i64 = int_arg(mut s, a, 0u64, 0)?
+            let at: i64 = if i < 0 { i.saturating_add(length.to_i64()) } else { i }
+            if at >= 0 && at < length.to_i64() { item_of(s, o, at.to_u64()) } else { Value.Undefined }
+        }
+        "keys" => {
+            let out: Vec<Value> = Vec.new<Value>()
+            for i in 0u64..length { out.push(number(i)) }
+            array_of(mut s, out)?
+        }
+        _ => Value.Undefined,
+    }
+}
+
+/// Gives an array other entries, some of which may have moved to places the collector has passed.
+priv fn replace_items(mut s: Script, o: u32, move items: Vec<Value>) {
+    for i in 0u64..items.len() { shade_write(mut s.heap, items[i], ITEM_WRITE) }
+    let high: u64 = o.to_u64() >> 10u64
+    let low: u64 = o.to_u64() & 1023u64
+    s.heap.objects.at[high][low].items = move items
+    moved_down(mut s.heap, o)
+}
+
+// ---------- Object, Number, String: functions on the constructors ----------
+
+/// The names of the properties of a value, as `Object.keys` has them.
+priv fn own_keys(mut s: Script, v: Value) -> Vec<Value> fails { Thrown } {
+    let out: Vec<Value> = Vec.new<Value>()
+    match v {
+        .Obj(o) => {
+            let kind: ObjKind = kind_of(s, o)
+            if kind == ObjKind.Array {
+                for i in 0u64..items_of(s, o) { out.push(text_value(mut s, "$i")) }
+            }
+            if kind == ObjKind.Array || kind == ObjKind.Plain || kind == ObjKind.Function {
+                for k in ordered_keys(mut s, o) { out.push(Value.Str(k)) }
+            } else if kind == ObjKind.Error {
+                // What the language sets on an error is not listed.
+                for k in ordered_keys(mut s, o) {
+                    let name: str = text_at(mut s, k).to_str()
+                    if name != "message" && name != "line" { out.push(Value.Str(k)) }
+                }
+            }
+        }
+        .Str(t) => {
+            for i in 0u64..text_length(s.heap, t) { out.push(text_value(mut s, "$i")) }
+        }
+        .Undefined | .Null => fail type_error(mut s, "Cannot convert undefined or null to object"),
+        _ => {}
+    }
+    out
+}
+
+priv fn object_function(mut s: Script, name: str, a: Args) -> Value fails { Thrown } {
+    let first: Value = arg(s, a, 0u64)
+    match name {
+        "keys" => {
+            let keys: Vec<Value> = own_keys(mut s, first)?
+            array_of(mut s, keys)?
+        }
+        "values" | "entries" => {
+            let out: Vec<Value> = Vec.new<Value>()
+            for key in own_keys(mut s, first)? {
+                let v: Value = get(mut s, first, key)?
+                if name == "values" {
+                    out.push(v)
+                } else {
+                    out.push(array_of(mut s, [key, v])?)
+                }
+            }
+            array_of(mut s, out)?
+        }
+        "fromEntries" => {
+            let made: u32 = new_object(mut s.heap, .Plain, 0u32)
+            for pair in listed(mut s, first)? {
+                if !(pair is .Obj(_)) { fail type_error(mut s, "Iterator value is not an entry object") }
+                let key: Value = get(mut s, pair, Value.Num(0.0))?
+                let v: Value = get(mut s, pair, Value.Num(1.0))?
+                let word: u32 = name_of(mut s, key)?
+                set_property(mut s.heap, made, word, v)
+            }
+            Value.Obj(made)
+        }
+        "assign" => {
+            let .Obj(into) = first else { fail type_error(mut s, "Cannot convert undefined or null to object") }
+            for i in 1u64..a.n {
+                let from: Value = arg(s, a, i)
+                if from is .Obj(m) && kind_of(s, m) == ObjKind.Error {
+                    for key in own_keys(mut s, from)? {
+                        let v: Value = get(mut s, from, key)?
+                        set(mut s, first, key, v)?
+                    }
+                } else if kind_of(s, into) != ObjKind.Plain && kind_of(s, into) != ObjKind.Function {
+                    for key in own_keys(mut s, from)? {
+                        let v: Value = get(mut s, from, key)?
+                        set(mut s, first, key, v)?
+                    }
+                } else {
+                    copy_properties(mut s, into, from, Vec.new<u32>())
+                }
+            }
+            first
+        }
+        "freeze" => first,
+        "isArray" => Value.Bool(if first is .Obj(o) { kind_of(s, o) == ObjKind.Array } else { false }),
+        "isInteger" => Value.Bool(if first is .Num(n) { std.f64.is_finite(n) && std.f64.trunc(n) == n } else { false }),
+        "isSafeInteger" => Value.Bool(if first is .Num(n) {
+            std.f64.is_finite(n) && std.f64.trunc(n) == n && std.f64.abs(n) <= 9007199254740991.0
+        } else { false }),
+        "isFinite" => Value.Bool(if first is .Num(n) { std.f64.is_finite(n) } else { false }),
+        "isNaN" => Value.Bool(if first is .Num(n) { n != n } else { false }),
+        "fromCharCode" | "fromCodePoint" => {
+            let out: pm_text.Text = pm_text.Text.new()
+            for i in 0u64..a.n {
+                let n: f64 = number_arg(mut s, a, i)?
+                if name == "fromCharCode" {
+                    out.push(pm_text.Text.from_unit(to_int32(n) & 0xFFFFu32))
+                } else {
+                    if !(n >= 0.0 && n <= 1114111.0 && std.f64.trunc(n) == n) {
+                        fail error(mut s, "RangeError", "Invalid code point")
+                    }
+                    out.push(pm_text.Text.from_code_point(n.to_u64().to_u32()))
+                }
+            }
+            string_value(mut s, move out)
+        }
+        _ => Value.Undefined,
+    }
+}
+
+/// What an array, a map, a set or a text goes over, as a list.
+priv fn listed(mut s: Script, v: Value) -> Vec<Value> fails { Thrown } {
+    let out: Vec<Value> = Vec.new<Value>()
+    if v is .Obj(o) {
+        let kind: ObjKind = kind_of(s, o)
+        if kind == ObjKind.Array {
+            for i in 0u64..items_of(s, o) { out.push(item_of(s, o, i)) }
+            return out
+        }
+        if kind == ObjKind.Map || kind == ObjKind.Set {
+            for i in 0u64..items_of(s, o) {
+                if !(item_of(s, o, i) is .Hole) { out.push(entry_at(mut s, o, i)?) }
+            }
+            return out
+        }
+    }
+    let array: u32 = new_object(mut s.heap, .Array, 0u32)
+    extend(mut s, array, v)?
+    for i in 0u64..items_of(s, array) { out.push(item_of(s, array, i)) }
+    out
+}
+
+// ---------- Map and Set ----------
+
+/// The table of a map or set. The keys lie in `items` and a map's values in `vals`, where the collector finds them. A deleted entry is `Hole`
+/// until the next tidying up. `seq` numbers the entries, so that a loop finds its place again after one.
+/// The object's `code` says which table is its own.
+pub struct Table {
+    pub index: Map<u64, u32>
+    pub seq: Vec<u32>
+    pub next: u32
+    pub live: u64
+}
+
+/// A key as a number: numbers as they are, the rest as bit patterns that no number has.
+priv fn key_of(mut s: Script, key: Value) -> u64 fails { Thrown } {
+    match key {
+        .Num(n) => {
+            if n != n { 0x7FF8_0000_0000_0000u64 } else if n == 0.0 { 0u64 } else { std.f64.to_bits(n) }
+        }
+        .Str(_) => 0xFFF9_0000_0000_0000u64 | name_of(mut s, key)?.to_u64(),
+        .Obj(o) => 0xFFFA_0000_0000_0000u64 | o.to_u64(),
+        .Null => 0xFFFB_0000_0000_0001u64,
+        .Bool(b) => if b { 0xFFFB_0000_0000_0003u64 } else { 0xFFFB_0000_0000_0002u64 },
+        _ => 0xFFFB_0000_0000_0000u64,
+    }
+}
+
+priv fn table_of(s: Script, o: u32) -> u64 {
+    s.heap.objects.at[o.to_u64() >> 10u64][o.to_u64() & 1023u64].code.to_u64()
+}
+
+/// The place of a key in `items`, or `NONE`.
+priv fn place_of_key(mut s: Script, o: u32, key: Value) -> u32 fails { Thrown } {
+    let k: u64 = key_of(mut s, key)?
+    let t: u64 = table_of(s, o)
+    s.heap.maps[t].index.lookup(k) ?? NONE
+}
+
+priv fn put_entry(mut s: Script, o: u32, key: Value, v: Value) fails { Thrown } {
+    let high: u64 = o.to_u64() >> 10u64
+    let low: u64 = o.to_u64() & 1023u64
+    let is_map: bool = kind_of(s, o) == ObjKind.Map
+    let at: u32 = place_of_key(mut s, o, key)?
+    if at != NONE {
+        if is_map {
+            shade_write(mut s.heap, v, PROPERTY_WRITE)
+            s.heap.objects.at[high][low].vals[at.to_u64()] = v
+        }
+        return
+    }
+    let t: u64 = table_of(s, o)
+    if s.heap.maps[t].live >= MAX_ITEMS { fail error(mut s, "RangeError", "Map maximum size exceeded") }
+    // A text is kept under its one name, and -0 as 0.
+    let kept: Value = if key is .Str(_) { Value.Str(name_of(mut s, key)?) }
+        else if key is .Num(n) && n == 0.0 { Value.Num(0.0) }
+        else { key }
+    let k: u64 = key_of(mut s, kept)?
+    let place: u32 = items_of(s, o).to_u32()
+    push_item(mut s.heap, o, kept)
+    if is_map {
+        shade_write(mut s.heap, v, PROPERTY_WRITE)
+        s.heap.bytes += VALUE_BYTES
+        s.heap.objects.at[high][low].vals.push(v)
+    }
+    s.heap.bytes += 24u64
+    s.heap.maps[t].index.insert(k, place)
+    s.heap.maps[t].seq.push(s.heap.maps[t].next)
+    s.heap.maps[t].next += 1
+    s.heap.maps[t].live += 1
+}
+
+priv fn delete_entry(mut s: Script, o: u32, key: Value) -> bool fails { Thrown } {
+    let at: u32 = place_of_key(mut s, o, key)?
+    if at == NONE { return false }
+    let high: u64 = o.to_u64() >> 10u64
+    let low: u64 = o.to_u64() & 1023u64
+    let t: u64 = table_of(s, o)
+    let k: u64 = key_of(mut s, key)?
+    let _ = s.heap.maps[t].index.remove(k)
+    s.heap.objects.at[high][low].items[at.to_u64()] = Value.Hole
+    if kind_of(s, o) == ObjKind.Map { s.heap.objects.at[high][low].vals[at.to_u64()] = Value.Undefined }
+    s.heap.maps[t].live -= 1
+    if items_of(s, o) - s.heap.maps[t].live > s.heap.maps[t].live + 32u64 { tidy(mut s, o) }
+    true
+}
+
+/// Takes the deleted entries out.
+priv fn tidy(mut s: Script, o: u32) {
+    let high: u64 = o.to_u64() >> 10u64
+    let low: u64 = o.to_u64() & 1023u64
+    let t: u64 = table_of(s, o)
+    let is_map: bool = kind_of(s, o) == ObjKind.Map
+    let items: Vec<Value> = Vec.new<Value>()
+    let vals: Vec<Value> = Vec.new<Value>()
+    let seq: Vec<u32> = Vec.new<u32>()
+    let index: Map<u64, u32> = Map.new<u64, u32>()
+    for i in 0u64..items_of(s, o) {
+        let key: Value = item_of(s, o, i)
+        if key is .Hole { continue }
+        let k: u64 = match key {
+            .Num(n) => if n != n { 0x7FF8_0000_0000_0000u64 } else if n == 0.0 { 0u64 } else { std.f64.to_bits(n) },
+            .Str(x) => 0xFFF9_0000_0000_0000u64 | x.to_u64(),
+            .Obj(x) => 0xFFFA_0000_0000_0000u64 | x.to_u64(),
+            .Null => 0xFFFB_0000_0000_0001u64,
+            .Bool(b) => if b { 0xFFFB_0000_0000_0003u64 } else { 0xFFFB_0000_0000_0002u64 },
+            _ => 0xFFFB_0000_0000_0000u64,
+        }
+        index.insert(k, items.len().to_u32())
+        seq.push(s.heap.maps[t].seq[i])
+        items.push(key)
+        if is_map { vals.push(s.heap.objects.at[high][low].vals[i]) }
+    }
+    s.heap.maps[t].index = move index
+    s.heap.maps[t].seq = move seq
+    s.heap.objects.at[high][low].items = move items
+    s.heap.objects.at[high][low].vals = move vals
+    moved_down(mut s.heap, o)
+}
+
+/// What a loop over a map or set gets for the entry in place `i`.
+priv fn entry_at(mut s: Script, o: u32, i: u64) -> Value fails { Thrown } {
+    let key: Value = item_of(s, o, i)
+    if kind_of(s, o) == ObjKind.Set { return key }
+    let v: Value = s.heap.objects.at[o.to_u64() >> 10u64][o.to_u64() & 1023u64].vals[i]
+    array_of(mut s, [key, v])?
+}
+
+/// The first entry numbered `from` or later: its place and number.
+priv fn next_entry(mut s: Script, o: u32, from: u32) -> Option<(u64, u32)> {
+    let t: u64 = table_of(s, o)
+    let a: u64 = 0u64
+    let b: u64 = s.heap.maps[t].seq.len()
+    while a < b {
+        let mid: u64 = (a + b) / 2u64
+        if s.heap.maps[t].seq[mid] < from { a = mid + 1u64 } else { b = mid }
+    }
+    while a < items_of(s, o) {
+        if !(item_of(s, o, a) is .Hole) { return .Some((a, s.heap.maps[t].seq[a])) }
+        a += 1
+    }
+    .None
+}
+
+priv fn new_collection(mut s: Script, kind: ObjKind, from: Value) -> Value fails { Thrown } {
+    let o: u32 = new_object(mut s.heap, kind, s.heap.maps.len().to_u32())
+    // The places of collections that are gone are taken again.
+    if (try s.heap.free_maps.pop()).ok() is .Some(at) {
+        s.heap.objects.at[o.to_u64() >> 10u64][o.to_u64() & 1023u64].code = at
+        s.heap.maps[at.to_u64()] = Table { index: Map.new<u64, u32>(), seq: Vec.new<u32>(), next: 0u32, live: 0u64 }
+    } else {
+        s.heap.maps.push(Table { index: Map.new<u64, u32>(), seq: Vec.new<u32>(), next: 0u32, live: 0u64 })
+    }
+    if !nullish(from) {
+        for item in listed(mut s, from)? {
+            if kind == ObjKind.Set {
+                put_entry(mut s, o, item, Value.Undefined)?
+            } else {
+                if !(item is .Obj(_)) { fail type_error(mut s, "Iterator value is not an entry object") }
+                let key: Value = get(mut s, item, Value.Num(0.0))?
+                let v: Value = get(mut s, item, Value.Num(1.0))?
+                put_entry(mut s, o, key, v)?
+            }
+        }
+    }
+    Value.Obj(o)
+}
+
+priv fn map_method(mut s: Script, name: str, this: Value, a: Args) -> Value fails { Thrown } {
+    let .Obj(o) = this else { fail type_error(mut s, "$name of something that is no map or set") }
+    let kind: ObjKind = kind_of(s, o)
+    if kind != ObjKind.Map && kind != ObjKind.Set {
+        fail type_error(mut s, "$name of something that is no map or set")
+    }
+    let high: u64 = o.to_u64() >> 10u64
+    let low: u64 = o.to_u64() & 1023u64
+    let key: Value = arg(s, a, 0u64)
+    match name {
+        "get" => {
+            let at: u32 = place_of_key(mut s, o, key)?
+            if at == NONE { Value.Undefined } else { s.heap.objects.at[high][low].vals[at.to_u64()] }
+        }
+        "set" => {
+            put_entry(mut s, o, key, arg(s, a, 1u64))?
+            this
+        }
+        "add" => {
+            put_entry(mut s, o, key, Value.Undefined)?
+            this
+        }
+        "has" => Value.Bool(place_of_key(mut s, o, key)? != NONE),
+        "delete" => Value.Bool(delete_entry(mut s, o, key)?),
+        "clear" => {
+            let t: u64 = table_of(s, o)
+            s.heap.maps[t].index = Map.new<u64, u32>()
+            s.heap.maps[t].seq = Vec.new<u32>()
+            s.heap.maps[t].live = 0u64
+            s.heap.objects.at[high][low].items.clear()
+            s.heap.objects.at[high][low].vals.clear()
+            Value.Undefined
+        }
+        // These are lists of what is there now, not iterators.
+        _ => {
+            let out: Vec<Value> = Vec.new<Value>()
+            for i in 0u64..items_of(s, o) {
+                let k: Value = item_of(s, o, i)
+                if k is .Hole { continue }
+                let v: Value = if kind == ObjKind.Map { s.heap.objects.at[high][low].vals[i] } else { k }
+                if name == "keys" { out.push(k) }
+                else if name == "values" { out.push(v) }
+                else { out.push(array_of(mut s, [k, v])?) }
+            }
+            array_of(mut s, out)?
+        }
+    }
+}

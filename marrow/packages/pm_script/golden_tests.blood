@@ -84,6 +84,8 @@ priv fn play_golden(code: str) -> str needs { pm_host.Engine } fails { pm_host.L
 priv fn golden_run(code: str, limits: Limits, files: Vec<(str, str)>) -> str {
     let e: State = State.new()
     e.limits = limits
+    // Any day: the programs only ask whether it is a recent one.
+    set_unix_time(mut e, 1800000000000.0)
     for i in 0u64..files.len() {
         let (path, text) = files[i]
         set_source(mut e, path, text)
@@ -191,6 +193,23 @@ priv fn hand_over(mut e: State, folder: str, under: str, mut names: Vec<str>) ne
         set_source(mut e, path, code)
         names.push(path)
     }
+}
+
+test "the library's prelude is the Rust engine's" {
+    provide { std.sys.Host } {
+        let there: str = std.sys.Fs.read_text("native/src/prelude.js") ?? std.sys.Fs.read_text("../native/src/prelude.js")
+            ?? std.sys.Fs.read_text("../../../native/src/prelude.js")?
+        assert without_returns(there) == without_returns(RUST_PRELUDE.clone()).trim_start()
+    }
+}
+
+priv fn without_returns(s: str) -> str {
+    let out: str = ""
+    for line in s.lines() {
+        out.push(line.trim_end())
+        out.push("\n")
+    }
+    out
 }
 
 test "every bundled script and live test loads" {

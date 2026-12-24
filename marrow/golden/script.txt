@@ -58,6 +58,133 @@ n 2
 1
 inside
 exit true null
+=== lib_array
+[10,2,8,2,6] [5,4,3] 5 2
+true true 14 n51413
+[1,1,3,4,5] [5,4,3,1,1] [1,2,9,10,null]
+true 1 3 -1 true -1
+5,1,4,1,3 5-1-4-1-3 1,,,2,3 3 undefined
+[1,4] [1,3] [5,1,4,1,3,1,2,[3]] 5
+[2,3] [1,"x","y",4] [] [1,"x","y",4] [5] [1,"x","y",4]
+1 4 4 ["y","x",8,7] ["y","x",8,7] undefined undefined
+[1,2,3,4] [1,2,[3]] [1,10,2,20]
+[0,1,4] ["h","😀"] true false
+[2,1,3] [0,0,0] 2 [[0,1],[1,2]]
+cba
+true 500 0 502
+49 ["1","2","3"] ["1","a"] [3,4]
+TypeError Array.reduce of an empty array with no initial value.
+TypeError
+1,2 1,2 Error: x 5 ok
+exit true null
+=== lib_json
+{"2":"two","a":1,"b":[true,null,null,"x\n\"\u0001"],"c":{"d":0,"e":null}}
+{
+  "2": "two",
+  "a": 1,
+  "b": [
+    true,
+    null,
+    null,
+    "x\n\"\u0001"
+  ],
+  "c": {
+    "d": 0,
+    "e": null
+  }
+}
+[
+	1,
+	[
+		2,
+		{}
+	],
+	[]
+]
+"Ã©â‚¬" undefined null 1e+21 {}
+{"at":"in at"} {"a":1,"c":{"d":0}}
+{"2":"two","a":2,"b":[true,null,null,"x\n\"\u0001"],"c":{"d":0,"e":null}}
+{"1":true,"b":3,"a":[2,{"c":null}],"u":"é"} ["1","b","a","u"]
+[2,3,4] 5 s
+SyntaxError
+[{"x":1},{"x":1}]
+exit true null
+=== lib_map
+10 undefined true 3 [["a",10],["b",2],["c",3]] ["a","b","c"] [10,2,3] [["a",10],["b",2],["c",3]]
+true false 2 false
+a 10
+c 3
+a=10
+c=3
+one text obj undefined null undef t nan zero 8
+4 true false [1,2,3,"a"] [1,2,3,"a"] [1,2,3,"a"]
+5 true [2,3,"a",4]
+1 [200]
+52 52
+500 999 undefined ["k1","k3","k5"]
+0 [] true true false true object
+2 {"a":10,"c":3} 4
+exit true null
+=== lib_object
+["2","10","b","a","nested"] [1,[2]] [["p",1],["q",2]]
+2
+10
+b
+a
+nested
+{"2":"two","10":"ten","b":2,"a":1,"nested":{"x":[1,{"y":null}]}}
+{"k":1,"j":2} {"a":2,"b":1}
+["0","1"] [["0","h"],["1","i"]] {"z":1}
+null null 1 null -2 -1
+3 -2 0 null 3 -1 -4
+5 3 0.7853981633974483 1 1 4 1024
+3 3 1 1 3 true
+true number
+exit true null
+=== lib_prelude
+4 null
+true true function function function function
+20
+exit true null
+=== lib_promise
+["a","b","c"]
+fast
+[] 5 [{"status":"fulfilled","value":1},{"status":"rejected","reason":"no"}]
+6
+bad
+finally
+kept
+TypeError first true
+followed
+before
+then runs
+exit true 11.0
+=== lib_regex
+true false 12 ["12","3"] null null
+12 oak_log 12 oak_log 5 oak_log 3 true
+12 oak_log 5 15
+3 stick 17 24
+["12@5","3@17"] 8 -1
+true true a gi /x\/y/g
+["a","1","b","2","c","3",""] baa Smith, John
+true
+true
+true
+SyntaxError
+exit true null
+=== lib_string
+Oak Log, oak_log;  x Oak Log, oak_log;  x    Oak Log, oak_log;  x|   oak log, oak_log;  x    OAK LOG, OAK_LOG;  X 
+true true true 7 16 -1
+Oak  x  Oak x O 79 79
+["a","b","","c"] ["a","b","c"] ["a b"] ["a","b","c"] ["a","b"]
+007 7--| ababab ab1 b undefined 3
+a+b-c a+b+c a[b][c] abbc
+a2b3 x1x_yy $1$1
+3.14 2 ff -7.5 null 1,2 [object Object]
+12 0 1000 42 255 3.5 26
+true false false true true
+Hi function ÃŸ
+exit true null
 === loops
 a.b.c.
 123456

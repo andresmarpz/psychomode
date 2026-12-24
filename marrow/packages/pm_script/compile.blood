@@ -124,6 +124,8 @@ pub struct Code {
     /// The last parameter takes all arguments from its place on.
     pub rest: bool
     pub is_generator: bool
+    /// Part of the library, whose lines a script is not told.
+    pub inner: bool
     /// For a call of something with a name: the instruction, and the name as written.
     pub called: Map<u32, str>
 }
@@ -177,6 +179,8 @@ struct Compiler {
     frames: Vec<Frame>
     line: u32
     caches: u32
+    /// Set while a part of the library is compiled.
+    inner: bool
 }
 
 priv fn top(c: Compiler) -> u64 { c.frames.len() - 1 }
@@ -1152,11 +1156,13 @@ priv fn statement(mut c: Compiler, t: Tree, mut h: Heap, node: u32) fails { Load
         .Module => {
             // What a file declares at its top lives as long as the script, so nothing is given back.
             let body: u32 = t.nodes[at].a
+            c.inner = t.nodes[at].text.starts_with("%")
             reserve_statements(mut c, t, body)?
             define_functions(mut c, t, mut h, body)?
             for i in 0u64..t.nodes[body.to_u64()].list.len() {
                 statement(mut c, t, mut h, t.nodes[body.to_u64()].list[i])?
             }
+            c.inner = false
             return
         }
         .Declare => declare_values(mut c, t, mut h, node)?,
@@ -1435,7 +1441,7 @@ priv fn function(mut c: Compiler, t: Tree, mut h: Heap, node: u32) -> u32 fails 
         func: node,
         code: Code {
             ops: Vec.new<Op>(), lines: Vec.new<u32>(), constants: Vec.new<Value>(), preset: Vec.new<Value>(),
-            captures: Vec.new<Capture>(), called: Map.new<u32, str>(),
+            captures: Vec.new<Capture>(), called: Map.new<u32, str>(), inner: c.inner,
             registers: 0u32, parameters: t.nodes[at].list.len().to_u32(), is_async: t.nodes[at].op.starts_with("async"),
             rest: false, is_generator: t.nodes[at].op.starts_with("generator"),
         },
@@ -1510,7 +1516,7 @@ pub fn compile(name: str, source: str, sources: Map<str, str>, mut h: Heap) -> P
     let t: Tree = parse(name, source, sources)?
     let names: Names = resolve_names(t)?
     let c: Compiler = Compiler {
-        names: move names, codes: Vec.new<Code>(), frames: Vec.new<Frame>(), line: 1u32, caches: 0u32,
+        names: move names, codes: Vec.new<Code>(), frames: Vec.new<Frame>(), line: 1u32, caches: 0u32, inner: false,
     }
     let _ = function(mut c, t, mut h, t.root)?
     Program { codes: std.mem.take(mut c.codes), caches: c.caches }

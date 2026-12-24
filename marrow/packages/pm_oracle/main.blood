@@ -187,6 +187,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         } else {
             let engine: pm_script.State = pm_script.State.new()
             hand_over(mut engine, args[2u64])?
+            pm_script.set_unix_time(mut engine, 1800000000000.0)
             let state: std.sync.Mutex<pm_script.State> = std.sync.Mutex.new(move engine)
             let status: u8 = ours(state, args[2u64], files, golden)
             let after: pm_script.State = std.sync.Mutex.into_inner(move state)

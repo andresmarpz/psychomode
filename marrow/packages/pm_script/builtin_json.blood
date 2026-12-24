@@ -1,0 +1,132 @@
+namespace pm_script
+
+//! `JSON`, on `pm_text`. A replacer, a reviver and `toJSON` are the script's own functions, so the part that calls
+//! them is in `prelude.blood`; `__stringify` answers `null` when it meets a `toJSON`, and is then asked again with
+//! what the script made of the value.
+
+priv enum Written {
+    Done
+    /// A value that JSON leaves out: `undefined` or a function.
+    Skipped
+    /// There is a `toJSON` to call first.
+    Ask
+}
+
+priv fn left_out(s: Script, v: Value) -> bool {
+    match v {
+        .Undefined | .Hole | .Cell(_) | .Co(_) => true,
+        .Obj(o) => {
+            let kind: ObjKind = kind_of(s, o)
+            kind == ObjKind.Function || kind == ObjKind.Native || kind == ObjKind.Host
+        }
+        _ => false,
+    }
+}
+
+priv fn write_json(mut s: Script, v: Value, mut w: pm_text.JsonWriter, mut open: Vec<u32>) -> Written
+    fails { Thrown, pm_text.JsonError } {
+    match v {
+        .Null => w.null()?,
+        .Bool(b) => w.boolean(b)?,
+        .Num(n) => w.number(n)?,
+        .Str(t) => w.string(text_at(mut s, t))?,
+        .Obj(o) => {
+            if left_out(s, v) { return .Skipped }
+            let kind: ObjKind = kind_of(s, o)
+            let word: u32 = intern(mut s.heap, "toJSON")
+            if kind == ObjKind.Plain && find_up(mut s, o, word) is .Obj(_) { return .Ask }
+            for i in 0u64..open.len() {
+                if open[i] == o { fail type_error(mut s, "Converting circular structure to JSON") }
+            }
+            open.push(o)
+            if kind == ObjKind.Array {
+                w.begin_array()?
+                for i in 0u64..items_of(s, o) {
+                    let written: Written = write_json(mut s, item_of(s, o, i), mut w, mut open)?
+                    if written is .Skipped { w.null()? }
+                    if written is .Ask { return .Ask }
+                }
+            } else {
+                w.begin_object()?
+                for key in own_keys(mut s, v)? {
+                    let x: Value = get(mut s, v, key)?
+                    if left_out(s, x) { continue }
+                    if key is .Str(k) { w.key(text_at(mut s, k))? }
+                    if write_json(mut s, x, mut w, mut open)? is .Ask { return .Ask }
+                }
+            }
+            w.end()
+            let _ = (try open.pop()).ok()
+        }
+        _ => return .Skipped,
+    }
+    .Done
+}
+
+/// `JSON.stringify(value, undefined, space)`.
+priv fn stringify(mut s: Script, v: Value, space: Value) -> Value fails { Thrown } {
+    let indent: pm_text.Text = match space {
+        .Num(n) => pm_text.json_spaces(n.to_i64()),
+        .Str(t) => text_at(mut s, t),
+        _ => pm_text.Text.new(),
+    }
+    let w: pm_text.JsonWriter = pm_text.JsonWriter.new(indent)
+    let open: Vec<u32> = Vec.new<u32>()
+    let written: Written = try {
+        write_json(mut s, v, mut w, mut open)?
+    } catch {
+        pm_text.JsonError.TooDeep => fail error(mut s, "RangeError", "the value is nested too deeply"),
+        pm_text.JsonError.TooLong => fail error(mut s, "RangeError", "Invalid string length"),
+        pm_text.JsonError.Syntax { .. } => fail error(mut s, "SyntaxError", "the value can't be written"),
+        Thrown { value } => fail Thrown { value },
+    }
+    match written {
+        .Skipped => Value.Undefined,
+        .Ask => Value.Null,
+        .Done => string_value(mut s, w.out.clone()),
+    }
+}
+
+priv fn parse_json(mut s: Script, a: Args) -> Value fails { Thrown } {
+    let t: pm_text.Text = text_arg(mut s, a, 0u64)?
+    let nodes: Vec<pm_text.JsonNode> = try {
+        pm_text.json_read(t)?
+    } catch {
+        pm_text.JsonError.Syntax { at } => {
+            let where_at: str = "$at"
+            fail error(mut s, "SyntaxError", "Unexpected token in JSON at position $where_at")
+        }
+        pm_text.JsonError.TooDeep => fail error(mut s, "RangeError", "the JSON is nested too deeply"),
+        pm_text.JsonError.TooLong => fail error(mut s, "RangeError", "Invalid string length"),
+    }
+    json_value(mut s, nodes, 0u64)?
+}
+
+priv fn json_value(mut s: Script, nodes: Vec<pm_text.JsonNode>, at: u64) -> Value fails { Thrown } {
+    match nodes[at].kind {
+        .Null => Value.Null,
+        .Bool(b) => Value.Bool(b),
+        .Number(n) => Value.Num(n),
+        .Text(t) => string_value(mut s, t.clone()),
+        .Array(count) => {
+            let array: u32 = new_object(mut s.heap, .Array, 0u32)
+            let next: u64 = at + 1u64
+            for _ in 0u64..count {
+                push_item(mut s.heap, array, json_value(mut s, nodes, next)?)
+                next = nodes[next].end
+            }
+            Value.Obj(array)
+        }
+        .Object(count) => {
+            let object: u32 = new_object(mut s.heap, .Plain, 0u32)
+            let next: u64 = at + 1u64
+            for _ in 0u64..count {
+                let name: u32 = intern_string(mut s.heap, nodes[next].key.clone())
+                let v: Value = json_value(mut s, nodes, next)?
+                set_property(mut s.heap, object, name, v)
+                next = nodes[next].end
+            }
+            Value.Obj(object)
+        }
+    }
+}

@@ -72,14 +72,6 @@ pub fn too_deep(v: pm_host.Value, depth: u64) -> bool {
     }
 }
 
-/// The name of property `i` of an object.
-priv fn key_name(mut s: Script, o: u32, i: u64) -> str {
-    let high: u64 = o.to_u64() >> 10u64
-    let at: u64 = o.to_u64() & 1023u64
-    let name: u32 = s.heap.objects.at[high][at].keys[i]
-    text_at(mut s, name).to_str()
-}
-
 /// A script's value for the mod. A function, `undefined` in an object's property, is left out.
 pub fn to_wire(mut s: Script, v: Value, depth: u64) -> pm_host.Value fails { Thrown } {
     if depth > 200 {
@@ -102,12 +94,13 @@ pub fn to_wire(mut s: Script, v: Value, depth: u64) -> pm_host.Value fails { Thr
                     items.push(to_wire(mut s, x, depth + 1u64)?)
                 }
                 pm_host.Value.List(move items)
-            } else if kind == ObjKind.Plain {
+            } else if kind == ObjKind.Plain || kind == ObjKind.Map || kind == ObjKind.Set || kind == ObjKind.RegExp {
                 let fields: Vec<pm_host.Field> = Vec.new<pm_host.Field>()
-                for i in 0u64..s.heap.objects.at[high][at].keys.len() {
-                    let x: Value = s.heap.objects.at[high][at].vals[i]
-                    if x is .Undefined { continue }
-                    let key: str = key_name(mut s, o, i)
+                let keys: Vec<u32> = if kind == ObjKind.Plain { ordered_keys(mut s, o) } else { Vec.new<u32>() }
+                for name in keys {
+                    let x: Value = own(s, o, name)
+                    if left_out(s, x) { continue }
+                    let key: str = text_at(mut s, name).to_str()
                     let value: pm_host.Value = to_wire(mut s, x, depth + 1u64)?
                     fields.push(pm_host.Field { key: move key, value: move value })
                 }
@@ -148,12 +141,14 @@ priv fn push_json(mut s: Script, v: Value, mut out: str, depth: u64) fails { Thr
             } else {
                 out.push("{")
                 let first: bool = true
-                for i in 0u64..s.heap.objects.at[high][at].keys.len() {
-                    let x: Value = s.heap.objects.at[high][at].vals[i]
-                    if x is .Undefined { continue }
+                let keys: Vec<u32> = if kind == ObjKind.Plain || kind == ObjKind.Function { ordered_keys(mut s, o) }
+                    else { Vec.new<u32>() }
+                for name in keys {
+                    let x: Value = own(s, o, name)
+                    if left_out(s, x) { continue }
                     if !first { out.push(",") }
                     first = false
-                    push_json_text(mut out, key_name(mut s, o, i))
+                    push_json_text(mut out, text_at(mut s, name).to_str())
                     out.push(":")
                     push_json(mut s, x, mut out, depth + 1u64)?
                 }

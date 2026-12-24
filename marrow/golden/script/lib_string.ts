@@ -1,0 +1,12 @@
+const s = '  Oak Log, oak_log;  x '
+console.log(s.trim(), s.trimStart(), s.trimEnd() + '|', s.toLowerCase(), s.toUpperCase())
+console.log(s.startsWith('  O'), s.endsWith('x '), s.includes('Log'), s.indexOf('o'), s.lastIndexOf('o'), s.indexOf('zz'))
+console.log(s.slice(2, 5), s.slice(-3), s.substring(5, 2), s.at(-2), s.charAt(2), s.charCodeAt(2), s.codePointAt(2))
+console.log('a,b,,c'.split(','), 'abc'.split(''), 'a b'.split(), 'a1b22c'.split(/\d+/), 'a,b,c'.split(',', 2))
+console.log('7'.padStart(3, '0'), '7'.padEnd(3, '-') + '|', 'ab'.repeat(3), 'a'.concat('b', 1), 'abc'[1], 'abc'[9], 'abc'.length)
+console.log('a-b-c'.replace('-', '+'), 'a-b-c'.replaceAll('-', '+'), 'a-b-c'.replace(/-(\w)/g, '[$1]'), 'abc'.replace('b', '$&$&'))
+console.log('a1b2'.replace(/\d/g, (d) => String(+d + 1)), 'x_y'.replace('_', (m, at, all) => at + all), 'aa'.replaceAll('a', () => '$1'))
+console.log((3.14159).toFixed(2), (2).toFixed(0), (255).toString(16), (-7.5).toString(), String(null), String([1, [2]]), `${{}}`)
+console.log(Number(' 12 '), Number(''), Number('1e3'), parseInt('42px'), parseInt('ff', 16), parseFloat('3.5m'), +'0x1A')
+console.log(Number.isInteger(3), Number.isInteger(3.5), Number.isFinite('3'), isNaN('a'), isFinite('5'))
+console.log(String.fromCharCode(72, 105), typeof 'a'.trim, 'ÃŸ'.toUpperCase())

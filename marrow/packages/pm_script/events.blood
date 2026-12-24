@@ -1,0 +1,64 @@
+namespace pm_script
+
+//! Events from the mod: a script says which types it waits for (`__listen`), and takes what has come (`__next`).
+
+/// The most events of one type kept for a script that is busy; older ones go first, as in the Rust engine.
+const EVENT_QUEUE: u64 = 512
+
+pub struct Listener {
+    pub name: str
+    pub queue: Vec<pm_host.Value>
+    /// The promise of the `__next` that waits, or `NONE`.
+    pub waiter: u32
+}
+
+priv fn listener(mut s: Script, name: str) -> u64 {
+    for i in 0u64..s.listeners.len() {
+        if s.listeners[i].name == name { return i }
+    }
+    s.listeners.push(Listener { name: name.clone(), queue: Vec.new<pm_host.Value>(), waiter: NONE })
+    s.listeners.len() - 1u64
+}
+
+/// Gives what has come to whoever waits for it.
+priv fn flush(mut s: Script, at: u64) {
+    if s.listeners[at].waiter == NONE || s.listeners[at].queue.len() == 0u64 { return }
+    let array: u32 = new_object(mut s.heap, .Array, 0u32)
+    let queue: Vec<pm_host.Value> = std.mem.take(mut s.listeners[at].queue)
+    for value in queue {
+        let v: Value = from_wire(mut s.heap, value, 0u64)
+        push_item(mut s.heap, array, v)
+    }
+    let p: u32 = s.listeners[at].waiter
+    s.listeners[at].waiter = NONE
+    fulfil(mut s, p, Value.Obj(array))
+}
+
+priv fn next_events(mut s: Script, name: str) -> Value {
+    let at: u64 = listener(mut s, name)
+    let p: u32 = new_promise(mut s)
+    s.listeners[at].waiter = p
+    flush(mut s, at)
+    Value.Obj(p)
+}
+
+/// Whether the script listens for this type.
+pub fn listens(s: Script, name: str) -> bool {
+    for i in 0u64..s.listeners.len() {
+        if s.listeners[i].name == name { return true }
+    }
+    false
+}
+
+/// An event of a type the script listens for.
+pub fn take_event(mut s: Script, name: str, value: pm_host.Value) {
+    for i in 0u64..s.listeners.len() {
+        if s.listeners[i].name != name { continue }
+        if s.listeners[i].queue.len() >= EVENT_QUEUE {
+            let _ = (try s.listeners[i].queue.remove(0u64)).ok()
+        }
+        s.listeners[i].queue.push(value.clone())
+        flush(mut s, i)
+        return
+    }
+}

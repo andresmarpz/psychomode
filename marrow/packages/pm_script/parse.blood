@@ -1566,7 +1566,20 @@ pub fn parse(name: str, source: str, sources: Map<str, str>) -> Tree fails { Loa
     let root: u32 = node(mut p, .Function, 1u32)
     p.nodes[root.to_u64()].op = "async arrow"
     let body: u32 = node(mut p, .Block, 1u32)
-    let _ = read_module(mut p, name, source, sources)?
+    let none: Map<str, str> = Map.new<str, str>()
+    let _ = read_module(mut p, "%library", LIBRARY, none)?
+    let prelude: str = "const __made = (() => {"
+    prelude.push(RUST_PRELUDE)
+    prelude.push("\n})()\n__globals(__made)\n")
+    let _ = read_module(mut p, "%prelude", prelude, none)?
+    let entry: u32 = read_module(mut p, name, source, sources)?
+    // As the Rust engine: the value of a script's last expression is what it gives back.
+    let of_entry: u64 = p.nodes[entry.to_u64()].a.to_u64()
+    let count: u64 = p.nodes[of_entry].list.len()
+    if count > 0u64 {
+        let last: u64 = p.nodes[of_entry].list[count - 1u64].to_u64()
+        if p.nodes[last].kind == Kind.ExpressionStatement { p.nodes[last].kind = .Return }
+    }
     p.nodes[body.to_u64()].list = std.mem.take(mut p.modules)
     p.nodes[root.to_u64()].a = body
     Tree { nodes: std.mem.take(mut p.nodes), root, types: std.mem.take(mut p.types) }

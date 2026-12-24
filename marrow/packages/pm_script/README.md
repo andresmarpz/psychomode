@@ -1,5 +1,9 @@
 # pm_script
 
+> **Stopgap, frozen. Do not extend it.** It is to be replaced by the official PsychoScript engine in Blood (`blood/` of
+> [anomalyco/psychoscript](https://github.com/anomalyco/psychoscript)). What is written below about what is missing
+> is from before the library was started.
+
 The script engine in Blood, with no native code. It is a layer of `pm_host.Engine` (`pm_script.Engine.Blood(state)`);
 the mod keeps the `pm_script.State` in a mutex between hooks.
 

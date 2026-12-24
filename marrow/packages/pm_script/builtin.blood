@@ -1,0 +1,409 @@
+namespace pm_script
+
+//! The functions of the language's library that the engine does itself: their names, where they hang, and the way to
+//! each. What takes a function (`map`, `sort`, `then`) is written in the script language, in `prelude.blood`.
+
+/// A native's code is the number of its group and its place in the group's names.
+const GROUP: u32 = 256u32
+const GLOBAL_GROUP: u32 = 1u32
+const ARRAY_GROUP: u32 = 2u32
+const STRING_GROUP: u32 = 3u32
+const NUMBER_GROUP: u32 = 4u32
+const MATH_GROUP: u32 = 5u32
+const OBJECT_GROUP: u32 = 6u32
+const MAP_GROUP: u32 = 7u32
+const REGEX_GROUP: u32 = 8u32
+
+const GLOBAL_NAMES: [str; 28] = [
+    "Number", "String", "Boolean", "Array", "Map", "Set", "RegExp", "parseInt", "parseFloat", "isNaN", "isFinite",
+    "frame", "forever", "__listen", "__next", "__methods", "__global", "__globals", "__pending", "__resolvers",
+    "__resolve", "__reject", "__stringify", "__parse", "__now", "__matches", "__replaceText", "__isRegExp",
+]
+const ARRAY_NAMES: [str; 14] = [
+    "pop", "shift", "unshift", "splice", "slice", "concat", "join", "indexOf", "lastIndexOf", "includes", "reverse",
+    "fill", "at", "keys",
+]
+const STRING_NAMES: [str; 25] = [
+    "startsWith", "endsWith", "includes", "indexOf", "lastIndexOf", "slice", "substring", "at", "charAt",
+    "charCodeAt", "codePointAt", "split", "trim", "trimStart", "trimEnd", "toLowerCase", "toUpperCase", "padStart",
+    "padEnd", "repeat", "concat", "match", "matchAll", "search", "toString",
+]
+const NUMBER_NAMES: [str; 2] = ["toFixed", "toString"]
+const MATH_NAMES: [str; 27] = [
+    "floor", "ceil", "round", "abs", "min", "max", "sqrt", "pow", "hypot", "atan2", "sin", "cos", "tan", "asin",
+    "acos", "atan", "sign", "trunc", "log", "log2", "log10", "exp", "cbrt", "random", "fround",
+    "imul", "clz32",
+]
+/// `keys` to `isArray` are on `Object`, `Array` and `Number`, as `register` puts them.
+const OBJECT_NAMES: [str; 13] = [
+    "keys", "values", "entries", "fromEntries", "assign", "freeze", "isArray", "isInteger", "isFinite", "isNaN",
+    "isSafeInteger", "fromCharCode", "fromCodePoint",
+]
+const MAP_NAMES: [str; 9] = ["get", "set", "has", "delete", "clear", "add", "keys", "values", "entries"]
+const REGEX_NAMES: [str; 3] = ["test", "exec", "toString"]
+
+/// The tables of methods, in the order `__methods` counts them.
+const ARRAY_TABLE: u64 = 0
+const STRING_TABLE: u64 = 1
+const NUMBER_TABLE: u64 = 2
+const MAP_TABLE: u64 = 3
+const SET_TABLE: u64 = 4
+const PROMISE_TABLE: u64 = 5
+const REGEX_TABLE: u64 = 6
+const GENERATOR_TABLE: u64 = 7
+const TABLES: u64 = 8
+
+priv fn native_of(mut s: Script, group: u32, name: str) -> u32 {
+    let index: u32 = 0u32
+    if group == GLOBAL_GROUP { index = place_in(GLOBAL_NAMES, name) }
+    else if group == ARRAY_GROUP { index = place_in(ARRAY_NAMES, name) }
+    else if group == STRING_GROUP { index = place_in(STRING_NAMES, name) }
+    else if group == NUMBER_GROUP { index = place_in(NUMBER_NAMES, name) }
+    else if group == MATH_GROUP { index = place_in(MATH_NAMES, name) }
+    else if group == OBJECT_GROUP { index = place_in(OBJECT_NAMES, name) }
+    else if group == MAP_GROUP { index = place_in(MAP_NAMES, name) }
+    else { index = place_in(REGEX_NAMES, name) }
+    new_object(mut s.heap, .Native, group * GROUP + index)
+}
+
+priv fn place_in(names: [str], name: str) -> u32 {
+    for i in 0u64..names.len() {
+        if names[i] == name { return i.to_u32() }
+    }
+    std.u32.MAX
+}
+
+priv fn hang(mut s: Script, on: u32, name: str, group: u32, of_name: str) {
+    let f: u32 = native_of(mut s, group, of_name)
+    define(mut s, on, name, Value.Obj(f))
+}
+
+priv fn plain_global(mut s: Script, name: str) -> u32 {
+    let o: u32 = new_object(mut s.heap, .Plain, 0u32)
+    define(mut s, s.globals, name, Value.Obj(o))
+    o
+}
+
+/// Puts the library's objects and methods into a new script.
+priv fn register(mut s: Script) {
+    for _ in 0u64..TABLES { s.tables.push(new_object(mut s.heap, .Plain, 0u32)) }
+    s.array_methods = s.tables[ARRAY_TABLE]
+    s.generator_methods = s.tables[GENERATOR_TABLE]
+    for name in ARRAY_NAMES { hang(mut s, s.tables[ARRAY_TABLE], name, ARRAY_GROUP, name) }
+    for name in STRING_NAMES { hang(mut s, s.tables[STRING_TABLE], name, STRING_GROUP, name) }
+    for name in NUMBER_NAMES { hang(mut s, s.tables[NUMBER_TABLE], name, NUMBER_GROUP, name) }
+    for name in ["get", "set", "has", "delete", "clear", "keys", "values", "entries"] {
+        hang(mut s, s.tables[MAP_TABLE], name, MAP_GROUP, name)
+    }
+    for name in ["add", "has", "delete", "clear", "values", "entries"] {
+        hang(mut s, s.tables[SET_TABLE], name, MAP_GROUP, name)
+    }
+    hang(mut s, s.tables[SET_TABLE], "keys", MAP_GROUP, "values")
+    for name in REGEX_NAMES { hang(mut s, s.tables[REGEX_TABLE], name, REGEX_GROUP, name) }
+    for name in GLOBAL_NAMES { hang(mut s, s.globals, name, GLOBAL_GROUP, name) }
+
+    let math: u32 = plain_global(mut s, "Math")
+    for name in MATH_NAMES { hang(mut s, math, name, MATH_GROUP, name) }
+    define(mut s, math, "PI", Value.Num(std.f64.PI))
+    define(mut s, math, "E", Value.Num(2.718281828459045))
+    define(mut s, math, "SQRT2", Value.Num(1.4142135623730951))
+    define(mut s, math, "LN2", Value.Num(0.6931471805599453))
+    define(mut s, math, "LN10", Value.Num(2.302585092994046))
+
+    let object: u32 = plain_global(mut s, "Object")
+    for name in ["keys", "values", "entries", "fromEntries", "assign", "freeze"] {
+        hang(mut s, object, name, OBJECT_GROUP, name)
+    }
+    let array: u32 = global_object(mut s, "Array")
+    hang(mut s, array, "isArray", OBJECT_GROUP, "isArray")
+    let number: u32 = global_object(mut s, "Number")
+    for name in ["isInteger", "isFinite", "isNaN", "isSafeInteger"] { hang(mut s, number, name, OBJECT_GROUP, name) }
+    for (name, of_global) in [("parseFloat", "parseFloat"), ("parseInt", "parseInt")] {
+        hang(mut s, number, name, GLOBAL_GROUP, of_global)
+    }
+    define(mut s, number, "MAX_SAFE_INTEGER", Value.Num(9007199254740991.0))
+    define(mut s, number, "MIN_SAFE_INTEGER", Value.Num(-9007199254740991.0))
+    define(mut s, number, "EPSILON", Value.Num(2.220446049250313e-16))
+    let string: u32 = global_object(mut s, "String")
+    hang(mut s, string, "fromCharCode", OBJECT_GROUP, "fromCharCode")
+    hang(mut s, string, "fromCodePoint", OBJECT_GROUP, "fromCodePoint")
+
+    let _ = plain_global(mut s, "JSON")
+    let date: u32 = plain_global(mut s, "Date")
+    hang(mut s, date, "now", GLOBAL_GROUP, "__now")
+}
+
+priv fn global_object(mut s: Script, name: str) -> u32 {
+    let key: u32 = intern(mut s.heap, name)
+    if own(s, s.globals, key) is .Obj(o) { o } else { 0u32 }
+}
+
+// ---------- arguments ----------
+
+/// The arguments of one call: `n` registers from `first` on.
+@derive(Copy)
+struct Args {
+    first: u64
+    n: u64
+}
+
+priv fn arg(s: Script, a: Args, i: u64) -> Value {
+    if i < a.n { s.registers[a.first + i] } else { Value.Undefined }
+}
+
+priv fn number_arg(mut s: Script, a: Args, i: u64) -> f64 fails { Thrown } {
+    to_number(mut s, arg(s, a, i))?
+}
+
+/// As JavaScript's ToIntegerOrInfinity; `or` when the argument was not given.
+priv fn int_arg(mut s: Script, a: Args, i: u64, or: i64) -> i64 fails { Thrown } {
+    if arg(s, a, i) is .Undefined { return or }
+    number_arg(mut s, a, i)?.to_i64()
+}
+
+priv fn text_arg(mut s: Script, a: Args, i: u64) -> pm_text.Text fails { Thrown } {
+    to_text(mut s, arg(s, a, i), 0u64)?
+}
+
+/// A place in `length` entries from an index that counts from the end when below 0.
+priv fn from_end(i: i64, length: u64) -> u64 {
+    let n: i64 = length.to_i64()
+    let at: i64 = if i < 0 { std.num.max(i.saturating_add(n), 0) } else { std.num.min(i, n) }
+    at.to_u64()
+}
+
+priv fn string_value(mut s: Script, move t: pm_text.Text) -> Value {
+    Value.Str(new_string(mut s.heap, move t))
+}
+
+priv fn number(n: u64) -> Value {
+    Value.Num(n.to_f64())
+}
+
+priv fn array_of(mut s: Script, values: Vec<Value>) -> Value fails { Thrown } {
+    if values.len() > MAX_ITEMS { fail error(mut s, "RangeError", "Invalid array length") }
+    let array: u32 = new_object(mut s.heap, .Array, 0u32)
+    for i in 0u64..values.len() { push_item(mut s.heap, array, values[i]) }
+    Value.Obj(array)
+}
+
+// ---------- the way to each ----------
+
+/// Runs a native of the library. `f` is the function object, `this` what it was called on.
+priv fn call_library(mut s: Script, which: u32, f: u32, this: Value, a: Args, into: u64) -> Option<Run>
+    fails { Thrown } {
+    let group: u32 = which / GROUP
+    let index: u64 = (which % GROUP).to_u64()
+    let result: Value = Value.Undefined
+    if group == GLOBAL_GROUP {
+        result = global_function(mut s, GLOBAL_NAMES[index], f, a)?
+    } else if group == ARRAY_GROUP {
+        result = array_method(mut s, ARRAY_NAMES[index], this, a)?
+    } else if group == STRING_GROUP {
+        result = string_method(mut s, STRING_NAMES[index], this, a)?
+    } else if group == NUMBER_GROUP {
+        result = number_method(mut s, NUMBER_NAMES[index], this, a)?
+    } else if group == MATH_GROUP {
+        result = math_function(mut s, MATH_NAMES[index], a)?
+    } else if group == OBJECT_GROUP {
+        result = object_function(mut s, OBJECT_NAMES[index], a)?
+    } else if group == MAP_GROUP {
+        result = map_method(mut s, MAP_NAMES[index], this, a)?
+    } else {
+        result = regex_method(mut s, REGEX_NAMES[index], this, a)?
+    }
+    s.registers[into] = result
+    .None
+}
+
+priv fn global_function(mut s: Script, name: str, f: u32, a: Args) -> Value fails { Thrown } {
+    let first: Value = arg(s, a, 0u64)
+    match name {
+        "Number" => Value.Num(if a.n == 0u64 { 0.0 } else { to_number(mut s, first)? }),
+        "String" => {
+            let t: pm_text.Text = if a.n == 0u64 { pm_text.Text.new() } else { to_text(mut s, first, 0u64)? }
+            string_value(mut s, move t)
+        }
+        "Boolean" => Value.Bool(truthy(s, first)),
+        "Array" => {
+            // `Array(n)` makes that many places, `Array(a, b)` holds what is given.
+            let items: Vec<Value> = Vec.new<Value>()
+            if a.n == 1u64 && first is .Num(n) {
+                if !(n >= 0.0 && n <= MAX_ITEMS.to_f64() && n == n.to_u64().to_f64()) {
+                    fail error(mut s, "RangeError", "Invalid array length")
+                }
+                for _ in 0u64..n.to_u64() { items.push(Value.Undefined) }
+            } else {
+                for i in 0u64..a.n { items.push(arg(s, a, i)) }
+            }
+            array_of(mut s, items)?
+        }
+        "Map" => new_collection(mut s, .Map, first)?,
+        "Set" => new_collection(mut s, .Set, first)?,
+        "RegExp" => new_regex(mut s, a)?,
+        "parseInt" => {
+            let t: str = to_text(mut s, first, 0u64)?.to_str()
+            let radix: i64 = int_arg(mut s, a, 1u64, 0)?
+            Value.Num(pm_text.parse_int(t, radix))
+        }
+        "parseFloat" => Value.Num(pm_text.parse_float(to_text(mut s, first, 0u64)?.to_str())),
+        "isNaN" => {
+            let n: f64 = to_number(mut s, first)?
+            Value.Bool(n != n)
+        }
+        "isFinite" => {
+            let n: f64 = to_number(mut s, first)?
+            Value.Bool(std.f64.is_finite(n))
+        }
+        "frame" => {
+            let p: u32 = new_promise(mut s)
+            s.frames.push(p)
+            Value.Obj(p)
+        }
+        "forever" => Value.Obj(new_promise(mut s)),
+        "__listen" => {
+            let event: str = to_text(mut s, first, 0u64)?.to_str()
+            let _ = listener(mut s, event)
+            Value.Undefined
+        }
+        "__next" => {
+            let event: str = to_text(mut s, first, 0u64)?.to_str()
+            next_events(mut s, event)
+        }
+        "__methods" => {
+            if first is .Num(table) && arg(s, a, 1u64) is .Obj(from) {
+                copy_properties(mut s, s.tables[table.to_u64()], Value.Obj(from), Vec.new<u32>())
+            }
+            Value.Undefined
+        }
+        "__global" => {
+            let key: u32 = name_of(mut s, first)?
+            set_property(mut s.heap, s.globals, key, arg(s, a, 1u64))
+            Value.Undefined
+        }
+        "__globals" => {
+            copy_properties(mut s, s.globals, first, Vec.new<u32>())
+            Value.Undefined
+        }
+        "__pending" => Value.Obj(new_promise(mut s)),
+        "__resolvers" => {
+            // The two functions that settle a promise; each holds it.
+            let pair: Vec<Value> = Vec.new<Value>()
+            let taken: u32 = new_object(mut s.heap, .Array, 0u32)
+            for way in ["__resolve", "__reject"] {
+                let g: u32 = native_of(mut s, GLOBAL_GROUP, way)
+                push_item(mut s.heap, g, first)
+                push_item(mut s.heap, g, Value.Obj(taken))
+                pair.push(Value.Obj(g))
+            }
+            array_of(mut s, pair)?
+        }
+        "__resolve" | "__reject" => {
+            // The first call of either counts, also while the promise follows another one.
+            if item_of(s, f, 0u64) is .Obj(p) && item_of(s, f, 1u64) is .Obj(taken) && items_of(s, taken) == 0u64 {
+                push_item(mut s.heap, taken, Value.Bool(true))
+                if name == "__resolve" { fulfil(mut s, p, first) } else { refuse(mut s, p, first) }
+            }
+            Value.Undefined
+        }
+        "__stringify" => stringify(mut s, first, arg(s, a, 1u64))?,
+        "__parse" => parse_json(mut s, a)?,
+        "__now" => Value.Num(std.f64.floor(s.unix_offset_ms + std.perf.now_ns().to_f64() / 1_000_000.0)),
+        "__matches" => all_matches(mut s, a)?,
+        "__replaceText" => replace_text(mut s, a)?,
+        "__isRegExp" => Value.Bool(if first is .Obj(o) { kind_of(s, o) == ObjKind.RegExp } else { false }),
+        _ => Value.Undefined,
+    }
+}
+
+priv fn new_promise(mut s: Script) -> u32 {
+    let p: u32 = new_object(mut s.heap, .Promise, 0u32)
+    shade(mut s.heap, Value.Obj(p))
+    p
+}
+
+
+priv fn number_method(mut s: Script, name: str, this: Value, a: Args) -> Value fails { Thrown } {
+    let .Num(n) = this else { fail type_error(mut s, "$name of something that is no number") }
+    let out: str = try {
+        if name == "toFixed" {
+            pm_text.to_fixed(n, int_arg(mut s, a, 0u64, 0)?)?
+        } else {
+            pm_text.to_radix(n, int_arg(mut s, a, 0u64, 10)?)?
+        }
+    } catch {
+        Thrown { value } => fail Thrown { value },
+        _ => fail error(mut s, "RangeError", "$name() argument is out of range"),
+    }
+    text_value(mut s, out)
+}
+
+priv fn math_function(mut s: Script, name: str, a: Args) -> Value fails { Thrown } {
+    let nan: f64 = std.f64.from_bits(0x7FF8_0000_0000_0000u64)
+    if name == "min" || name == "max" {
+        let less: bool = name == "min"
+        let best: f64 = if less { std.f64.INFINITY } else { std.f64.NEG_INFINITY }
+        for i in 0u64..a.n {
+            let x: f64 = number_arg(mut s, a, i)?
+            if x != x { best = nan }
+            else if best != best {}
+            else if (less && (x < best || (x == 0.0 && best == 0.0 && std.f64.to_bits(x) != 0u64)))
+                || (!less && (x > best || (x == 0.0 && best == 0.0 && std.f64.to_bits(x) == 0u64))) { best = x }
+        }
+        return Value.Num(best)
+    }
+    if name == "hypot" {
+        let sum: f64 = 0.0
+        for i in 0u64..a.n {
+            let x: f64 = number_arg(mut s, a, i)?
+            sum += x * x
+        }
+        return Value.Num(std.f64.sqrt(sum))
+    }
+    let x: f64 = number_arg(mut s, a, 0u64)?
+    let y: f64 = number_arg(mut s, a, 1u64)?
+    let r: f64 = match name {
+        "floor" => std.f64.floor(x),
+        "ceil" => std.f64.ceil(x),
+        "round" => round_half_up(x),
+        "abs" => std.f64.abs(x),
+        "sqrt" => std.f64.sqrt(x),
+        "pow" => std.f64.pow(x, y),
+        "atan2" => std.f64.atan2(x, y),
+        "sin" => std.f64.sin(x),
+        "cos" => std.f64.cos(x),
+        "tan" => std.f64.tan(x),
+        "asin" => std.f64.asin(x),
+        "acos" => std.f64.acos(x),
+        "atan" => std.f64.atan(x),
+        "sign" => if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { x },
+        "trunc" => std.f64.trunc(x),
+        "log" => std.f64.ln(x),
+        "log2" => std.f64.log2(x),
+        "log10" => std.f64.log10(x),
+        "exp" => std.f64.exp(x),
+        "cbrt" => std.f64.cbrt(x),
+        "fround" => x.to_f32().to_f64(),
+        "imul" => signed(to_int32(x).wrapping_mul(to_int32(y))),
+        "clz32" => to_int32(x).leading_zeros().to_u64().to_f64(),
+        "random" => next_random(mut s),
+        _ => nan,
+    }
+    Value.Num(r)
+}
+
+priv fn round_half_up(x: f64) -> f64 {
+    let low: f64 = std.f64.floor(x)
+    let r: f64 = if x - low >= 0.5 { low + 1.0 } else { low }
+    // -0.4 rounds to -0.
+    if r == 0.0 && x < 0.0 { -0.0 } else { r }
+}
+
+/// A number from 0 up to 1, for scripts that ask: the engine itself adds no randomness anywhere.
+priv fn next_random(mut s: Script) -> f64 {
+    if s.random == 0u64 { s.random = std.perf.now_ns() | 1u64 }
+    s.random = s.random ^ (s.random << 13u64)
+    s.random = s.random ^ (s.random >> 7u64)
+    s.random = s.random ^ (s.random << 17u64)
+    (s.random >> 11u64).to_f64() / 9007199254740992.0
+}

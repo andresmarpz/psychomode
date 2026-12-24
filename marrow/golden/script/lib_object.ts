@@ -1,0 +1,11 @@
+const o = { b: 2, a: 1, 10: 'ten', 2: 'two', nested: { x: [1, { y: null }] } }
+console.log(Object.keys(o), Object.values({ p: 1, q: [2] }), Object.entries({ p: 1, q: 2 }))
+for (const k in o) console.log(k)
+console.log(o)
+console.log(Object.fromEntries([['k', 1], ['j', 2]]), Object.assign({ a: 0 }, { b: 1 }, null, { a: 2 }))
+console.log(Object.keys([7, 8]), Object.entries('hi'), Object.freeze({ z: 1 }))
+console.log(Math.min(), Math.max(), Math.min(3, 1, 2), Math.max(3, NaN), Math.floor(-1.5), Math.ceil(-1.5))
+console.log(Math.round(2.5), Math.round(-2.5), Math.round(-0.4), 1 / Math.round(-0.4), Math.abs(-3), Math.sign(-9), Math.trunc(-4.7))
+console.log(Math.hypot(3, 4), Math.hypot(1, 2, 2), Math.atan2(1, 1), Math.cos(0), Math.sin(Math.PI / 2), Math.sqrt(16), Math.pow(2, 10))
+console.log(Math.log2(8), Math.log10(1000), Math.log(Math.E), Math.exp(0), Math.cbrt(27), Math.random() < 1)
+console.log(Date.now() > 1700000000000, typeof Date.now())

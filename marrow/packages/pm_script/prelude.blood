@@ -1,0 +1,302 @@
+namespace pm_script
+
+//! The part of the library that calls functions of the script, written in the script language: it is compiled into
+//! every script. `RUST_PRELUDE` is `native/src/prelude.js` as it is, which a test compares.
+
+const LIBRARY: str = r#"
+// As the Rust engine, and unlike JavaScript, a list of nothing but numbers is sorted by their size. NaN goes last.
+function __byNumber(a: any, b: any) {
+  if (a !== a) return b !== b ? 0 : 1
+  if (b !== b) return -1
+  return a < b ? -1 : a > b ? 1 : 0
+}
+function __byText(a: any, b: any) {
+  const x = String(a), y = String(b)
+  return x < y ? -1 : x > y ? 1 : 0
+}
+__methods(0, {
+  map(f: any) { const out = [], n = this.length; for (let i = 0; i < n; i++) out.push(f(this[i], i, this)); return out },
+  filter(f: any) {
+    const out = [], n = this.length
+    for (let i = 0; i < n; i++) { const v = this[i]; if (f(v, i, this)) out.push(v) }
+    return out
+  },
+  forEach(f: any) { const n = this.length; for (let i = 0; i < n; i++) f(this[i], i, this) },
+  find(f: any) { const n = this.length; for (let i = 0; i < n; i++) { const v = this[i]; if (f(v, i, this)) return v } },
+  findIndex(f: any) { const n = this.length; for (let i = 0; i < n; i++) if (f(this[i], i, this)) return i; return -1 },
+  findLast(f: any) { for (let i = this.length - 1; i >= 0; i--) { const v = this[i]; if (f(v, i, this)) return v } },
+  findLastIndex(f: any) { for (let i = this.length - 1; i >= 0; i--) if (f(this[i], i, this)) return i; return -1 },
+  some(f: any) { const n = this.length; for (let i = 0; i < n; i++) if (f(this[i], i, this)) return true; return false },
+  every(f: any) { const n = this.length; for (let i = 0; i < n; i++) if (!f(this[i], i, this)) return false; return true },
+  reduce(f: any, ...start: any[]) {
+    const n = this.length
+    let i = 0, all = start[0]
+    if (!start.length) {
+      if (!n) throw new TypeError('Array.reduce of an empty array with no initial value.')
+      all = this[i++]
+    }
+    for (; i < n; i++) all = f(all, this[i], i, this)
+    return all
+  },
+  reduceRight(f: any, ...start: any[]) {
+    let i = this.length - 1, all = start[0]
+    if (!start.length) {
+      if (i < 0) throw new TypeError('Array.reduce of an empty array with no initial value.')
+      all = this[i--]
+    }
+    for (; i >= 0; i--) all = f(all, this[i], i, this)
+    return all
+  },
+  flatMap(f: any) {
+    const out = [], n = this.length
+    for (let i = 0; i < n; i++) {
+      const v = f(this[i], i, this)
+      if (Array.isArray(v)) out.push(...v)
+      else out.push(v)
+    }
+    return out
+  },
+  flat(depth: any = 1) {
+    const out: any[] = []
+    const add = (list: any, left: number) => {
+      for (const v of list) {
+        if (left > 0 && Array.isArray(v)) add(v, left - 1)
+        else out.push(v)
+      }
+    }
+    add(this, depth)
+    return out
+  },
+  entries() { return this.map((v: any, i: number) => [i, v]) },
+  values() { return this.slice() },
+  // A merge sort, which keeps the order of equal ones. `undefined` goes to the end and is not asked about.
+  sort(f: any) {
+    if (f !== undefined && typeof f !== 'function') throw new TypeError('The comparison function must be either a function or undefined')
+    const length = this.length
+    let from: any[] = this.filter((v: any) => v !== undefined)
+    const n = from.length
+    let to: any[] = from.slice()
+    const by = f ?? (from.every((v: any) => typeof v === 'number') ? __byNumber : __byText)
+    for (let width = 1; width < n; width *= 2) {
+      for (let low = 0; low < n; low += 2 * width) {
+        const mid = Math.min(low + width, n), high = Math.min(low + 2 * width, n)
+        let i = low, j = mid
+        for (let k = low; k < high; k++) {
+          if (i < mid && (j >= high || !(by(from[j], from[i]) < 0))) to[k] = from[i++]
+          else to[k] = from[j++]
+        }
+      }
+      const other = from
+      from = to
+      to = other
+    }
+    for (let i = 0; i < length; i++) this[i] = i < n ? from[i] : undefined
+    return this
+  },
+  toSorted(f: any) { return this.slice().sort(f) },
+  toReversed() { return this.slice().reverse() },
+  toString() { return this.join() },
+})
+function __replaceBy(text: any, what: any, by: any, all: boolean) {
+  let out = '', last = 0
+  for (const m of __matches(text, what, all)) {
+    const rest = m.groups === undefined ? [m.index, text] : [m.index, text, m.groups]
+    out += text.slice(last, m.index) + String(by(...m, ...rest))
+    last = m.index + m[0].length
+  }
+  return out + text.slice(last)
+}
+__methods(1, {
+  replace(what: any, by: any) {
+    return typeof by === 'function' ? __replaceBy(this, what, by, false) : __replaceText(this, what, by, false)
+  },
+  replaceAll(what: any, by: any) {
+    return typeof by === 'function' ? __replaceBy(this, what, by, true) : __replaceText(this, what, by, true)
+  },
+})
+Error.prototype.toString = function () {
+  const said = String(this.message)
+  return said ? this.name + ': ' + said : String(this.name)
+}
+__methods(3, { forEach(f: any) { for (const [k, v] of this) f(v, k, this) } })
+__methods(4, { forEach(f: any) { for (const v of this) f(v, v, this) } })
+
+function __Promise(run: any) {
+  if (typeof run !== 'function') throw new TypeError('Promise resolver is not a function')
+  const p = __pending()
+  const [resolve, reject] = __resolvers(p)
+  try { run(resolve, reject) } catch (e) { reject(e) }
+  return p
+}
+async function __after(p: any, done: any, failed: any) {
+  let v
+  try { v = await p } catch (e) {
+    if (typeof failed !== 'function') throw e
+    return failed(e)
+  }
+  return typeof done === 'function' ? done(v) : v
+}
+async function __last(p: any, f: any) {
+  try { return await p } finally { if (typeof f === 'function') await f() }
+}
+__methods(5, {
+  then(done: any, failed: any) { return __after(this, done, failed) },
+  catch(failed: any) { return __after(this, undefined, failed) },
+  finally(f: any) { return __last(this, f) },
+})
+__Promise.resolve = (v: any) => __Promise((resolve: any) => resolve(v))
+__Promise.reject = (e: any) => __Promise((_: any, reject: any) => reject(e))
+__Promise.all = (list: any) => __Promise((resolve: any, reject: any) => {
+  const items: any[] = []
+  for (const p of list) items.push(p)
+  const out: any[] = []
+  let left = items.length
+  if (!left) resolve(out)
+  items.forEach((p: any, i: number) => {
+    out.push(undefined)
+    __after(p, (v: any) => { out[i] = v; if (!--left) resolve(out) }, reject)
+  })
+})
+__Promise.race = (list: any) => __Promise((resolve: any, reject: any) => {
+  for (const p of list) __after(p, resolve, reject)
+})
+__Promise.allSettled = (list: any) => {
+  const items: any[] = []
+  for (const p of list) items.push(p)
+  return __Promise.all(items.map((p: any) => __after(p,
+    (value: any) => ({ status: 'fulfilled', value }), (reason: any) => ({ status: 'rejected', reason }))))
+}
+__global('Promise', __Promise)
+
+Array.from = (source: any, f: any) => {
+  let out: any[] = []
+  if (source === null || source === undefined) throw new TypeError('Array.from needs something to read')
+  if (typeof source !== 'string' && typeof source.length === 'number') {
+    for (let i = 0; i < source.length; i++) out.push(source[i])
+  } else {
+    for (const v of source) out.push(v)
+  }
+  return f === undefined ? out : out.map((v: any, i: number) => f(v, i))
+}
+Array.of = (...items: any[]) => items
+
+// What `toJSON` and a replacer make of a value, as `JSON.stringify` asks them.
+function __prepare(key: any, value: any, replacer: any, only: any, open: any[]): any {
+  if (value !== null && typeof value === 'object' && typeof value.toJSON === 'function') value = value.toJSON(key)
+  if (replacer !== undefined) value = replacer(key, value)
+  if (value === null || typeof value !== 'object') return value
+  if (open.includes(value)) throw new TypeError('Converting circular structure to JSON')
+  if (open.length > 500) throw new RangeError('the value is nested too deeply')
+  open.push(value)
+  let out: any
+  if (Array.isArray(value)) out = value.map((v: any, i: number) => __prepare(String(i), v, replacer, only, open))
+  else {
+    out = {}
+    for (const k of only ?? Object.keys(value)) {
+      if (k in value) out[k] = __prepare(k, value[k], replacer, only, open)
+    }
+  }
+  open.pop()
+  return out
+}
+JSON.stringify = (value: any, replacer: any, space: any) => {
+  if (typeof replacer !== 'function' && !Array.isArray(replacer)) {
+    const text = __stringify(value, space)
+    if (text !== null) return text
+  }
+  const by = typeof replacer === 'function' ? replacer : undefined
+  const only = Array.isArray(replacer) ? replacer.map(String) : undefined
+  return __stringify(__prepare('', value, by, only, []), space)
+}
+function __revive(holder: any, key: any, f: any): any {
+  const value = holder[key]
+  if (value !== null && typeof value === 'object') {
+    for (const k of Object.keys(value)) {
+      const made = __revive(value, k, f)
+      if (made === undefined) delete value[k]
+      else value[k] = made
+    }
+  }
+  return f(key, value)
+}
+JSON.parse = (text: any, reviver: any) => {
+  const value = __parse(text)
+  return typeof reviver === 'function' ? __revive({ '': value }, '', reviver) : value
+}
+"#
+
+const RUST_PRELUDE: str = r#"
+// Runs once when the engine starts; what it returns are globals of every script. Host functions are read when a
+// helper is called, never here.
+
+/** Calls fn for every event of a type, one at a time. Returns a function that stops it. */
+const on = (type, fn) => {
+  let live = true
+  __listen(type)
+  ;(async () => {
+    while (live) {
+      for (const event of await __next(type)) {
+        if (!live) return
+        try { await fn(event) } catch (error) { console.error(`on("${type}"): ${error?.message ?? error}`) }
+      }
+    }
+  })()
+  return () => { live = false }
+}
+
+/** The next event of a type, or null after `ticks` ticks. */
+const next = async (type, ticks = Infinity) => {
+  __listen(type)
+  const event = __next(type).then((events) => events[0])
+  return ticks === Infinity ? await event : await Promise.race([event, tick(ticks).then(() => null)])
+}
+
+/** Checks every tick until test() gives something truthy, and returns it; null after `limit` ticks, however long a test takes. */
+const until = async (test, limit = Infinity) => {
+  const from = ticks()
+  while (true) {
+    const value = await test()
+    if (value) return value
+    if (ticks() - from >= limit) return null
+    await tick()
+  }
+}
+
+/** Runs fn every `ticks` ticks, never overlapping. Returns a function that stops it. */
+const every = (ticks, fn) => {
+  let live = true
+  ;(async () => {
+    while (live) {
+      try { await fn() } catch (error) { console.error(`every: ${error?.message ?? error}`) }
+      await tick(ticks)
+    }
+  })()
+  return () => { live = false }
+}
+
+/** Waits a number of seconds. */
+const sleep = (seconds) => tick(Math.max(1, Math.round(seconds * 20)))
+
+/** Runs fn while this script alone moves the character. A higher priority interrupts a lower one. */
+const withBody = async (fn, options = {}) => {
+  await body.take(options.priority ?? 0)
+  try { return await fn() } finally { body.free() }
+}
+
+/** The blocks of a box, copied at once: `state(x, y, z)` is "oak_log[axis=y]" where `block(x, y, z)` is "oak_log". */
+const region = (from, to) => {
+  const r = world.__region(from.x, from.y, from.z, to.x, to.y, to.z)
+  const { min, size, palette, data } = r
+  const index = (x, y, z) => {
+    const dx = x - min.x, dy = y - min.y, dz = z - min.z
+    return dx < 0 || dy < 0 || dz < 0 || dx >= size.x || dy >= size.y || dz >= size.z ? -1 : (dy * size.z + dz) * size.x + dx
+  }
+  return {
+    min, size, palette, data,
+    state: (x, y, z) => { const i = index(x, y, z); return i < 0 ? null : palette[data[i]] },
+    block: (x, y, z) => { const i = index(x, y, z); return i < 0 ? null : palette[data[i]].split("[")[0] },
+  }
+}
+
+return { on, next, until, every, sleep, withBody, region }
+"#

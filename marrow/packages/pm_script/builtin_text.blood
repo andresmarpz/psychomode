@@ -1,0 +1,315 @@
+namespace pm_script
+
+//! Texts and regular expressions, on `pm_text`.
+
+/// How many steps one call of a regular expression may take, about 40 ms. `pm_text` can also take up a match again
+/// (`begin`, `go_on`), which `find_match` is the one place for, should a script ever need more than one slice.
+const REGEX_STEPS: u64 = 4_000_000
+
+/// A compiled regular expression, with what it was made of.
+pub struct Pattern {
+    pub re: pm_text.Regex
+    pub source: str
+    pub flags: str
+}
+
+priv fn string_method(mut s: Script, name: str, this: Value, a: Args) -> Value fails { Thrown } {
+    if nullish(this) { fail type_error(mut s, "String.prototype.$name called on null or undefined") }
+    let t: pm_text.Text = to_text(mut s, this, 0u64)?
+    let regex: Option<u32> = regex_arg(s, arg(s, a, 0u64))
+    match name {
+        "startsWith" | "endsWith" | "includes" => {
+            if regex is .Some(_) {
+                fail type_error(mut s, "First argument to String.prototype.$name must not be a regular expression")
+            }
+            let needle: pm_text.Text = text_arg(mut s, a, 0u64)?
+            if name == "startsWith" { Value.Bool(t.starts_with(needle, int_arg(mut s, a, 1u64, 0)?)) }
+            else if name == "includes" { Value.Bool(t.includes(needle, int_arg(mut s, a, 1u64, 0)?)) }
+            else { Value.Bool(t.ends_with(needle, int_arg(mut s, a, 1u64, std.i64.MAX)?)) }
+        }
+        "indexOf" | "lastIndexOf" => {
+            let needle: pm_text.Text = text_arg(mut s, a, 0u64)?
+            let at: i64 = if name == "indexOf" { t.index_of(needle, int_arg(mut s, a, 1u64, 0)?) }
+                else { t.last_index_of(needle, int_arg(mut s, a, 1u64, std.i64.MAX)?) }
+            Value.Num(at.to_f64())
+        }
+        "slice" | "substring" => {
+            let from: i64 = int_arg(mut s, a, 0u64, 0)?
+            let to: i64 = int_arg(mut s, a, 1u64, std.i64.MAX)?
+            let part: pm_text.Text = if name == "slice" { t.slice(from, to) } else { t.substring(from, to) }
+            string_value(mut s, move part)
+        }
+        "at" => {
+            if t.at(int_arg(mut s, a, 0u64, 0)?) is .Some(one) { string_value(mut s, move one) } else { Value.Undefined }
+        }
+        "charAt" => string_value(mut s, t.char_at(int_arg(mut s, a, 0u64, 0)?)),
+        "charCodeAt" => Value.Num(t.char_code_at(int_arg(mut s, a, 0u64, 0)?)),
+        "codePointAt" => {
+            if t.code_point_at(int_arg(mut s, a, 0u64, 0)?) is .Some(c) { number(c.to_u64()) } else { Value.Undefined }
+        }
+        "split" => {
+            let limit: u64 = if arg(s, a, 1u64) is .Undefined { 0xFFFF_FFFFu64 }
+                else { to_int32(number_arg(mut s, a, 1u64)?).to_u64() }
+            let out: Vec<Value> = Vec.new<Value>()
+            if regex is .Some(at) {
+                let budget: pm_text.Budget = pm_text.Budget.new(REGEX_STEPS)
+                let parts: Vec<Option<pm_text.Text>> = try {
+                    s.patterns[at.to_u64()].re.split(t, limit, mut budget)?
+                } catch {
+                    _ => fail too_long(mut s),
+                }
+                for part in parts {
+                    if part is .Some(p) { out.push(string_value(mut s, p.clone())) } else { out.push(Value.Undefined) }
+                }
+            } else if arg(s, a, 0u64) is .Undefined {
+                if limit > 0u64 { out.push(string_value(mut s, t.clone())) }
+            } else {
+                for part in t.split(text_arg(mut s, a, 0u64)?, limit) { out.push(string_value(mut s, part.clone())) }
+            }
+            array_of(mut s, out)?
+        }
+        "trim" => string_value(mut s, t.trim()),
+        "trimStart" => string_value(mut s, t.trim_start()),
+        "trimEnd" => string_value(mut s, t.trim_end()),
+        "toLowerCase" => string_value(mut s, t.to_lower()),
+        "toUpperCase" => string_value(mut s, t.to_upper()),
+        "padStart" | "padEnd" | "repeat" => {
+            let n: i64 = int_arg(mut s, a, 0u64, 0)?
+            let filler: pm_text.Text = if arg(s, a, 1u64) is .Undefined { pm_text.Text.from_str(" ") }
+                else { text_arg(mut s, a, 1u64)? }
+            if name != "repeat" && n > MAX_TEXT.to_i64() { fail error(mut s, "RangeError", "Invalid string length") }
+            if name == "repeat" && n > 0 && t.len() > 0u64 && n.to_u64() > MAX_TEXT / t.len() {
+                fail error(mut s, "RangeError", "Invalid string length")
+            }
+            let out: pm_text.Text = try {
+                if name == "padStart" { t.pad_start(n, filler)? }
+                else if name == "padEnd" { t.pad_end(n, filler)? }
+                else { t.repeat(n)? }
+            } catch {
+                _ => fail error(mut s, "RangeError", "Invalid count value"),
+            }
+            string_value(mut s, move out)
+        }
+        "concat" => {
+            let out: pm_text.Text = t.clone()
+            for i in 0u64..a.n {
+                out.push(text_arg(mut s, a, i)?)
+                if out.len() > MAX_TEXT { fail error(mut s, "RangeError", "Invalid string length") }
+            }
+            string_value(mut s, move out)
+        }
+        "match" => {
+            let at: u32 = pattern_of(mut s, arg(s, a, 0u64), "")?
+            if s.patterns[at.to_u64()].re.global {
+                let out: Vec<Value> = Vec.new<Value>()
+                for ranges in every_match(mut s, at, t)? {
+                    out.push(string_value(mut s, part_of(t, ranges[0u64])))
+                }
+                if out.len() == 0u64 { Value.Null } else { array_of(mut s, out)? }
+            } else {
+                if find_match(mut s, at, t, 0u64)? is .Some(ranges) { match_value(mut s, at, t, ranges)? }
+                else { Value.Null }
+            }
+        }
+        "matchAll" => {
+            let at: u32 = pattern_of(mut s, arg(s, a, 0u64), "g")?
+            if !s.patterns[at.to_u64()].re.global {
+                fail type_error(mut s, "String.prototype.matchAll called with a non-global RegExp argument")
+            }
+            let out: Vec<Value> = Vec.new<Value>()
+            for ranges in every_match(mut s, at, t)? { out.push(match_value(mut s, at, t, ranges)?) }
+            array_of(mut s, out)?
+        }
+        "search" => {
+            let at: u32 = pattern_of(mut s, arg(s, a, 0u64), "")?
+            let found: i64 = if find_match(mut s, at, t, 0u64)? is .Some(ranges) { ranges[0u64].from } else { -1 }
+            Value.Num(found.to_f64())
+        }
+        "toString" => string_value(mut s, t.clone()),
+        _ => Value.Undefined,
+    }
+}
+
+priv fn part_of(t: pm_text.Text, r: pm_text.Range) -> pm_text.Text {
+    t.part(r.from.to_u64(), r.to.to_u64())
+}
+
+priv fn too_long(mut s: Script) -> Thrown {
+    error(mut s, "RangeError", "a regular expression took too many steps")
+}
+
+priv fn regex_arg(s: Script, v: Value) -> Option<u32> {
+    if v is .Obj(o) && kind_of(s, o) == ObjKind.RegExp { .Some(code_of(s, o)) } else { .None }
+}
+
+/// The compiled form of a pattern, made once for a script.
+priv fn compile_pattern(mut s: Script, source: str, flags: str) -> u32 fails { Thrown } {
+    let key: str = "$flags/$source"
+    if s.pattern_places.lookup(key.clone()) is .Some(at) { return at }
+    let re: pm_text.Regex = try {
+        pm_text.Regex.compile(pm_text.Text.from_str(source), flags)?
+    } catch {
+        pm_text.RegexError.Syntax { message } => fail error(mut s, "SyntaxError", "Invalid regular expression: /$source/: $message"),
+        pm_text.RegexError.Unsupported { message } => fail error(mut s, "SyntaxError", "not supported in a regular expression: $message"),
+        _ => fail error(mut s, "SyntaxError", "Invalid regular expression: /$source/"),
+    }
+    let at: u32 = s.patterns.len().to_u32()
+    s.patterns.push(Pattern { re: move re, source: source.clone(), flags: flags.clone() })
+    s.heap.bytes += 1024u64
+    s.pattern_places.insert(move key, at)
+    at
+}
+
+/// The pattern a method got: a regular expression, or a text that is made into one.
+priv fn pattern_of(mut s: Script, v: Value, flags: str) -> u32 fails { Thrown } {
+    if regex_arg(s, v) is .Some(at) { return at }
+    let source: str = if v is .Undefined { "(?:)" } else { to_text(mut s, v, 0u64)?.to_str() }
+    compile_pattern(mut s, source, flags)?
+}
+
+/// A new regular expression object for a pattern.
+priv fn regex_object(mut s: Script, pattern: u32) -> Value {
+    let o: u32 = new_object(mut s.heap, .RegExp, pattern)
+    define(mut s, o, "lastIndex", Value.Num(0.0))
+    Value.Obj(o)
+}
+
+priv fn new_regex(mut s: Script, a: Args) -> Value fails { Thrown } {
+    let first: Value = arg(s, a, 0u64)
+    let source: str = if regex_arg(s, first) is .Some(at) { s.patterns[at.to_u64()].source.clone() }
+        else if first is .Undefined { "(?:)" }
+        else { to_text(mut s, first, 0u64)?.to_str() }
+    let flags: str = if !(arg(s, a, 1u64) is .Undefined) { text_arg(mut s, a, 1u64)?.to_str() }
+        else if regex_arg(s, first) is .Some(at) { s.patterns[at.to_u64()].flags.clone() }
+        else { "" }
+    let at: u32 = compile_pattern(mut s, source, flags)?
+    regex_object(mut s, at)
+}
+
+/// The one place a single match is looked for.
+priv fn find_match(mut s: Script, at: u32, t: pm_text.Text, from: u64) -> Option<Vec<pm_text.Range>> fails { Thrown } {
+    let budget: pm_text.Budget = pm_text.Budget.new(REGEX_STEPS)
+    try {
+        s.patterns[at.to_u64()].re.exec(t, from, mut budget)?
+    } catch {
+        _ => fail too_long(mut s),
+    }
+}
+
+priv fn every_match(mut s: Script, at: u32, t: pm_text.Text) -> Vec<Vec<pm_text.Range>> fails { Thrown } {
+    let budget: pm_text.Budget = pm_text.Budget.new(REGEX_STEPS)
+    try {
+        s.patterns[at.to_u64()].re.all(t, mut budget)?
+    } catch {
+        _ => fail too_long(mut s),
+    }
+}
+
+/// What `exec` gives: the match and its groups, with `index`, `input` and `groups`.
+priv fn match_value(mut s: Script, at: u32, t: pm_text.Text, ranges: Vec<pm_text.Range>) -> Value fails { Thrown } {
+    let parts: Vec<Value> = Vec.new<Value>()
+    for r in ranges {
+        if r.from < 0 { parts.push(Value.Undefined) } else { parts.push(string_value(mut s, part_of(t, r))) }
+    }
+    let out: Value = array_of(mut s, parts)?
+    let .Obj(o) = out else { return out }
+    define(mut s, o, "index", Value.Num(ranges[0u64].from.to_f64()))
+    let input: Value = string_value(mut s, t.clone())
+    define(mut s, o, "input", input)
+    let groups: Value = Value.Undefined
+    if s.patterns[at.to_u64()].re.names.len() > 0u64 {
+        let made: u32 = new_object(mut s.heap, .Plain, 0u32)
+        for i in 0u64..s.patterns[at.to_u64()].re.names.len() {
+            let name: str = s.patterns[at.to_u64()].re.names[i].name.to_str()
+            let group: u64 = s.patterns[at.to_u64()].re.names[i].group
+            define(mut s, made, name, item_of(s, o, group))
+        }
+        groups = Value.Obj(made)
+    }
+    define(mut s, o, "groups", groups)
+    out
+}
+
+/// `exec` with `lastIndex`, as the flags `g` and `y` have it.
+priv fn exec_at(mut s: Script, o: u32, t: pm_text.Text) -> Option<Vec<pm_text.Range>> fails { Thrown } {
+    let at: u32 = code_of(s, o)
+    let keeps: bool = s.patterns[at.to_u64()].re.global || s.patterns[at.to_u64()].re.sticky
+    let word: u32 = intern(mut s.heap, "lastIndex")
+    let from: u64 = if keeps { std.num.max(to_number(mut s, own(s, o, word))?.to_i64(), 0).to_u64() } else { 0u64 }
+    let found: Option<Vec<pm_text.Range>> = if from > t.len() { .None } else { find_match(mut s, at, t, from)? }
+    if keeps {
+        let next: u64 = if found is .Some(ranges) { ranges[0u64].to.to_u64() } else { 0u64 }
+        set_property(mut s.heap, o, word, number(next))
+    }
+    found
+}
+
+priv fn regex_method(mut s: Script, name: str, this: Value, a: Args) -> Value fails { Thrown } {
+    let .Obj(o) = this else { fail type_error(mut s, "$name of something that is no regular expression") }
+    if kind_of(s, o) != ObjKind.RegExp { fail type_error(mut s, "$name of something that is no regular expression") }
+    if name == "toString" { return string_value(mut s, to_text(mut s, this, 0u64)?) }
+    let t: pm_text.Text = text_arg(mut s, a, 0u64)?
+    let found: Option<Vec<pm_text.Range>> = exec_at(mut s, o, t)?
+    if name == "test" { return Value.Bool(found is .Some(_)) }
+    if found is .Some(ranges) { match_value(mut s, code_of(s, o), t, ranges)? } else { Value.Null }
+}
+
+/// For a `replace` with a function: the matches of a pattern or of a text, each as `exec` gives it.
+/// Arguments: the text, what is looked for, whether all of them.
+priv fn all_matches(mut s: Script, a: Args) -> Value fails { Thrown } {
+    let t: pm_text.Text = text_arg(mut s, a, 0u64)?
+    let what: Value = arg(s, a, 1u64)
+    let all: bool = truthy(s, arg(s, a, 2u64))
+    let out: Vec<Value> = Vec.new<Value>()
+    if regex_arg(s, what) is .Some(at) {
+        if s.patterns[at.to_u64()].re.global {
+            for ranges in every_match(mut s, at, t)? { out.push(match_value(mut s, at, t, ranges)?) }
+        } else if all {
+            fail type_error(mut s, "replaceAll must be called with a global RegExp")
+        } else if find_match(mut s, at, t, 0u64)? is .Some(ranges) {
+            out.push(match_value(mut s, at, t, ranges)?)
+        }
+    } else {
+        let needle: pm_text.Text = to_text(mut s, what, 0u64)?
+        let from: i64 = 0
+        loop {
+            let found: i64 = t.index_of(needle, from)
+            if found < 0 { break }
+            let made: Value = array_of(mut s, [string_value(mut s, needle.clone())])?
+            if made is .Obj(m) { define(mut s, m, "index", Value.Num(found.to_f64())) }
+            out.push(made)
+            if !all { break }
+            from = found + std.num.max(needle.len().to_i64(), 1)
+            if from > t.len().to_i64() { break }
+        }
+    }
+    array_of(mut s, out)?
+}
+
+/// `replace` and `replaceAll` with a text to put in. Arguments: the text, what, the text to put in, whether all.
+priv fn replace_text(mut s: Script, a: Args) -> Value fails { Thrown } {
+    let t: pm_text.Text = text_arg(mut s, a, 0u64)?
+    let what: Value = arg(s, a, 1u64)
+    let template: pm_text.Text = text_arg(mut s, a, 2u64)?
+    let all: bool = truthy(s, arg(s, a, 3u64))
+    let out: pm_text.Text = if regex_arg(s, what) is .Some(at) {
+        if all && !s.patterns[at.to_u64()].re.global {
+            fail type_error(mut s, "replaceAll must be called with a global RegExp")
+        }
+        let budget: pm_text.Budget = pm_text.Budget.new(REGEX_STEPS)
+        try {
+            s.patterns[at.to_u64()].re.replace(t, template, mut budget)?
+        } catch {
+            _ => fail too_long(mut s),
+        }
+    } else {
+        let needle: pm_text.Text = to_text(mut s, what, 0u64)?
+        try {
+            t.replace(needle, template, all)?
+        } catch {
+            _ => fail error(mut s, "RangeError", "Invalid string length"),
+        }
+    }
+    if out.len() > MAX_TEXT { fail error(mut s, "RangeError", "Invalid string length") }
+    string_value(mut s, move out)
+}

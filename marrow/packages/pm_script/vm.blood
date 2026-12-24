@@ -124,6 +124,18 @@ pub struct Script {
     timers: Vec<Timer>
     pub calls: Vec<OpenCall>
     globals: u32
+    /// The methods of each kind of value, in the order of `ARRAY_TABLE` and the rest.
+    tables: Vec<u32>
+    /// Promises that wait for the next frame.
+    frames: Vec<u32>
+    pub listeners: Vec<Listener>
+    patterns: Vec<Pattern>
+    pattern_places: Map<str, u32>
+    /// The same for the literals, by their constant.
+    literals: Map<u32, u32>
+    random: u64
+    /// Milliseconds since 1970 less those of the engine's clock, for `Date.now`.
+    pub unix_offset_ms: f64
     array_methods: u32
     /// The interned name "length".
     length_name: u32
@@ -169,8 +181,8 @@ priv fn native(mut s: Script, object: u32, name: str, which: u32) {
 /// The globals: the console, time, and the game's functions as a tree by their dotted paths.
 priv fn set_up(mut s: Script, functions: Vec<HostFunction>) {
     s.globals = new_object(mut s.heap, .Plain, 0u32)
-    s.array_methods = new_object(mut s.heap, .Plain, 0u32)
     s.length_name = intern(mut s.heap, "length")
+    register(mut s)
     native(mut s, s.array_methods, "push", NATIVE_PUSH)
     let console: u32 = new_object(mut s.heap, .Plain, 0u32)
     define(mut s, s.globals, "console", Value.Obj(console))
@@ -179,7 +191,6 @@ priv fn set_up(mut s: Script, functions: Vec<HostFunction>) {
     native(mut s, console, "debug", NATIVE_LOG)
     native(mut s, console, "warn", NATIVE_WARN)
     native(mut s, console, "error", NATIVE_ERROR)
-    s.generator_methods = new_object(mut s.heap, .Plain, 0u32)
     native(mut s, s.generator_methods, "next", NATIVE_NEXT)
     let base: u32 = 0u32
     for i in 0u64..ERROR_NAMES.len() {
@@ -220,6 +231,8 @@ pub fn new_script(id: u64, name: str, source: str, sources: Map<str, str>, args:
     let s: Script = Script {
         id, heap: Heap.new(), codes: Vec.new<Code>(), caches: Vec.new<u32>(), pc: 0u64, longest_slice_ns: 0u64, stress: 0u64, since_step: 0u64, stack: Vec.new<Activation>(), handlers: Vec.new<Handler>(), generator_methods: 0u32, thrown_line: 0u32, registers: Vec.new<Value>(),
         jobs: Vec.new<Job>(), next_job: 0u64, timers: Vec.new<Timer>(), calls: Vec.new<OpenCall>(), globals: 0u32,
+        tables: Vec.new<u32>(), frames: Vec.new<u32>(), listeners: Vec.new<Listener>(), patterns: Vec.new<Pattern>(),
+        pattern_places: Map.new<str, u32>(), literals: Map.new<u32, u32>(), random: 0u64, unix_offset_ms: 0.0,
         array_methods: 0u32, length_name: 0u32, main: 0u32, ticks: 0u64, busy_ns: 0u64, waiting_register: 0u64, busy: false,
         paused: false, fault: .None,
     }
@@ -258,6 +271,20 @@ priv fn grow(mut registers: Vec<Value>, to: u64) {
 /// A new error object, with the line that runs.
 pub fn thrown_line(s: Script) -> u32 { s.thrown_line }
 
+/// The line of the script that runs: that of the innermost function that is not part of the library.
+priv fn line_now(s: Script) -> Option<u32> {
+    let i: u64 = s.stack.len()
+    while i > 0u64 {
+        i -= 1
+        let a: Activation = s.stack[i]
+        let code: u64 = a.code.to_u64()
+        if s.codes[code].inner { continue }
+        let next: u64 = if i + 1u64 == s.stack.len() { s.pc } else { a.pc.to_u64() }
+        return .Some(s.codes[code].lines[next.saturating_sub(1u64)])
+    }
+    .None
+}
+
 /// A new error object, with the line that runs.
 pub fn make_error(mut s: Script, name: str, message: str) -> Value {
     let e: u32 = new_object(mut s.heap, .Error, 0u32)
@@ -270,12 +297,7 @@ pub fn make_error(mut s: Script, name: str, message: str) -> Value {
     define(mut s, e, "name", n)
     let m: Value = text_value(mut s, message)
     define(mut s, e, "message", m)
-    if s.stack.len() > 0 {
-        let a: Activation = s.stack[s.stack.len() - 1]
-        let pc: u64 = if s.pc > 0u64 { s.pc - 1 } else { 0u64 }
-        let line: u32 = s.codes[a.code.to_u64()].lines[pc]
-        define(mut s, e, "line", Value.Num(line.to_f64()))
-    }
+    if line_now(s) is .Some(line) { define(mut s, e, "line", Value.Num(line.to_f64())) }
     Value.Obj(e)
 }
 
@@ -375,6 +397,15 @@ pub fn to_text(mut s: Script, v: Value, depth: u64) -> pm_text.Text fails { Thro
                 plain_text("[object Object]")
             } else if kind == ObjKind.Promise {
                 plain_text("[object Promise]")
+            } else if kind == ObjKind.Map {
+                plain_text("[object Map]")
+            } else if kind == ObjKind.Set {
+                plain_text("[object Set]")
+            } else if kind == ObjKind.RegExp {
+                let at: u64 = code_of(s, o).to_u64()
+                let source: str = s.patterns[at].source.clone()
+                let flags: str = s.patterns[at].flags.clone()
+                plain_text("/$source/$flags")
             } else {
                 fail type_error(mut s, "not supported: a function as text")
             }
@@ -505,6 +536,19 @@ priv fn find_up(mut s: Script, object: u32, name: u32) -> Value {
     }
     let kind: ObjKind = kind_of(s, object)
     if kind == ObjKind.Generator { return own(s, s.generator_methods, name) }
+    if kind == ObjKind.Map || kind == ObjKind.Set {
+        if name == intern(mut s.heap, "size") { return number(s.heap.maps[code_of(s, object).to_u64()].live) }
+        return own(s, s.tables[if kind == ObjKind.Map { MAP_TABLE } else { SET_TABLE }], name)
+    }
+    if kind == ObjKind.Promise { return own(s, s.tables[PROMISE_TABLE], name) }
+    if kind == ObjKind.RegExp {
+        let at: u64 = code_of(s, object).to_u64()
+        let asked: str = text_at(mut s, name).to_str()
+        if asked == "source" { return text_value(mut s, s.patterns[at].source.clone()) }
+        if asked == "flags" { return text_value(mut s, s.patterns[at].flags.clone()) }
+        if asked == "global" { return Value.Bool(s.patterns[at].re.global) }
+        return own(s, s.tables[REGEX_TABLE], name)
+    }
     // A function has its `prototype` from the first time it is asked for.
     if kind == ObjKind.Function && name == intern(mut s.heap, "prototype") {
         let proto: u32 = new_object(mut s.heap, .Plain, 0u32)
@@ -530,8 +574,18 @@ priv fn get(mut s: Script, object: Value, key: Value) -> Value fails { Thrown } 
             find_up(mut s, o, name)
         }
         .Str(t) => {
+            if index_of(mut s, key) is .Some(i) {
+                if i >= text_length(s.heap, t) { return Value.Undefined }
+                let one: pm_text.Text = pm_text.Text.from_unit(text_at(mut s, t).unit(i))
+                return Value.Str(new_string(mut s.heap, move one))
+            }
             let name: u32 = name_of(mut s, key)?
-            if name == s.length_name { Value.Num(text_length(s.heap, t).to_f64()) } else { Value.Undefined }
+            if name == s.length_name { Value.Num(text_length(s.heap, t).to_f64()) }
+            else { own(s, s.tables[STRING_TABLE], name) }
+        }
+        .Num(_) => {
+            let name: u32 = name_of(mut s, key)?
+            own(s, s.tables[NUMBER_TABLE], name)
         }
         .Undefined | .Null => {
             let what: str = to_text(mut s, key, 0u64)?.to_str()
@@ -562,8 +616,13 @@ priv fn get_field(mut s: Script, object: Value, name: u32, cache: u64) -> Value 
     get(mut s, object, Value.Str(name))?
 }
 
+/// Arrays have their own way, and the properties of a map or set would lie where its values do.
+priv fn takes_properties(kind: ObjKind) -> bool {
+    !(kind == ObjKind.Array || kind == ObjKind.Map || kind == ObjKind.Set || kind == ObjKind.Promise)
+}
+
 priv fn set_field(mut s: Script, object: Value, name: u32, v: Value, cache: u64) fails { Thrown } {
-    if object is .Obj(o) && kind_of(s, o) != ObjKind.Array {
+    if object is .Obj(o) && takes_properties(kind_of(s, o)) {
         let b: u64 = o.to_u64() >> 10u64
         let i: u64 = o.to_u64() & 1023u64
         let at: u64 = s.caches[cache].to_u64()
@@ -610,6 +669,7 @@ priv fn set(mut s: Script, object: Value, key: Value, v: Value) fails { Thrown }
         set_property(mut s.heap, o, name, v)
         return
     }
+    if !takes_properties(kind_of(s, o)) { fail type_error(mut s, "not supported: a property on a Map, Set or Promise") }
     let name: u32 = name_of(mut s, key)?
     set_property(mut s.heap, o, name, v)
 }
@@ -730,6 +790,12 @@ priv fn take_job(mut s: Script) -> bool {
     true
 }
 
+/// A frame is being drawn.
+pub fn pass_frame(mut s: Script) {
+    let waiting: Vec<u32> = std.mem.take(mut s.frames)
+    for p in waiting { fulfil(mut s, p, Value.Undefined) }
+}
+
 /// One tick of the game has passed.
 pub fn pass_tick(mut s: Script) {
     s.ticks += 1
@@ -760,8 +826,11 @@ pub fn outcome(s: Script) -> Option<(Value, bool)> {
 /// What the collector starts from, apart from the registers.
 priv fn reach_roots(mut s: Script) {
     reach(mut s.heap, Value.Obj(s.globals))
-    reach(mut s.heap, Value.Obj(s.array_methods))
-    reach(mut s.heap, Value.Obj(s.generator_methods))
+    for t in s.tables { reach(mut s.heap, Value.Obj(t)) }
+    for p in s.frames { reach(mut s.heap, Value.Obj(p)) }
+    for i in 0u64..s.listeners.len() {
+        if s.listeners[i].waiter != NONE { reach(mut s.heap, Value.Obj(s.listeners[i].waiter)) }
+    }
     reach(mut s.heap, Value.Obj(s.main))
     reach(mut s.heap, Value.Str(s.length_name))
     for i in 0u64..s.codes.len() {
@@ -857,7 +926,9 @@ priv fn collect_all(mut s: Script, limit: u64) {
 // ---------- calling ----------
 
 /// Runs a function of the engine. `Run.Log` when the mod has to hear of it.
-priv fn call_native(mut s: Script, which: u32, this: Value, first: u64, n: u64, into: u64) -> Option<Run> fails { Thrown } {
+priv fn call_native(mut s: Script, which: u32, f: u32, this: Value, first: u64, n: u64, into: u64) -> Option<Run>
+    fails { Thrown } {
+    if which >= GROUP { return call_library(mut s, which, f, this, Args { first, n }, into)? }
     if which == NATIVE_LOG || which == NATIVE_WARN || which == NATIVE_ERROR {
         let out: str = ""
         for i in 0u64..n {
@@ -946,7 +1017,7 @@ priv fn call(mut s: Script, d: u32, base_register: u32, n: u32, functions: Vec<H
     let at: u64 = o.to_u64() & 1023u64
     let kind: ObjKind = s.heap.objects.at[b][at].kind
     let which: u32 = s.heap.objects.at[b][at].code
-    if kind == ObjKind.Native { return call_native(mut s, which, s.registers[base + 1], base + 2, count, into)? }
+    if kind == ObjKind.Native { return call_native(mut s, which, o, s.registers[base + 1], base + 2, count, into)? }
     if kind == ObjKind.Host { return .Some(call_host(mut s, which, base + 2, count, into, functions, mut next_call)?) }
     if kind != ObjKind.Function { fail not_a_function(mut s) }
     if s.stack.len() >= MAX_DEPTH { fail error(mut s, "RangeError", "Maximum call stack size exceeded") }
@@ -1378,7 +1449,7 @@ priv fn execute(mut s: Script, functions: Vec<HostFunction>, mut next_call: u64,
                     let _ = (try s.handlers.pop()).ok()
                 }
                 .Throw { s: from } => {
-                    s.thrown_line = s.codes[code].lines[s.pc - 1]
+                    if !s.codes[code].inner { s.thrown_line = s.codes[code].lines[s.pc - 1] }
                     fail Thrown { value: s.registers[b + from.to_u64()] }
                 }
                 .New { d, base, n } => {
@@ -1537,8 +1608,19 @@ priv fn execute(mut s: Script, functions: Vec<HostFunction>, mut next_call: u64,
                     }
                     match over {
                         .Obj(o) => {
-                            if kind_of(s, o) != ObjKind.Array { fail not_iterable(mut s, over) }
-                            if i < items_of(s, o) {
+                            let of_kind: ObjKind = kind_of(s, o)
+                            if of_kind == ObjKind.Map || of_kind == ObjKind.Set {
+                                // Here the place is the number of the next entry.
+                                if next_entry(mut s, o, i.to_u32()) is .Some(found) {
+                                    let (at, seq) = found
+                                    let entry: Value = entry_at(mut s, o, at)?
+                                    s.registers[b + d.to_u64()] = entry
+                                    s.registers[b + it.to_u64() + 1] = Value.Num(seq.to_f64() + 1.0)
+                                    done = false
+                                }
+                            } else if of_kind != ObjKind.Array {
+                                fail not_iterable(mut s, over)
+                            } else if i < items_of(s, o) {
                                 s.registers[b + d.to_u64()] = item_of(s, o, i)
                                 s.registers[b + it.to_u64() + 1] = Value.Num(place + 1.0)
                                 done = false
@@ -1566,14 +1648,8 @@ priv fn execute(mut s: Script, functions: Vec<HostFunction>, mut next_call: u64,
                 .Itself { d } => s.registers[b + d.to_u64()] = Value.Obj(a.func),
                 .Regex { d, k } => {
                     let .Str(source) = s.codes[code].constants[k.to_u64()] else { fail type_error(mut s, "no pattern") }
-                    let text: str = text_at(mut s, source).to_str()
-                    let parts: Vec<str> = text.split("\n")
-                    let o: u32 = new_object(mut s.heap, .Plain, 0u32)
-                    let pattern: Value = text_value(mut s, parts[0])
-                    define(mut s, o, "source", pattern)
-                    let flags: Value = text_value(mut s, parts[1])
-                    define(mut s, o, "flags", flags)
-                    s.registers[b + d.to_u64()] = Value.Obj(o)
+                    let at: u32 = literal(mut s, source)?
+                    s.registers[b + d.to_u64()] = regex_object(mut s, at)
                 }
                 .Await { d, s: from } => {
                     suspend(mut s, d, s.registers[b + from.to_u64()])
@@ -1585,6 +1661,18 @@ priv fn execute(mut s: Script, functions: Vec<HostFunction>, mut next_call: u64,
     .None
 }
 
+/// The pattern of a literal, which its constant names as `pattern\nflags`.
+priv fn literal(mut s: Script, source: u32) -> u32 fails { Thrown } {
+    if s.literals.lookup(source) is .Some(at) { return at }
+    let text: str = text_at(mut s, source).to_str()
+    let parts: Vec<str> = text.split("\n")
+    let pattern: str = parts[0].clone()
+    let flags: str = parts[1].clone()
+    let at: u32 = compile_pattern(mut s, pattern, flags)?
+    s.literals.insert(source, at)
+    at
+}
+
 priv fn instance_of(mut s: Script, value: Value, of_what: Value) -> bool fails { Thrown } {
     let .Obj(f) = of_what else { fail type_error(mut s, "The right-hand side of 'instanceof' is not callable.") }
     let kind: ObjKind = kind_of(s, f)
@@ -1592,6 +1680,12 @@ priv fn instance_of(mut s: Script, value: Value, of_what: Value) -> bool fails {
         fail type_error(mut s, "The right-hand side of 'instanceof' is not callable.")
     }
     let .Obj(o) = value else { return false }
+    if kind == ObjKind.Native && code_of(s, f) / GROUP == GLOBAL_GROUP {
+        let built: str = GLOBAL_NAMES[(code_of(s, f) % GROUP).to_u64()]
+        let of_kind: ObjKind = kind_of(s, o)
+        return (built == "Array" && of_kind == ObjKind.Array) || (built == "Map" && of_kind == ObjKind.Map)
+            || (built == "Set" && of_kind == ObjKind.Set) || (built == "RegExp" && of_kind == ObjKind.RegExp)
+    }
     let word: u32 = intern(mut s.heap, "prototype")
     let .Obj(wanted) = find_up(mut s, f, word) else { return false }
     let at: u32 = o
@@ -1660,7 +1754,17 @@ priv fn bits(x: u32, y: u32, kind: u32) -> f64 {
 priv fn extend(mut s: Script, array: u32, v: Value) fails { Thrown } {
     match v {
         .Obj(o) => {
-            if kind_of(s, o) != ObjKind.Array { fail type_error(mut s, "object is not iterable") }
+            let kind: ObjKind = kind_of(s, o)
+            if kind == ObjKind.Map || kind == ObjKind.Set {
+                for i in 0u64..items_of(s, o) {
+                    if item_of(s, o, i) is .Hole { continue }
+                    let entry: Value = entry_at(mut s, o, i)?
+                    push_item(mut s.heap, array, entry)
+                }
+                return
+            }
+            if kind == ObjKind.Generator { fail type_error(mut s, "not supported: spreading a generator") }
+            if kind != ObjKind.Array { fail type_error(mut s, "object is not iterable") }
             let n: u64 = items_of(s, o)
             if items_of(s, array) + n > MAX_ITEMS { fail error(mut s, "RangeError", "Invalid array length") }
             for i in 0u64..n { push_item(mut s.heap, array, item_of(s, o, i)) }
@@ -1710,9 +1814,11 @@ priv fn ordered_keys(mut s: Script, o: u32) -> Vec<u32> {
 priv fn keys_of(mut s: Script, v: Value) -> u32 {
     let out: u32 = new_object(mut s.heap, .Array, 0u32)
     if v is .Obj(o) {
-        for i in 0u64..items_of(s, o) {
-            let name: Value = text_value(mut s, "$i")
-            push_item(mut s.heap, out, name)
+        if kind_of(s, o) == ObjKind.Array {
+            for i in 0u64..items_of(s, o) {
+                let name: Value = text_value(mut s, "$i")
+                push_item(mut s.heap, out, name)
+            }
         }
         if kind_of(s, o) == ObjKind.Array || kind_of(s, o) == ObjKind.Plain {
             let keys: Vec<u32> = ordered_keys(mut s, o)
@@ -1826,12 +1932,7 @@ pub fn answer_sync(mut s: Script, value: pm_host.Value) {
 }
 
 priv fn add_line(mut s: Script, error_value: Value) {
-    if s.stack.len() == 0 { return }
-    if error_value is .Obj(o) {
-        let a: Activation = s.stack[s.stack.len() - 1]
-        let pc: u64 = if s.pc > 0u64 { s.pc - 1 } else { 0u64 }
-        define(mut s, o, "line", Value.Num(s.codes[a.code.to_u64()].lines[pc].to_f64()))
-    }
+    if error_value is .Obj(o) && line_now(s) is .Some(line) { define(mut s, o, "line", Value.Num(line.to_f64())) }
 }
 
 /// Ends an asynchronous call. False when this script has no such call.

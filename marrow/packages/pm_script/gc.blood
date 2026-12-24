@@ -164,6 +164,11 @@ pub fn sweep_slice(mut h: Heap, budget: u64) -> bool {
             h.live_bytes += OBJECT_BYTES + (h.objects.at[b][at].keys.len() + h.objects.at[b][at].vals.len()
                 + h.objects.at[b][at].items.len()) * VALUE_BYTES
         } else {
+            if h.objects.at[b][at].kind == ObjKind.Map || h.objects.at[b][at].kind == ObjKind.Set {
+                let table: u32 = h.objects.at[b][at].code
+                h.maps[table.to_u64()] = Table { index: Map.new<u64, u32>(), seq: Vec.new<u32>(), next: 0u32, live: 0u64 }
+                h.free_maps.push(table)
+            }
             h.objects.at[b][at] = empty_object(.Free, 0u32)
             h.free_objects.push(i.to_u32())
             h.objects_live -= 1

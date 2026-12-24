@@ -97,6 +97,11 @@ priv fn tick_once(mut h: Heard) -> u64 needs { pm_host.Engine } {
     drive(mut h, move first)
 }
 
+priv fn frame_once(mut h: Heard) -> u64 needs { pm_host.Engine } {
+    let first: pm_host.Step = pm_host.Engine.pump(true, 4000u64)
+    drive(mut h, move first)
+}
+
 priv fn begin(source: str) -> u64 needs { pm_host.Engine } fails { pm_host.LoadError, pm_host.ValueError } {
     pm_host.Engine.load(FUNCTIONS, "scripts")?
     pm_host.Engine.start("a.ts", source, pm_host.Value.Null)?
@@ -231,6 +236,47 @@ test "what is not supported fails at load with its name and line" {
     assert script_says("enum A { b }", 1u64).contains("not supported: `enum`")
     assert script_says("const o = { get x() { return 1 } }", 1u64).contains("not supported: getters and setters")
 }
+test "events, frames and the time of day reach a script" {
+    let state: std.sync.Mutex<State> = engine_with(Limits {})
+    try {
+        hears(state)?
+    } catch {
+        _ => assert false,
+    }
+    drop_state(move state)
+}
+
+priv fn hears(state: std.sync.Mutex<State>) fails { pm_host.LoadError, pm_host.ValueError } {
+    provide { Engine.Blood(state) } {
+        let h: Heard = heard()
+        std.sync.Mutex.with(state) { mut e => set_unix_time(mut e, 86_400_000.0) }
+        let code: str = """
+            console.log(new Set([Math.floor(Date.now() / 86400000)]).has(1))
+            const stop = on('hurt', (h) => console.log('hurt', h.lost))
+            const first = await next('ping')
+            await frame()
+            console.log('ping', first)
+            stop()
+            console.log(await next('never', 2))
+            """
+        assert !pm_host.Engine.wants("hurt")
+        let id: u64 = begin(code)?
+        let _ = tick_once(mut h)
+        assert pm_host.Engine.wants("hurt")
+        assert pm_host.Engine.event(0u64, "other", pm_host.Value.Null)? == 0u32
+        assert pm_host.Engine.event(id + 1u64, "ping", pm_host.Value.Null)? == 0u32
+        let fields: Vec<pm_host.Field> = [pm_host.Field { key: "lost", value: pm_host.Value.Number(3.0) }]
+        assert pm_host.Engine.event(0u64, "hurt", pm_host.Value.Map(move fields))? == 1u32
+        assert pm_host.Engine.event(id, "ping", pm_host.Value.Text("pong"))? == 1u32
+        let _ = tick_once(mut h)
+        let _ = frame_once(mut h)
+        for _ in 0u64..5u64 {
+            if tick_once(mut h) == 0u64 { break }
+        }
+        assert said(h) == "true\nhurt 3\nping pong\nnull\nexit 1 true null"
+    }
+}
+
 priv fn loops_for_ever(state: std.sync.Mutex<State>) fails { pm_host.LoadError, pm_host.ValueError } {
     provide { Engine.Blood(state) } {
         let h: Heard = heard()

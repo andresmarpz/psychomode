@@ -46,6 +46,7 @@ pub struct State {
     priv commands: Vec<Command>
     /// Calls nobody waits for any more, not yet told.
     priv cancelled: Vec<u64>
+    priv unix_offset_ms: f64
     priv next_script: u64
     priv next_call: u64
     pub limits: Limits
@@ -57,7 +58,7 @@ pub struct State {
 pub fn State.new() -> State {
     State {
         loaded: false, sources: Map.new<str, str>(), functions: Vec.new<HostFunction>(), scripts: Vec.new<Script>(), commands: Vec.new<Command>(),
-        cancelled: Vec.new<u64>(), next_script: 0u64, next_call: 0u64, longest_slice_ns: 0u64, limits: Limits {},
+        cancelled: Vec.new<u64>(), unix_offset_ms: 0.0, next_script: 0u64, next_call: 0u64, longest_slice_ns: 0u64, limits: Limits {},
     }
 }
 
@@ -90,6 +91,29 @@ pub fn set_source(mut e: State, path: str, code: str) {
 /// Takes a file back that was deleted.
 pub fn remove_source(mut e: State, path: str) {
     let _ = e.sources.remove(path.clone())
+}
+
+/// Tells the time of day, as milliseconds since 1970, for `Date.now`. The engine has no clock of its own for that: the
+/// mod calls this before a `pump`, or once, after which the engine counts on.
+pub fn set_unix_time(mut e: State, ms: f64) {
+    e.unix_offset_ms = ms - std.perf.now_ns().to_f64() / 1_000_000.0
+}
+
+priv fn listened_to(e: State, name: str) -> bool {
+    for i in 0u64..e.scripts.len() {
+        if listens(e.scripts[i], name) { return true }
+    }
+    false
+}
+
+priv fn run_event(mut e: State, script: u64, name: str, value: pm_host.Value) -> u32 {
+    let heard: u32 = 0u32
+    for i in 0u64..e.scripts.len() {
+        if (script != 0u64 && e.scripts[i].id != script) || !listens(e.scripts[i], name) { continue }
+        take_event(mut e.scripts[i], name, value)
+        heard += 1
+    }
+    heard
 }
 
 /// Why the script would not load, as `file:line: message`, or nothing when it would.
@@ -272,9 +296,10 @@ priv fn advance(mut e: State) -> pm_host.Step {
         }
         if !e.commands[top].begun {
             e.commands[top].begun = true
-            if !e.commands[top].frame { pass_tick(mut e.scripts[i]) }
+            if e.commands[top].frame { pass_frame(mut e.scripts[i]) } else { pass_tick(mut e.scripts[i]) }
         }
         let deadline_ns: u64 = e.commands[top].deadline_ns
+        e.scripts[i].unix_offset_ms = e.unix_offset_ms
         let asked: Run = run(mut e.scripts[i], e.functions, mut e.next_call, deadline_ns, e.limits)
         e.longest_slice_ns = std.num.max(e.longest_slice_ns, e.scripts[i].longest_slice_ns)
         match move asked {
@@ -346,7 +371,11 @@ pub layer Engine.Blood(state: std.sync.Mutex<State>): pm_host.Engine {
     fn resolve(call: u64, value: pm_host.Value) {
         std.sync.Mutex.with(state) { mut e => end_open_call(mut e, call, value) }
     }
-    // Events come with the library of the second slice.
-    fn wants(name: str) -> bool { false }
-    fn event(script: u64, name: str, value: pm_host.Value) -> u32 { 0u32 }
+    fn wants(name: str) -> bool {
+        std.sync.Mutex.with(state) { mut e => listened_to(e, name) }
+    }
+    fn event(script: u64, name: str, value: pm_host.Value) -> u32 fails { pm_host.ValueError } {
+        if too_deep(value, 0u64) { fail pm_host.ValueError.TooDeep }
+        std.sync.Mutex.with(state) { mut e => run_event(mut e, script, name, value) }
+    }
 }
