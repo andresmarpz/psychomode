@@ -290,3 +290,141 @@ test "ui.toast takes a very long and an empty text, and nothing is drawn while n
     assert h.calls.toasts.len() == 2u64
     marrow.sim_close(move sim)
 }
+
+test "ui.toast does not begin its time under an open screen" {
+    let sim = marrow.sim_new()
+    let h = Host.new("")
+    toast_said(sim, mut h, "later", "")
+    provide { marrow.SimHost(sim) } { let _ = marrow.Ui.open_local_screen(1u16) }
+    assert toasts_at(sim, mut h, 0u64) == ""
+    assert toasts_at(sim, mut h, 60000u64) == ""
+    provide { marrow.SimHost(sim) } { let _ = marrow.Ui.close_local_screen() }
+    assert toasts_at(sim, mut h, 61000u64) != ""
+    assert toasts_at(sim, mut h, 65999u64) != ""
+    assert toasts_at(sim, mut h, 66601u64) == ""
+    marrow.sim_close(move sim)
+}
+
+priv fn question_asked(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host, call: u64, question: str, answers: Vec<str>) {
+    let args: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    args.push(text(question))
+    if answers.len() != 0u64 {
+        let all: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+        for a in answers { all.push(text(a)) }
+        args.push(pm_host.Value.List(move all))
+    }
+    h.calls.call = call
+    h.calls.name = "ui.ask".clone()
+    provide { marrow.SimHost(sim) } {
+        let _ = ui_call(mut h.calls, "ui.ask", args)
+    }
+}
+
+/// A tick and a frame, with the pointer there and the left button as said; what the job of `call` then answers.
+priv fn ask_step(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host, x: f32, y: f32, down: bool) -> str {
+    h.calls.tick += 1u64
+    marrow.sim_advance_frame(sim)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.pointer_x = x
+        st.pointer_y = y
+        // The simulated host takes a press as an injected click.
+        if down && st.mouse_buttons == 0u32 { let _ = st.clicks.insert("psychomode.ask".clone()) }
+        st.mouse_buttons = if down { 1u32 } else { 0u32 }
+    })
+    provide { marrow.SimHost(sim) } {
+        ask_tick(mut h.calls)
+        asks_draw(mut h.calls)
+        if h.calls.jobs.len() == 0u64 { return "no job".clone() }
+        let j: Job = Job { call: h.calls.jobs[0u64].call, script: 0u64, name: "ui.ask".clone(), data: pm_host.Value.Null, until: 0u64 }
+        match ask_job(mut h.calls, j) {
+            .None => "waits".clone(),
+            .Some(.Text(a)) => a,
+            _ => "null".clone(),
+        }
+    }
+}
+
+/// The middle of the button that says `label`, in the frame that was drawn last.
+priv fn button_at(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, label: str) -> (f32, f32) {
+    std.sync.Shared.with_mutex<marrow.SimState, (f32, f32)>(sim, |mut st: marrow.SimState| {
+        for g in st.glyphs {
+            if g.content == label { return (g.x + 1.0f32, g.y + 1.0f32) }
+        }
+        (0.0f32, 0.0f32)
+    })
+}
+
+test "ui.ask answers with the button that a click begins and ends on, and takes none at first" {
+    let sim = marrow.sim_new()
+    let h = Host.new("")
+    let answers: Vec<str> = Vec.new<str>()
+    answers.push("Begin".clone())
+    answers.push("Not now".clone())
+    question_asked(sim, mut h, 7u64, "Go on?", answers)
+    assert ask_step(sim, mut h, 0.0f32, 0.0f32, false) == "waits"
+    let begin = button_at(sim, "Begin")
+    let later = button_at(sim, "Not now")
+    assert begin.0 != 0.0f32 && later.0 > begin.0
+    // Too soon.
+    assert ask_step(sim, mut h, begin.0, begin.1, true) == "waits"
+    assert ask_step(sim, mut h, begin.0, begin.1, false) == "waits"
+    for i in 0u32..10u32 { let _ = ask_step(sim, mut h, 0.0f32, 0.0f32, false) }
+    // Down on one, up on the other; down beside them, up on one.
+    assert ask_step(sim, mut h, begin.0, begin.1, true) == "waits"
+    assert ask_step(sim, mut h, later.0, later.1, false) == "waits"
+    assert ask_step(sim, mut h, 0.0f32, 0.0f32, true) == "waits"
+    assert ask_step(sim, mut h, begin.0, begin.1, false) == "waits"
+    assert ask_step(sim, mut h, later.0, later.1, true) == "waits"
+    assert ask_step(sim, mut h, later.0, later.1, false) == "Not now"
+    // A tap that is over within one frame: pressed, and up again already.
+    let again: Vec<str> = Vec.new<str>()
+    again.push("Begin".clone())
+    h.calls.jobs.clear()
+    h.calls.asks.clear()
+    question_asked(sim, mut h, 8u64, "Again?", again)
+    for i in 0u32..12u32 { let _ = ask_step(sim, mut h, 0.0f32, 0.0f32, false) }
+    let only = button_at(sim, "Begin")
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.pointer_x = only.0 })
+    marrow.sim_advance_frame(sim)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.pointer_x = only.0
+        st.pointer_y = only.1
+        let _ = st.clicks.insert("psychomode.ask".clone())
+    })
+    provide { marrow.SimHost(sim) } { asks_draw(mut h.calls) }
+    assert h.calls.asks[0u64].over
+    let open: bool = provide { marrow.SimHost(sim) } { marrow.Ui.gui_screen_open() }
+    assert !open
+    marrow.sim_close(move sim)
+}
+
+test "ui.ask answers null when its screen is closed, and waits while another screen is open" {
+    let sim = marrow.sim_new()
+    let h = Host.new("")
+    provide { marrow.SimHost(sim) } { let _ = marrow.Ui.open_local_screen(1u16) }
+    question_asked(sim, mut h, 7u64, "Go on?", Vec.new<str>())
+    assert ask_step(sim, mut h, 0.0f32, 0.0f32, false) == "waits"
+    assert button_at(sim, "OK").0 == 0.0f32
+    provide { marrow.SimHost(sim) } { let _ = marrow.Ui.close_local_screen() }
+    assert ask_step(sim, mut h, 0.0f32, 0.0f32, false) == "waits"
+    assert ask_step(sim, mut h, 0.0f32, 0.0f32, false) == "waits"
+    assert button_at(sim, "OK").0 != 0.0f32
+    // Escape.
+    provide { marrow.SimHost(sim) } { let _ = marrow.Ui.close_local_screen() }
+    assert ask_step(sim, mut h, 0.0f32, 0.0f32, false) == "null"
+    assert h.calls.asks.len() == 0u64
+    marrow.sim_close(move sim)
+}
+
+test "ui.ask leaves no screen behind when its script ends" {
+    let sim = marrow.sim_new()
+    let h = Host.new("")
+    question_asked(sim, mut h, 7u64, "Go on?", Vec.new<str>())
+    let _ = ask_step(sim, mut h, 0.0f32, 0.0f32, false)
+    let j: Job = Job { call: 7u64, script: 0u64, name: "ui.ask".clone(), data: pm_host.Value.Null, until: 0u64 }
+    provide { marrow.SimHost(sim) } { drop_job(mut h.calls, j) }
+    let open: bool = provide { marrow.SimHost(sim) } { marrow.Ui.gui_screen_open() }
+    assert !open
+    assert h.calls.asks.len() == 0u64
+    marrow.sim_close(move sim)
+}

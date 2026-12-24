@@ -1,0 +1,189 @@
+// `ui.ask`: a question on a screen of the mod's own, laid out as the Fabric mod's `AskScreen`, in the game's look.
+//
+// Marrow frees the mouse for that screen and holds walking and mining back, and Escape closes it. Scripts see an open
+// screen, so their hands and legs wait, and the player's keys take nothing over. Menus and screens of the player's stay:
+// the question waits for them. One question is on the screen at a time; the others wait in line.
+namespace psychomode
+
+/// What `Ui.gui_screen_id` says while a question is up.
+pub const ASK_SCREEN: u16 = 29517u16
+/// Ticks in which a new question takes no click: the player may be clicking at something else as it comes up.
+const ASK_DEAF_TICKS: u64 = 10u64
+/// Ticks within which the screen has to show, or it is asked for again.
+const ASK_OPEN_TICKS: u64 = 20u64
+const ASK_NONE: u64 = 0xFFFF_FFFFu64
+const ASK_DIM: u32 = 0x101010C0u32
+
+pub struct Question {
+    call: u64,
+    title: str,
+    question: str,
+    answers: Vec<str>,
+    opened: bool = false,
+    /// Whether the screen has shown since it was asked for.
+    seen: bool = false,
+    since: u64 = 0u64,
+    /// The answer under the pointer when the left button went down.
+    pressed: u64 = ASK_NONE,
+    /// Set once it is answered, with the answer, or none when the player closed it.
+    over: bool = false,
+    answer: Option<str>,
+}
+
+/// An answer as the button says it and the script gets it back.
+fn ask_word(v: pm_host.Value) -> str {
+    match v {
+        .Text(s) => s.clone(),
+        _ => shown(v, 0u64),
+    }
+}
+
+fn ask_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer {
+    let .Text(question) = arg(args, 0u64) else { return fails_with("TypeError", "ui.ask: argument 1 must be a string") }
+    let answers: Vec<str> = Vec.new<str>()
+    match arg(args, 1u64) {
+        .Undefined | .Null => answers.push("OK".clone()),
+        .List(all) => {
+            for a in all { answers.push(ask_word(a)) }
+        }
+        _ => {}
+    }
+    if answers.len() == 0u64 { return fails_with("TypeError", "ui.ask: argument 2 must be a list of answers") }
+    let title: str = if run_at(c, c.script) is .Some(i) { c.runs[i].title.clone() } else { "".clone() }
+    c.asks.push(Question {
+        call: c.call, title: title, question: toast_cut(question), answers: answers, answer: .None
+    })
+    wait(mut c, pm_host.Value.Null, 0u64)
+}
+
+fn ask_is_up() -> bool needs { marrow.Ui } {
+    marrow.Ui.gui_screen_id() == ASK_SCREEN.to_u32()
+}
+
+/// Brings the first question onto the screen, and notes when it has gone without an answer: Escape, the death screen.
+fn ask_tick(mut c: Calls) needs { Game } {
+    if c.asks.len() == 0u64 || c.asks[0u64].over { return }
+    if !c.asks[0u64].opened {
+        if screen_in_the_way(mut c) || hands_busy(c) { return }
+        if !marrow.Ui.open_local_screen(ASK_SCREEN) { return }
+        c.asks[0u64].opened = true
+        c.asks[0u64].seen = false
+        c.asks[0u64].since = c.tick
+        c.asks[0u64].pressed = ASK_NONE
+    } else if ask_is_up() {
+        c.asks[0u64].seen = true
+    } else if c.asks[0u64].seen {
+        c.asks[0u64].over = true
+    } else if c.tick > c.asks[0u64].since + ASK_OPEN_TICKS {
+        c.asks[0u64].opened = false
+    }
+}
+
+fn ask_job(mut c: Calls, j: Job) -> Option<pm_host.Value> {
+    let i: u64 = 0u64
+    while i < c.asks.len() && c.asks[i].call != j.call { i += 1u64 }
+    if i == c.asks.len() { return .Some(pm_host.Value.Null) }
+    if !c.asks[i].over { return .None }
+    let given: pm_host.Value = if c.asks[i].answer is .Some(a) { text(a) } else { pm_host.Value.Null }
+    try { let _ = c.asks.remove(i)? } catch { std.NotFound { .. } => {} }
+    .Some(given)
+}
+
+/// A script that ends takes its question off the screen.
+fn ask_drop(mut c: Calls, j: Job) needs { marrow.Ui } {
+    let i: u64 = 0u64
+    while i < c.asks.len() && c.asks[i].call != j.call { i += 1u64 }
+    if i == c.asks.len() { return }
+    if c.asks[i].opened && !c.asks[i].over && ask_is_up() { let _ = marrow.Ui.close_local_screen() }
+    try { let _ = c.asks.remove(i)? } catch { std.NotFound { .. } => {} }
+}
+
+/// A button of the game: its outline is white under the mouse.
+fn ask_button(x: f32, y: f32, w: f32, label: str, under: bool) needs { marrow.Ui } {
+    toast_flat(x, y, w, 20.0f32, if under { 0xFFFFFFFFu32 } else { 0x000000FFu32 })
+    toast_flat(x + 1.0f32, y + 1.0f32, w - 2.0f32, 18.0f32, 0xAAAAAAFFu32)
+    toast_flat(x + 2.0f32, y + 2.0f32, w - 3.0f32, 17.0f32, 0x565656FFu32)
+    toast_flat(x + 2.0f32, y + 2.0f32, w - 4.0f32, 15.0f32, 0x6F6F6FFFu32)
+    ask_centred(ask_fit(label, w - 8.0f32), x + w * 0.5f32, y + 6.0f32)
+}
+
+fn ask_centred(s: str, middle: f32, y: f32) needs { marrow.Ui } {
+    if s.len() == 0u64 { return }
+    let x: f32 = std.f32.floor(middle - toast_width_of(s) * 0.5f32)
+    marrow.Ui.glyph_run("psychomode.ask", s, x, y, 0u8, 1.0f32, 0xFFFFFFFFu32, marrow.GLYPH_FLAG_SHADOW)
+}
+
+/// A line of at most `wide`, with three dots where it was cut.
+fn ask_fit(s: str, wide: f32) -> str needs { marrow.Ui } {
+    let clean: str = toast_piece(s, 0u64, s.len())
+    if toast_width_of(clean) <= wide { return clean }
+    let end: u64 = std.num.min(clean.len(), 200u64)
+    while end > 0u64 {
+        end -= 1u64
+        while end > 0u64 && (clean.byte(end) & 0xC0u8) == 0x80u8 { end -= 1u64 }
+        let shorter: str = "${toast_piece(clean, 0u64, end)}..."
+        if toast_width_of(shorter) <= wide { return shorter }
+    }
+    "".clone()
+}
+
+/// Draws the question, and takes a click that begins and ends on one button.
+pub fn asks_draw(mut c: Calls) needs { marrow.Input, marrow.Ui } {
+    if c.asks.len() == 0u64 || !c.asks[0u64].opened || c.asks[0u64].over || !ask_is_up() { return }
+    let screen: (f32, f32) = marrow.Ui.viewport()
+    let count: u64 = c.asks[0u64].answers.len()
+    let room: i64 = screen.1.to_f64().to_i64() - 45
+    let two: bool = count == 2u64 || count.to_i64() * 24 > room / 2
+    let columns: u64 = if two { 2u64 } else { 1u64 }
+    let rows: u64 = (count + columns - 1u64) / columns
+    let wide: f32 = std.num.min(320.0f32, screen.0 - 50.0f32)
+    let most: u64 = std.num.clamp((room - (rows * 24u64).to_i64()) / 9, 1, 15).to_u64()
+    let lines: Vec<str> = Vec.new<str>()
+    toast_wrap(c.asks[0u64].question, wide, mut lines)
+    if lines.len() > most {
+        lines = toast_first(lines, most)
+        lines[most - 1u64] = ask_fit("${lines[most - 1u64]}...", wide)
+    }
+    let button: f32 = if count == 2u64 { 120.0f32 } else if two { 150.0f32 } else { 200.0f32 }
+    let grid: f32 = if two { button * 2.0f32 + 4.0f32 } else { button }
+    let high: u64 = 9u64 + 8u64 + lines.len() * 9u64 + 8u64 + rows * 24u64 - 4u64
+    let middle: f32 = screen.0 * 0.5f32
+    let y: f32 = std.f32.floor((screen.1 - high.to_f64().to_f32()) * 0.5f32)
+
+    toast_flat(0.0f32, 0.0f32, screen.0, screen.1, ASK_DIM)
+    ask_centred(ask_fit(c.asks[0u64].title, screen.0 - 20.0f32), middle, y)
+    y += 17.0f32
+    for line in lines {
+        ask_centred(line, middle, y)
+        y += 9.0f32
+    }
+    y += 8.0f32
+
+    let mouse: (f32, f32) = marrow.Input.mouse_pos()
+    let left: f32 = std.f32.floor(middle - grid * 0.5f32)
+    let under: u64 = ASK_NONE
+    for i in 0u64..count {
+        let x: f32 = left + (i % columns).to_f64().to_f32() * (button + 4.0f32)
+        let at: f32 = y + (i / columns).to_f64().to_f32() * 24.0f32
+        let here: bool = mouse.0 >= x && mouse.0 < x + button && mouse.1 >= at && mouse.1 < at + 20.0f32
+        if here { under = i }
+        ask_button(x, at, button, c.asks[0u64].answers[i], here)
+    }
+
+    // The whole screen tells when the button goes down and up: a tap shorter than a frame is not lost, and one let go
+    // beside the buttons ends there. `mouse_buttons` would not do: injected clicks never reach it under a screen.
+    let all: marrow.Interaction = marrow.Ui.sense("psychomode.ask", marrow.UiRole.Button, "ui.ask",
+        marrow.rect(0.0f32, 0.0f32, screen.0, screen.1))
+    if all.clicked {
+        c.asks[0u64].pressed = if c.tick >= c.asks[0u64].since + ASK_DEAF_TICKS { under } else { ASK_NONE }
+    }
+    let pressed: u64 = c.asks[0u64].pressed
+    if !all.held && pressed != ASK_NONE {
+        if pressed == under {
+            c.asks[0u64].answer = .Some(c.asks[0u64].answers[pressed].clone())
+            c.asks[0u64].over = true
+            let _ = marrow.Ui.close_local_screen()
+        }
+        c.asks[0u64].pressed = ASK_NONE
+    }
+}

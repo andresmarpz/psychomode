@@ -139,6 +139,9 @@ fn take_in_hand(mut c: Calls, slot: u64) needs { marrow.Core, marrow.InputWrite,
     if marrow.WorldRead.player_selected_slot(0u64).to_u64() == slot {
         c.hands.select = .None
         c.hands.pressed = .None
+    } else if ask_is_up() {
+        // The hands wait while a question of `ui.ask` is up.
+        c.hands.since = c.tick
     } else if marrow.Ui.gui_screen_open() {
         give_up(mut c, "a menu is open")
     } else if c.hands.pressed is .Some(was) && was == slot {

@@ -13,12 +13,13 @@ pub fn ui_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host
         }
         "ui.toast" => .Some(toast(mut c, arg(args, 0u64), arg(args, 1u64))),
         "ui.hud" => .Some(hud(c)),
+        "ui.ask" => .Some(ask_call(mut c, args)),
         _ => .None,
     }
 }
-pub fn ui_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } { .Some(pm_host.Value.Undefined) }
-pub fn ui_drop(mut c: Calls, j: Job) needs { Game } {}
-pub fn ui_tick(mut c: Calls) needs { Game } {}
+pub fn ui_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } { ask_job(mut c, j) }
+pub fn ui_drop(mut c: Calls, j: Job) needs { Game } { ask_drop(mut c, j) }
+pub fn ui_tick(mut c: Calls) needs { Game } { ask_tick(mut c) }
 
 /// Scripts also say here why they stopped, so it goes to the game's log too.
 fn toast(mut c: Calls, title: pm_host.Value, more: pm_host.Value) -> pm_host.Answer needs { marrow.Core } {

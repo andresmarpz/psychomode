@@ -95,14 +95,14 @@ fn toast_width_of(s: str) -> f32 needs { marrow.Ui } {
     marrow.Ui.measure_text(s, 0u8, 1.0f32, 0u8)
 }
 
-/// Breaks a text into lines of the game's width: at line ends, between words, and inside a word that is too long alone.
-fn toast_wrap(s: str, mut lines: Vec<str>) needs { marrow.Ui } {
+/// Breaks a text into lines of at most `wide`: at line ends, between words, and inside a word that is too long alone.
+fn toast_wrap(s: str, wide: f32, mut lines: Vec<str>) needs { marrow.Ui } {
     for whole in std.text.split(s, "\n") {
         let line: str = "".clone()
         for word in std.text.split(whole, " ") {
             let clean: str = toast_piece(word, 0u64, word.len())
             let longer: str = if line.len() == 0u64 { clean.clone() } else { "${line} ${clean}" }
-            if toast_width_of(longer) <= TOAST_LINE_WIDE {
+            if toast_width_of(longer) <= wide {
                 line = move longer
                 continue
             }
@@ -113,7 +113,7 @@ fn toast_wrap(s: str, mut lines: Vec<str>) needs { marrow.Ui } {
             while end < clean.len() {
                 let next: u64 = end + 1u64
                 while next < clean.len() && (clean.byte(next) & 0xC0u8) == 0x80u8 { next += 1u64 }
-                if end > from && toast_width_of(toast_piece(clean, from, next)) > TOAST_LINE_WIDE {
+                if end > from && toast_width_of(toast_piece(clean, from, next)) > wide {
                     lines.push(toast_piece(clean, from, end))
                     from = end
                 }
@@ -133,10 +133,10 @@ fn toast_first(lines: Vec<str>, count: u64) -> Vec<str> {
 }
 
 fn toast_lay_out(mut t: Toast) needs { marrow.Ui } {
-    toast_wrap(t.title, mut t.lines)
+    toast_wrap(t.title, TOAST_LINE_WIDE, mut t.lines)
     t.lines = toast_first(t.lines, TOAST_LINES)
     t.titles = t.lines.len()
-    if t.more.len() != 0u64 { toast_wrap(t.more, mut t.lines) }
+    if t.more.len() != 0u64 { toast_wrap(t.more, TOAST_LINE_WIDE, mut t.lines) }
     t.lines = toast_first(t.lines, t.titles + TOAST_LINES)
     let widest: f32 = 160.0f32
     for line in t.lines { widest = std.num.max(widest, toast_width_of(line)) }
@@ -187,9 +187,12 @@ pub fn toasts_draw(mut toasts: Vec<Toast>, now: u64) needs { marrow.Ui } {
     if toasts.len() == 0u64 { return }
     let gone: u64 = TOAST_STAY_NS + TOAST_SLIDE_NS
     toasts.retain { t => t.since == 0u64 || now < t.since + gone }
+    // A screen covers the HUD: the time of a notice begins when it can be seen.
+    let covered: bool = marrow.Ui.gui_screen_open() && !ask_is_up()
     let i: u64 = 0u64
     while i < toasts.len() {
         if toasts[i].since == 0u64 {
+            if covered { break }
             if toasts[i].lines.len() == 0u64 { toast_lay_out(mut toasts[i]) }
             // The first that finds no room holds back the rest, so that they show in the order in which they came.
             let .Some(slot) = toast_room(toasts, toast_slots(toasts[i])) else { break }

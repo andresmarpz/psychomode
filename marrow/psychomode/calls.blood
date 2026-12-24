@@ -81,6 +81,8 @@ pub struct Calls {
     pub hud: HudSeen
     /// The notices of `ui.toast` that wait or show.
     pub toasts: Vec<Toast>
+    /// The questions of `ui.ask`, the one on the screen first.
+    pub asks: Vec<Question>
     /// Calls that wait for the hands, the oldest first.
     pub later: Vec<Later>
 }
@@ -114,6 +116,7 @@ pub fn Calls.new() -> Calls {
         mem: Memory.new(),
         hud: HudSeen.new(),
         toasts: Vec.new<Toast>(),
+        asks: Vec.new<Question>(),
         legs: Legs.new(),
         later: Vec.new<Later>(),
     }

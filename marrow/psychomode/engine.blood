@@ -42,8 +42,10 @@ pub fn on_frame_begin()
 }
 
 /// Draws what the mod shows over the game.
-pub fn on_hud_2d() needs { marrow.Core, marrow.Ui } {
+pub fn on_hud_2d() needs { marrow.Core, marrow.Input, marrow.Ui } {
     let .Some(lease) = claim() else { return }
+    // The notices over the question, as the game has them over a screen.
+    asks_draw(mut lease.value.scripts.calls)
     toasts_draw(mut lease.value.scripts.calls.toasts, marrow.Core.wall_time_ns())
     marrow.state_release<Mod>(move lease)
 }
