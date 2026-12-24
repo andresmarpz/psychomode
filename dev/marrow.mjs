@@ -277,6 +277,18 @@ export function checkScripts(root, pack) {
   if (gone.length) throw new Error(`the pack lacks, under ${asked}: ${gone.join(', ')}`)
 }
 
+/** Types and ownership of the mod and its tests, in a workspace of its own: seconds, and beside any build. */
+export async function checkMod(p, log, { testkit = false } = {}) {
+  const ws = join(p.at, 'checkws')
+  stageMod(p.root, p.src, ws, undefined, { testkit })
+  const file = openSync(log, 'w')
+  try {
+    await runner(file, log, environment(p))(p.blood.exe, ['--no-color', '--db', join(p.at, 'blooddb-check'), 'check', 'psychomode'], ws)
+  } finally {
+    closeSync(file)
+  }
+}
+
 /** Tests the mod against Marrow's simulated host, unless not asked to, and fuses it into run/marrow/out. */
 export async function makeMod(p, log, { test = true, check, testkit = false } = {}) {
   const { root, at, src, out, blood } = p, ws = join(at, 'modws'), db = join(at, 'blooddb-mod')

@@ -17,6 +17,7 @@
 //                                                 a new player, in run/clean, which it empties
 //   node dev/game.mjs marrow build                builds Marrow as in marrow/UPSTREAM with marrow/patches, unless that is done;
 //                                                 BLOOD_HOME and LLVM_HOME are the folders of Blood and LLVM
+//   node dev/game.mjs marrow check                compiles the mod and its tests without waiting for a turn;
 //   node dev/game.mjs marrow mod                  tests marrow/psychomode against Marrow's simulated host and builds it;
 //                                                 `up` puts it into the game's mods folder
 //   node dev/game.mjs marrow up [dry] [now]       builds Marrow and starts the game with it, hidden, in run/marrow/game, and
@@ -263,14 +264,29 @@ async function marrowBuild() {
   }
 }
 
+/** Throws for a name that the mod has twice. */
+function marrowNames() {
+  const mod = join(root, 'marrow', 'psychomode'), twice = [...new Set([...marrow.clashes(mod), ...marrow.clashes(mod, join(root, 'marrow', 'testkit', 'psychomode'))])]
+  if (twice.length) throw new Error(`a name can only be used once in the mod:\n${twice.join('\n')}`)
+}
+
+/** Whether the mod compiles, with its tests, without waiting for a turn: for each change before `marrow mod`. */
+async function marrowCheck(words) {
+  if (words.length) throw new Error('marrow check takes nothing')
+  marrowNames()
+  const p = marrow.plan(root)
+  if (!existsSync(join(p.src, 'packages'))) throw new Error('Marrow is not here yet: `marrow build` first')
+  if (windows) setPriority(constants.priority.PRIORITY_LOW)
+  for (const testkit of [false, true]) await marrow.checkMod(p, join(root, 'run', testkit ? 'check-testkit.log' : 'check.log'), { testkit })
+  console.log('the mod and its tests compile; `marrow mod` runs them')
+}
+
 /** Tests our mod for Marrow and builds it, in a turn of its own; `up` only builds it. */
 async function marrowMod(words, { test = true, testkit = false } = {}) {
   const [check, ...more] = words
   if (more.length || (check && !marrow.CHECKS.includes(check))) throw new Error(`marrow mod takes ${marrow.CHECKS.join(' or ')} or nothing, not ${words.join(' ')}`)
-  if (!check) {
-    const mod = join(root, 'marrow', 'psychomode'), twice = [...new Set([...marrow.clashes(mod), ...marrow.clashes(mod, join(root, 'marrow', 'testkit', 'psychomode'))])]
-    if (twice.length) throw new Error(`a name can only be used once in the mod:\n${twice.join('\n')}`)
-  }
+  if (!check) marrowNames()
+
   await marrowBuild()
   await take('build')
   try {
@@ -1051,7 +1067,7 @@ async function test(words) {
 // The player's own game comes first.
 setPriority(constants.priority.PRIORITY_BELOW_NORMAL)
 const [what, ...rest] = process.argv.slice(2)
-const marrowCommands = { build: marrowBuild, mod: marrowMod, up: marrowUp, down: marrowDown, state: marrowState, log: marrowLog, shot: marrowShot, config: marrowConfig, cmd: marrowCmd, run: marrowRun, stop: marrowStop, test: marrowTest }
+const marrowCommands = { build: marrowBuild, check: marrowCheck, mod: marrowMod, up: marrowUp, down: marrowDown, state: marrowState, log: marrowLog, shot: marrowShot, config: marrowConfig, cmd: marrowCmd, run: marrowRun, stop: marrowStop, test: marrowTest }
 const commands = {
   build: () => build(rest),
   marrow: () => {
