@@ -1,40 +1,45 @@
 # What Psychomode lacks on Marrow
 
-Marrow at `17c07ac4`, read from its source, nothing run. It is about a client mod on a vanilla server.
+Marrow at `ad37ec95`, read from its source, nothing run. It is about a client mod on a vanilla server.
 
-Since the last version of this file Marrow merged: chunks to the client (#186), inventory, XP, feet, hotbar slot and
-entity ids on a server (#188), chat and clipboard (#177), `cfg_set` on disk and trades in menus. Those groups are gone.
+Merged since the last version of this file: player vitals and effects (#207), inventory writes (#205), closing a
+vanilla container (#209). Those groups are gone. In review: the key actions (#221) and the entity read (#227).
 
 ## Smallest upstream changes still missing
 
 "Tests" is a lower bound: the largest "Tests" number among the rows of the table that the change unblocks, out of 25.
 
-| | Change | Tests | A mod sees today | Where in the 26.4.1 client | Their `plan.md` | Kind | Text |
+| | Change | Tests | A mod sees today | Where in the 26.4.1 client | Their `plan.md` | State | Text |
 |---|---|---|---|---|---|---|---|
-| N | The script engine. Marrow allows no native code in a mod (#212), so this is ours: `pm_script` | 25 | - | no game part | - | our work | - |
-| P | Health, food, air, armour, flags, velocity, mode, effects, vehicle, crosshair target of the local player | 24 | None of it | `LocalPlayer`: `getHealth`, `getFoodData`, `getAirSupply`, `getArmorValue`, `onGround`, `getDeltaMovement`, `getActiveEffects`, `getVehicle`; `Minecraft.hitResult` | M2.3 names `on_ground`, `entity_health`, for the server | design | `player-vitals.md` |
-| B | Block state to name and properties, shapes, hardness, fluids, vanilla tags on a server, bulk reads | 23 | A number; water stops a ray; no vanilla tags | `Block.BLOCK_STATE_REGISTRY`, `BlockStateBase`: `getCollisionShape`, `getDestroySpeed`, `getFluidState`; the adapter already has `blockNameForStateId` | M2.3 names `block_state_id/name` | design; tags and fluid bits are faults | `block-facts.md` |
-| A | Press Respawn and Leave Bed; type a sign or book; set a creative slot | 23 | Nothing: these screens are no containers | `LocalPlayer.respawn()`; `InBedChatScreen`; `LocalPlayer.openTextEdit` | nothing | design | - |
-| X | `close_local_screen` closes a vanilla screen | 23 | `true`, and the screen stays | `LocalPlayer.closeContainer()` | its doc comment already promises it | fault | `close-screen.md` |
-| T | Client events: chat, actionbar, block change; text of title, bossbar, sidebar | 21 | No hook and no read | chat and HUD classes of the client, packet listener | M2.4 is typed event arguments, not these events | design | - |
-| M | Item components in a `StackHandle` (names, enchantments, potions, books), menu title, anvil name | 18 | Item hash, count, damage | `ItemStack` data components | nothing | design | - |
-| K | `InputWrite` actions for hotbar 1-9, drop, swap hands, inventory | 17 | Nine movement and click actions | `Options.keyHotbarSlots`, `keyDrop`, `keySwapOffhand`, `keyInventory`, mapped as in `actionKeyMapping` | M2.3 has the nine | fault (small PR) | - |
-| E | Read an entity: type, position, box, health, name, equipment | 16 | Ids in a box; poses of players; passengers | `ClientLevel.entitiesForRendering`; #188 already mirrors type, box and health, no call reads them | M2.3 `entity_get/pos/look/health/type` (#101) | fault (the data is there) | - |
-| W | Time, weather, difficulty, server, heights, sign text, player names, server answers for `settled` | 13 | None of it; player ids without names | `ClientLevel`, `SignBlockEntity`, `PlayerInfo` | nothing; names are their #193 | design | - |
-| R | The client's recipes, with inputs and station | 7 | A count | the client's recipe book | M3.2 is server recipes | design | - |
+| N | The script engine. Marrow allows no native code in a mod (#212, closed), so it is ours, in pure Blood | 25 | - | no game part | - | our work | - |
+| B | Block state to name and properties, shapes, hardness, fluids, vanilla tags on a server, bulk reads | 23 | A number; water stops a ray; no vanilla tags | `Block.BLOCK_STATE_REGISTRY`, `BlockStateBase` | M2.3 names `block_state_id/name` | issue #228 | `block-facts.md` |
+| A | Press Respawn and Leave Bed; type a sign or book; set a creative slot | 23 | Nothing: these screens are no containers | `LocalPlayer.respawn()`, `InBedChatScreen`, the sign and book screens, `handleCreativeModeItemAdd` | nothing | text ready; respawn and bed are a small PR | `respawn-and-text.md` |
+| T | Chat, actionbar, titles, boss bars, sidebar as the client has them; block changes | 21 | No hook and no read | `ChatListener`, `Hud`, `BossHealthOverlay`, `Scoreboard` | M2.4 is typed event arguments, not these | text ready | `client-events.md` |
+| M | Item components (names, enchantments, durability, potions, books), menu title, anvil name | 18 | Item hash, count, damage | `ItemStack` data components, `AnvilMenu.setItemName` | nothing | text ready; title and anvil name are a small PR | `item-components.md` |
+| K | `InputWrite` actions for hotbar 1-9, drop, swap hands, inventory | 17 | Nine movement and click actions | `Options.keyHotbarSlots` and others | M2.3 has the nine | PR #221 | - |
+| E | Read an entity: type, position, box, health | 16 | Ids in a box; poses of players; passengers | the mirror of #188 | M2.3 `entity_get` (#101) | PR #227; name and equipment are not in it | - |
+| W | Time, weather, difficulty, heights, server address, sign text | 13 | None of it (`Admin` only writes time and weather) | `ClientLevel`, `SignBlockEntity`, `ServerData` | nothing | text ready | `world-info.md` |
+| R | The client's recipes, with inputs and station | 7 | A count of pack recipes | `ClientRecipeBook` | M3.2 is server recipes | text ready | `client-recipes.md` |
+
+## Small pull requests named, not built
+
+- A: `InputWrite.respawn()` and `InputWrite.leave_bed()`, only while dead or asleep.
+- M: `Ui.menu_title` and `MenuWrite.menu_rename` (the anvil's text field, 50 characters).
+- W, a plain fault: the runtime reads `HF_WORLD_TIME_TICKS` and the 26.4.1 host never writes it. No mod call shows
+  the value, so what it costs a mod is not verified.
 
 ## Faults found beside the list
 
-- **`set_player_slot` and `set_carried` return `true` and change nothing in the game** (since #188 the mirror holds real
-  stacks): a server mod that takes items this way duplicates them. Reported as #199, they are fixing it.
-- The inventory mirror of #188 also fills the cursor slot, and the runtime draws the cursor stack on its HUD. While a
-  vanilla screen is open it may be drawn twice. Needs a look in the game.
-- #188 writes the single player inventory from the server thread into one buffer that the client reads, with no
-  sequence count. A torn read looks possible.
+- `MenuWrite.menu_place_recipe` takes a recipe id that no mod call hands out (part of R).
+- `menu_slots` drops whether a stack has components (part of M).
+- Seen at `17c07ac4`, not looked at since: while a vanilla screen is open the cursor stack may be drawn twice, and the
+  single player inventory is written by the server thread into one buffer the client reads, with no sequence count.
+- Still in no group: the weapon charge (`player.attack`) and the server's answer for `world.settled`.
 
 The issue texts named above are in `%TEMP%\opencode\marrow\issues`.
 
 ## Per call
+
 
 | api.d.ts | Tests | Today, client mod on a vanilla server | Missing | Group |
 |---|---|---|---|---|
@@ -48,19 +53,19 @@ The issue texts named above are in `%TEMP%\opencode\marrow\issues`.
 | `on` | 9 | The engine; hooks and `Core` as named | engine; each event below | N |
 | `next` | 12 | The engine; hooks and `Core` as named | engine; each event below | N |
 | `event chat` | 0 | - | no chat hook | T N |
-| `event hurt` | 1 | - | no health | P N |
-| `event death` | 3 | - | no health | P N |
-| `event respawn` | 0 | - | no health | P N |
+| `event hurt` | 1 | `player_vitals`, polled | engine | N |
+| `event death` | 3 | `player_vitals`, polled | engine | N |
+| `event respawn` | 0 | `player_vitals`, polled | engine | N |
 | `event item` | 0 | `WorldRead.player_slot_get`, polled | engine | N |
 | `event menu` | 0 | `Ui.menu_info`, polled | engine | N |
 | `event actionbar` | 1 | - | no actionbar text | T N |
 | `event key` | 0 | `Input.key_down` (SDL codes), `Ui.gui_screen_open` | engine | N |
 | `event block` | 1 | `WorldRead.get_block`, polled | engine | N |
-| `player.state` | 24 | `player_pose(0)` (feet and view), `player_selected_slot`, `player_xp` | health, food, air, armour, flags, mode, effects, vehicle | P |
+| `player.state` | 24 | `player_pose`, `player_vitals`, `player_effects`, `player_selected_slot`, `player_xp` | engine | N |
 | `player.pos` | 18 | `WorldRead.player_pose(0)`: feet | engine | N |
-| `player.target` | 3 | `WorldRead.raycast`: full cubes only | the crosshair hit; entities; shapes | P B E |
+| `player.target` | 3 | `player_vitals`: the crosshair hit | entity reads (#227); shapes | B E |
 | `player.look` | 8 | `InputWrite.turn_view`, `Input.view_angles` | entity positions; points and blocks work | E |
-| `player.goTo` | 20 | `action_set_held`, `turn_view`, feet, `get_block` | what a state is; on ground; entity targets | B P E |
+| `player.goTo` | 20 | `action_set_held`, `turn_view`, feet, `get_block`, `player_vitals` (on ground) | what a state is; entity targets | B E |
 | `player.scaffolding` | 4 | the mod's own list | follows goTo | B |
 | `player.press` | 14 | `InputWrite.action_set_held`: all nine keys of api.d.ts | engine | N |
 | `player.mine` | 16 | `action_set_held` (attack), `get_block` | hardness; holding the tool | B K |
@@ -68,9 +73,9 @@ The issue texts named above are in `%TEMP%\opencode\marrow\issues`.
 | `player.build` | 4 | `action_click` (use), `get_block` | what a state is; holding the item | B K |
 | `player.interact` | 17 | `action_click`, `get_block`, `Ui.gui_screen_open` | what a state is; entities; holding | B E K |
 | `player.write` | 1 | - | no typing into the sign screen | A |
-| `player.attack` | 4 | `action_click` (attack) | entities; weapon charge | E P |
+| `player.attack` | 4 | `action_click` (attack) | entity reads (#227); weapon charge | E |
 | `player.use` | 5 | `action_set_held/action_click` (use) | holding the item | K |
-| `player.eat` | 6 | `action_set_held` (use), inventory reads | food level; holding the food | P K |
+| `player.eat` | 6 | `action_set_held` (use), inventory reads, `player_vitals` (food) | holding the food (#221) | K |
 | `player.hold` | 8 | `menu_click` SWAP, only while a container screen is open | no hotbar key | K |
 | `player.chat` | 0 | `Ui.send_chat`, delivered (#177) | engine | N |
 | `player.command` | 7 | `Ui.send_chat` with `/` | engine | N |
@@ -100,7 +105,7 @@ The issue texts named above are in `%TEMP%\opencode\marrow\issues`.
 | `container.trade` | 1 | `menu_offers`, `menu_select_trade`, `menu_click` | engine | N |
 | `container.click` | 1 | `menu_click` | engine | N |
 | `container.button` | 1 | `menu_button` | engine | N |
-| `container.close` | 23 | `Ui.close_local_screen` returns true and leaves a vanilla screen open | fault, see close-screen | X |
+| `container.close` | 23 | `Ui.close_local_screen` | engine | N |
 | `region` | 12 | `WorldRead.get_block`: state ids | what a state is; bulk reads | B |
 | `world.block` | 8 | `get_block`: a state id | names and properties | B |
 | `world.state` | 3 | `get_block`: a state id | properties | B |
@@ -108,12 +113,12 @@ The issue texts named above are in `%TEMP%\opencode\marrow\issues`.
 | `world.loaded` | 3 | `WorldRead.is_loaded` | engine | N |
 | `world.light` | 12 | `WorldRead.light_at` | engine | N |
 | `world.biome` | 0 | `WorldRead.biome_at`: a number | names | B |
-| `world.info` | 1 | `Core.mc_code` (version only) | server, difficulty, heights | W |
+| `world.info` | 1 | `Core.mc_code` (version only) | server address, difficulty, heights | W |
 | `world.height` | 1 | `get_block`, down a column | heights; a bulk read | B W |
 | `world.ray` | 1 | `WorldRead.raycast`: full cubes, water too | shapes, fluids | B |
 | `world.sign` | 1 | - | no block entity text | W |
 | `world.time` | 1 | - | no time or weather in `WorldRead` | W |
-| `world.players` | 0 | `WorldRead.player_list`: ids | names (their #193) | W |
+| `world.players` | 0 | `player_list`, `player_name` | engine | N |
 | `world.sees` | 13 | `WorldRead.raycast`: full cubes, water too | shapes, fluids | B |
 | `world.find` | 15 | `get_block` over the chunks | names; a bulk read | B |
 | `world.entities` | 16 | `WorldRead.entity_query_box`: ids | type, position, health, name | E |
