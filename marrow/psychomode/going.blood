@@ -40,7 +40,8 @@ pub struct Trip {
     pub exact: bool = false
     pub sprint: bool = true
     pub seconds: f64 = 600.0
-    /// Ends where the hand can get at one of the blocks. A column and an entity have none.
+    /// Ends where the hand can get at one of the blocks. As in Java, of a column that is the block at height 0 and of an
+    /// entity the one it is in, which mostly cannot be: NoPath.
     pub touch: bool = false
     spots: Option<Spots> = .None
     /// Cells the walk came to rest in and could not get at anything from after all.
@@ -52,8 +53,6 @@ pub struct Trip {
     planned_at: u64 = 0u64
     moves: i32 = 0i32
 }
-
-fn by_hand(t: Trip) -> bool { t.touch && !t.column && t.entity is .None }
 
 /// Where a search is to end: a column, near some blocks, or a cell from which one can be got at.
 struct Target {
@@ -103,7 +102,7 @@ fn goal_of(t: Trip, mut world: pm_walk.LevelTerrain<Cache>) -> Target needs { ma
     let spots = Map.new<u64, bool>()
     let hand: Vec<pm_nav.Pos> = Vec.new<pm_nav.Pos>()
     let far: Vec<pm_nav.Pos> = Vec.new<pm_nav.Pos>()
-    if by_hand(t) && t.spots is .Some(found) {
+    if t.touch && t.spots is .Some(found) {
         for i in 0u64..found.cells.len() {
             let c = found.cells[i]
             spots.insert(pm_nav.block_key(c.x, c.y, c.z), true)
@@ -136,7 +135,7 @@ fn goal_of(t: Trip, mut world: pm_walk.LevelTerrain<Cache>) -> Target needs { ma
     let (x, z): (i32, i32) = if t.column { (t.targets[0u64].x, t.targets[0u64].z) } else { (0i32, 0i32) }
     Target {
         flat: t.column,
-        touch: by_hand(t),
+        touch: t.touch,
         spots,
         hand,
         far,
@@ -282,7 +281,7 @@ fn think(mut c: Calls, i: u64, age: u64, s: pm_walk.Sense) needs { marrow.Core, 
         return
     }
     let begun = marrow.Core.monotonic_ns()
-    if by_hand(c.legs.trips[i]) {
+    if c.legs.trips[i].touch {
         if c.legs.trips[i].spots is .None { c.legs.trips[i].spots = .Some(Spots.new(s.dim, c.legs.trips[i].targets.view_of(), s)) }
         if c.legs.trips[i].spots.take() is .Some(found) {
             if !found.done { look_for_spots(mut found, s.dim, in_creative(), begun + SEARCH_NS) }
@@ -341,7 +340,7 @@ fn think(mut c: Calls, i: u64, age: u64, s: pm_walk.Sense) needs { marrow.Core, 
     if done is .Some(found) {
         c.legs.search = .None
         // None of the cells found so far can be reached: those around the other blocks are still to be looked for.
-        if found is .None && by_hand(c.legs.trips[i]) && c.legs.trips[i].spots.take() is .Some(spots) {
+        if found is .None && c.legs.trips[i].touch && c.legs.trips[i].spots.take() is .Some(spots) {
             let more: bool = spots.more()
             if more { spots.widen() }
             c.legs.trips[i].spots = .Some(move spots)
@@ -397,6 +396,13 @@ fn block_under(x: f64, y: f64, z: f64) -> pm_nav.Pos {
     pm_nav.Pos { x: x.floor().to_i64().to_i32(), y: y.floor().to_i64().to_i32(), z: z.floor().to_i64().to_i32() }
 }
 
+/// With `touch`, the block of an entity is what is to be got at.
+fn aim_hand(mut c: Calls, i: u64, block: pm_nav.Pos) {
+    if !c.legs.trips[i].touch { return }
+    c.legs.trips[i].targets = [block]
+    c.legs.trips[i].spots = .None
+}
+
 /// Where an entity is now, or none when it is gone or in another dimension.
 fn where_is(id: u64, dim: i32) -> Option<marrow.Vec3d> needs { marrow.WorldRead } {
     let .Some(e) = marrow.WorldRead.entity_get(ai.EntityId { bits: id }) else { return .None }
@@ -428,8 +434,10 @@ pub fn walk_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
             let dz = block.z - c.legs.trips[i].aimed.z
             if c.legs.active != j.call {
                 c.legs.trips[i].aimed = block
+                aim_hand(mut c, i, block)
             } else if dx * dx + dy * dy + dz * dz > 2i32 && j.age > c.legs.trips[i].planned_at + 8u64 && settled && c.legs.walker.wants() is .None {
                 c.legs.trips[i].aimed = block
+                aim_hand(mut c, i, block)
                 c.legs.walker.replan(mut c.legs.near, s)
             }
         } else {
@@ -459,7 +467,7 @@ pub fn walk_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
     if c.legs.walker.walking { return .None }
     match c.legs.walker.end {
         .Arrived => {
-            if !by_hand(c.legs.trips[i]) { return arrived(s, .None) }
+            if !c.legs.trips[i].touch { return arrived(s, .None) }
             if at_hand(s, c.legs.trips[i].targets.view_of()) is .Some(p) { return arrived(s, .Some(p)) }
             // It came to rest off the middle, or a block has only now loaded: once more, to the middle of a cell.
             c.legs.trips[i].moves += 1i32
