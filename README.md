@@ -1,18 +1,57 @@
 # Psychomode
 
-A Fabric client mod that runs [Psychoscript](https://github.com/anomalyco/psychoscript) scripts inside Minecraft. Scripts
-are TypeScript or JavaScript and play through the game's own controls: they look, walk, mine, build, craft, trade and
-fight like a player. You start and stop them from a panel, see them in an overlay, and take the controls back at any
-moment. AI agents can write and run scripts through a local MCP server.
+A Fabric client mod that runs [Psychoscript](https://github.com/anomalyco/psychoscript) scripts inside Minecraft.
+Scripts are TypeScript or JavaScript and play through the game's own controls: they look, walk, mine, build, craft,
+trade and fight like a player. You start and stop them from a panel, see them in an overlay, and take the controls
+back at any moment. AI agents can write and run scripts through a local MCP server.
+
+**This is an alpha.** It has been tested much, but nearly all of it in a test game with one player. Try it in a world
+that you have a copy of, and read [what is not tested](#what-to-expect-of-the-alpha) before you use it in one that
+matters.
 
 ## Install
 
-Needs Minecraft 26.4.x on 64-bit Windows, Fabric Loader 0.20 or newer, Fabric API and Java 25. Put the jar in
-`.minecraft/mods`.
+Needs Minecraft 26.4.1, Fabric Loader 0.20 or newer, Fabric API and Java 25, on 64-bit Windows, on Linux (x86-64, as new
+as Ubuntu 22.04) or on macOS 11 or newer. Put the jar in `.minecraft/mods`.
 
 Fabric mods are not allowed on every server, and automation on fewer. Ask before you use it on one that is not yours.
 
 [The first ten minutes](docs/FIRST-STEPS.md) go from here to a script of your own.
+
+## What to expect of the alpha
+
+Tested in the game, on Windows in single-player: the panel, taking over, walking, digging, chests and other menus, and
+agents that write and run scripts. Crafting, enchanting, fishing, boats and gliding work too, but fail now and then.
+
+Experimental, so stay near and look at what it does:
+
+- **Schematic builder**: finishes small builds such as a hut. The two bigger ones it was tried on, of 149 and 1085
+  blocks, were each left a few blocks short.
+- **Materials**, **Organise chests** and **Keeper** move your things between chests, and use every chest in the areas
+  you mark. They passed their tests on small test bases, and have never run on a real one.
+- **Wake Agents**: tried with a stand-in for the model. No real model has yet answered an event.
+
+Never tried:
+
+- a Realm, or playing beside other people; menus and walking were tried with delay on a test server of our own
+- servers with protected areas or anti-cheat
+- playing on Linux or macOS: there the engine and the program for agents pass their tests, but nobody has played with it
+
+The API may still change between alphas, so a script of yours may need a change after an update. What is known to fail
+is in [the status](docs/STATUS.md).
+
+## Update
+
+Put the new jar in the place of the old one, with the game closed. The [changelog](CHANGELOG.md) says what is new.
+
+- Your own scripts, the settings, the marked areas and what is known of each world stay. The settings are in
+  `config/psychomode.json`, all else in `psychomode`, both in `.minecraft`.
+- A bundled script is replaced only when you have not changed it. One you have edited stays as it is, and one you have
+  deleted stays away. If you edited `lib.ts` or `base.ts`, which others import, and a newer script fails, delete yours,
+  take its line out of `installed` in `config/psychomode.json`, and start the game again.
+- `api.d.ts`, `tsconfig.json`, `agent-tools.json` and `psychomode-mcp.exe` are always replaced.
+
+Going back to an older version may lose sight of the marked areas; copy the folder `psychomode` before you update.
 
 ## Use
 
@@ -24,8 +63,8 @@ Fabric mods are not allowed on every server, and automation on fewer. Ask before
 | `/psycho run <script>`, `stop`, `list`, `resume` | The same from the chat |
 | `/psycho place set <name>`, `list`, `forget <name>` | Names where you stand, such as home, for scripts and agents |
 
-Keys are changed in Minecraft's controls; the settings show when another mod uses one too. The corner of the overlay, the turning speed and the rest are in the panel
-under Settings.
+Keys are changed in Minecraft's controls; the settings show when another mod uses one too. The corner of the overlay,
+the turning speed and the rest are in the panel under Settings.
 
 ## Scripts
 
@@ -52,8 +91,15 @@ These come with it:
   anything away, and takes from chests only when you set how near they must be, and only in areas marked for storage.
 - **Areas** marks where jobs may take from chests, gather, build or trade, and where to keep out.
 - **Librarian roller** replaces lecterns until a librarian sells the book you want.
+- **Find in chests** shows which chests have an item, as far as they were looked into, and marks them.
+- **Jobs** goes on with a job that was not finished, such as after a restart.
+- **Materials** gets what a schematic or a list needs: from the chests, by crafting, smelting and gathering.
+  Experimental.
+- **Organise chests** puts what is in the chests where your rules say, and tells where everything is. Experimental.
+- **Keeper** keeps enough of things in certain chests, harvests and plants fields, and empties furnaces. Experimental.
 
-A bundled script you have edited is not touched by updates.
+The last three, and Jobs when it goes on with one of them, work in the areas that you mark with **Areas**, and ask
+before they begin. They are examples as much as tools: read them, copy them, change them.
 
 ## AI agents
 
@@ -63,7 +109,7 @@ Settings, Copy Agent Setup puts an MCP server entry for the agent's configuratio
 wants the token in `psychomode/agent.json`; it can be turned off in the settings.
 
 With Wake Agents in the settings, which is off at first, a question, a death or a failed script can start an agent
-through an automation of OpenCode.
+through an automation of OpenCode. No real model has handled one yet, so this is untested.
 
 What an agent writes is checked for type errors first, and neither run nor saved while it has any.
 
@@ -74,8 +120,8 @@ the settings, which goes for agents too.
 ## Other mods
 
 A mod can give scripts more functions and events. It names a class under `"psychomode"` in the entrypoints of its
-`fabric.mod.json`, and describes what it adds in a `psychomode.d.ts` at the top of its jar, which editors and agents then
-see beside the rest:
+`fabric.mod.json`, and describes what it adds in a `psychomode.d.ts` at the top of its jar, which editors and agents
+then see beside the rest:
 
 ```java
 public final class MyScripts implements ScriptPlugin {

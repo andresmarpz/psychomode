@@ -5,6 +5,7 @@ before you use it on one that is not yours.
 
 ## 1. Install
 
+0. This is an alpha: make a new world for it, or a copy of one.
 1. Install [Fabric Loader](https://fabricmc.net/use/installer/) for the Minecraft version that the README names, and
    start that profile once.
 2. Put the Psychomode jar and [Fabric API](https://modrinth.com/mod/fabric-api) in `.minecraft/mods`.
@@ -36,6 +37,10 @@ Good ones to try next:
 
 - **Wall**: hold 36 cobblestone, look at the block where the wall should begin, and run it.
 - **Guard**: runs beside other scripts, fights what attacks you and eats. Have a sword and food.
+- **Areas**: marks where scripts may take from chests, gather or build, and where to keep out. Look at one corner and
+  sneak, then at the opposite one and sneak.
+
+The README lists all of them, and says which are experimental.
 
 ## 5. Settings
 
@@ -75,6 +80,7 @@ An agent can also be started by what happens in the game: a script asks agents s
 dies, fails, is stuck or ends a long job, and no agent is waiting for it. This works with
 [OpenCode](https://opencode.ai). Turn on Wake Agents in the settings, then ask OpenCode to make an automation that
 starts an agent when `psychomode` needs one. Each time costs a turn of its model: at most 3 a minute and 20 an hour.
+This part is untested with a real model.
 
 ## When something is wrong
 
