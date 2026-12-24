@@ -143,3 +143,36 @@ test "a block is named without minecraft and its properties, its state with them
 test "where nothing is loaded there is void air" {
     assert asked_of_a_log("world.block", 100000.0) == "void_air"
 }
+
+/// What `world.is` says of a log lying along y, for one name.
+priv fn log_is(wanted: str) -> str {
+    let sim = player_world()
+    marrow.sim_register_block_state(sim, 42u32, "minecraft:oak_log[axis=y]", true, 0u32, 2.0f32, [0.0f32; 6])
+    marrow.sim_set_chunk_loaded(sim, 0i32, 0i32, -1i32, true)
+    let at = Vec.new<pm_host.Value>()
+    at.push(pm_host.Value.Number(1.0))
+    at.push(pm_host.Value.Number(64.0))
+    at.push(pm_host.Value.Number(-3.0))
+    let args = Vec.new<pm_host.Value>()
+    args.push(pm_host.Value.List(move at))
+    args.push(text(wanted))
+    let state = calling("world.is", 0u64, move args)
+    let h = Host.new("")
+    provide { marrow.SimHost(sim) } {
+        marrow.WorldWrite.set_block(0i32, 1i32, 64i32, -3i32, 42u32)
+        drive_scripted(state, mut h)
+    }
+    let after = std.sync.Mutex.into_inner(move state)
+    let answer = shown(after.given[0u64], 0u64)
+    marrow.sim_close(move sim)
+    answer
+}
+
+test "world.is knows names, patterns and properties, and says when a name is no block" {
+    assert log_is("oak_log") == "true"
+    assert log_is("minecraft:oak_log[axis=y]") == "true"
+    assert log_is("*_log") == "true"
+    assert log_is("oak_log[axis=x]") == "false"
+    assert log_is("*_planks") == "false"
+    assert log_is("oak_logg") == "TypeError: \"oak_logg\" is no block"
+}
