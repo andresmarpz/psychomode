@@ -31,6 +31,8 @@ public static class Eye {
       return true; }, IntPtr.Zero);
     return asked; }
   public static uint Front() { uint o; GetWindowThreadProcessId(GetForegroundWindow(), out o); return o; }
+  public static string Clip() { Rect r; GetClipCursor(out r);
+    return r.L + "," + r.T + " to " + r.R + "," + r.B + " of " + GetSystemMetrics(78) + "x" + GetSystemMetrics(79); }
   public static bool Clipped() { Rect r; GetClipCursor(out r); return (r.R - r.L) < GetSystemMetrics(78) || (r.B - r.T) < GetSystemMetrics(79); }
 }
 '@
@@ -67,6 +69,14 @@ try {
   while (-not $process.HasExited) {
     $looks++
     $shown = [Eye]::Windows($id, $true); $front = [Eye]::Front() -eq $id; $clip = [Eye]::Clipped() -and -not $before -and -not (Theirs)
+    # Windows tells that the mouse is held, not by whom, and a screen that changes its size looks the same for a moment.
+    # So it has to be held for longer than one look, and the log says what there was to see.
+    if ($clip -and -not $shown.Count -and -not $front) {
+      $seen = "$([Eye]::Clip()), in front $((Get-Process -Id ([Eye]::Front()) -ErrorAction SilentlyContinue).ProcessName)"
+      Start-Sleep -Milliseconds 100
+      $clip = [Eye]::Clipped() -and -not (Theirs)
+      Say "mouse held at look ${looks}: $seen; 100 ms later: $clip, $([Eye]::Clip())"
+    }
     if ($shown.Count -or $front -or $clip) {
       $process.Kill()
       Say "KILLED $id at look ${looks}: visible [$($shown -join '; ')] focus $front mouse held $clip"
