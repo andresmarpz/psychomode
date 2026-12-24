@@ -673,7 +673,8 @@ export const eyes = () => { const { x, y, z } = player.pos(); return { x, y: y +
 export async function clear(blocks: Pos[], reach?: (to: Pos[]) => Promise<unknown>) {
   const failed = (error: any) => { if (![...ELSEWHERE, 'Refused', 'Replaced'].includes(error.name)) throw error }
   const left = new Map(blocks.map((b) => [place(b), b]))
-  const before = new Set(player.scaffolding().map(place))
+  // It still tells of places that are empty by now: what it puts there to climb is to go again.
+  const before = new Set(player.scaffolding().filter((b) => !left.has(place(b)) && !world.is(b, FREE)).map(place))
   const mined = new Set(FILLERS)
   reach ??= (to) => player.goTo(to, { see: true, dig: [...left.values()], place: true }).catch(failed)
   /** What the last walk ended in front of. */

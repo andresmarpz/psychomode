@@ -1,5 +1,5 @@
 // Chests: what is in them, fetching and stashing; armor, and taking down a tower.
-import { arena, check, command, done, error } from './test/check.ts'
+import { arena, check, command, done, error, settled } from './test/check.ts'
 import { areas, chests, clear, dress, fetch, stash, survey } from './lib.ts'
 
 for (const k in memory.get()) if (k.startsWith('chest ')) memory.set(k)
@@ -35,14 +35,19 @@ memory.set('areas', marked)
 await arena({ iron_helmet: 1, diamond_helmet: 1, leather_boots: 1 })
 await check('puts on the best armor', () => { const put = dress(); return put.join() === 'diamond_helmet,leather_boots' && inventory.worn().some((i) => i.slot === 39 && i.id === 'diamond_helmet') && inventory.items().every((i) => i.slot < 36 && i.id !== 'diamond_helmet') && inventory.count('iron_helmet') === 1 || put })
 
-await arena({ iron_pickaxe: 1 })
-command('fill 203 101 203 203 108 203 cobblestone', 'fill 204 108 203 207 108 203 cobblestone')
-await tick(5)
-await check('takes down a tower with an arm', async () => {
-  const tower = () => world.find('cobblestone', { range: 9, limit: 99, near: { x: 204, y: 104, z: 203 } })
-  const all = await tower()
-  const left = await clear(all)
-  return all.length === 12 && left === 0 && !(await tower()).length || [all.length, left, player.state().block, await tower()]
-})
+// With nothing to climb with but the tower itself. The second time it climbs where it had its own blocks the first time.
+for (const [name, height, arm] of [['takes down a tower with an arm', 8, 4], ['and once more in the same place', 8, 4], ['takes down a tower with its top far out of reach', 12, 0]] as [string, number, number][]) {
+  await arena({ iron_pickaxe: 1 })
+  const top = 100 + height
+  command(`fill 203 101 203 203 ${top} 203 cobblestone`)
+  if (arm) command(`fill 204 ${top} 203 ${203 + arm} ${top} 203 cobblestone`)
+  await settled()
+  await check(name, async () => {
+    const tower = () => world.find('cobblestone', { range: 11, limit: 99, near: { x: 204, y: 106, z: 203 } })
+    const all = await tower()
+    const left = await clear(all)
+    return all.length === height + arm && left === 0 && !(await tower()).length || [all.length, left, player.state().block, await tower()]
+  })
+}
 await arena()
 done()
