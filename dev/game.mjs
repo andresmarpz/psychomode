@@ -388,9 +388,10 @@ async function up(options) {
   mkdirSync(run, { recursive: true })
   if (options.some((o) => o.includes('psychomode.show'))) throw new Error('the window stays hidden')
   quiet()
-  // The bundled scripts and the settings as a new player gets them.
-  for (const old of ['psychomode/scripts', 'config/psychomode.json', 'client.log']) rmSync(join(run, old), { recursive: true, force: true })
-  if (!clean) {
+  // The bundled scripts and the settings as a new player gets them; dev/update.mjs keeps what is there.
+  const keep = !!process.env.PSYCHOMODE_KEEP
+  for (const old of keep ? ['client.log'] : ['psychomode/scripts', 'config/psychomode.json', 'client.log']) rmSync(join(run, old), { recursive: true, force: true })
+  if (!clean && !keep) {
     // Script internals are on, as nobody is there to allow them.
     mkdirSync(join(run, 'config'), { recursive: true })
     writeFileSync(join(run, 'config', 'psychomode.json'), '{ "internals": true, "autostart": ["test/auto"] }')
