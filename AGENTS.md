@@ -74,16 +74,15 @@ Somebody may be playing Minecraft on this computer while you work, also with oth
   the engine's results depend on are pinned with `=`. Code is not run through `cargo fmt`, which would rewrap all of
   `native/`: don't reformat whole files in any language.
 - Docs and comments wrap at 120 characters.
-- TypeScript: two spaces, single quotes, no semicolons, imports with `.ts`. Scripts begin with `// @name`, `//
-  @description` and `// @param <name> <type> <default> <text>`; shared code goes in `lib.ts` or `base.ts`, not copied.
+- TypeScript: two spaces, single quotes, no semicolons, imports with `.ts`. Scripts begin with `// @name`,
+  `// @description` and `// @param <name> <type> <default> <text>`; shared code goes in `lib.ts` or `base.ts`.
 - Comments say why, in short plain sentences. Tests go beside their kind above; what the API does is documented only in
   `api.d.ts`, the rest in `docs/`.
 
 ## Stuck?
 
 - **At the second identical failure, stop editing and measure.** Log what the game sees each tick, in a small script,
-  while the character still stands there. Three blind fixes of the lectern aim failed; a 40-line probe showed the cause
-  at once.
+  while the character still stands there. Three blind fixes of the lectern aim failed; a 40-line probe showed it.
 - **No progress for 60 seconds means stuck.** Count what the job is for (blocks placed), not status text, which keeps
   changing. Threads watched a dead build for 10 minutes, twice.
 - **Does it fail on the untouched commit too?** Know that before you hunt for it in your change. Known failures are in
@@ -157,8 +156,7 @@ $env:JAVA_HOME='C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot'; $en
 ## Traps
 
 **PowerShell and Windows**
-- Native programs that write to stderr look like errors. Redirect inside `cmd /c "… 2>&1"` and read the log and exit
-  code.
+- Native programs that write to stderr look like errors. Redirect inside `cmd /c "… 2>&1"` and read log and exit code.
 - Redirect Gradle to a file, never through a pipe: its daemon keeps the pipe open and the command never ends.
 - `.ps1` files are blocked (`npm.cmd`, not `npm`). Commands over 32K characters fail: write files with the write tool.
 - `$t` and `$T` are the same variable. JSON arguments to native programs lose their quotes.
@@ -168,17 +166,14 @@ $env:JAVA_HOME='C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot'; $en
 - A scripted edit has to fail unless its text matches exactly once.
 
 **The game**
-- 26.4.1 is not obfuscated. Look signatures up with `javap` in
-  `~/.gradle/caches/fabric-loom/26.4.1/minecraft-client.jar`.
+- 26.4.1 is not obfuscated. Signatures: `javap` on `~/.gradle/caches/fabric-loom/26.4.1/minecraft-client.jar`.
 - It uses SDL key codes, not GLFW: the left mouse button is 1.
 - An open screen blocks the hands. Close it before a test. Scripts that open screens need `// @background`.
 - After a menu closes, wait 3 ticks before a command that changes the inventory.
 - Mixins run before the mod is ready. Static block states in API classes load the registries too early for unit tests.
 - Running water depends on the block below it, so don't cache it by its state alone.
-- Before a suite the character has to be alive, healed and without a screen. In a new world, run a failed suite once
-  more.
-- Calls from a script to the game are cheap but not free: cache lookups in loops and measure the worst frame, not the
-  mean.
+- Before a suite the character has to be alive, healed and without a screen. In a new world, run a failed suite again.
+- Calls from a script to the game are cheap but not free: cache lookups in loops and measure the worst frame.
 
 **The engine**
 - No timers, `performance` or `globalThis`; `return` at the top level is allowed.
