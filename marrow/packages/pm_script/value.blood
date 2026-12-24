@@ -54,9 +54,8 @@ pub struct Obj {
     pub mark: bool
 }
 
-pub struct Text {
-    pub text: str
-    pub units: u64
+pub struct Slot {
+    pub text: pm_text.Text
     /// Named by the table of names, which the collector then has to clear.
     pub interned: bool
     pub live: bool
@@ -78,7 +77,7 @@ pub struct Coroutine {
 
 pub struct Heap {
     pub objects: Vec<Obj>
-    pub texts: Vec<Text>
+    pub texts: Vec<Slot>
     pub cells: Vec<Value>
     pub coroutines: Vec<Coroutine>
     priv free_objects: Vec<u32>
@@ -87,6 +86,8 @@ pub struct Heap {
     priv free_coroutines: Vec<u32>
     priv cell_marks: Vec<bool>
     priv names: Map<str, u32>
+    /// The names with a unit past ASCII, by their units written out.
+    priv wide_names: Map<str, u32>
     priv work: Vec<Value>
     /// About how much the live and dead things take.
     pub bytes: u64
@@ -103,9 +104,9 @@ const FIRST_COLLECTION: u64 = 1_048_576
 
 pub fn Heap.new() -> Heap {
     Heap {
-        objects: Vec.new<Obj>(), texts: Vec.new<Text>(), cells: Vec.new<Value>(), coroutines: Vec.new<Coroutine>(),
+        objects: Vec.new<Obj>(), texts: Vec.new<Slot>(), cells: Vec.new<Value>(), coroutines: Vec.new<Coroutine>(),
         free_objects: Vec.new<u32>(), free_texts: Vec.new<u32>(), free_cells: Vec.new<u32>(),
-        free_coroutines: Vec.new<u32>(), cell_marks: Vec.new<bool>(), names: Map.new<str, u32>(),
+        free_coroutines: Vec.new<u32>(), cell_marks: Vec.new<bool>(), names: Map.new<str, u32>(), wide_names: Map.new<str, u32>(),
         work: Vec.new<Value>(), bytes: 0u64, collect_at: FIRST_COLLECTION, collections: 0u64,
     }
 }
@@ -127,27 +128,56 @@ pub fn new_object(mut h: Heap, kind: ObjKind, code: u32) -> u32 {
     (h.objects.len() - 1).to_u32()
 }
 
-pub fn new_text(mut h: Heap, s: str) -> u32 {
-    h.bytes += TEXT_BYTES + s.len()
-    let units: u64 = utf16_length(s)
-    let t: Text = Text { text: s.clone(), units, interned: false, live: true, mark: false }
+priv fn size_of_text(t: pm_text.Text) -> u64 {
+    match t {
+        .Ascii(s) => s.len(),
+        .Wide(units) => units.len() * 2u64,
+    }
+}
+
+pub fn new_string(mut h: Heap, move text: pm_text.Text) -> u32 {
+    h.bytes += TEXT_BYTES + size_of_text(text)
+    let t: Slot = Slot { text: move text, interned: false, live: true, mark: false }
     if (try h.free_texts.pop()).ok() is .Some(at) {
         h.texts[at.to_u64()] = t
         return at
     }
-    h.texts.push(t)
+    h.texts.push(move t)
     (h.texts.len() - 1).to_u32()
 }
 
+pub fn new_text(mut h: Heap, s: str) -> u32 {
+    new_string(mut h, pm_text.Text.from_str(s))
+}
+
+/// What a name with units past ASCII is found by.
+priv fn written_out(units: Vec<u16>) -> str {
+    let key: str = ""
+    for u in units {
+        std.text.push_u64(mut key, u.to_u64())
+        key.push(" ")
+    }
+    key
+}
+
 /// The one place of a name, so that names are compared as numbers.
-pub fn intern(mut h: Heap, s: str) -> u32 {
-    if h.names.lookup(s.clone()) is .Some(at) { return at }
-    let at: u32 = new_text(mut h, s)
+pub fn intern_string(mut h: Heap, move t: pm_text.Text) -> u32 {
+    let wide: bool = t is .Wide(_)
+    let key: str = match t {
+        .Ascii(s) => s.clone(),
+        .Wide(units) => written_out(units),
+    }
+    let found: Option<u32> = if wide { h.wide_names.lookup(key.clone()) } else { h.names.lookup(key.clone()) }
+    if found is .Some(at) { return at }
+    let at: u32 = new_string(mut h, move t)
     h.texts[at.to_u64()].interned = true
-    h.names.insert(s.clone(), at)
+    if wide { h.wide_names.insert(move key, at) } else { h.names.insert(move key, at) }
     at
 }
 
+pub fn intern(mut h: Heap, s: str) -> u32 {
+    intern_string(mut h, pm_text.Text.from_str(s))
+}
 pub fn new_cell(mut h: Heap, v: Value) -> u32 {
     h.bytes += VALUE_BYTES
     if (try h.free_cells.pop()).ok() is .Some(at) {
@@ -284,13 +314,19 @@ priv fn sweep(mut h: Heap) {
         if !h.texts[i].live { continue }
         if h.texts[i].mark {
             h.texts[i].mark = false
-            live += TEXT_BYTES + h.texts[i].text.len()
+            live += TEXT_BYTES + size_of_text(h.texts[i].text)
         } else {
             if h.texts[i].interned {
-                let name: str = h.texts[i].text.clone()
-                let _ = h.names.remove(name)
+                match h.texts[i].text {
+                    .Ascii(s) => {
+                        let _ = h.names.remove(s.clone())
+                    }
+                    .Wide(units) => {
+                        let _ = h.wide_names.remove(written_out(units))
+                    }
+                }
             }
-            h.texts[i] = Text { text: "", units: 0u64, interned: false, live: false, mark: false }
+            h.texts[i] = Slot { text: pm_text.Text.new(), interned: false, live: false, mark: false }
             h.free_texts.push(i.to_u32())
         }
     }

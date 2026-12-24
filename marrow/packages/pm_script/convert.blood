@@ -85,7 +85,7 @@ pub fn to_wire(mut s: Script, v: Value, depth: u64) -> pm_host.Value fails { Thr
         .Null => pm_host.Value.Null,
         .Bool(b) => pm_host.Value.Bool(b),
         .Num(n) => pm_host.Value.Number(n),
-        .Str(t) => pm_host.Value.Text(s.heap.texts[t.to_u64()].text.clone()),
+        .Str(t) => pm_host.Value.Text(s.heap.texts[t.to_u64()].text.to_str()),
         .Obj(o) => {
             let at: u64 = o.to_u64()
             let kind: ObjKind = s.heap.objects[at].kind
@@ -101,7 +101,7 @@ pub fn to_wire(mut s: Script, v: Value, depth: u64) -> pm_host.Value fails { Thr
                 for i in 0u64..s.heap.objects[at].keys.len() {
                     let x: Value = s.heap.objects[at].vals[i]
                     if x is .Undefined { continue }
-                    let key: str = s.heap.texts[s.heap.objects[at].keys[i].to_u64()].text.clone()
+                    let key: str = s.heap.texts[s.heap.objects[at].keys[i].to_u64()].text.to_str()
                     let value: pm_host.Value = to_wire(mut s, x, depth + 1u64)?
                     fields.push(pm_host.Field { key: move key, value: move value })
                 }
@@ -109,8 +109,8 @@ pub fn to_wire(mut s: Script, v: Value, depth: u64) -> pm_host.Value fails { Thr
             } else if kind == ObjKind.Error {
                 let name: Value = property(mut s, o, "name")
                 let message: Value = property(mut s, o, "message")
-                let a: str = to_text(mut s, name, 0u64)?
-                let b: str = to_text(mut s, message, 0u64)?
+                let a: str = to_text(mut s, name, 0u64)?.to_str()
+                let b: str = to_text(mut s, message, 0u64)?.to_str()
                 pm_host.Value.Error { name: move a, message: move b }
             } else {
                 pm_host.Value.Undefined
@@ -126,8 +126,8 @@ priv fn push_json(mut s: Script, v: Value, mut out: str, depth: u64) fails { Thr
     if out.len() > MAX_TEXT { fail Thrown { value: make_error(mut s, "RangeError", "a text is too long") } }
     match v {
         .Bool(b) => out.push(if b { "true" } else { "false" }),
-        .Num(n) => out.push(if n - n == 0.0 { number_to_text(n) } else { "null" }),
-        .Str(t) => push_json_text(mut out, s.heap.texts[t.to_u64()].text),
+        .Num(n) => out.push(if n - n == 0.0 { pm_text.number_to_str(n) } else { "null" }),
+        .Str(t) => push_json_text(mut out, s.heap.texts[t.to_u64()].text.to_str()),
         .Obj(o) => {
             let at: u64 = o.to_u64()
             let kind: ObjKind = s.heap.objects[at].kind
@@ -146,7 +146,7 @@ priv fn push_json(mut s: Script, v: Value, mut out: str, depth: u64) fails { Thr
                     if x is .Undefined { continue }
                     if !first { out.push(",") }
                     first = false
-                    push_json_text(mut out, s.heap.texts[s.heap.objects[at].keys[i].to_u64()].text)
+                    push_json_text(mut out, s.heap.texts[s.heap.objects[at].keys[i].to_u64()].text.to_str())
                     out.push(":")
                     push_json(mut s, x, mut out, depth + 1u64)?
                 }
@@ -160,8 +160,8 @@ priv fn push_json(mut s: Script, v: Value, mut out: str, depth: u64) fails { Thr
 /// Text as it is, errors as `name: message`, the rest as JSON.
 pub fn shown(mut s: Script, v: Value) -> str fails { Thrown } {
     if v is .Undefined { return "undefined" }
-    if v is .Str(_) { return to_text(mut s, v, 0u64)? }
-    if v is .Obj(o) && s.heap.objects[o.to_u64()].kind == ObjKind.Error { return to_text(mut s, v, 0u64)? }
+    if v is .Str(_) { return to_text(mut s, v, 0u64)?.to_str() }
+    if v is .Obj(o) && s.heap.objects[o.to_u64()].kind == ObjKind.Error { return to_text(mut s, v, 0u64)?.to_str() }
     let out: str = ""
     push_json(mut s, v, mut out, 0u64)?
     out

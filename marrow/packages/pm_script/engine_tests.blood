@@ -28,7 +28,7 @@ priv fn wire_text(v: pm_host.Value) -> str {
         .Undefined => "undefined",
         .Null => "null",
         .Bool(b) => if b { "true" } else { "false" },
-        .Number(n) => number_to_text(n),
+        .Number(n) => pm_text.number_to_str(n),
         .Text(s) => s.clone(),
         .List(items) => {
             let out: str = "["
@@ -208,6 +208,14 @@ test "closures share variables, and each round of a loop has its own" {
         console.log(fs[0](), fs[1](), fs[2](), n, later_(), n++, n, typeof up)
         """
     assert script_says(source, 1u64) == "0 1 2 2 4 2 3 function\nexit 1 true undefined"
+}
+
+test "numbers and strings are JavaScript's" {
+    let source: str = """
+        const e = '\u{e9}', words = { ['\u{e9}t\u{e9}']: 1 }
+        console.log('\u{1F642}'.length, e + 'a' === '\u{e9}a', words.\u{e9}t\u{e9}, `$${0.1 + 0.2} $${1e21} $${-0} $${100} $${[1, [2]]}`, '0x10' * 2)
+        """
+    assert script_says(source, 1u64) == "2 true 1 0.30000000000000004 1e+21 0 100 1,2 32\nexit 1 true undefined"
 }
 
 test "an error of the game is thrown into the script, and one not caught ends it with its line" {

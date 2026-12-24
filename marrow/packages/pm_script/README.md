@@ -15,7 +15,7 @@ closures, so compiling to closures is not possible; an instruction is an enum wi
 **Values.** A `Value` is 16 bytes and copied: `undefined`, `null`, a bool, an `f64`, or the place of a text, object,
 cell or waiting function in the script's heap. Arrays, functions, errors and promises are objects of one struct with a
 kind. Property names are interned texts, so a lookup compares numbers: a short list, a table from 9 properties on.
-Texts are UTF-8 with their UTF-16 length cached; a lone half of a surrogate pair becomes U+FFFD (a difference).
+Texts are `pm_text.Text`, so length and indexes are JavaScript's. A lone half of a surrogate pair still becomes U+FFFD when it is written in the source or crosses to the mod.
 
 **Memory.** Each script has its own heap: vectors of things, named by index, with a mark and sweep collector. Blood's
 ownership can't express the cycles a script makes, and reference counts would leak them. Nothing moves, so an index
@@ -46,8 +46,8 @@ promise is resolved with a promise. `tick(n)` is a promise that a pump of a late
 An error of a script is a value that unwinds its frames; it never is a Blood trap. A trap would be a fault of the
 engine, and would also leave the mod's mutex poisoned.
 
-**Text behind thin functions.** `text.blood` has stand-ins for number and text and for JSON strings, to be replaced by
-`pm_text`.
+**Text.** Numbers and strings come from `pm_text`. `text.blood` still writes JSON strings itself, until `pm_text` has
+JSON.
 
 ## The language so far
 

@@ -292,5 +292,7 @@ priv fn take_number(src: [u8], mut at: u64, line: u32) -> f64 fails { LoadFault 
     if at < src.len() && is_name_start(src[at]) {
         fail LoadFault { message: "this kind of number is not supported (BigInt, binary or octal)", line }
     }
-    number_from_text(text_of(digits)) ?? fail LoadFault { message: "a bad number", line }
+    let value: f64 = pm_text.to_number(text_of(digits))
+    if value != value { fail LoadFault { message: "a bad number", line } }
+    value
 }

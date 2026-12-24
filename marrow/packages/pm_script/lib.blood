@@ -186,9 +186,9 @@ priv fn report(mut s: Script, value: Value, thrown: bool) -> (bool, pm_host.Valu
         let line: f64 = 0.0
         if value is .Obj(o) && s.heap.objects[o.to_u64()].kind == ObjKind.Error {
             let name: Value = property(mut s, o, "name")
-            kind = to_text(mut s, name, 0u64)?
+            kind = to_text(mut s, name, 0u64)?.to_str()
             let said: Value = property(mut s, o, "message")
-            message = to_text(mut s, said, 0u64)?
+            message = to_text(mut s, said, 0u64)?.to_str()
             let at: Value = property(mut s, o, "line")
             if at is .Num(n) { line = n }
         } else {

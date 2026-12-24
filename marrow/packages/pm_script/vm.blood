@@ -83,6 +83,8 @@ pub struct Script {
     pub calls: Vec<OpenCall>
     globals: u32
     array_methods: u32
+    /// The interned name "length".
+    length_name: u32
     main: u32
     pub ticks: u64
     /// Computing without coming to rest, in nanoseconds.
@@ -126,6 +128,7 @@ priv fn native(mut s: Script, object: u32, name: str, which: u32) {
 priv fn set_up(mut s: Script, functions: Vec<HostFunction>) {
     s.globals = new_object(mut s.heap, .Plain, 0u32)
     s.array_methods = new_object(mut s.heap, .Plain, 0u32)
+    s.length_name = intern(mut s.heap, "length")
     native(mut s, s.array_methods, "push", NATIVE_PUSH)
     let console: u32 = new_object(mut s.heap, .Plain, 0u32)
     define(mut s, s.globals, "console", Value.Obj(console))
@@ -163,7 +166,7 @@ pub fn new_script(id: u64, source: str, args: pm_host.Value, functions: Vec<Host
     let s: Script = Script {
         id, heap: Heap.new(), codes: Vec.new<Code>(), stack: Vec.new<Activation>(), registers: Vec.new<Value>(),
         jobs: Vec.new<Job>(), next_job: 0u64, timers: Vec.new<Timer>(), calls: Vec.new<OpenCall>(), globals: 0u32,
-        array_methods: 0u32, main: 0u32, ticks: 0u64, busy_ns: 0u64, waiting_register: 0u64, busy: false,
+        array_methods: 0u32, length_name: 0u32, main: 0u32, ticks: 0u64, busy_ns: 0u64, waiting_register: 0u64, busy: false,
         paused: false, fault: .None,
     }
     set_up(mut s, functions)
@@ -240,24 +243,28 @@ priv fn nullish(v: Value) -> bool {
     v is .Undefined | .Null
 }
 
+priv fn plain_text(s: str) -> pm_text.Text {
+    pm_text.Text.from_str(s)
+}
+
 /// As JavaScript's `String(v)`.
-pub fn to_text(mut s: Script, v: Value, depth: u64) -> str fails { Thrown } {
+pub fn to_text(mut s: Script, v: Value, depth: u64) -> pm_text.Text fails { Thrown } {
     match v {
-        .Undefined => "undefined",
-        .Null => "null",
-        .Bool(b) => if b { "true" } else { "false" },
-        .Num(n) => number_to_text(n),
+        .Undefined => plain_text("undefined"),
+        .Null => plain_text("null"),
+        .Bool(b) => plain_text(if b { "true" } else { "false" }),
+        .Num(n) => plain_text(pm_text.number_to_str(n)),
         .Str(t) => s.heap.texts[t.to_u64()].text.clone(),
         .Obj(o) => {
             let kind: ObjKind = s.heap.objects[o.to_u64()].kind
             if kind == ObjKind.Array {
                 if depth > 64 { fail error(mut s, "RangeError", "an array is nested too deeply") }
-                let out: str = ""
+                let out: pm_text.Text = pm_text.Text.new()
                 for i in 0u64..s.heap.objects[o.to_u64()].items.len() {
-                    if i > 0 { out.push(",") }
+                    if i > 0 { out.push(plain_text(",")) }
                     let item: Value = s.heap.objects[o.to_u64()].items[i]
                     if !nullish(item) {
-                        let part: str = to_text(mut s, item, depth + 1u64)?
+                        let part: pm_text.Text = to_text(mut s, item, depth + 1u64)?
                         out.push(part)
                     }
                     if out.len() > MAX_TEXT { fail error(mut s, "RangeError", "a text is too long") }
@@ -266,18 +273,22 @@ pub fn to_text(mut s: Script, v: Value, depth: u64) -> str fails { Thrown } {
             } else if kind == ObjKind.Error {
                 let name: Value = property(mut s, o, "name")
                 let message: Value = property(mut s, o, "message")
-                let a: str = to_text(mut s, name, depth + 1u64)?
-                let b: str = to_text(mut s, message, depth + 1u64)?
-                if b.len() == 0 { a } else { "$a: $b" }
+                let a: pm_text.Text = to_text(mut s, name, depth + 1u64)?
+                let b: pm_text.Text = to_text(mut s, message, depth + 1u64)?
+                if b.len() > 0 {
+                    a.push(plain_text(": "))
+                    a.push(b)
+                }
+                a
             } else if kind == ObjKind.Plain {
-                "[object Object]"
+                plain_text("[object Object]")
             } else if kind == ObjKind.Promise {
-                "[object Promise]"
+                plain_text("[object Promise]")
             } else {
                 fail type_error(mut s, "not supported: a function as text")
             }
         }
-        .Cell(_) | .Co(_) | .Hole => "",
+        .Cell(_) | .Co(_) | .Hole => pm_text.Text.new(),
     }
 }
 
@@ -287,22 +298,16 @@ priv fn to_number(mut s: Script, v: Value) -> f64 fails { Thrown } {
         .Null => 0.0,
         .Bool(b) => if b { 1.0 } else { 0.0 },
         .Num(n) => n,
-        .Str(_) | .Obj(_) => {
-            let t: str = to_text(mut s, v, 0u64)?
-            let trimmed: str = t.trim().clone()
-            if trimmed.len() == 0 { 0.0 }
-            else { number_from_text(trimmed) ?? std.f64.from_bits(0x7FF8_0000_0000_0000u64) }
-        }
+        .Str(_) | .Obj(_) => pm_text.to_number(to_text(mut s, v, 0u64)?.to_str()),
     }
 }
-
 priv fn same(s: Script, a: Value, b: Value) -> bool {
     match a {
         .Undefined => b is .Undefined,
         .Null => b is .Null,
         .Bool(x) => if b is .Bool(y) { x == y } else { false },
         .Num(x) => if b is .Num(y) { x == y } else { false },
-        .Str(x) => if b is .Str(y) { x == y || s.heap.texts[x.to_u64()].text == s.heap.texts[y.to_u64()].text }
+        .Str(x) => if b is .Str(y) { x == y || s.heap.texts[x.to_u64()].text.equals(s.heap.texts[y.to_u64()].text) }
             else { false },
         .Obj(x) => if b is .Obj(y) { x == y } else { false },
         .Cell(_) | .Co(_) | .Hole => false,
@@ -322,20 +327,10 @@ priv fn compare(mut s: Script, a: Value, b: Value, op: u32) -> bool fails { Thro
         return if op == 0u32 { x < y } else if op == 1u32 { x <= y } else if op == 2u32 { x > y } else { x >= y }
     }
     if a is .Str(i) && b is .Str(j) {
-        // By UTF-8 bytes, which differs from UTF-16 units only between surrogate pairs and U+E000 to U+FFFF.
-        let x: [u8] = s.heap.texts[i.to_u64()].text
-        let y: [u8] = s.heap.texts[j.to_u64()].text
-        let n: u64 = std.num.min(x.len(), y.len())
-        let order: i64 = 0i64
-        for k in 0u64..n {
-            if x[k] != y[k] {
-                order = if x[k] < y[k] { 0i64 - 1i64 } else { 1i64 }
-                break
-            }
-        }
-        if order == 0i64 && x.len() != y.len() { order = if x.len() < y.len() { 0i64 - 1i64 } else { 1i64 } }
-        return if op == 0u32 { order < 0i64 } else if op == 1u32 { order <= 0i64 } else if op == 2u32 { order > 0i64 }
-            else { order >= 0i64 }
+        let order: Ordering = s.heap.texts[i.to_u64()].text.compare(s.heap.texts[j.to_u64()].text)
+        let less: bool = order is .Less
+        let more: bool = order is .Greater
+        return if op == 0u32 { less } else if op == 1u32 { !more } else if op == 2u32 { more } else { !less }
     }
     let x: f64 = to_number(mut s, a)?
     let y: f64 = to_number(mut s, b)?
@@ -345,11 +340,11 @@ priv fn compare(mut s: Script, a: Value, b: Value, op: u32) -> bool fails { Thro
 priv fn add(mut s: Script, a: Value, b: Value) -> Value fails { Thrown } {
     if a is .Num(x) && b is .Num(y) { return Value.Num(x + y) }
     if a is .Str(_) || b is .Str(_) || a is .Obj(_) || b is .Obj(_) {
-        let x: str = to_text(mut s, a, 0u64)?
-        let y: str = to_text(mut s, b, 0u64)?
+        let x: pm_text.Text = to_text(mut s, a, 0u64)?
+        let y: pm_text.Text = to_text(mut s, b, 0u64)?
         if x.len() + y.len() > MAX_TEXT { fail error(mut s, "RangeError", "a text is too long") }
         x.push(y)
-        return text_value(mut s, x)
+        return Value.Str(new_string(mut s.heap, move x))
     }
     Value.Num(to_number(mut s, a)? + to_number(mut s, b)?)
 }
@@ -358,22 +353,18 @@ priv fn add(mut s: Script, a: Value, b: Value) -> Value fails { Thrown } {
 priv fn index_of(s: Script, key: Value) -> Option<u64> {
     if key is .Num(n) && n >= 0.0 && n < MAX_ITEMS.to_f64() && n == n.to_u64().to_f64() { return .Some(n.to_u64()) }
     if key is .Str(t) {
-        let text: str = s.heap.texts[t.to_u64()].text.clone()
-        let parsed: Option<u64> = try {
-            .Some(std.num.parse_u64(text)?)
-        } catch {
-            std.Malformed { .. } => .None,
-            std.Overflow { .. } => .None,
+        let text: str = s.heap.texts[t.to_u64()].text.to_str()
+        let n: f64 = pm_text.to_number(text)
+        if n >= 0.0 && n < MAX_ITEMS.to_f64() && n == n.to_u64().to_f64() && pm_text.number_to_str(n) == text {
+            return .Some(n.to_u64())
         }
-        if parsed is .Some(n) && n < MAX_ITEMS && number_to_text(n.to_f64()) == text { return .Some(n) }
     }
     .None
 }
-
 priv fn name_of(mut s: Script, key: Value) -> u32 fails { Thrown } {
     if key is .Str(t) && s.heap.texts[t.to_u64()].interned { return t }
-    let text: str = to_text(mut s, key, 0u64)?
-    intern(mut s.heap, text)
+    let text: pm_text.Text = to_text(mut s, key, 0u64)?
+    intern_string(mut s.heap, move text)
 }
 
 priv fn get(mut s: Script, object: Value, key: Value) -> Value fails { Thrown } {
@@ -386,7 +377,7 @@ priv fn get(mut s: Script, object: Value, key: Value) -> Value fails { Thrown } 
                         else { Value.Undefined }
                 }
                 let name: u32 = name_of(mut s, key)?
-                if s.heap.texts[name.to_u64()].text == "length" {
+                if name == s.length_name {
                     return Value.Num(s.heap.objects[at].items.len().to_f64())
                 }
                 let method: u32 = find(s.heap, s.array_methods, name)
@@ -400,15 +391,15 @@ priv fn get(mut s: Script, object: Value, key: Value) -> Value fails { Thrown } 
         }
         .Str(t) => {
             let name: u32 = name_of(mut s, key)?
-            if s.heap.texts[name.to_u64()].text == "length" {
-                Value.Num(s.heap.texts[t.to_u64()].units.to_f64())
+            if name == s.length_name {
+                Value.Num(s.heap.texts[t.to_u64()].text.len().to_f64())
             } else {
                 Value.Undefined
             }
         }
         .Undefined | .Null => {
-            let what: str = to_text(mut s, key, 0u64)?
-            let of_what: str = to_text(mut s, object, 0u64)?
+            let what: str = to_text(mut s, key, 0u64)?.to_str()
+            let of_what: str = to_text(mut s, object, 0u64)?.to_str()
             fail type_error(mut s, "cannot read property '$what' of $of_what")
         }
         _ => Value.Undefined,
@@ -417,8 +408,8 @@ priv fn get(mut s: Script, object: Value, key: Value) -> Value fails { Thrown } 
 
 priv fn set(mut s: Script, object: Value, key: Value, v: Value) fails { Thrown } {
     let .Obj(o) = object else {
-        let what: str = to_text(mut s, key, 0u64)?
-        let of_what: str = to_text(mut s, object, 0u64)?
+        let what: str = to_text(mut s, key, 0u64)?.to_str()
+        let of_what: str = to_text(mut s, object, 0u64)?.to_str()
         fail type_error(mut s, "cannot set property '$what' of $of_what")
     }
     let at: u64 = o.to_u64()
@@ -432,7 +423,7 @@ priv fn set(mut s: Script, object: Value, key: Value, v: Value) fails { Thrown }
             return
         }
         let name: u32 = name_of(mut s, key)?
-        if s.heap.texts[name.to_u64()].text == "length" {
+        if name == s.length_name {
             let n: f64 = to_number(mut s, v)?
             if !(n >= 0.0 && n <= s.heap.objects[at].items.len().to_f64()) {
                 fail error(mut s, "RangeError", "not supported: making an array longer by its length")
@@ -594,6 +585,7 @@ priv fn collect(mut s: Script) {
     reach(mut s.heap, Value.Obj(s.globals))
     reach(mut s.heap, Value.Obj(s.array_methods))
     reach(mut s.heap, Value.Obj(s.main))
+    reach(mut s.heap, Value.Str(s.length_name))
     for i in 0u64..s.codes.len() {
         for k in 0u64..s.codes[i].constants.len() { reach(mut s.heap, s.codes[i].constants[k]) }
     }
@@ -766,7 +758,7 @@ priv fn step(mut s: Script, functions: Vec<HostFunction>, mut next_call: u64) ->
             let .Str(name) = s.codes[code].constants[k.to_u64()] else { fail type_error(mut s, "no name") }
             let at: u32 = find(s.heap, s.globals, name)
             if at == NONE {
-                let text: str = s.heap.texts[name.to_u64()].text.clone()
+                let text: str = s.heap.texts[name.to_u64()].text.to_str()
                 fail error(mut s, "ReferenceError", "$text is not defined")
             }
             s.registers[b + d.to_u64()] = s.heap.objects[s.globals.to_u64()].vals[at.to_u64()]
@@ -852,8 +844,8 @@ priv fn step(mut s: Script, functions: Vec<HostFunction>, mut next_call: u64) ->
         .ToText { d, s: from } => {
             let v: Value = s.registers[b + from.to_u64()]
             if !(v is .Str(_)) {
-                let t: str = to_text(mut s, v, 0u64)?
-                s.registers[b + d.to_u64()] = text_value(mut s, t)
+                let t: pm_text.Text = to_text(mut s, v, 0u64)?
+                s.registers[b + d.to_u64()] = Value.Str(new_string(mut s.heap, move t))
             } else {
                 s.registers[b + d.to_u64()] = v
             }
