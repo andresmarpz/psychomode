@@ -31,6 +31,8 @@ and the builder's last words changed: `ways`, `edges`, `builder` and `storing` p
 | Memory of a world, places, chests seen, what failed where | Unit tests; live `places`, `chests`; `dev/memory.mjs`: a damaged file, another world of the same name, closing at once |
 | An error in the mod itself stops all scripts and lets go of the keys | `dev/broken.mjs` |
 | An update keeps the player's scripts, settings, areas and token | `dev/update.mjs` |
+| Reading an area: `world.survey`, its text map, columns, villagers, what is not loaded | Live `survey`; unit tests on an invented land. A real area of 103 x 123 columns, once: heights and beds were those of a scan of its own |
+| Saving an area: `schematic.save`, and `schematic.open` without a place, by [the format](LITEMATIC.md) | Live `saving`; unit tests with random areas. Beside the user's mods Litematica 0.30.2 read every block with its properties, the block entities and the entities, and placed it where it stood |
 | Wire format, planner, who holds the character | `dev/tear` and `native/tests/wire.rs`; each caught a planted bug, and two real ones |
 | The real jar beside 16 other mods | `calls`, `takeover`, `storing` on `3dba06a` |
 | The real jar with only Fabric API, in a new world | [The first ten minutes](FIRST-STEPS.md), step by step (`f998be2`, and what landed as `6e03169`), all screens at three sizes (`bf5dc92`) |
@@ -43,6 +45,10 @@ at 0, 300 and 700 ms while a second player, made by the test tools, used the sam
 **What it costs** the game's own thread (`dev/bench/cost.mjs`, on what landed as `4277cd2`, the real jar beside 15
 mods): idle 1.2 ms a second, walking 2.1 to 3.4, the worst single call 1.2 ms. In an earlier run one call took 24 ms
 while walking. A long search for a way costs about 3 ms a second, as it has a thread of its own.
+
+A survey of 100 x 120 columns took 20 to 55 ms on the worker, at worst 916, on a flat world with nothing built and a
+busy computer; its cost to the picture was lost in the noise (`dev/bench/survey.ts`). Saving 100 x 100 x 384 blocks took
+0.6 s with no frame above 61 ms, 58 without, once.
 
 ## Not verified
 
@@ -59,6 +65,11 @@ while walking. A long search for a way costs about 3 ms a second, as it has a th
 - The screens in other languages and by keyboard, but for the panel once. Edit File with a code editor or off Windows.
   What Open Folder and Copy Agent Setup do in Windows itself, which test games keep away from.
 - `goTo` with `avoid` has no test of its own.
+- `world.survey` and `schematic.save` in the Nether and the End, with blocks of other mods, on a server; a survey of a
+  large base with thousands of built blocks; whether a model reads the map well. `from` and `to` of a turned placement
+  were right in all four rotations by hand, but no test has them, nor one that is mirrored or of several parts.
+- Leashes and riders in a saved file, pasting one into a world with Litematica, and its verifier. `structure_void` in a
+  file, and `schematic.open` refusing one from another dimension: read from the code, not tried.
 - An error in the engine, or in stopping the scripts, on top of an error in the mod.
 
 ## Known failures
@@ -81,6 +92,10 @@ while walking. A long search for a way costs about 3 ms a second, as it has a th
   menu they opened is then closed as the script's. Read from the code, not tried.
 - `gather` once left 1 of 9 logs: the last drop lay on the last log, and the character stood at the edge of it.
 - Fights: the view nods between the body and the eyes of a monster, and swings between two that are equally near.
+
+- **`schematic.open` is slow on large files**: 14.9 s for 100 x 100 x 384 blocks, with one frame of 244 ms.
+- `world.survey` takes terracotta in the colours of the badlands for land, and all built things that touch for one: a
+  wall round a base makes one box of whatever touches it.
 
 **For agents**
 
@@ -173,6 +188,10 @@ game loses its world since the last autosave.
 - The builder goes only for what can be placed now and is near: far targets pull the search the wrong way. Blocks whose
   support the plan lacks get one, which stays, found by asking each block `canSurvive` in a world that holds only the
   plan.
+- A saved file says where it stood in a compound of its own, `Psychomode`. Litematica drops that when it saves the file
+  again, so the place is then missing, never wrong, and `schematic.open` asks for one.
+- `schematic.save` refuses an area that isn't loaded whole, as half of one looks like a whole one to whoever reads it.
+  Of a chest it has only what was seen since the world was joined, and doesn't call one empty that nobody opened.
 - Values nested over 256 levels are refused, or the native stack overflows and ends the game.
 - The checker is tsrs linked into the engine, pinned at `=7.1.0`, not a second program. Only errors of the script itself
   are told, not those of its imports; TS1108 (`return` at the top) is ignored, as the engine allows it.

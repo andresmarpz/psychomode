@@ -8,8 +8,6 @@ As of 24 December 2026. Whoever lands a branch changes its row.
 
 | What | Branch | State | Lands |
 |---|---|---|---|
-| Reading an area: `world.survey` and its text map | `survey` | ready | after the alpha |
-| Saving an area as `.litematic`: `schematic.save` | `save-area`, on `survey` | ready | after `survey` |
 | Pictures of `.litematic` files | `renderer` | draws; how agents get it is open | after the alpha |
 | A field harvested in one flowing walk | `harvest` | parked; its last changes never ran in the game | after the alpha |
 | A second player in the live tests | `second-player` | the player works, its test isn't on `main` | after the alpha |
@@ -23,11 +21,13 @@ As of 24 December 2026. Whoever lands a branch changes its row.
    on purpose. `docs/handoff/base.md` has what earlier ones showed.
 2. **An agent** does five small jobs with nothing but the eight tools. It is to be told when its code was not checked.
 3. The real jar in a real `.minecraft`, started by the launcher, with a real agent program.
-4. **Land what is ready**: `survey`, then `save-area` with its page on the format, `docs/LITEMATIC.md`, then `renderer`.
-   The renderer still needs a way to agents, a download of its own that the mod never fetches unasked; the C runtime
-   linked in; and the licences of what it is built of.
-5. **`schematic.check`**: a plan against the world before anything is built. `schematic.open` is slow on large files: 15
-   s for 100 x 100 x 384 blocks, as it makes an object for each cell, air too.
+4. **Land `renderer`.** It could take where a file stood from the file, by [the format](LITEMATIC.md), and has to leave
+   out `structure_void`. It still needs a way to agents, a download of its own that the mod never fetches unasked; the C
+   runtime linked in; and the licences of what it is built of.
+5. **`schematic.check`**: a plan against the world before anything is built. `world.survey` with `columns` has the
+   ground, also below water and buildings, and the depth of water; what it marks `?` or `%` is unknown, not free.
+   **`schematic.open` faster on large files**: 14.9 s for 3.8 million cells. It makes an object for each cell, air too,
+   and looks at each for what holds it; begin there.
 6. **How it looks** when it moves, below.
 7. **The builder**, below.
 8. **On a server**: the second player's test, movement and jobs with delay, then a Realm, beside other people. The

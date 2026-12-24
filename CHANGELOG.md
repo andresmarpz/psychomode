@@ -1,5 +1,11 @@
 # Changelog
 
+## Not released yet
+
+- Scripts can look over an area with `world.survey`: land, water, what is built and villagers, also as a text map.
+- Scripts can save an area as a `.litematic` with `schematic.save`. `schematic.open` puts it back where it stood.
+- `schematic.placements()` also gives the room that each one takes.
+
 ## 0.1.0-alpha.1
 
 The first release, for Minecraft 26.4.1.

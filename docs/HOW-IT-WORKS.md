@@ -12,7 +12,7 @@ and legs, the screens. No lock guards any of it. What takes long is elsewhere, a
 | Thread | What | Where |
 |---|---|---|
 | Psychomode planner, 2 | Searches for ways | `nav/Walk.java` |
-| Psychomode worker, 2 | `world.find`, opening schematics, other long calls | `Api.work` in `api/Api.java` |
+| Psychomode worker, 2 | `world.find`, `world.survey`, opening and saving schematics, other long calls | `Api.work` in `api/Api.java` |
 | Psychomode checker | Type checks of scripts that the player starts; each check has a thread of its own in Rust | `script/Scripts.java`, `native/src/check.rs` |
 | Psychomode memory | Writes the memory of the world | `api/Memory.java` |
 | Psychomode agent, as many as calls | The server for agents, and the type checks of their code | `agent/Bridge.java`, `agent/Tools.java` |
@@ -117,6 +117,9 @@ All in the game's folder: `config/psychomode.json` has the settings (`Config.jav
 | `native/` | The engine, under its hash, so that a running game holds no update back |
 | `agent.json`, `agent-tools.json`, `psychomode-mcp` | For agents |
 
+Schematics are read from and saved to `schematics/`, the folder of Litematica. [The file: .litematic](LITEMATIC.md) has
+the format, for programs in other languages too.
+
 ## The test game
 
 `dev/game.mjs` builds, starts, asks and stops it, by the same way as agents. `src/dev` hides the window, opens the test
@@ -145,6 +148,8 @@ tests in Java are in `src/test/java/dev/psychomode`; live tests are the names fo
 | Type checks | `native/src/check.rs`, `script/Checked.java` | `native/tests/check.rs`, `CheckedTest`, `EngineTest` |
 | Tools for agents | `agent/Tools.java`, `agent-tools.json`; `native/mcp` | `WaitsTest`, `ReportTest`, `WakeTest`, `native/mcp/tests`; `asks`, `dev/agent.mjs`, `dev/wake.mjs` |
 | Memory, places, chests | `api/Memory.java`, `api/Places.java`, `api/Chests.java` | `MemoryTest`, `PlacesTest`, `ChestsTest`; `places`, `chests`, `dev/memory.mjs` |
+| What a survey sees and draws | `api/Nature.java` for what is natural, `api/Survey.java`, `api/SurveyMap.java`; they know nothing of the game, `api/SurveyApi.java` does | `SurveyTest`; `survey`; `dev/bench/survey.ts` |
+| Schematic files | `api/Litematic.java` for the format, with `docs/LITEMATIC.md`; `api/SaveApi.java`, `api/SchematicApi.java`; `api/ByHand.java` for what was seen in chests | `LitematicTest`; `saving`, also in the `installed` game, where Litematica reads the file; `chests`, `builder` |
 | The guard | `scripts/guard.ts`, `scripts/footing.ts` | Node tests; `bundled`, `disturbed`, `server/guard` |
 | Jobs | `scripts/base.ts`, then the script of the job | Node tests; `autopilot`, `sorting`, `storing`, `keeper` |
 | Screens | `ui/` | `panel`, and look at them with `node dev/game.mjs shot <file.png>` |
