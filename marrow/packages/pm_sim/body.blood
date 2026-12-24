@@ -380,5 +380,30 @@ pub fn Body.sense(b: Body, w: World) -> pm_walk.Sense {
         under_water: b.head_under_water(w),
         climbing: climbable(w, b),
         bumped: b.bumped,
+        looks_at: b.looks_at(w),
     }
+}
+
+/// The first block with a shape along the view, as far as a hand reaches.
+pub fn Body.looks_at(b: Body, w: World) -> Option<pm_nav.Pos> {
+    let yaw = b.yaw / 180.0 * std.f64.PI
+    let pitch = b.pitch / 180.0 * std.f64.PI
+    let dx = -std.f64.sin(yaw) * std.f64.cos(pitch)
+    let dy = -std.f64.sin(pitch)
+    let dz = std.f64.cos(yaw) * std.f64.cos(pitch)
+    for i in 1i32..225i32 {
+        let far = i.to_f64() * 0.02
+        let x = b.x + dx * far
+        let y = b.y + b.eye() + dy * far
+        let z = b.z + dz * far
+        for o in boxes(w.at(cell(x), cell(y), cell(z))) {
+            let px = x - cell(x).to_f64()
+            let py = y - cell(y).to_f64()
+            let pz = z - cell(z).to_f64()
+            if px >= o.min_x && px <= o.max_x && py >= o.min_y && py <= o.max_y && pz >= o.min_z && pz <= o.max_z {
+                return .Some(pm_nav.Pos { x: cell(x), y: cell(y), z: cell(z) })
+            }
+        }
+    }
+    .None
 }

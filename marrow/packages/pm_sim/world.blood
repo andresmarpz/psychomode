@@ -142,3 +142,13 @@ pub fn World.colliders(w: World, around: pm_walk.Box) -> Vec<pm_walk.Box> {
 
 /// The cell a coordinate lies in.
 pub fn cell(v: f64) -> i32 { v.floor().to_i64().to_i32() }
+
+pub fn World.duplicate(w: World) -> World { World { floor: w.floor, put: w.put.clone() } }
+
+/// Uses a block, as a click of the use button does: a door opens or shuts, both halves.
+pub fn World.use_block(mut w: World, x: i32, y: i32, z: i32) {
+    let .Door(side, is_open) = w.at(x, y, z) else { return }
+    w.set(x, y, z, .Door(side, !is_open))
+    if w.at(x, y + 1i32, z) is .Door(_, _) { w.set(x, y + 1i32, z, .Door(side, !is_open)) }
+    if w.at(x, y - 1i32, z) is .Door(_, _) { w.set(x, y - 1i32, z, .Door(side, !is_open)) }
+}

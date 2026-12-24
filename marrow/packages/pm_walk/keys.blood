@@ -49,4 +49,6 @@ pub struct Sense {
     dim: i32 = 0i32,
     health: f32 = 20.0f32,
     air: i32 = 300i32,
+    /// The block the crosshair is on.
+    looks_at: Option<pm_nav.Pos>,
 }

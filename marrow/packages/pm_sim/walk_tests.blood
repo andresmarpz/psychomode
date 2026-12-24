@@ -1,0 +1,296 @@
+// Whole walks without the game: the planner finds the way, pm_walk walks it, and the body moves by the game's rules.
+// Besides arriving, each walk is judged by how it looks: no key that flips from tick to tick, no view that jerks.
+namespace pm_sim
+
+struct Sim {
+    near: pm_walk.LevelTerrain<World>,
+    body: Body,
+    walker: pm_walk.Walker,
+    goal: pm_nav.Pos,
+    ticks: i32 = 0i32,
+    plans: i32 = 0i32,
+    clicks: i32 = 0i32,
+    /// The lowest the feet were.
+    lowest: f64 = 1000.0,
+    /// Times the body was pushed off and on again, or back the way it came, within a few ticks.
+    flickers: i32 = 0i32,
+    /// The most the view turned in one frame, in degrees.
+    fastest_turn: f64 = 0.0,
+    push_x: f64 = 0.0,
+    push_z: f64 = 0.0,
+    pushed_at: i32 = -9i32,
+}
+
+/// A body at the middle of a cell, looking south, and where it is to go.
+fn sim(move world: World, x: i32, y: i32, z: i32, goal_x: i32, goal_y: i32, goal_z: i32) -> Sim {
+    let body = Body.new(x.to_f64() + 0.5, y.to_f64(), z.to_f64() + 0.5)
+    let walker = pm_walk.Walker.new()
+    walker.start(pm_walk.Order {})
+    Sim {
+        near: pm_walk.LevelTerrain.new(world),
+        body,
+        walker,
+        goal: pm_nav.Pos { x: goal_x, y: goal_y, z: goal_z },
+    }
+}
+
+/// One game tick and the three frames that are drawn in it.
+fn tick(mut r: Sim) {
+    let s = r.body.sense(r.near.blocks)
+    let keys = r.walker.tick(mut r.near, s)
+    if r.walker.wants() is .Some(ask) {
+        let goal = pm_walk.Near.new<pm_walk.LevelTerrain<World>>([r.goal], 0.0, pm_walk.Slope.walk())
+        let found = pm_walk.plan(pm_walk.LevelTerrain.new(r.near.blocks.duplicate()), ask, mut goal)
+        r.plans += 1i32
+        r.walker.planned(s, found)
+    }
+    if keys.use_click {
+        r.clicks += 1i32
+        if r.body.looks_at(r.near.blocks) is .Some(p) { r.near.blocks.use_block(p.x, p.y, p.z) }
+    }
+    // The way the keys push, over the ground: the keys themselves change while the view turns.
+    let forward: f64 = (if keys.forward { 1.0f64 } else { 0.0f64 }) - (if keys.back { 1.0f64 } else { 0.0f64 })
+    let left: f64 = (if keys.left { 1.0f64 } else { 0.0f64 }) - (if keys.right { 1.0f64 } else { 0.0f64 })
+    if forward != 0.0 || left != 0.0 {
+        let yaw = r.body.yaw / 180.0 * std.f64.PI
+        let x = left * std.f64.cos(yaw) - forward * std.f64.sin(yaw)
+        let z = forward * std.f64.cos(yaw) + left * std.f64.sin(yaw)
+        let long = std.f64.hypot(x, z)
+        let ago = r.ticks - r.pushed_at
+        // Off for a moment and on again, or back the way it came.
+        if ago > 1i32 && ago < 4i32 || ago < 4i32 && (x * r.push_x + z * r.push_z) / long < -0.7 { r.flickers += 1i32 }
+        r.push_x = x / long
+        r.push_z = z / long
+        r.pushed_at = r.ticks
+    }
+    r.body.tick(r.near.blocks, keys)
+    for _ in 0i32..3i32 {
+        let (dyaw, dpitch): (f64, f64) = r.walker.turn(r.body.sense(r.near.blocks), 1.0 / 60.0)
+        r.body.yaw = r.body.yaw + dyaw
+        r.body.pitch = std.f64.min(std.f64.max(r.body.pitch + dpitch, -90.0), 90.0)
+        // As the eye sees it: near straight down the picture turns less than the yaw does.
+        r.fastest_turn = std.f64.max(r.fastest_turn, std.f64.hypot(dyaw * std.f64.cos(r.body.pitch / 180.0 * std.f64.PI), dpitch))
+    }
+    r.lowest = std.f64.min(r.lowest, r.body.y)
+    r.ticks += 1i32
+}
+
+fn run(mut r: Sim, most: i32) {
+    while r.walker.walking && r.ticks < most { tick(mut r) }
+}
+
+fn there(r: Sim) -> bool {
+    let c = pm_walk.feet_cell(r.body.sense(r.near.blocks))
+    c.x == r.goal.x && c.y == r.goal.y && c.z == r.goal.z
+}
+
+fn told(r: Sim, name: str) needs { std.sys.Stdio } {
+    let end: str = match r.walker.end {
+        .None => "not ended",
+        .Arrived => "arrived",
+        .Player => "player",
+        .Screen => "screen",
+        .Dead => "dead",
+        .Moved => "moved",
+        .Stuck => "stuck",
+        .NoPath => "no path",
+        .Timeout => "timeout",
+        .Stopped => "stopped",
+    }
+    std.sys.Stdio.eprintln("${name}: ${end} at ${r.body.x} ${r.body.y} ${r.body.z} after ${r.ticks} ticks, ${r.plans} plans, ${r.flickers} flickers, ${r.clicks} clicks, turn ${r.fastest_turn}")
+}
+
+/// Arrived where it was to go, and looked like a player on the way.
+fn well(r: Sim, name: str) -> bool needs { std.sys.Stdio } {
+    told(r, name)
+    r.walker.end == pm_walk.End.Arrived && there(r) && r.flickers == 0i32 && r.fastest_turn < 13.5
+}
+
+fn flat() -> World { World.new(100i32) }
+
+test "walks over flat ground, sprinting" {
+    provide { std.sys.Host } {
+        let r = sim(flat(), 0i32, 101i32, 0i32, 3i32, 101i32, 20i32)
+        run(mut r, 200i32)
+        assert well(r, "flat")
+        // Sprinting covers it in under 80 ticks; walking would take over 90.
+        assert r.ticks < 85i32
+    }
+}
+
+test "jumps up a ledge and drops down again" {
+    provide { std.sys.Host } {
+        let w = flat()
+        w.fill(-3i32, 101i32, 5i32, 3i32, 101i32, 9i32, .Stone)
+        let r = sim(move w, 0i32, 101i32, 0i32, 0i32, 101i32, 15i32)
+        run(mut r, 300i32)
+        assert well(r, "ledge")
+    }
+}
+
+test "climbs stairs and slabs without a jump" {
+    provide { std.sys.Host } {
+        let w = flat()
+        w.set(0i32, 101i32, 3i32, .Slab)
+        w.set(0i32, 101i32, 4i32, .Stairs(.South))
+        w.fill(0i32, 101i32, 5i32, 0i32, 101i32, 12i32, .Stone)
+        for z in 3i32..13i32 {
+            w.fill(-1i32, 101i32, z, -1i32, 104i32, z, .Stone)
+            w.fill(1i32, 101i32, z, 1i32, 104i32, z, .Stone)
+        }
+        let r = sim(move w, 0i32, 101i32, 0i32, 0i32, 102i32, 10i32)
+        run(mut r, 300i32)
+        assert well(r, "stairs")
+    }
+}
+
+test "leaps over a gap" {
+    provide { std.sys.Host } {
+        let w = flat()
+        w.fill(-30i32, 94i32, 6i32, 30i32, 100i32, 6i32, .Air)
+        let r = sim(move w, 0i32, 101i32, 0i32, 0i32, 101i32, 12i32)
+        run(mut r, 300i32)
+        assert well(r, "gap")
+        assert r.lowest > 100.5
+    }
+}
+
+test "goes round corners in a narrow passage without touching the walls for long" {
+    provide { std.sys.Host } {
+        let w = flat()
+        w.fill(-2i32, 101i32, -2i32, 12i32, 102i32, 12i32, .Stone)
+        // An S of passages one wide.
+        w.fill(0i32, 101i32, 0i32, 0i32, 102i32, 6i32, .Air)
+        w.fill(0i32, 101i32, 6i32, 8i32, 102i32, 6i32, .Air)
+        w.fill(8i32, 101i32, 2i32, 8i32, 102i32, 6i32, .Air)
+        w.fill(3i32, 101i32, 2i32, 8i32, 102i32, 2i32, .Air)
+        let r = sim(move w, 0i32, 101i32, 0i32, 3i32, 101i32, 2i32)
+        run(mut r, 400i32)
+        assert well(r, "corners")
+    }
+}
+
+test "opens a door, goes through and shuts it behind it" {
+    provide { std.sys.Host } {
+        let w = flat()
+        w.fill(-10i32, 101i32, 6i32, 10i32, 103i32, 6i32, .Stone)
+        w.set(0i32, 101i32, 6i32, .Door(.North, false))
+        w.set(0i32, 102i32, 6i32, .Door(.North, false))
+        let r = sim(move w, 0i32, 101i32, 0i32, 0i32, 101i32, 12i32)
+        run(mut r, 400i32)
+        assert well(r, "door")
+        assert r.clicks == 2i32
+        assert r.near.blocks.at(0i32, 101i32, 6i32) == Thing.Door(.North, false)
+    }
+}
+
+test "swims through a pool and climbs out" {
+    provide { std.sys.Host } {
+        let w = flat()
+        w.fill(-30i32, 98i32, 4i32, 30i32, 100i32, 9i32, .Water)
+        let r = sim(move w, 0i32, 101i32, 0i32, 0i32, 101i32, 14i32)
+        run(mut r, 600i32)
+        assert well(r, "water")
+    }
+}
+
+test "goes up a ladder" {
+    provide { std.sys.Host } {
+        let w = flat()
+        w.fill(-2i32, 101i32, 5i32, 2i32, 105i32, 9i32, .Stone)
+        w.fill(0i32, 101i32, 4i32, 0i32, 105i32, 4i32, .Ladder(.South))
+        let r = sim(move w, 0i32, 101i32, 0i32, 0i32, 106i32, 7i32)
+        run(mut r, 600i32)
+        assert well(r, "ladder")
+    }
+}
+
+test "gets there all the same when it is pushed" {
+    provide { std.sys.Host } {
+        let r = sim(flat(), 0i32, 101i32, 0i32, 0i32, 101i32, 20i32)
+        for _ in 0i32..20i32 { tick(mut r) }
+        r.body.vx = 0.9
+        r.body.vy = 0.3
+        run(mut r, 300i32)
+        assert well(r, "pushed")
+    }
+}
+
+test "finds another way when a wall appears on it" {
+    provide { std.sys.Host } {
+        let r = sim(flat(), 0i32, 101i32, 0i32, 0i32, 101i32, 20i32)
+        for _ in 0i32..10i32 { tick(mut r) }
+        r.near.blocks.fill(-4i32, 101i32, 10i32, 4i32, 102i32, 10i32, .Stone)
+        run(mut r, 600i32)
+        told(r, "wall")
+        assert r.walker.end == pm_walk.End.Arrived && there(r)
+        assert r.plans >= 2i32
+    }
+}
+
+test "lets go at once when the player takes the controls, and the view stops" {
+    provide { std.sys.Host } {
+        let r = sim(flat(), 0i32, 101i32, 0i32, 10i32, 101i32, 20i32)
+        for _ in 0i32..10i32 { tick(mut r) }
+        let s = r.body.sense(r.near.blocks)
+        s.player = true
+        let keys = r.walker.tick(mut r.near, s)
+        assert keys == pm_walk.Keys.none()
+        assert r.walker.end == pm_walk.End.Player
+        let (dyaw, dpitch): (f64, f64) = r.walker.turn(r.body.sense(r.near.blocks), 1.0 / 60.0)
+        assert dyaw == 0.0 && dpitch == 0.0
+        // And nothing comes back on the next tick.
+        assert r.walker.tick(mut r.near, r.body.sense(r.near.blocks)) == pm_walk.Keys.none()
+    }
+}
+
+test "says that there is no way" {
+    provide { std.sys.Host } {
+        let w = flat()
+        w.fill(-2i32, 101i32, -2i32, 2i32, 104i32, 2i32, .Stone)
+        w.fill(0i32, 101i32, 0i32, 0i32, 102i32, 0i32, .Air)
+        let r = sim(move w, 0i32, 101i32, 0i32, 10i32, 101i32, 0i32)
+        run(mut r, 100i32)
+        told(r, "walled in")
+        assert r.walker.end == pm_walk.End.NoPath || r.walker.end == pm_walk.End.Stuck
+    }
+}
+
+test "does not walk off the end of a bridge" {
+    provide { std.sys.Host } {
+        let w = flat()
+        w.fill(-20i32, 94i32, -20i32, 20i32, 100i32, 30i32, .Air)
+        // One wide, with a corner in it.
+        w.fill(0i32, 100i32, 0i32, 0i32, 100i32, 10i32, .Stone)
+        w.fill(0i32, 100i32, 10i32, 10i32, 100i32, 10i32, .Stone)
+        let r = sim(move w, 0i32, 101i32, 0i32, 10i32, 101i32, 10i32)
+        run(mut r, 600i32)
+        assert well(r, "bridge")
+        assert r.lowest > 100.5
+    }
+}
+
+test "ends in the middle of the block when that is asked for" {
+    provide { std.sys.Host } {
+        let r = sim(flat(), 0i32, 101i32, 0i32, 3i32, 101i32, 8i32)
+        r.walker.start(pm_walk.Order { exact: true })
+        run(mut r, 300i32)
+        told(r, "exact")
+        assert r.walker.end == pm_walk.End.Arrived
+        assert std.f64.hypot(r.body.x - 3.5, r.body.z - 8.5) < 0.1
+    }
+}
+
+test "sneaks rather than slide off an edge, and jumps for air" {
+    let w = flat()
+    w.fill(-5i32, 90i32, 1i32, 5i32, 100i32, 9i32, .Air)
+    let near = pm_walk.LevelTerrain.new(w)
+    let s = pm_walk.Sense { x: 0.5, y: 101.0, z: 0.9, vz: 0.2, on_ground: true, looks_at: .None }
+    assert pm_walk.reflexes(mut near, s, pm_walk.Keys.none(), true).sneak
+    s.z = 0.2
+    s.vz = 0.02
+    assert !pm_walk.reflexes(mut near, s, pm_walk.Keys.none(), true).sneak
+    s.under_water = true
+    s.air = 100i32
+    assert pm_walk.reflexes(mut near, s, pm_walk.Keys.none(), true).jump
+}

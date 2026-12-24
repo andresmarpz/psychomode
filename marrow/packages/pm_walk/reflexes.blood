@@ -1,0 +1,61 @@
+// What the body does whatever else it is busy with: not over an edge, up for air, out of a waterfall. Java's
+// act/Body.reflexes and the questions of act/Sight that it asks.
+namespace pm_walk
+
+const HALF: f64 = 0.3
+
+fn floor_of(v: f64) -> i32 { v.floor().to_i64().to_i32() }
+
+/// Water that catches a fall; what runs down an edge may end in the air.
+fn still(b: Block) -> bool { b.fluid == .Water && b.source }
+
+fn runs(b: Option<Block>) -> bool {
+    match b {
+        .Some(b) => b.fluid == .Water && !b.source,
+        .None => false,
+    }
+}
+
+/// Whether the body, sliding on without a key held, would end with nothing under any part of it and fall deep.
+pub fn slides_off<B: Blocks>(mut near: LevelTerrain<B>, s: Sense) -> bool {
+    if !s.on_ground || s.flying || s.vx == 0.0 && s.vz == 0.0 && !s.in_water { return false }
+    // On most blocks 0.546 of the speed is left each tick, which adds up to 2.2 times the speed.
+    let cx = s.x + s.vx * 2.3
+    let cz = s.z + s.vz * 2.3
+    let feet = floor_of(s.y - 0.01)
+    for x in floor_of(cx - HALF + 0.02)..floor_of(cx + HALF - 0.02) + 1i32 {
+        for y in feet - 3i32..feet + 1i32 {
+            for z in floor_of(cz - HALF + 0.02)..floor_of(cz + HALF - 0.02) + 1i32 {
+                let .Some(b) = near.blocks.block(x, y, z) else { return false }
+                if still(b) || b.top > 0.0f32 { return false }
+            }
+        }
+    }
+    true
+}
+
+/// Whether the body hangs in water that runs down over nothing, or stands under it with the head in it.
+pub fn in_waterfall<B: Blocks>(mut near: LevelTerrain<B>, s: Sense) -> bool {
+    if !s.in_water || s.flying { return false }
+    let x = floor_of(s.x)
+    let y = floor_of(s.y)
+    let z = floor_of(s.z)
+    if !runs(near.blocks.block(x, y, z)) { return false }
+    if runs(near.blocks.block(x, y + 1i32, z)) { return true }
+    let .Some(under) = near.blocks.block(x, y - 1i32, z) else { return false }
+    !s.on_ground && !still(under) && under.top == 0.0f32
+}
+
+/// The keys that keep the body safe, in place of or beside those it holds. `stands` is whether nothing moves it.
+pub fn reflexes<B: Blocks>(mut near: LevelTerrain<B>, s: Sense, keys: Keys, stands: bool) -> Keys {
+    let out = keys
+    if in_waterfall(mut near, s) {
+        // Down with the water: swimming only keeps it hanging there until it drowns.
+        out = Keys.none()
+        out.sneak = true
+        return out
+    }
+    if stands && slides_off(mut near, s) { out.sneak = true }
+    if s.under_water && s.air < 150i32 { out.jump = true }
+    out
+}

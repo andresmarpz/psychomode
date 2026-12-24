@@ -1,0 +1,63 @@
+// Turns the head as a hand on a mouse does: each frame, speeding up and slowing down (`Wrist`). The point it turns to
+// may move, and may change at any time, without a jerk. Java's act/Camera.java. Degrees as the game counts them.
+namespace pm_act
+
+const DEGREES: f64 = 180.0 / std.f64.PI
+
+@derive(Copy)
+pub struct Camera {
+    aims: bool = false,
+    x: f64 = 0.0,
+    y: f64 = 0.0,
+    z: f64 = 0.0,
+    wrist: Wrist,
+}
+
+pub fn Camera.new() -> Camera { Camera { wrist: Wrist.new() } }
+
+/// Looks at a point until `free`.
+pub fn Camera.aim(mut c: Camera, x: f64, y: f64, z: f64) {
+    c.aims = true
+    c.x = x
+    c.y = y
+    c.z = z
+}
+
+/// The view then comes to rest by itself.
+pub fn Camera.free(mut c: Camera) { c.aims = false }
+
+/// At once: for the player's own mouse, a menu, or a pause in the frames.
+pub fn Camera.stop(mut c: Camera) {
+    c.aims = false
+    Wrist.stop(mut c.wrist)
+}
+
+/// The same angle between -180 and 180.
+pub fn wrap(degrees: f64) -> f64 { degrees - 360.0 * ((degrees + 180.0) / 360.0).floor() }
+
+/// The yaw and pitch that look from an eye at a point.
+pub fn angles(dx: f64, dy: f64, dz: f64) -> (f64, f64) {
+    (std.f64.atan2(dz, dx) * DEGREES - 90.0, -std.f64.atan2(dy, std.f64.hypot(dx, dz)) * DEGREES)
+}
+
+/// How many degrees the head is from what it aims at; 0 without an aim.
+pub fn Camera.error(c: Camera, eye_x: f64, eye_y: f64, eye_z: f64, yaw: f64, pitch: f64) -> f64 {
+    if !c.aims { return 0.0 }
+    let (to_yaw, to_pitch): (f64, f64) = angles(c.x - eye_x, c.y - eye_y, c.z - eye_z)
+    std.f64.hypot(wrap(to_yaw - yaw), to_pitch - pitch)
+}
+
+/// One frame of `dt` seconds with the eye and the view where they are: how far to turn now, as yaw and pitch.
+pub fn Camera.frame(mut c: Camera, eye_x: f64, eye_y: f64, eye_z: f64, yaw: f64, pitch: f64, dt: f64, speed: f64) -> (f64, f64) {
+    if !(dt > 0.0) || (!c.aims && Wrist.speed(c.wrist) == 0.0) { return (0.0, 0.0) }
+    let step = std.f64.min(dt, 0.1)
+    // Near the zenith the picture turns less than the yaw does.
+    let flat = std.f64.max(0.25, std.f64.cos(pitch / DEGREES))
+    let by: Turn = if c.aims {
+        let (to_yaw, to_pitch): (f64, f64) = angles(c.x - eye_x, c.y - eye_y, c.z - eye_z)
+        Wrist.towards(mut c.wrist, wrap(to_yaw - yaw) * flat, std.f64.min(std.f64.max(to_pitch, -90.0), 90.0) - pitch, step, speed)
+    } else {
+        Wrist.rest(mut c.wrist, step, speed)
+    }
+    (by.across / flat, by.down)
+}

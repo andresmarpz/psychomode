@@ -1,0 +1,607 @@
+// Goes somewhere: Java's nav/Walk.java without digging, bridging, pillars, following an entity and leaning out. It takes
+// what the body shows each tick and answers with keys; its camera turns the view each frame. The way is planned by
+// whoever holds it, when `wants` asks, and handed back with `planned`.
+namespace pm_walk
+
+/// A teleport or a new life: no walk moves this far in a tick.
+const JUMPED: f64 = 4.0
+/// What a wrist's `camera_speed` usually is.
+pub const CAMERA_SPEED: f64 = 24.0
+
+/// Why there is no walk any more.
+@derive(Copy, Eq)
+pub enum End {
+    /// Nothing has ended yet.
+    None,
+    Arrived,
+    /// The player pressed a movement key.
+    Player,
+    Screen,
+    Dead,
+    /// The character is suddenly somewhere else.
+    Moved,
+    Stuck,
+    NoPath,
+    Timeout,
+    Stopped,
+}
+
+/// How to walk.
+@derive(Copy)
+pub struct Order {
+    /// End in the middle of the block.
+    exact: bool = false,
+    sprint: bool = true,
+    /// Gives up after so long.
+    seconds: f64 = 600.0,
+}
+
+/// A way to be planned: from this cell, to add to the way there already is or in place of it.
+@derive(Copy)
+pub struct Ask {
+    from: pm_nav.Pos,
+    extend: bool,
+    /// The deepest it may drop, which is less for a hurt body.
+    deepest: i32,
+}
+
+@derive(Copy)
+struct Leg { x: i32, y: i32, z: i32, how: pm_nav.Move }
+
+/// A door being opened or shut.
+@derive(Copy)
+struct Door { at: pm_nav.Pos, open: bool, since: i32, clicked: i32 }
+
+pub struct Walker {
+    walking: bool = false,
+    end: End = .None,
+    order: Order,
+    camera: pm_act.Camera,
+    path: Vec<Leg>,
+    at: u64 = 0u64,
+    complete: bool = false,
+    found: bool = false,
+    asks: Option<Ask>,
+    extending: bool = false,
+    age: i32 = 0i32,
+    /// The step headed for, and how far off it a body may be before it is lost.
+    headed: i64 = -1i64,
+    stray: i32 = 0i32,
+    spent: i32 = 0i32,
+    failures: i32 = 0i32,
+    last_cell: pm_nav.Pos,
+    last_at: u64 = 0u64,
+    last_move: i32 = 0i32,
+    door: Option<Door>,
+    opened: Option<pm_nav.Pos>,
+    seen: bool = false,
+    last_x: f64 = 0.0,
+    last_z: f64 = 0.0,
+    /// Ticks after the walk in which it still sneaks where the last steps would carry it over an edge.
+    coasting: i32 = 0i32,
+}
+
+pub fn Walker.new() -> Walker {
+    Walker {
+        order: Order {},
+        camera: pm_act.Camera.new(),
+        path: [],
+        asks: .None,
+        last_cell: pm_nav.Pos { x: 0i32, y: 0i32, z: 0i32 },
+        door: .None,
+        opened: .None,
+    }
+}
+
+/// Begins a walk. The speed that the view has is kept, as a hand keeps it.
+pub fn Walker.start(mut w: Walker, order: Order) {
+    w.walking = true
+    w.end = .None
+    w.order = order
+    w.path = []
+    w.at = 0u64
+    w.complete = false
+    w.found = false
+    w.asks = .None
+    w.extending = false
+    w.age = 0i32
+    w.headed = -1i64
+    w.spent = 0i32
+    w.failures = 0i32
+    w.last_move = 0i32
+    w.door = .None
+    w.opened = .None
+    w.seen = false
+    w.coasting = 0i32
+}
+
+/// Ends the walk. The view comes to rest, or stops at once where the player or a menu takes over.
+pub fn Walker.finish(mut w: Walker, why: End) {
+    if why == .Player || why == .Screen || why == .Moved || why == .Dead {
+        w.camera.stop()
+        w.coasting = 0i32
+    }
+    if !w.walking { return }
+    w.walking = false
+    w.end = why
+    w.asks = .None
+    w.door = .None
+    w.camera.free()
+    if why == .Arrived || why == .Stopped || why == .Stuck { w.coasting = 12i32 }
+}
+
+/// Lets go if something else has the body. True if so.
+pub fn Walker.yields(mut w: Walker, s: Sense) -> bool {
+    let why: End = if s.screen { .Screen } else if s.dead { .Dead } else if s.player { .Player } else { .None }
+    if why == .None { return false }
+    w.finish(why)
+    true
+}
+
+/// The way it is waiting for.
+pub fn Walker.wants(w: Walker) -> Option<Ask> { w.asks }
+
+fn block_of(v: f64) -> i32 { v.floor().to_i64().to_i32() }
+
+/// The cell the feet are in, as the planner counts: on a slab it is the one above.
+pub fn feet_cell(s: Sense) -> pm_nav.Pos { pm_nav.Pos { x: block_of(s.x), y: block_of(s.y + 0.5), z: block_of(s.z) } }
+
+/// Where a way begins: the cell of the feet, or over an edge the neighbour they rest on.
+fn start_of<B: Blocks>(mut near: LevelTerrain<B>, s: Sense) -> pm_nav.Pos {
+    let c = feet_cell(s)
+    if pm_nav.Terrain.stand(mut near, c.x, c.y, c.z) { return c }
+    for x in [s.x - 0.3f64, s.x + 0.3f64] {
+        for z in [s.z - 0.3f64, s.z + 0.3f64] {
+            if pm_nav.Terrain.stand(mut near, block_of(x), c.y, block_of(z)) { return pm_nav.Pos { x: block_of(x), y: c.y, z: block_of(z) } }
+        }
+    }
+    c
+}
+
+fn ask_for(mut w: Walker, from: pm_nav.Pos, extend: bool, s: Sense) {
+    let deepest = if s.health >= 18.0f32 { 7i32 } else if s.health >= 14.0f32 { 5i32 } else { 3i32 }
+    w.extending = extend
+    w.asks = .Some(Ask { from, extend, deepest })
+}
+
+/// Java's plan, for one without digging and placing: `world` is what the planner reads.
+pub fn plan<W: pm_nav.Terrain, G: pm_nav.Goal<W>>(move world: W, ask: Ask, mut goal: G) -> Option<pm_nav.Path> {
+    let p = pm_nav.Planner.new(world, false, 0i32, 250000i32)
+    p.deepest(ask.deepest)
+    p.find(ask.from.x, ask.from.y, ask.from.z, mut goal)
+}
+
+/// The way that was asked for, or that there is none.
+pub fn Walker.planned(mut w: Walker, s: Sense, found: Option<pm_nav.Path>) {
+    let .Some(ask) = w.asks else { return }
+    w.asks = .None
+    let .Some(path) = found else {
+        if ask.extend && w.at < w.path.len() { return }
+        w.finish(.NoPath)
+        return
+    }
+    let legs: Vec<Leg> = []
+    if ask.extend {
+        for i in std.num.min(w.at, w.path.len())..w.path.len() { legs.push(w.path[i]) }
+    }
+    for i in 0u64..path.steps.len() {
+        legs.push(Leg { x: path.steps[i].x, y: path.steps[i].y, z: path.steps[i].z, how: path.steps[i].how })
+    }
+    w.path = legs
+    w.at = 0u64
+    if !ask.extend {
+        // Planned while walking: go on from where the feet are now.
+        let c = feet_cell(s)
+        for i in 0u64..std.num.min(12u64, w.path.len()) {
+            let l = w.path[i]
+            if l.x == c.x && l.y == c.y && l.z == c.z { w.at = i + 1u64 }
+        }
+    }
+    w.complete = path.complete
+    w.headed = -1i64
+    w.found = true
+    w.last_move = w.age
+}
+
+fn retry<B: Blocks>(mut w: Walker, mut near: LevelTerrain<B>, s: Sense) {
+    w.failures += 1i32
+    if w.failures > 5i32 {
+        w.finish(.Stuck)
+        return
+    }
+    let from = start_of(mut near, s)
+    ask_for(mut w, from, false, s)
+    w.last_move = w.age
+}
+
+/// One game tick: the keys to hold now.
+pub fn Walker.tick<B: Blocks>(mut w: Walker, mut near: LevelTerrain<B>, s: Sense) -> Keys {
+    if !std.f64.is_finite(s.x) || !std.f64.is_finite(s.y) || !std.f64.is_finite(s.z) || !std.f64.is_finite(s.yaw) {
+        w.finish(.Screen)
+        return Keys.none()
+    }
+    if w.walking && w.yields(s) { return Keys.none() }
+    if !w.walking {
+        if w.coasting == 0i32 || s.player || s.screen || s.dead {
+            w.coasting = 0i32
+            return Keys.none()
+        }
+        w.coasting -= 1i32
+        return reflexes(mut near, s, Keys.none(), true)
+    }
+    if w.seen && std.f64.hypot(s.x - w.last_x, s.z - w.last_z) > JUMPED {
+        w.finish(.Moved)
+        return Keys.none()
+    }
+    w.seen = true
+    w.last_x = s.x
+    w.last_z = s.z
+    let keys = Keys.none()
+    drive(mut w, mut near, s, mut keys)
+    w.age += 1i32
+    if !w.walking { return Keys.none() }
+    reflexes(mut near, s, keys, !keys.walks())
+}
+
+fn drive<B: Blocks>(mut w: Walker, mut near: LevelTerrain<B>, s: Sense, mut keys: Keys) {
+    if w.age.to_f64() > w.order.seconds * 20.0 {
+        w.finish(.Timeout)
+        return
+    }
+    if w.door is .Some(door) {
+        work_door(mut w, mut near, s, mut keys, door)
+        return
+    }
+    let settled = s.on_ground || s.in_water || s.climbing || s.flying
+    if !w.found {
+        if w.asks is .None && (settled || w.age > 20i32) {
+            let from = start_of(mut near, s)
+            ask_for(mut w, from, false, s)
+        }
+        return
+    }
+    if !w.complete && w.asks is .None && w.path.len() > 0u64 && w.path.len() - std.num.min(w.at, w.path.len()) < 8u64 {
+        let end = w.path[w.path.len() - 1u64]
+        ask_for(mut w, pm_nav.Pos { x: end.x, y: end.y, z: end.z }, true, s)
+    }
+    advance(mut w, mut near, s)
+    if close_door(mut w, mut near, s) { return }
+    if w.at >= w.path.len() {
+        if !w.complete { return }
+        if w.order.exact && !centre(mut near, s, mut keys) { return }
+        w.finish(.Arrived)
+        return
+    }
+    let c = feet_cell(s)
+    if c.x != w.last_cell.x || c.y != w.last_cell.y || c.z != w.last_cell.z || w.at != w.last_at {
+        w.last_cell = c
+        w.last_at = w.at
+        w.last_move = w.age
+    }
+    let leg = w.path[w.at]
+    let off = std.num.max((leg.x - c.x).abs(), (leg.z - c.z).abs())
+    if w.headed != w.at.to_i64() {
+        w.headed = w.at.to_i64()
+        w.spent = 0i32
+        w.stray = off + 2i32
+    }
+    let lost = off > w.stray || settled && (c.y < leg.y - 1i32 && leg.how != pm_nav.Move.Climb || c.y > leg.y + 24i32)
+    // Hopping in one place is not getting on either.
+    w.spent += 1i32
+    if w.spent > 160i32 { lost = true }
+    if w.age - w.last_move > 40i32 || lost {
+        w.spent = 0i32
+        if w.asks is .None { retry(mut w, mut near, s) }
+        return
+    }
+    step(mut w, mut near, s, mut keys, leg)
+}
+
+/// A step whose middle the body has gone past in the air or in water, with somewhere to come down and the way going
+/// straight on. Java's Walk goes back to touch that block: after a leap it turns right round for it, and at a drop it
+/// holds back and then forward again. No player does that.
+fn passed_over<B: Blocks>(mut w: Walker, mut near: LevelTerrain<B>, s: Sense) -> bool {
+    if w.at == 0u64 || w.at + 1u64 >= w.path.len() { return false }
+    let from = w.path[w.at - 1u64]
+    let l = w.path[w.at]
+    let next = w.path[w.at + 1u64]
+    if next.how != pm_nav.Move.Walk && next.how != pm_nav.Move.Swim || next.y != l.y { return false }
+    if l.how == pm_nav.Move.Climb || l.how == pm_nav.Move.Door || l.how == pm_nav.Move.Jump { return false }
+    let dx = (l.x - from.x).to_f64()
+    let dz = (l.z - from.z).to_f64()
+    let on_x = (next.x - l.x).to_f64()
+    let on_z = (next.z - l.z).to_f64()
+    let past = (s.x - l.x.to_f64() - 0.5) * dx + (s.z - l.z.to_f64() - 0.5) * dz
+    if past <= 0.0 || on_x * dx + on_z * dz <= 0.0 || on_x * dz != on_z * dx || s.y < l.y.to_f64() - 0.5 { return false }
+    if s.in_water { return true }
+    if s.on_ground { return l.how == pm_nav.Move.Leap && feet_cell(s).y == l.y }
+    let (fly_x, fly_z): (f64, f64) = glide(s, l.y.to_f64())
+    lands(mut near, s, l.y, fly_x, fly_z)
+}
+
+/// Moves on past every step that is done, or that a straight line makes needless.
+fn advance<B: Blocks>(mut w: Walker, mut near: LevelTerrain<B>, s: Sense) {
+    let c = feet_cell(s)
+    while w.at < w.path.len() {
+        let l = w.path[w.at]
+        // Swimming, the body bobs into the cell above the step it is over. Java waits until it sinks, paddling back and forth.
+        let bobs = s.in_water && l.how == pm_nav.Move.Swim && c.y == l.y + 1i32
+        let here = l.x == c.x && (l.y == c.y || bobs) && l.z == c.z
+        let rests = s.on_ground || s.in_water || s.climbing
+        let off = std.f64.hypot(l.x.to_f64() + 0.5 - s.x, l.z.to_f64() + 0.5 - s.z)
+        let last = w.at + 1u64 == w.path.len()
+        if !here || !rests && l.how != pm_nav.Move.Walk || off > (if last { 0.45 } else { 0.4 }) { break }
+        w.at += 1u64
+    }
+    if passed_over(mut w, mut near, s) { w.at += 1u64 }
+    if !s.on_ground || w.path.len() == 0u64 { return }
+    let i = std.num.min(w.path.len() - 1u64, w.at + 7u64)
+    while i > w.at {
+        if straight(mut w, mut near, s, i) {
+            w.at = i
+            return
+        }
+        i -= 1u64
+    }
+}
+
+/// Whether every step up to one is a level walk, and a body fits along the straight line there.
+fn straight<B: Blocks>(mut w: Walker, mut near: LevelTerrain<B>, s: Sense, to: u64) -> bool {
+    let y = feet_cell(s).y
+    for i in w.at..to + 1u64 {
+        if w.path[i].how != pm_nav.Move.Walk || w.path[i].y != y { return false }
+    }
+    let end = w.path[to]
+    let dx = end.x.to_f64() + 0.5 - s.x
+    let dz = end.z.to_f64() + 0.5 - s.z
+    let n = (std.f64.hypot(dx, dz) / 0.3).ceil().to_i64()
+    for i in 0i64..n + 1i64 {
+        let part = if n == 0i64 { 0.0 } else { i.to_f64() / n.to_f64() }
+        let x = s.x + dx * part
+        let z = s.z + dz * part
+        for side_x in [-0.33f64, 0.33f64] {
+            for side_z in [-0.33f64, 0.33f64] {
+                let bx = block_of(x + side_x)
+                let bz = block_of(z + side_z)
+                if !pm_nav.Terrain.stand(mut near, bx, y, bz) || pm_nav.Terrain.cell(mut near, bx, y, bz).kind == pm_nav.Kind.Door {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+/// The middle of a step; in a doorway, of the room the open door leaves.
+fn beside<B: Blocks>(mut near: LevelTerrain<B>, l: Leg) -> (f64, f64) {
+    let x = l.x.to_f64() + 0.5
+    let z = l.z.to_f64() + 0.5
+    let .Some(b) = near.blocks.block(l.x, l.y, l.z) else { return (x, z) }
+    if !b.swings || b.top == 0.0f32 { return (x, z) }
+    let leaf = b.bounds
+    let by_x = if leaf.max_x - leaf.min_x > 0.5 { 0.0 } else if leaf.min_x < 0.3 { 0.09 } else { -0.09 }
+    let by_z = if leaf.max_z - leaf.min_z > 0.5 { 0.0 } else if leaf.min_z < 0.3 { 0.09 } else { -0.09 }
+    (x + by_x, z + by_z)
+}
+
+/// Presses the movement keys that go closest to a direction, whichever way the body looks: Java's Keys.walk.
+pub fn towards(mut keys: Keys, yaw: f64, dx: f64, dz: f64) {
+    let (wanted, _): (f64, f64) = pm_act.angles(dx, 0.0, dz)
+    let eighth = (((pm_act.wrap(wanted - yaw) / 45.0 + 0.5).floor().to_i64() % 8i64) + 8i64) % 8i64
+    if eighth == 7i64 || eighth <= 1i64 { keys.forward = true }
+    if eighth >= 3i64 && eighth <= 5i64 { keys.back = true }
+    if eighth >= 1i64 && eighth <= 3i64 { keys.right = true }
+    if eighth >= 5i64 { keys.left = true }
+}
+
+fn step<B: Blocks>(mut w: Walker, mut near: LevelTerrain<B>, s: Sense, mut keys: Keys, l: Leg) {
+    let (to_x, to_z): (f64, f64) = beside(mut near, l)
+    let dx = to_x - s.x
+    let dz = to_z - s.z
+    let far = std.f64.hypot(dx, dz)
+    if l.how == pm_nav.Move.Climb {
+        if l.y.to_f64() > s.y - 0.05 { keys.jump = true }
+        if far > 0.15 { steer(mut w, mut near, s, mut keys, dx, dz, far, false) }
+        return
+    }
+    if open_door(mut w, mut near, s, l) { return }
+    if s.in_water && (l.y.to_f64() + 0.2 > s.y || s.under_water) { keys.jump = true }
+    let height = l.y.to_f64() + pm_nav.Terrain.floor(mut near, l.x, l.y, l.z)
+    let rise = height - s.y
+    if s.on_ground {
+        if l.how == pm_nav.Move.Leap {
+            if std.f64.max(std.f64.abs(dx), std.f64.abs(dz)) < 1.75 { keys.jump = true }
+        } else if rise > 0.6 && (far < 1.35 || s.bumped) {
+            keys.jump = true
+        }
+    }
+    if !s.on_ground && !s.in_water && !s.climbing && !s.flying {
+        let (on_x, on_z): (f64, f64) = glide(s, height)
+        if !lands(mut near, s, l.y, on_x, on_z) {
+            // Where it would come down there is nothing to stand on: towards the middle of the block, or back.
+            let back_x = l.x.to_f64() + 0.5 - s.x - on_x
+            let back_z = l.z.to_f64() + 0.5 - s.z - on_z
+            if std.f64.hypot(back_x, back_z) > 0.05 { towards(mut keys, s.yaw, back_x, back_z) }
+            return
+        }
+    }
+    steer(mut w, mut near, s, mut keys, dx, dz, far, l.how != pm_nav.Move.Fall && l.how != pm_nav.Move.Leap && rise < 0.6)
+}
+
+/// How far the body still flies, without a key held, until it is down at a height.
+fn glide(s: Sense, floor: f64) -> (f64, f64) {
+    let y = s.y
+    let fall = s.vy
+    let n = 0i32
+    while n < 80i32 && (y > floor || fall > 0.0) {
+        y = y + fall
+        fall = (fall - 0.08) * 0.98
+        n += 1i32
+    }
+    let left = 1.0f64
+    for _ in 0i32..n { left = left * 0.91 }
+    let k = (1.0 - left) / 0.09
+    (s.vx * k, s.vz * k)
+}
+
+fn lands<B: Blocks>(mut near: LevelTerrain<B>, s: Sense, y: i32, on_x: f64, on_z: f64) -> bool {
+    let x = s.x + on_x
+    let z = s.z + on_z
+    // Holding the key carries it further, so it looks a little ahead too.
+    let far = std.f64.max(0.01, std.f64.hypot(on_x, on_z))
+    pm_nav.Terrain.stand(mut near, block_of(x), y, block_of(z))
+        && pm_nav.Terrain.stand(mut near, block_of(x + on_x / far * 0.3), y, block_of(z + on_z / far * 0.3))
+}
+
+/// Heads for a point, looking there.
+fn steer<B: Blocks>(mut w: Walker, mut near: LevelTerrain<B>, s: Sense, mut keys: Keys, dx: f64, dz: f64, far: f64, mind_edges: bool) {
+    let eye = s.y + s.eye
+    if far > 0.8 {
+        let k = std.f64.max(1.0, 3.0 / far)
+        w.camera.aim(s.x + dx * k, eye - 0.35 * far * k / 3.0, s.z + dz * k)
+    } else if w.at + 1u64 < w.path.len() {
+        let next = w.path[w.at + 1u64]
+        w.camera.aim(next.x.to_f64() + 0.5, eye - 0.2, next.z.to_f64() + 0.5)
+    }
+    let go_x = dx
+    let go_z = dz
+    if far < 0.08 {
+        // Over the middle of a step that is not the last: on to the next one, without letting go of the keys.
+        if w.at + 1u64 >= w.path.len() { return }
+        go_x = w.path[w.at + 1u64].x.to_f64() + 0.5 - s.x
+        go_z = w.path[w.at + 1u64].z.to_f64() + 0.5 - s.z
+    }
+    towards(mut keys, s.yaw, go_x, go_z)
+    let left = far + (w.path.len() - w.at - 1u64).to_f64()
+    let (wanted, _): (f64, f64) = pm_act.angles(go_x, 0.0, go_z)
+    let turn = std.f64.abs(pm_act.wrap(wanted - s.yaw))
+    if w.order.sprint && left > 1.8 && turn < 35.0 && w.path[w.at].how != pm_nav.Move.Leap { keys.sprint = true }
+    if mind_edges && s.on_ground {
+        let x = block_of(s.x + s.vx * 3.0)
+        let z = block_of(s.z + s.vz * 3.0)
+        let y = feet_cell(s).y
+        if (x != block_of(s.x) || z != block_of(s.z)) && !pm_nav.Terrain.stand(mut near, x, y, z) && pm_nav.Terrain.cell(mut near, x, y, z).open() {
+            keys.sneak = true
+        } else if !pm_nav.Terrain.stand(mut near, block_of(s.x), y, block_of(s.z)) {
+            keys.sneak = true
+        }
+    }
+}
+
+/// Small sneaking steps to the middle of the block.
+fn centre<B: Blocks>(mut near: LevelTerrain<B>, s: Sense, mut keys: Keys) -> bool {
+    let c = feet_cell(s)
+    if std.f64.hypot(c.x.to_f64() + 0.5 - s.x, c.z.to_f64() + 0.5 - s.z) < 0.1 { return true }
+    let dx = c.x.to_f64() + 0.5 - s.x - s.vx * 2.0
+    let dz = c.z.to_f64() + 0.5 - s.z - s.vz * 2.0
+    if std.f64.hypot(dx, dz) > 0.04 {
+        keys.sneak = true
+        towards(mut keys, s.yaw, dx, dz)
+    }
+    false
+}
+
+// ---------- doors ----------
+
+/// Whether an open or shut leaf is between the body and a point it walks to.
+fn blocks_way<B: Blocks>(mut near: LevelTerrain<B>, s: Sense, at: pm_nav.Pos, to_x: f64, to_z: f64) -> bool {
+    let .Some(b) = near.blocks.block(at.x, at.y, at.z) else { return false }
+    if !b.swings || b.top == 0.0f32 { return false }
+    // Lined up with the doorway first: an open leaf beside it is not in the way, and to use it again would shut it.
+    let go_x = to_x - s.x
+    let go_z = to_z - s.z
+    let aside_x = if std.f64.abs(go_x) < std.f64.abs(go_z) { go_x } else { 0.0 }
+    let aside_z = if std.f64.abs(go_x) < std.f64.abs(go_z) { 0.0 } else { go_z }
+    let x = s.x + aside_x
+    let z = s.z + aside_z
+    let min_x = std.f64.min(x, x + go_x - aside_x) - 0.25
+    let max_x = std.f64.max(x, x + go_x - aside_x) + 0.25
+    let min_z = std.f64.min(z, z + go_z - aside_z) - 0.25
+    let max_z = std.f64.max(z, z + go_z - aside_z) + 0.25
+    let o = b.bounds
+    let ox = at.x.to_f64()
+    let oy = at.y.to_f64()
+    let oz = at.z.to_f64()
+    o.min_x + ox < max_x && o.max_x + ox > min_x && o.min_z + oz < max_z && o.max_z + oz > min_z && o.min_y + oy < s.y + 1.75
+        && o.max_y + oy > s.y + 0.05
+}
+
+/// Opens a door that is in the way, into its block or out of it. True while it does.
+fn open_door<B: Blocks>(mut w: Walker, mut near: LevelTerrain<B>, s: Sense, l: Leg) -> bool {
+    let feet = feet_cell(s)
+    let from = pm_nav.Terrain.cell(mut near, feet.x, feet.y, feet.z).kind == pm_nav.Kind.Door
+    // Also a step up or down into a doorway, not only a level one.
+    if !from && l.how != pm_nav.Move.Door && pm_nav.Terrain.cell(mut near, l.x, l.y, l.z).kind != pm_nav.Kind.Door { return false }
+    let head = pm_nav.Pos { x: feet.x, y: feet.y + 1i32, z: feet.z }
+    let there = pm_nav.Pos { x: l.x, y: l.y, z: l.z }
+    let above = pm_nav.Pos { x: l.x, y: l.y + 1i32, z: l.z }
+    for at in [feet, head, there, above] {
+        if blocks_way(mut near, s, at, l.x.to_f64() + 0.5, l.z.to_f64() + 0.5) {
+            let .Some(b) = near.blocks.block(at.x, at.y, at.z) else { continue }
+            w.door = .Some(Door { at, open: !b.is_open, since: w.age, clicked: -1i32 })
+            w.opened = .Some(at)
+            return true
+        }
+    }
+    false
+}
+
+/// Shuts the door it opened, once through.
+fn close_door<B: Blocks>(mut w: Walker, mut near: LevelTerrain<B>, s: Sense) -> bool {
+    let .Some(at) = w.opened else { return false }
+    let dx = at.x.to_f64() + 0.5 - s.x
+    let dz = at.z.to_f64() + 0.5 - s.z
+    let far = dx * dx + dz * dz
+    for i in w.at..w.path.len() {
+        if w.path[i].x == at.x && w.path[i].z == at.z { return false }
+    }
+    if far < 1.2 { return false }
+    w.opened = .None
+    let .Some(b) = near.blocks.block(at.x, at.y, at.z) else { return false }
+    if far > 9.0 || !b.swings || !b.is_open { return false }
+    w.door = .Some(Door { at, open: false, since: w.age, clicked: -1i32 })
+    true
+}
+
+/// Stands, looks at the leaf and uses it, until it is as wanted.
+fn work_door<B: Blocks>(mut w: Walker, mut near: LevelTerrain<B>, s: Sense, mut keys: Keys, door: Door) {
+    let at = door.at
+    let .Some(b) = near.blocks.block(at.x, at.y, at.z) else {
+        w.door = .None
+        return
+    }
+    if !b.swings || b.is_open == door.open {
+        w.door = .None
+        w.camera.free()
+        w.last_move = w.age
+        return
+    }
+    if w.age - door.since > 40i32 {
+        w.door = .None
+        w.opened = .None
+        retry(mut w, mut near, s)
+        return
+    }
+    let o = b.bounds
+    w.camera.aim(at.x.to_f64() + (o.min_x + o.max_x) / 2.0, at.y.to_f64() + (o.min_y + o.max_y) / 2.0,
+        at.z.to_f64() + (o.min_z + o.max_z) / 2.0)
+    // Either half of the door will do.
+    let on = match s.looks_at {
+        .Some(p) => p.x == at.x && p.z == at.z && (p.y - at.y).abs() <= 1i32,
+        .None => false,
+    }
+    // Not again before the answer to the last click can be there.
+    if on && (door.clicked < 0i32 || w.age - door.clicked > 10i32) {
+        keys.use_click = true
+        w.door = .Some(Door { at, open: door.open, since: door.since, clicked: w.age })
+    }
+}
+
+// ---------- the view ----------
+
+/// One frame of `dt` seconds: how far to turn now, as yaw and pitch in degrees.
+pub fn Walker.turn(mut w: Walker, s: Sense, dt: f64) -> (f64, f64) {
+    if w.walking && w.yields(s) { return (0.0, 0.0) }
+    if !std.f64.is_finite(s.yaw) || !std.f64.is_finite(s.pitch) { return (0.0, 0.0) }
+    w.camera.frame(s.x, s.y + s.eye, s.z, s.yaw, s.pitch, dt, CAMERA_SPEED)
+}
