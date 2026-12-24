@@ -72,7 +72,8 @@ fn enters(o: [f64], d: [f64], low: [f64], high: [f64]) -> Option<Entry> {
     .Some(Entry { t: near, face: face })
 }
 
-fn face_name(face: u32) -> str {
+/// The faces of a `Cast`, which are not numbered as the game's are.
+fn entered_face(face: u32) -> str {
     match face {
         0u32 => "west".clone(),
         1u32 => "east".clone(),
@@ -137,7 +138,7 @@ pub fn cast(dim: i32, from: (f64, f64, f64), to: (f64, f64, f64), sight: bool, f
                     y: cell[1u64],
                     z: cell[2u64],
                     state: state,
-                    face: face_name(e.face),
+                    face: entered_face(e.face),
                     px: o[0u64] + d[0u64] * e.t,
                     py: o[1u64] + d[1u64] * e.t,
                     pz: o[2u64] + d[2u64] * e.t,
