@@ -1,0 +1,181 @@
+// `player.*`: what the player is and does, as `api.d.ts` says it.
+namespace psychomode
+
+/// A server throws out who sends 10 at once or more than one a second; people mind much sooner.
+const TALK_AT_ONCE: u64 = 5u64
+const TALK_EVERY_TICKS: u64 = 60u64
+
+pub fn player_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } {
+    match name {
+        "player.pos" => .Some(at_feet(|pos, v| -> pm_host.Answer { done(point(pos.0, pos.1, pos.2)) })),
+        "player.state" => .Some(state()),
+        "player.chat" => .Some(say(mut c, arg(args, 0u64), "")),
+        "player.command" => .Some(say(mut c, arg(args, 0u64), "/")),
+        "player.press" => .Some(press(mut c, arg(args, 0u64), arg(args, 1u64))),
+        _ => .None,
+    }
+}
+
+pub fn player_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
+    if c.tick < j.until { return .None }
+    player_drop(mut c, j)
+    .Some(pm_host.Value.Bool(true))
+}
+
+pub fn player_drop(mut c: Calls, j: Job) needs { Game } {
+    if j.data is .Number(mask) { hold_keys(mask.to_i32().to_u32(), false) }
+}
+
+/// `hurt` and `death`, as the health falls.
+pub fn player_tick(mut c: Calls) needs { Game } {
+    let .Some(v) = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) else { return }
+    let health: f64 = v.health.to_f64()
+    let before = recall(c, "player.health")
+    remember(mut c, "player.health", num(health))
+    let .Number(was) = before else { return }
+    if health >= was { return }
+    let out = object()
+    put(mut out, "health", num(health))
+    put(mut out, "lost", num(was - health))
+    emit(mut c, "hurt", record(move out))
+    if health <= 0.0 {
+        let pos = marrow.WorldRead.player_pos(marrow.LOCAL_PLAYER_ID)
+        emit(mut c, "death", point(pos.x, pos.y, pos.z))
+    }
+}
+
+fn point(x: f64, y: f64, z: f64) -> pm_host.Value {
+    let out = object()
+    put(mut out, "x", num(x))
+    put(mut out, "y", num(y))
+    put(mut out, "z", num(z))
+    record(move out)
+}
+
+/// Until the game has told of the player's pose, Marrow gives where the eyes are; scripts want the feet.
+const EYES: f64 = 1.62
+const EYES_SNEAKING: f64 = 1.27
+
+fn at_feet(then: ((f64, f64, f64), Option<marrow.PlayerVitals>) -> pm_host.Answer) -> pm_host.Answer
+    needs { marrow.WorldRead }
+{
+    let v = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID)
+    if marrow.WorldRead.player_pose(marrow.LOCAL_PLAYER_ID) is .Some(pose) {
+        return then((pose.0.x, pose.0.y, pose.0.z), v)
+    }
+    let eyes = marrow.WorldRead.player_pos(marrow.LOCAL_PLAYER_ID)
+    if eyes.x == 0.0 && eyes.y == 0.0 && eyes.z == 0.0 { return fails_with("NoWorld", "there is no world") }
+    let sneaking = v is .Some(s) && (s.flags & marrow.PLAYER_FLAG_SNEAKING) != 0u32
+    then((eyes.x, eyes.y - if sneaking { EYES_SNEAKING } else { EYES }, eyes.z), v)
+}
+
+/// What `player_vitals` and the view give; the other fields of `api.d.ts` are not there yet.
+fn state() -> pm_host.Answer needs { marrow.Input, marrow.WorldRead } {
+    let (yaw, pitch): (f32, f32) = marrow.Input.view_angles()
+    let slot: u32 = marrow.WorldRead.player_selected_slot(0u64)
+    at_feet(|pos, vitals| -> pm_host.Answer {
+        let .Some(v) = vitals else { return fails_with("NoWorld", "the game has not told of the player yet") }
+        let out = object()
+        put(mut out, "x", num(pos.0))
+        put(mut out, "y", num(pos.1))
+        put(mut out, "z", num(pos.2))
+        put(mut out, "at", point(std.f64.floor(pos.0), std.f64.floor(pos.1), std.f64.floor(pos.2)))
+        put(mut out, "yaw", num(yaw.to_f64()))
+        put(mut out, "pitch", num(pitch.to_f64()))
+        put(mut out, "health", num(v.health.to_f64()))
+        put(mut out, "maxHealth", num(v.max_health.to_f64()))
+        put(mut out, "food", num(v.food.to_f64()))
+        put(mut out, "air", num(v.air.to_f64()))
+        put(mut out, "armor", num(v.armor.to_f64()))
+        put(mut out, "slot", num(slot.to_f64()))
+        put(mut out, "onGround", flag((v.flags & marrow.PLAYER_FLAG_ON_GROUND) != 0u32))
+        put(mut out, "inWater", flag((v.flags & marrow.PLAYER_FLAG_IN_WATER) != 0u32))
+        put(mut out, "inLava", flag((v.flags & marrow.PLAYER_FLAG_IN_LAVA) != 0u32))
+        put(mut out, "sneaking", flag((v.flags & marrow.PLAYER_FLAG_SNEAKING) != 0u32))
+        put(mut out, "sprinting", flag((v.flags & marrow.PLAYER_FLAG_SPRINTING) != 0u32))
+        put(mut out, "flying", flag((v.flags & marrow.PLAYER_FLAG_FLYING) != 0u32))
+        put(mut out, "sleeping", flag((v.flags & marrow.PLAYER_FLAG_SLEEPING) != 0u32))
+        put(mut out, "dead", flag((v.flags & marrow.PLAYER_FLAG_DEAD) != 0u32))
+        let motion = point(v.vx, v.vy, v.vz)
+        put(mut out, "motion", move motion)
+        done(record(move out))
+    })
+}
+
+/// A chat line, or with `lead` "/" a command.
+fn say(mut c: Calls, what: pm_host.Value, lead: str) -> pm_host.Answer needs { marrow.Ui } {
+    let .Text(given) = what else { return fails_with("TypeError", "${c.name} takes a text") }
+    let line: str = given.clone()
+    if lead == "" && std.text.starts_with(line, "/") {
+        return fails_with("TypeError", "player.chat takes a line of chat; player.command runs commands")
+    }
+    let full: str = if lead == "/" && std.text.starts_with(line, "/") { line.clone() } else { "${lead}${line}" }
+    // The bucket holds as many as may go at once, and fills again with time.
+    let level: f64 = if recall(c, "player.talk") is .Number(n) { n } else { 0.0 }
+    let since: f64 = if recall(c, "player.talked") is .Number(n) { c.tick.to_f64() - n } else { 0.0 }
+    let left: f64 = level - since / TALK_EVERY_TICKS.to_f64()
+    let used: f64 = if left > 0.0 { left } else { 0.0 }
+    if used + 1.0 > TALK_AT_ONCE.to_f64() {
+        return fails_with("TooMany", "scripts may send 5 chat messages or commands at once, then one every 3 seconds")
+    }
+    if !marrow.Ui.send_chat(full) {
+        return fails_with("Refused", "the game takes no such line, or there is no server")
+    }
+    remember(mut c, "player.talk", num(used + 1.0))
+    remember(mut c, "player.talked", num(c.tick.to_f64()))
+    done(pm_host.Value.Null)
+}
+
+/// The bit of a key's action, or 0 for a name that is none.
+fn key_bit(name: str) -> u32 {
+    let action: u32 = match name {
+        "forward" => marrow.ACTION_FORWARD,
+        "back" => marrow.ACTION_BACK,
+        "left" => marrow.ACTION_LEFT,
+        "right" => marrow.ACTION_RIGHT,
+        "jump" => marrow.ACTION_JUMP,
+        "sneak" => marrow.ACTION_SNEAK,
+        "sprint" => marrow.ACTION_SPRINT,
+        "attack" => marrow.ACTION_ATTACK,
+        "use" => marrow.ACTION_USE,
+        _ => marrow.ACTION_COUNT,
+    }
+    if action == marrow.ACTION_COUNT { 0u32 } else { 1u32 << action }
+}
+
+fn hold_keys(mask: u32, held: bool) needs { marrow.InputWrite } {
+    for action in 0u32..marrow.ACTION_COUNT {
+        if (mask & (1u32 << action)) != 0u32 { marrow.InputWrite.action_set_held(action, held) }
+    }
+}
+
+/// The names in "forward+jump" or ["forward", "jump"], as a mask; `.None` when one is no key.
+fn key_mask(keys: pm_host.Value) -> Option<u32> {
+    let names: Vec<str> = Vec.new<str>()
+    match keys {
+        .Text(s) => { names = std.text.split(s, "+") }
+        .List(items) => {
+            for item in items {
+                let .Text(s) = item else { return .None }
+                names.push(s.clone())
+            }
+        }
+        _ => return .None,
+    }
+    let mask: u32 = 0u32
+    for name in names {
+        let bit: u32 = key_bit(name)
+        if bit == 0u32 { return .None }
+        mask = mask | bit
+    }
+    if mask == 0u32 { .None } else { .Some(mask) }
+}
+
+fn press(mut c: Calls, keys: pm_host.Value, ticks: pm_host.Value) -> pm_host.Answer needs { marrow.InputWrite } {
+    let .Some(mask) = key_mask(keys) else {
+        return fails_with("TypeError", "player.press takes keys such as \"forward+jump\"")
+    }
+    let lasts: u64 = if ticks is .Number(n) && n >= 1.0 && n <= 1000000.0 { n.to_i32().to_u32().to_u64() } else { 1u64 }
+    hold_keys(mask, true)
+    wait(mut c, num(mask.to_f64()), c.tick + lasts)
+}

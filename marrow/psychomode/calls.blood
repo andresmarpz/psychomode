@@ -1,0 +1,220 @@
+// The table of the functions scripts can call. `names.blood` lists them all, the first word of a name picks its part
+// (`api_<part>.blood`), and a name that no part answers fails in the script with `NotThere`. How to add one is in
+// README.md. Nothing here or in a part knows of an engine.
+namespace psychomode
+
+/// The services of the game that parts may use. A part that needs one that is not here adds it, and to `caps` in
+/// marrow.blood and to the `needs` of the hooks in engine.blood (Marrow does not read a bundle there).
+pub bundle Game = { marrow.Core, marrow.Input, marrow.InputWrite, marrow.Ui, marrow.WorldRead }
+
+/// An asynchronous call that goes on: its part looks at it every tick until it gives the answer.
+pub struct Job {
+    pub call: u64
+    pub script: u64
+    pub name: str
+    /// Whatever the part needs to know later.
+    pub data: pm_host.Value
+    /// A tick the part chose, for how long it goes on.
+    pub until: u64
+}
+
+/// What a part sees of the host.
+pub struct Calls {
+    /// Ticks since the mod was loaded.
+    pub tick: u64 = 0u64
+    /// Of the call that is answered now: its script, its number (0 when it is answered at once) and its name.
+    pub script: u64 = 0u64
+    pub call: u64 = 0u64
+    pub name: str
+    pub jobs: Vec<Job>
+    /// Events to send, each a name and its value.
+    pub events: Vec<pm_host.Field>
+    /// What parts keep from tick to tick, by keys that begin with the part's name.
+    pub memory: Vec<pm_host.Field>
+}
+
+pub fn Calls.new() -> Calls {
+    Calls { name: "".clone(), jobs: Vec.new<Job>(), events: Vec.new<pm_host.Field>(), memory: Vec.new<pm_host.Field>() }
+}
+
+/// Ends the answer to an asynchronous call for now: `<part>_job` is asked about it every tick.
+pub fn wait(mut c: Calls, move data: pm_host.Value, until: u64) -> pm_host.Answer {
+    let name: str = c.name.clone()
+    c.jobs.push(Job { call: c.call, script: c.script, name: name, data: move data, until: until })
+    pm_host.Answer.Pending
+}
+
+/// An event that scripts may listen for with `on(name, ..)`.
+pub fn emit(mut c: Calls, name: str, move value: pm_host.Value) {
+    c.events.push(pm_host.Field { key: name.clone(), value: move value })
+}
+
+/// What was last kept under `key`, or `.Undefined`.
+pub fn recall(c: Calls, key: str) -> pm_host.Value {
+    for f in c.memory {
+        if f.key == key { return f.value.clone() }
+    }
+    pm_host.Value.Undefined
+}
+
+pub fn remember(mut c: Calls, key: str, move value: pm_host.Value) {
+    let i: u64 = 0u64
+    while i < c.memory.len() {
+        if c.memory[i].key == key {
+            c.memory[i].value = move value
+            return
+        }
+        i += 1u64
+    }
+    c.memory.push(pm_host.Field { key: key.clone(), value: move value })
+}
+
+// ---------- answers and values ----------
+
+pub fn done(move value: pm_host.Value) -> pm_host.Answer { pm_host.Answer.Done(move value) }
+
+/// What the script's call throws.
+pub fn fails_with(name: str, message: str) -> pm_host.Answer {
+    done(pm_host.Value.Error { name: name.clone(), message: message.clone() })
+}
+
+pub fn num(n: f64) -> pm_host.Value { pm_host.Value.Number(n) }
+pub fn flag(b: bool) -> pm_host.Value { pm_host.Value.Bool(b) }
+pub fn text(s: str) -> pm_host.Value { pm_host.Value.Text(s.clone()) }
+
+/// Adds one entry to an object: `let out = object(); put(mut out, "x", num(1.0))`, then `record(move out)`.
+pub fn put(mut fields: Vec<pm_host.Field>, key: str, move value: pm_host.Value) {
+    fields.push(pm_host.Field { key: key.clone(), value: move value })
+}
+
+pub fn object() -> Vec<pm_host.Field> { Vec.new<pm_host.Field>() }
+pub fn record(move fields: Vec<pm_host.Field>) -> pm_host.Value { pm_host.Value.Map(move fields) }
+
+/// The value of a key of an object, or `.Undefined`.
+pub fn get(v: pm_host.Value, key: str) -> pm_host.Value {
+    if v is .Map(fields) {
+        for f in fields {
+            if f.key == key { return f.value.clone() }
+        }
+    }
+    pm_host.Value.Undefined
+}
+
+pub fn arg(args: [pm_host.Value], i: u64) -> pm_host.Value {
+    if i < args.len() { return args[i].clone() }
+    pm_host.Value.Undefined
+}
+
+/// A position: `{x, y, z}` or a list of three numbers.
+pub fn position(v: pm_host.Value) -> Option<(f64, f64, f64)> {
+    match v {
+        .Map(_) => {
+            let x = get(v, "x")
+            let y = get(v, "y")
+            let z = get(v, "z")
+            if x is .Number(a) {
+                if y is .Number(b) {
+                    if z is .Number(c) { return .Some((a, b, c)) }
+                }
+            }
+            .None
+        }
+        .List(items) => {
+            if items.len() != 3u64 { return .None }
+            if items[0u64] is .Number(a) {
+                if items[1u64] is .Number(b) {
+                    if items[2u64] is .Number(c) { return .Some((a, b, c)) }
+                }
+            }
+            .None
+        }
+        _ => .None,
+    }
+}
+
+// ---------- the table ----------
+
+/// The part of a name: what stands before its first dot.
+pub fn part_of(name: str) -> str {
+    let pieces: Vec<str> = std.text.split(name, ".")
+    if pieces.len() == 0u64 { return "".clone() }
+    pieces[0u64].clone()
+}
+
+/// The name of function `id`, by its line in `NAMES`.
+pub fn name_of(id: u32) -> str {
+    let lines: Vec<str> = std.text.lines(NAMES)
+    if id.to_u64() >= lines.len() { return "".clone() }
+    let line: str = lines[id.to_u64()].clone()
+    let words: Vec<str> = std.text.split(line, " ")
+    if words.len() < 2u64 { return "".clone() }
+    words[1u64].clone()
+}
+
+/// The answer to `c.name`.
+pub fn answer(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Game } {
+    let name: str = c.name.clone()
+    let part: str = part_of(name)
+    let answered: Option<pm_host.Answer> = match part {
+        "player" => player_call(mut c, name, args),
+        "world" => world_call(mut c, name, args),
+        "inventory" => inventory_call(mut c, name, args),
+        "container" => container_call(mut c, name, args),
+        "schematic" => schematic_call(mut c, name, args),
+        "ui" => ui_call(mut c, name, args),
+        "scripts" | "store" => scripts_call(mut c, name, args),
+        "memory" | "places" => memory_call(mut c, name, args),
+        "agent" => agent_call(mut c, name, args),
+        "body" => body_call(mut c, name, args),
+        _ => .None,
+    }
+    match move answered {
+        .Some(a) => move a,
+        .None => fails_with("NotThere", "${name} is not in the Marrow version of Psychomode yet"),
+    }
+}
+
+/// The value of a job that is over, or `.None` while it goes on.
+pub fn job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
+    let part: str = part_of(j.name)
+    match part {
+        "player" => player_job(mut c, j),
+        "world" => world_job(mut c, j),
+        "inventory" => inventory_job(mut c, j),
+        "container" => container_job(mut c, j),
+        "schematic" => schematic_job(mut c, j),
+        "ui" => ui_job(mut c, j),
+        "scripts" | "store" => scripts_job(mut c, j),
+        "memory" | "places" => memory_job(mut c, j),
+        "agent" => agent_job(mut c, j),
+        "body" => body_job(mut c, j),
+        _ => .Some(pm_host.Value.Undefined),
+    }
+}
+
+/// Nobody waits for this job any more: let go of what it holds.
+pub fn drop_job(mut c: Calls, j: Job) needs { Game } {
+    let part: str = part_of(j.name)
+    match part {
+        "player" => player_drop(mut c, j),
+        "world" => world_drop(mut c, j),
+        "inventory" => inventory_drop(mut c, j),
+        "container" => container_drop(mut c, j),
+        "schematic" => schematic_drop(mut c, j),
+        "ui" => ui_drop(mut c, j),
+        "scripts" | "store" => scripts_drop(mut c, j),
+        "memory" | "places" => memory_drop(mut c, j),
+        "agent" => agent_drop(mut c, j),
+        "body" => body_drop(mut c, j),
+        _ => {}
+    }
+}
+
+/// Every tick in a world, while scripts run: each part may look at the game and `emit` events.
+pub fn watch(mut c: Calls) needs { Game } {
+    player_tick(mut c)
+    world_tick(mut c)
+    inventory_tick(mut c)
+    container_tick(mut c)
+    ui_tick(mut c)
+}

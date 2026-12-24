@@ -1,0 +1,112 @@
+// Calls as scripts make them, through the host and `pm_host.Engine.Scripted`, against Marrow's simulated game.
+namespace psychomode
+
+/// The id an engine uses for a function: its line in `NAMES`.
+priv fn id_of(name: str) -> u32 {
+    for id in 0u32..200u32 {
+        if name_of(id) == name { return id }
+    }
+    999u32
+}
+
+/// Lets the host take the steps that `state` holds.
+priv fn drive_scripted(state: std.sync.Mutex<pm_host.Script>, mut h: Host) needs { Game } {
+    provide { pm_host.Engine.Scripted(state) } {
+        drive(mut h, pm_host.Engine.pump(false, 1000u64))
+    }
+}
+
+/// Ends the jobs that are due, as a tick does.
+priv fn finish_scripted(state: std.sync.Mutex<pm_host.Script>, mut h: Host) needs { Game } {
+    provide { pm_host.Engine.Scripted(state) } {
+        finish_jobs(mut h)
+    }
+}
+
+/// A simulated game with a player of full health.
+priv fn player_world() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
+    let sim = marrow.sim_new()
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.pos = marrow.Vec3d { x: 1.5, y: 65.62, z: -2.5 }
+    })
+    give_health(sim, 20.0f32)
+    sim
+}
+
+priv fn give_health(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, health: f32) {
+    let vitals = marrow.player_vitals_empty()
+    vitals.health = health
+    vitals.max_health = 20.0f32
+    marrow.sim_set_player_vitals(sim, marrow.LOCAL_PLAYER_ID, .Some(vitals))
+}
+
+/// A script that calls `name` once, as a call that is awaited when `call` is not 0.
+priv fn calling(name: str, call: u64, move args: Vec<pm_host.Value>) -> std.sync.Mutex<pm_host.Script> {
+    let script = pm_host.Script.new()
+    script.steps.push(pm_host.Step.Call { script: 1u64, function: id_of(name), call: call, args: move args })
+    std.sync.Mutex.new(move script)
+}
+
+test "a call is answered by its part" {
+    let sim = player_world()
+    let state = calling("player.pos", 0u64, Vec.new<pm_host.Value>())
+    let h = Host.new("")
+    provide { marrow.SimHost(sim) } { drive_scripted(state, mut h) }
+    let after = std.sync.Mutex.into_inner(move state)
+    assert after.given.len() == 1u64
+    assert shown(after.given[0u64], 0u64) == "{x:1.5,y:64,z:-2.5}"
+    marrow.sim_close(move sim)
+}
+
+test "where the game tells of the pose, that is where the feet are" {
+    let sim = player_world()
+    let _ = marrow.sim_add_player(sim, marrow.LOCAL_PLAYER_ID, 0i32, marrow.Vec3d { x: 4.5, y: 70.0, z: 8.5 })
+    let state = calling("player.pos", 0u64, Vec.new<pm_host.Value>())
+    let h = Host.new("")
+    provide { marrow.SimHost(sim) } { drive_scripted(state, mut h) }
+    let after = std.sync.Mutex.into_inner(move state)
+    assert shown(after.given[0u64], 0u64) == "{x:4.5,y:70,z:8.5}"
+    marrow.sim_close(move sim)
+}
+
+test "a call that is not there fails and names itself" {
+    let sim = player_world()
+    let state = calling("world.find", 0u64, Vec.new<pm_host.Value>())
+    let h = Host.new("")
+    provide { marrow.SimHost(sim) } { drive_scripted(state, mut h) }
+    let after = std.sync.Mutex.into_inner(move state)
+    assert shown(after.given[0u64], 0u64) == "NotThere: world.find is not in the Marrow version of Psychomode yet"
+    marrow.sim_close(move sim)
+}
+
+test "a key is held for its ticks and then the call ends" {
+    let sim = player_world()
+    let args = Vec.new<pm_host.Value>()
+    args.push(text("forward+jump"))
+    args.push(num(2.0))
+    let state = calling("player.press", 7u64, move args)
+    let h = Host.new("")
+    h.calls.tick = 10u64
+    provide { marrow.SimHost(sim) } { drive_scripted(state, mut h) }
+    assert marrow.sim_mod_held_actions(sim) == 0x11u32
+    assert h.calls.jobs.len() == 1u64
+    h.calls.tick = 12u64
+    provide { marrow.SimHost(sim) } { finish_scripted(state, mut h) }
+    assert marrow.sim_mod_held_actions(sim) == 0u32
+    assert h.calls.jobs.len() == 0u64
+    let after = std.sync.Mutex.into_inner(move state)
+    assert after.asked[after.asked.len() - 1u64] == "resolve 7"
+    marrow.sim_close(move sim)
+}
+
+test "health that falls is a hurt event" {
+    let sim = player_world()
+    let c = Calls.new()
+    provide { marrow.SimHost(sim) } { player_tick(mut c) }
+    assert c.events.len() == 0u64
+    give_health(sim, 17.0f32)
+    provide { marrow.SimHost(sim) } { player_tick(mut c) }
+    assert c.events.len() == 1u64
+    assert c.events[0u64].key == "hurt" && shown(c.events[0u64].value, 0u64) == "{health:17,lost:3}"
+    marrow.sim_close(move sim)
+}

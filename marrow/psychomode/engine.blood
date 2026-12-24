@@ -1,0 +1,56 @@
+// The hooks, and the one place that says which engine runs the scripts. To run another, change the layer here, the
+// `needs` of the hooks, and the dependency in package.blood and marrow.blood; no other file.
+//
+// All hooks that use the engine run on the client's thread: the engine is bound to the thread that loaded it.
+namespace psychomode
+
+/// The engine's library lies beside the mod, in the game folder's `mods`.
+const ENGINE: str = "mods/psychomode_engine.dll"
+
+pub fn on_init() needs { marrow.Core } {
+    if claim() is .Some(lease) {
+        marrow.state_release<Mod>(move lease)
+    }
+}
+
+pub fn on_config_reload() needs { marrow.Core, marrow.InputWrite } { walk_config() }
+
+pub fn on_client_tick() -> u64
+    needs { marrow.Core, marrow.Input, marrow.InputWrite, marrow.Ui, marrow.WorldRead, pm_engine.Native }
+{
+    match claim() {
+        .Some(lease) => {
+            walk_tick(mut lease.value)
+            provide { pm_engine.Engine.Rust(ENGINE) } {
+                host_tick(mut lease.value.scripts)
+            }
+            marrow.state_release<Mod>(move lease)
+        }
+        // Without its state the mod knows of no walk, so it holds nothing.
+        .None => let_go(),
+    }
+    marrow.Core.tick()
+}
+
+pub fn on_frame_begin()
+    needs { marrow.Core, marrow.Input, marrow.InputWrite, marrow.Ui, marrow.WorldRead, pm_engine.Native }
+{
+    let .Some(lease) = claim() else { return }
+    walk_frame(mut lease.value)
+    provide { pm_engine.Engine.Rust(ENGINE) } {
+        host_frame(mut lease.value.scripts)
+    }
+    marrow.state_release<Mod>(move lease)
+}
+
+pub fn on_shutdown()
+    needs { marrow.Core, marrow.Input, marrow.InputWrite, marrow.Ui, marrow.WorldRead, pm_engine.Native }
+{
+    if claim() is .Some(lease) {
+        provide { pm_engine.Engine.Rust(ENGINE) } {
+            stop_all(mut lease.value.scripts)
+        }
+        marrow.state_release<Mod>(move lease)
+    }
+    walk_unload()
+}

@@ -8,7 +8,8 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { deflateRawSync } from 'node:zlib'
-import { HIDES, ask, logLine, stageMod, toolDir, unhidden, watchdog, watched } from './marrow.mjs'
+import { names } from './marrow-names.mjs'
+import { HIDES, ask, logLine, pieces, stageMod, toolDir, unhidden, watchdog, watched } from './marrow.mjs'
 
 /** A jar with these files, deflated as `jar` does; checksums are left out, as nothing reads them. */
 function jar(files) {
@@ -81,15 +82,17 @@ test('the mod is built in a workspace with their packages and ours, and nothing 
   put(join(src, 'workspace.blood'), 'Workspace { members: [ "packages/sdk", "examples/vitals", "packages/core/math" ] }')
   put(join(src, 'packages', 'sdk', 'package.blood'), 'theirs')
   put(join(root, 'marrow', 'packages', 'pm_act', 'package.blood'), 'ours')
+  put(join(root, 'marrow', 'packages', 'pm_engine', 'marrow.blood'), 'library')
   put(join(root, 'marrow', 'psychomode', 'marrow.blood'), 'mod')
-  put(join(ws, 'psychomode', 'gone.blood'), 'stale')
+  put(join(ws, 'mods', 'psychomode', 'gone.blood'), 'stale')
   stageMod(root, src, ws)
   assert.equal(readFileSync(join(ws, 'packages', 'sdk', 'package.blood'), 'utf8'), 'theirs')
   assert.equal(readFileSync(join(ws, 'packages', 'pm_act', 'package.blood'), 'utf8'), 'ours')
-  assert.equal(readFileSync(join(ws, 'psychomode', 'marrow.blood'), 'utf8'), 'mod')
-  assert.ok(!existsSync(join(ws, 'psychomode', 'gone.blood')))
+  assert.equal(readFileSync(join(ws, 'mods', 'psychomode', 'marrow.blood'), 'utf8'), 'mod')
+  assert.ok(!existsSync(join(ws, 'mods', 'psychomode', 'gone.blood')))
+  assert.equal(readFileSync(join(ws, 'mods', 'pm_engine', 'marrow.blood'), 'utf8'), 'library')
   const members = readFileSync(join(ws, 'workspace.blood'), 'utf8').match(/"[^"]+"/g)
-  assert.deepEqual(members, ['"packages/sdk"', '"packages/core/math"', '"packages/pm_act"', '"psychomode"'])
+  assert.deepEqual(members, ['"packages/sdk"', '"packages/core/math"', '"packages/pm_act"', '"mods/pm_engine"', '"mods/psychomode"'])
 })
 
 test('a tool is where the variable says, or a file of this copy, or one of its checkout', () => {
@@ -200,4 +203,18 @@ test('the watchdog watches only the game of its folder, ends with it, and kills 
   } finally {
     for (const c of children) if (c.exitCode === null) c.kill()
   }
+})
+
+test('a script is cut into pieces that a setting takes, between characters', () => {
+  const code = `${'a'.repeat(239)}é${'ü'.repeat(200)}\nconsole.log('✓')`
+  const cut = pieces(code)
+  assert.equal(cut.join(''), code)
+  assert.ok(cut.every((p) => Buffer.byteLength(p) <= 240 && p.length > 0))
+  assert.equal(cut[0], 'a'.repeat(239))
+})
+
+test('the list of functions that the mod for Marrow knows is the one of the Java mod', () => {
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  const written = readFileSync(join(root, 'marrow', 'psychomode', 'names.blood'), 'utf8').replaceAll('\r\n', '\n')
+  assert.equal(written, names(root), 'run `node dev/marrow-names.mjs`')
 })

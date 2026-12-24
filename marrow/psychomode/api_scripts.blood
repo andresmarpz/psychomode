@@ -1,0 +1,6 @@
+// `scripts.*`. Nothing of it is there yet.
+namespace psychomode
+
+pub fn scripts_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } { .None }
+pub fn scripts_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } { .Some(pm_host.Value.Undefined) }
+pub fn scripts_drop(mut c: Calls, j: Job) needs { Game } {}

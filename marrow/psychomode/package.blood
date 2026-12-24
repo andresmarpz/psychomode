@@ -2,9 +2,13 @@ Package {
     name: "psychomode"
     version: "0.1.0"
     caps: []
+    // Native code, for the engine's library through the layer in engine.blood.
+    ffi: Ffi { symbols: ["pm_*"] }
     unloaded: ["psychomode/marrow.blood"]
     deps: [
         Dep { name: "marrow", caps: [] },
         Dep { name: "pm_act", caps: [] },
+        Dep { name: "pm_host", caps: [] },
+        Dep { name: "pm_engine", caps: [], allow_ffi: true },
     ]
 }

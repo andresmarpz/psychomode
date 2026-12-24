@@ -1,0 +1,7 @@
+// `container.*`. Nothing of it is there yet.
+namespace psychomode
+
+pub fn container_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } { .None }
+pub fn container_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } { .Some(pm_host.Value.Undefined) }
+pub fn container_drop(mut c: Calls, j: Job) needs { Game } {}
+pub fn container_tick(mut c: Calls) needs { Game } {}

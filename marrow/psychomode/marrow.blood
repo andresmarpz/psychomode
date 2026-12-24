@@ -8,4 +8,5 @@ Mod {
     caps: [.Hud, .Input, .InputWrite, .Render, .WorldRead]
     hooks: [.Init, .Shutdown, .ClientTick, .FrameBegin, .ConfigReload]
     deps: []
+    extern_services: ["pm_engine.Native"]
 }

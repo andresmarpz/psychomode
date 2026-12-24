@@ -1,0 +1,6 @@
+// The engine goes into the pack as a library of its own, as it brings native code (development only).
+Library {
+    id: "pm_engine"
+    version: "0.1.0"
+    mc: ["26.4.1"]
+}

@@ -2,6 +2,7 @@ Package {
     name: "pm_engine"
     version: "0.1.0"
     caps: []
+    unloaded: ["packages/pm_engine/marrow.blood"]
     // The tests find the built library and the scripts.
     test_caps: [.Env, .Fs, .Clock]
     ffi: Ffi {

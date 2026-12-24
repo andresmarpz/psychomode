@@ -1,6 +1,18 @@
 // The mod's hooks against Marrow's simulated host: what it holds, turns and lets go.
 namespace psychomode
 
+// What the hooks of engine.blood do for a walk, without the engine.
+priv fn walk_one_tick() needs { Game } {
+    let .Some(lease) = claim() else { return }
+    walk_tick(mut lease.value)
+    marrow.state_release<Mod>(move lease)
+}
+
+priv fn walk_one_frame() needs { Game } {
+    let .Some(lease) = claim() else { return }
+    walk_frame(mut lease.value)
+    marrow.state_release<Mod>(move lease)
+}
 priv fn configure(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, value: str) {
     std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
         st.config.insert(GOTO_KEY.clone(), value.clone())
@@ -30,14 +42,14 @@ priv fn go(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, value: str) {
 
 priv fn tick(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> u32 {
     provide { marrow.SimHost(sim) } {
-        let _t = on_client_tick()
+        walk_one_tick()
     }
     marrow.sim_mod_held_actions(sim)
 }
 
 priv fn frame(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> f32 {
     let before = yaw_of(sim)
-    provide { marrow.SimHost(sim) } { on_frame_begin() }
+    provide { marrow.SimHost(sim) } { walk_one_frame() }
     yaw_of(sim) - before
 }
 
@@ -46,7 +58,7 @@ priv fn yaw_of(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> f32 {
 }
 
 priv fn close(move sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
-    provide { marrow.SimHost(sim) } { on_shutdown() }
+    provide { marrow.SimHost(sim) } { walk_unload() }
     marrow.sim_close(move sim)
 }
 
@@ -189,7 +201,7 @@ test "unloading releases everything, and loading again does not take up the old 
     let sim = world()
     go(sim, "0.5 20")
     assert tick(sim) != 0u32
-    provide { marrow.SimHost(sim) } { on_shutdown() }
+    provide { marrow.SimHost(sim) } { walk_unload() }
     assert marrow.sim_mod_held_actions(sim) == 0u32
     provide { marrow.SimHost(sim) } { on_init() }
     assert tick(sim) == 0u32

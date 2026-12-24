@@ -1,0 +1,6 @@
+// `body.*`. Nothing of it is there yet.
+namespace psychomode
+
+pub fn body_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } { .None }
+pub fn body_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } { .Some(pm_host.Value.Undefined) }
+pub fn body_drop(mut c: Calls, j: Job) needs { Game } {}

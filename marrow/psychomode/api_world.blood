@@ -1,0 +1,26 @@
+// `world.*`: what is around the player, as far as Marrow tells.
+namespace psychomode
+
+pub fn world_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } {
+    match name {
+        "world.block" => .Some(block(arg(args, 0u64))),
+        _ => .None,
+    }
+}
+
+pub fn world_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } { .Some(pm_host.Value.Undefined) }
+pub fn world_drop(mut c: Calls, j: Job) needs { Game } {}
+pub fn world_tick(mut c: Calls) needs { Game } {}
+
+/// The number of the block's state. Marrow has no names for them yet, so this is not the text `api.d.ts` promises.
+fn block(at: pm_host.Value) -> pm_host.Answer needs { marrow.WorldRead } {
+    let .Some((x, y, z)) = position(at) else { return fails_with("TypeError", "world.block takes a position") }
+    let bx: i32 = std.f64.floor(x).to_i32()
+    let by: i32 = std.f64.floor(y).to_i32()
+    let bz: i32 = std.f64.floor(z).to_i32()
+    let dim: i32 = marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID)
+    if !marrow.WorldRead.is_loaded(dim, bx >> 4i32, bz >> 4i32) {
+        return fails_with("NotLoaded", "that block is in no loaded chunk")
+    }
+    done(num(marrow.WorldRead.get_block(dim, bx, by, bz).to_f64()))
+}

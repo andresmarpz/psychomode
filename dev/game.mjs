@@ -27,6 +27,8 @@
 //   node dev/game.mjs marrow shot <file.png>
 //   node dev/game.mjs marrow config <key> <value>   a setting that a mod reads with marrow.Core.cfg_get_str
 //   node dev/game.mjs marrow cmd <command>        a command as the server's operator, from the world's spawn
+//   node dev/game.mjs marrow run <file.ts> [s]    runs a script in it and shows what it says; `marrow stop` ends all
+//   node dev/game.mjs marrow test <name ...>      runs these live tests of dev/tests in it
 //   node dev/game.mjs down                        stops it, and no other game
 //   node dev/game.mjs run <file.ts> [seconds]     runs a file as an agent would
 //   node dev/game.mjs script <name> [args] [seconds]   runs a saved script; args are JSON
@@ -44,7 +46,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { constants, setPriority, tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import * as marrow from './marrow.mjs'
@@ -279,6 +281,58 @@ async function marrowMod(words, { test = true } = {}) {
 /** Silence, and none of the player's own variables for Java: the last of them could show the window. */
 const MARROW_SETTINGS = ['ALSOFT_DRIVERS=null', '_JAVA_OPTIONS=', 'JAVA_TOOL_OPTIONS=', 'JDK_JAVA_OPTIONS=']
 
+/**
+ * What scripts need in the game with Marrow: the engine's library beside the mod, and the scripts they may import, the
+ * bundled ones and those of the live tests.
+ */
+function marrowScripts(dir) {
+  const engine = join(root, 'native', 'target', 'release', 'psychomode.dll')
+  if (existsSync(engine)) copyFileSync(engine, join(dir, 'mods', 'psychomode_engine.dll'))
+  else console.log(`no scripts in this game: there is no engine library at ${engine}`)
+  const scripts = join(dir, 'psychomode', 'scripts'), bundled = join(root, 'src', 'main', 'resources', 'psychomode')
+  mkdirSync(scripts, { recursive: true })
+  cpSync(join(bundled, 'scripts'), scripts, { recursive: true })
+  cpSync(join(bundled, 'api.d.ts'), join(scripts, 'api.d.ts'))
+  cpSync(join(root, 'dev', 'tests', 'scripts'), join(scripts, 'test'), { recursive: true })
+}
+
+/** Runs a file as a script in the game with Marrow and shows what it says; gives how it ended. */
+async function marrowScript(file, seconds, show = console.log) {
+  const tag = `r${Date.now().toString(36)}`, { next_seq } = await marrow.ask(marrowGame, '/logs')
+  await marrow.sendScript(marrowGame, tag, basename(file, '.ts'), readFileSync(file, 'utf8'))
+  return marrow.followScript(marrowGame, tag, next_seq, seconds, show)
+}
+
+async function marrowRun([file, seconds = 60]) {
+  if (!file) throw new Error('marrow run <file.ts> [seconds]')
+  marrowRuns()
+  const ended = await marrowScript(file, Number(seconds))
+  if (ended === 'going') console.log('it still runs; `marrow stop` ends it')
+  process.exitCode = ended === 'done' || ended === 'going' ? 0 : 1
+}
+
+async function marrowStop() {
+  marrowRuns()
+  await marrow.stopScripts(marrowGame, `s${Date.now().toString(36)}`)
+}
+
+/** Live tests of dev/tests, each of which ends with ALL OK. */
+async function marrowTest(names) {
+  if (!names.length) throw new Error('marrow test <name ...> runs scripts of dev/tests in the game with Marrow that is up')
+  marrowRuns()
+  let bad = 0
+  for (const name of names) {
+    const out = [], begun = Date.now()
+    const ended = await marrowScript(join(root, 'dev', 'tests', `${name}.ts`), 600, (line) => out.push(line))
+    // It stops the next one from running beside it.
+    if (ended === 'going') await marrowStop()
+    const good = ended === 'done' && out.some((l) => /^(log \d|done) ALL OK$/.test(l))
+    if (!good) bad++
+    console.log(good ? `ok   ${name} (${Math.round((Date.now() - begun) / 1000)} s)` : `FAIL ${name}: ${ended}\n${out.join('\n')}`)
+  }
+  process.exitCode = bad ? 1 : 0
+}
+
 /** Starts the game with Marrow and waits until it is in the test world; with `dry` it only says how. */
 async function marrowUp(words) {
   const unknown = words.filter((w) => w !== 'dry' && w !== 'now')
@@ -311,7 +365,10 @@ async function marrowUp(words) {
     const still = marrow.unhidden(join(host, jar))
     if (still) throw new Error(`not started: ${still}`)
     mkdirSync(join(dir, 'mods'), { recursive: true })
-    copyFileSync(join(p.out, marrow.MOD), join(dir, 'mods', marrow.MOD))
+    copyFileSync(join(p.out, marrow.MOD), join(dir, marrow.MOD))
+    // As it was installed before; both would run.
+    rmSync(join(dir, 'mods', 'psychomode.bmod.dll'), { force: true })
+    marrowScripts(dir)
     if (!existsSync(world)) cpSync(from, world, { recursive: true, filter: (f) => !f.endsWith('session.lock') })
     silence(join(dir, 'options.txt'))
     for (const n of ['java', 'jna', 'lwjgl', 'netty']) mkdirSync(join(dir, 'natives', n), { recursive: true })
@@ -956,7 +1013,7 @@ async function test(words) {
 // The player's own game comes first.
 setPriority(constants.priority.PRIORITY_BELOW_NORMAL)
 const [what, ...rest] = process.argv.slice(2)
-const marrowCommands = { build: marrowBuild, mod: marrowMod, up: marrowUp, down: marrowDown, state: marrowState, log: marrowLog, shot: marrowShot, config: marrowConfig, cmd: marrowCmd }
+const marrowCommands = { build: marrowBuild, mod: marrowMod, up: marrowUp, down: marrowDown, state: marrowState, log: marrowLog, shot: marrowShot, config: marrowConfig, cmd: marrowCmd, run: marrowRun, stop: marrowStop, test: marrowTest }
 const commands = {
   build: () => build(rest),
   marrow: () => {

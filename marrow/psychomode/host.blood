@@ -1,0 +1,292 @@
+// Runs scripts: starts them as the config says, lets the engine go on each tick and frame, and answers what it asks.
+// The engine is whatever `pm_host.Engine` is here; `engine.blood` chooses it.
+//
+// A script is sent in pieces, as Marrow takes no setting over 256 bytes: `psychomode.code.0`, `.1` and on, then
+// `psychomode.run` = "<tag> <pieces> <name>". "<tag> stop" stops all. What happens is logged as
+// "psychomode: <tag> started | log <level> <text> | done <value> | failed <why> | stopped".
+namespace psychomode
+
+pub const RUN_KEY: str = "psychomode.run"
+pub const CODE_KEY: str = "psychomode.code"
+
+/// Of each tick and of each frame, for scripts.
+const TICK_BUDGET_US: u64 = 4000u64
+const FRAME_BUDGET_US: u64 = 1000u64
+
+/// A script that runs, and the tag its lines are logged under.
+pub struct Running {
+    pub id: u64
+    pub tag: str
+}
+
+pub struct Host {
+    pub calls: Calls
+    pub running: Vec<Running>
+    /// The last value of `RUN_KEY` that was taken up.
+    pub asked: str
+    pub loaded: bool = false
+    /// Whether there was a world in the last tick.
+    pub in_world: bool = false
+    /// The longest tick and frame so far, in microseconds, the calls answered and the ticks counted.
+    pub worst_tick_us: u64 = 0u64
+    pub worst_frame_us: u64 = 0u64
+    pub answered: u64 = 0u64
+}
+
+pub fn Host.new(asked: str) -> Host {
+    Host { calls: Calls.new(), running: Vec.new<Running>(), asked: asked.clone() }
+}
+
+fn report(tag: str, line: str) needs { marrow.Core } {
+    marrow.Core.log(.Info, "psychomode: ${tag} ${line}")
+}
+
+fn tag_of(h: Host, script: u64) -> str {
+    for r in h.running {
+        if r.id == script { return r.tag.clone() }
+    }
+    "?".clone()
+}
+
+// ---------- what was asked ----------
+
+/// Takes up a new value of `RUN_KEY`.
+fn host_ask(mut h: Host) needs { Game, pm_host.Engine } {
+    let value: str = marrow.Core.cfg_get_str(RUN_KEY, "")
+    if value == h.asked { return }
+    h.asked = value.clone()
+    let words: Vec<str> = std.text.split(value, " ")
+    if words.len() < 2u64 { return }
+    let tag: str = words[0u64].clone()
+    if words[1u64] == "stop" {
+        stop_all(mut h)
+        return
+    }
+    let pieces: u64 = try { std.text.parse_u64(words[1u64])? } catch {
+        std.Malformed => 0u64,
+        std.Overflow => 0u64,
+    }
+    let code: str = ""
+    for i in 0u64..pieces {
+        code.push(marrow.Core.cfg_get_str("${CODE_KEY}.${i}", ""))
+    }
+    let name: str = if words.len() > 2u64 { words[2u64].clone() } else { "script".clone() }
+    run(mut h, tag, name, code)
+}
+
+/// Starts `code`, after loading the engine for the first one.
+pub fn run(mut h: Host, tag: str, name: str, code: str) needs { Game, pm_host.Engine } {
+    if !h.loaded {
+        try { pm_host.Engine.load(NAMES, "psychomode/scripts")? } catch {
+            pm_host.LoadError.Unavailable { why } => {
+                report(tag, "failed ${why}")
+                return
+            }
+            // It was loaded before this state of the mod was made.
+            pm_host.LoadError.Twice => {},
+        }
+        h.loaded = true
+    }
+    let id: u64 = try {
+        pm_host.Engine.start(name, code, record(object()))?
+    } catch {
+        pm_host.ValueError.TooDeep | pm_host.ValueError.TooLong => 0u64,
+    }
+    if id == 0u64 {
+        report(tag, "failed the engine took no script")
+        return
+    }
+    h.running.push(Running { id: id, tag: tag.clone() })
+    report(tag, "started")
+}
+
+pub fn stop_all(mut h: Host) needs { Game, pm_host.Engine } {
+    while h.running.len() > 0u64 {
+        let id: u64 = h.running[0u64].id
+        let tag: str = h.running[0u64].tag.clone()
+        drive(mut h, pm_host.Engine.stop(id))
+        forget(mut h, id)
+        report(tag, "stopped")
+    }
+}
+
+/// Takes a script off the list and drops its jobs.
+fn forget(mut h: Host, script: u64) needs { Game } {
+    let i: u64 = 0u64
+    while i < h.calls.jobs.len() {
+        if h.calls.jobs[i].script == script {
+            if h.calls.jobs.try_remove(i) is .Some(j) { drop_job(mut h.calls, j) }
+        } else {
+            i += 1u64
+        }
+    }
+    let k: u64 = 0u64
+    while k < h.running.len() {
+        if h.running[k].id == script {
+            let _ = h.running.try_remove(k)
+        } else {
+            k += 1u64
+        }
+    }
+}
+
+// ---------- what the engine asks ----------
+
+/// Replies to every step until the command is through.
+pub fn drive(mut h: Host, move first: pm_host.Step) needs { Game, pm_host.Engine } {
+    let step: pm_host.Step = move first
+    loop {
+        match step {
+            .Done { .. } => break,
+            .Call { script, function, call, args } => {
+                h.calls.script = script
+                h.calls.call = call
+                h.calls.name = name_of(function)
+                h.answered += 1u64
+                let given: pm_host.Answer = answer(mut h.calls, args)
+                step = pm_host.Engine.answer(given)
+            }
+            .Text { .. } => step = pm_host.Engine.answer_text(""),
+            .Cancel { call } => {
+                let i: u64 = 0u64
+                while i < h.calls.jobs.len() {
+                    if h.calls.jobs[i].call == call {
+                        if h.calls.jobs.try_remove(i) is .Some(j) { drop_job(mut h.calls, j) }
+                    } else {
+                        i += 1u64
+                    }
+                }
+                step = pm_host.Engine.resume()
+            }
+            .Log { script, level, text } => {
+                report(tag_of(h, script), "log ${level} ${text}")
+                step = pm_host.Engine.resume()
+            }
+            .Exit { script, ok, value } => {
+                let tag: str = tag_of(h, script)
+                if ok {
+                    report(tag, "done ${shown(value, 0u64)}")
+                } else {
+                    report(tag, "failed ${shown(value, 0u64)}")
+                }
+                forget(mut h, script)
+                step = pm_host.Engine.resume()
+            }
+        }
+    }
+}
+
+/// Whole numbers without `.0`.
+fn number(n: f64) -> str {
+    if n == std.f64.floor(n) && n > -2000000000.0 && n < 2000000000.0 { return "${n.to_i32()}" }
+    "${n}"
+}
+
+/// A value as one line, much as JSON writes it.
+pub fn shown(v: pm_host.Value, depth: u64) -> str {
+    if depth > 8u64 { return "...".clone() }
+    match v {
+        .Undefined => "undefined".clone(),
+        .Null => "null".clone(),
+        .Bool(b) => if b { "true".clone() } else { "false".clone() },
+        .Number(n) => number(n),
+        .Text(s) => if depth == 0u64 { s.clone() } else { "\"${s}\"" },
+        .List(items) => {
+            let out: str = "["
+            let comma: bool = false
+            for item in items {
+                if comma { out.push(",") }
+                comma = true
+                out.push(shown(item, depth + 1u64))
+            }
+            out.push("]")
+            out
+        }
+        .Map(fields) => {
+            let out: str = "{"
+            let comma: bool = false
+            for f in fields {
+                if comma { out.push(",") }
+                comma = true
+                out.push(f.key)
+                out.push(":")
+                out.push(shown(f.value, depth + 1u64))
+            }
+            out.push("}")
+            out
+        }
+        .Bytes(_) => "bytes".clone(),
+        .Ints(_) => "ints".clone(),
+        .Error { name, message } => "${name}: ${message}",
+    }
+}
+
+// ---------- each tick and frame ----------
+
+/// Ends the jobs that are over, so that their scripts go on in this tick.
+fn finish_jobs(mut h: Host) needs { Game, pm_host.Engine } {
+    let i: u64 = 0u64
+    while i < h.calls.jobs.len() {
+        let call: u64 = h.calls.jobs[i].call
+        let j: Job = Job {
+            call: call,
+            script: h.calls.jobs[i].script,
+            name: h.calls.jobs[i].name.clone(),
+            data: h.calls.jobs[i].data.clone(),
+            until: h.calls.jobs[i].until,
+        }
+        match job(mut h.calls, j) {
+            .Some(value) => {
+                let _ = h.calls.jobs.try_remove(i)
+                pm_host.Engine.resolve(call, value)
+            }
+            .None => { i += 1u64 }
+        }
+    }
+}
+
+fn send_events(mut h: Host) needs { pm_host.Engine } {
+    for event in h.calls.events {
+        if pm_host.Engine.wants(event.key) {
+            try {
+                let _ = pm_host.Engine.event(0u64, event.key, event.value)?
+            } catch {
+                pm_host.ValueError.TooDeep | pm_host.ValueError.TooLong => {},
+            }
+        }
+    }
+    h.calls.events.clear()
+}
+
+pub fn host_tick(mut h: Host) needs { Game, pm_host.Engine } {
+    let begun: u64 = marrow.Core.monotonic_ns()
+    h.calls.tick += 1u64
+    if h.loaded { pm_host.Engine.abandon() }
+    let in_world: bool = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) is .Some(_)
+    // A script does not go on in another world, or without one.
+    if h.in_world && !in_world && h.running.len() > 0u64 { stop_all(mut h) }
+    h.in_world = in_world
+    host_ask(mut h)
+    if h.running.len() == 0u64 { return }
+    watch(mut h.calls)
+    send_events(mut h)
+    finish_jobs(mut h)
+    drive(mut h, pm_host.Engine.pump(false, TICK_BUDGET_US))
+    let took: u64 = (marrow.Core.monotonic_ns() - begun) / 1000u64
+    if took > h.worst_tick_us { h.worst_tick_us = took }
+    // The last script of a while ended: say what it cost.
+    if h.running.len() == 0u64 {
+        report("-", "cost: worst tick ${h.worst_tick_us} us, worst frame ${h.worst_frame_us} us, ${h.answered} calls")
+        h.worst_tick_us = 0u64
+        h.worst_frame_us = 0u64
+        h.answered = 0u64
+    }
+}
+
+pub fn host_frame(mut h: Host) needs { Game, pm_host.Engine } {
+    if h.running.len() == 0u64 { return }
+    let begun: u64 = marrow.Core.monotonic_ns()
+    drive(mut h, pm_host.Engine.pump(true, FRAME_BUDGET_US))
+    let took: u64 = (marrow.Core.monotonic_ns() - begun) / 1000u64
+    if took > h.worst_frame_us { h.worst_frame_us = took }
+}

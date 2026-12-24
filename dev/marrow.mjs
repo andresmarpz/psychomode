@@ -181,32 +181,49 @@ function runner(file, log, env) {
   }
 }
 
-/** The file of our mod: Marrow loads every `*.bmod.dll` in the game's `mods` folder. */
-export const MOD = 'psychomode.bmod.dll'
+/**
+ * Our mod and the libraries it brings, fused: Marrow loads `pack.clot` from the game's folder. Not a `.bmod.dll` in
+ * `mods`: Marrow (at 1663bc51) loads one built from several mods as a single slot, so all but the first get no services.
+ */
+export const MOD = 'pack.clot'
+
+/** What a manifest leaves out of its sources it names from the workspace, so that moves with the package. */
+function moved(dir, from, to) {
+  const file = join(dir, 'package.blood')
+  if (existsSync(file)) writeFileSync(file, readFileSync(file, 'utf8').replaceAll(`\"${from}/`, `\"${to}/`))
+}
 
 /**
  * A workspace for the mod in `ws`: Marrow's packages from `src` with ours beside them. Its build finds a package only
- * in the tree of its SDK, and ours does not lie in that one.
+ * in the tree of its SDK, and ours does not lie in that one. The mod goes into `mods`, and with it each package of ours
+ * that has a `marrow.blood`: a library with native code has to be in the pack.
  */
 export function stageMod(root, src, ws) {
   rmSync(ws, { recursive: true, force: true })
   cpSync(join(src, 'packages'), join(ws, 'packages'), { recursive: true })
-  cpSync(join(root, 'marrow', 'packages'), join(ws, 'packages'), { recursive: true })
-  cpSync(join(root, 'marrow', 'psychomode'), join(ws, 'psychomode'), { recursive: true })
   const theirs = readFileSync(join(src, 'workspace.blood'), 'utf8').match(/"packages\/[^"]+"/g)
-  const ours = readdirSync(join(root, 'marrow', 'packages')).map((n) => `"packages/${n}"`)
-  const members = [...theirs, ...ours, '"psychomode"'].map((w) => `        ${w},`)
+  const ours = readdirSync(join(root, 'marrow', 'packages')).map((name) => {
+    const from = join(root, 'marrow', 'packages', name)
+    const at = existsSync(join(from, 'marrow.blood')) ? `mods/${name}` : `packages/${name}`
+    cpSync(from, join(ws, at), { recursive: true })
+    if (at.startsWith('mods/')) moved(join(ws, at), `packages/${name}`, at)
+    return `"${at}"`
+  })
+  cpSync(join(root, 'marrow', 'psychomode'), join(ws, 'mods', 'psychomode'), { recursive: true })
+  moved(join(ws, 'mods', 'psychomode'), 'psychomode', 'mods/psychomode')
+  const members = [...theirs, ...ours, '"mods/psychomode"'].map((w) => `        ${w},`)
   writeFileSync(join(ws, 'workspace.blood'), `Workspace {\n    members: [\n${members.join('\n')}\n    ]\n}\n`)
 }
 
-/** Tests the mod against Marrow's simulated host, unless not asked to, and builds it into run/marrow/out. */
+/** Tests the mod against Marrow's simulated host, unless not asked to, and fuses it into run/marrow/out. */
 export async function makeMod(p, log, { test = true } = {}) {
   const { root, at, src, out, blood } = p, ws = join(at, 'modws'), db = join(at, 'blooddb-mod')
   stageMod(root, src, ws)
   const file = openSync(log, 'w'), run = runner(file, log, environment(p))
   try {
     if (test) await run(blood.exe, ['--no-color', '--db', db, 'test', 'psychomode'], ws)
-    await run(join(out, 'marrow.exe'), ['build', 'psychomode', '--sdk', ws, '--db', `${db}-build`, '-o', join(out, MOD)], ws)
+    const fuse = ['fuse', 'mods', '--compile', '--allow-host-caps', '--no-export-content', '--sdk', ws, '-o', join(out, MOD)]
+    await run(join(out, 'marrow.exe'), fuse, ws)
   } finally {
     closeSync(file)
   }
@@ -297,3 +314,51 @@ export async function ask(dir, path, body) {
 
 /** A line of `GET /logs`: all that mods, the runtime and the agent logged, which Marrow writes into no file. */
 export const logLine = ({ level, mod_id, msg, trap_msg }) => `${['info', 'warn', 'error'][level] ?? level} ${mod_id}: ${msg}${trap_msg ? ` (${trap_msg})` : ''}`
+
+// ---------- scripts, which the mod takes through its settings ----------
+
+/** A setting takes 256 bytes; a script goes in pieces of at most so many, none of which cuts a character. */
+export function pieces(code, max = 240) {
+  const out = []
+  let piece = '', size = 0
+  for (const c of code) {
+    const bytes = Buffer.byteLength(c)
+    if (size + bytes > max) out.push(piece), piece = '', size = 0
+    piece += c
+    size += bytes
+  }
+  if (piece) out.push(piece)
+  return out
+}
+
+/** Has the mod run `code`; `tag` marks its lines in the log. */
+export async function sendScript(dir, tag, name, code) {
+  const parts = pieces(code)
+  if (parts.length > 900) throw new Error(`${name} is too long to be sent: ${Buffer.byteLength(code)} bytes`)
+  for (const [i, value] of parts.entries()) await ask(dir, '/config', { key: `psychomode.code.${i}`, value })
+  await ask(dir, '/config', { key: 'psychomode.run', value: `${tag} ${parts.length} ${name.replaceAll(' ', '_')}` })
+}
+
+/** Has the mod stop all scripts. */
+export const stopScripts = (dir, tag) => ask(dir, '/config', { key: 'psychomode.run', value: `${tag} stop` })
+
+/**
+ * Follows the script of `tag` from the log entry `since` until it ends or `seconds` pass. `show` gets each of its lines
+ * without the mark. Gives how it ended: `done`, `failed`, `stopped`, or `going` when the time was up.
+ */
+export async function followScript(dir, tag, since, seconds, show) {
+  const mark = `psychomode: ${tag} `, until = Date.now() + seconds * 1000
+  while (true) {
+    const { entries, next_seq } = await ask(dir, `/logs?since=${since}`)
+    since = next_seq
+    for (const { msg } of entries) {
+      if (!msg.startsWith(mark)) continue
+      const line = msg.slice(mark.length)
+      show(line)
+      const ended = line.match(/^(done|failed|stopped)\b/)?.[1]
+      if (ended) return ended
+    }
+    if (Date.now() >= until) return 'going'
+    await new Promise((done) => setTimeout(done, 200))
+  }
+}
