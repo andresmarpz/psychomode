@@ -245,6 +245,13 @@ public final class Menus {
 		private Action child;
 		private boolean opened;
 		private int asked = -1;
+		/** The menu it asked in. */
+		private int menu;
+		/** When it went back to the own grid, by its own ticks and by the server's clock. */
+		private int back = -1;
+		private int backSince;
+		/** Since when the table is closed. */
+		private int closed = -1;
 		private int taken = -1;
 		/** When it last asked the server for something, by the server's clock. */
 		private int since;
@@ -284,11 +291,35 @@ public final class Menus {
 			if (made >= count) return finish(p, made);
 			boolean big = recipe.at() != null;
 			boolean table = p.containerMenu instanceof CraftingMenu;
+			// Something opened over the own grid. What lies in there stays there, unseen, until it is taken out.
+			if (asked >= 0 && menu == p.inventoryMenu.containerId && p.containerMenu != p.inventoryMenu) {
+				p.closeContainer();
+				back = age;
+				backSince = Server.now();
+				return false;
+			}
+			if (back >= 0) {
+				// Only now is it sure what the server has put in.
+				if (!Server.answered(backSince) && age < back + LATE) return false;
+				clear(p, 4);
+				back = -1;
+				again();
+				return false;
+			}
 			if (!table && (big || p.containerMenu != p.inventoryMenu)) {
+				again();
 				if (p.containerMenu != p.inventoryMenu) p.closeContainer();
+				else if (big && opened) {
+					// The server closes one menu before it opens the next, which may come a moment later.
+					if (closed < 0) closed = age;
+					if (age < closed + 10) return false;
+				}
 				if (big) openTable(p);
 				return false;
 			}
+			closed = -1;
+			// The server only does what is asked in the menu it has open, and says nothing else. Two clicks on a table open two.
+			if (asked >= 0 && p.containerMenu.containerId != menu) again();
 			if (asked < 0) {
 				// Leftovers of the last round are back by now, and may need another recipe.
 				try {
@@ -310,6 +341,7 @@ public final class Menus {
 					for (int i = 0; i < laid.size(); i++) if (laid.get(i) != net.minecraft.world.item.Items.AIR) cells.add(i);
 				}
 				asked = age;
+				menu = p.containerMenu.containerId;
 				since = Server.now();
 				taken = -1;
 				return false;
@@ -337,6 +369,13 @@ public final class Menus {
 			// The client guesses the first set only. To ask for more before the server has told of the others lays in too much.
 			if (made >= expected || age > taken + 20 && Server.answered(since) || age > taken + LATE) asked = -1;
 			return false;
+		}
+
+		/** What it asked for was lost with the menu, and the grid is back in the inventory. What it has taken still comes. */
+		private void again() {
+			if (taken >= 0) return;
+			asked = -1;
+			cells.clear();
 		}
 
 		/** Puts one item for each set into a cell of the grid. */

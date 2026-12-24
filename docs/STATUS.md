@@ -11,8 +11,8 @@ landed are in `docs/handoff/`.
 |---|---|
 | Panel, settings, overlay, taking over, commands, walking, digging, edges | Live tests pass. A key that another mod uses too is shown, also MiniHUD's and others' of MaLiLib |
 | Guard, gather, wall, librarian roller | Live tests pass; librarian knows no owners. Guard won 18 of 18 test fights, against the mobs in the tests |
-| Internals, plugins, `scripts.call`, crafting, smelting, containers, signs, books | Live tests pass; `making` and `things` not run again since the planner and `Turns` changed |
-| Materials, organise chests, areas, find, jobs | Passed live before the newer guard, planner and `Turns`; not run again since |
+| Internals, plugins, `scripts.call`, crafting, smelting, containers, signs, books | Live tests pass, `things` in the full suite on `e27007c`; `making` failed there and passes since its repair, see the known failures |
+| Materials, organise chests, areas, find, jobs | Live tests `autopilot`, `storing` and `sorting` pass, in the full suite on `e27007c` |
 | Keeper | Live test passes: food, torches and iron on hand, a field, a stop on the way, new wishes. On a base of the tests, in single-player; it has not run for hours, on a real base, or beside other players |
 | `agent.ask`, `agent.tell`, the tools `answer` and `send` | Live tests pass, with `dev/agent.mjs` in the place of an agent. A real model in OpenCode, given only the tools, answered a question once, and once gave a running `gather` another block; once it did both in one job and built a wall of 24 blocks, in 111 s |
 | Events that wake an agent | `dev/wake.mjs` passes: test game, private OpenCode 2.6.7, a stand-in for the model. A question, a death, a failed, a stuck and a finished script each started one session, also with two projects open and after OpenCode or the game was closed in between. A real model made the automation from one sentence; the one that was woken met its provider's free limit, in both tries, so no real model has handled an event yet |
@@ -136,8 +136,11 @@ The jar built from `6d67817` has no classes of the test game in it.
   builds a new pillar of 25 to 30 blocks.
 - A check given up after 10 seconds keeps a core busy until it ends by itself: tsrs looks for cancellation only between
   statements. Only absurd scripts get there.
-- `making`: now and then the server "does not craft" a furnace or sticks from what is laid out, once at 1x and once at 4x;
-  other crafting checks failed once each at 4x. Cause not looked into.
+- `making`: the server "does not craft" a furnace or sticks, once at 1x and once at 4x. A table that opens a second time
+  gives just that error, as what was asked in the menu before is lost; crafting asks again now, and `late` tries it. What
+  opened one twice in those runs is not known. Other crafting checks failed once each at 4x, not looked into.
+- What is mined while the server is more than about half a second late can be left on the ground: `pickUp` in `lib.ts` waits
+  8 ticks for it to appear. So `make` and `smelt` can leave their own table or furnace behind.
 - `bundled`, "backs off and eats when hurt": once at 1x the character was dead before `guard` began.
 - Events go through a beta of MCP, on its protocol 2026-07-28 only. An OpenCode that is told to use the old one with
   `"protocol": "legacy"`, and programs without events, have the tools and nothing else. After OpenCode was killed, its
