@@ -45,51 +45,51 @@ priv fn game() -> Game {
     }
 }
 
-priv fn number(args: [pm_wire.Value], i: u64) -> f64 {
+priv fn number(args: [pm_host.Value], i: u64) -> f64 {
     if args.len() > i {
         if args[i] is .Number(n) { return n }
     }
     0.0
 }
 
-priv fn string(args: [pm_wire.Value], i: u64) -> str {
+priv fn string(args: [pm_host.Value], i: u64) -> str {
     if args.len() > i {
         if args[i] is .Text(s) { return s.clone() }
     }
     "".clone()
 }
 
-priv fn done(move value: pm_wire.Value) -> Answer { Answer.Done(move value) }
+priv fn done(move value: pm_host.Value) -> pm_host.Answer { pm_host.Answer.Done(move value) }
 
-priv fn count(n: u64) -> Answer { done(pm_wire.Value.Number(n.to_f64())) }
+priv fn count(n: u64) -> pm_host.Answer { done(pm_host.Value.Number(n.to_f64())) }
 
-priv fn run_host(mut g: Game, function: u32, call: u64, move args: Vec<pm_wire.Value>) -> Answer
+priv fn run_host(mut g: Game, function: u32, call: u64, move args: Vec<pm_host.Value>) -> pm_host.Answer
     needs { Native, std.sys.Clock }
 {
     g.calls += 1u64
     if function == 0u32 {
-        let first: pm_wire.Value = try { args.pop()? } catch { NotFound { .. } => pm_wire.Value.Undefined }
+        let first: pm_host.Value = try { args.pop()? } catch { NotFound { .. } => pm_host.Value.Undefined }
         return done(move first)
     }
     if function == 1u32 {
         g.waiting.push(call)
-        return Answer.Pending
+        return pm_host.Answer.Pending
     }
     if function == 2u32 {
-        return done(pm_wire.Value.Error { name: "RangeError".clone(), message: "out of the world".clone() })
+        return done(pm_host.Value.Error { name: "RangeError".clone(), message: "out of the world".clone() })
     }
     if function == 3u32 {
         drive(mut g, stop(number(args, 0u64).to_u64()))
         g.said.push("stopped".clone())
-        return done(pm_wire.Value.Null)
+        return done(pm_host.Value.Null)
     }
     if function == 4u32 {
         return count(run(string(args, 0u64), no_args()))
     }
     if function == 5u32 {
         let oldest: u64 = try { std.Vec.take(mut g.waiting, 0u64)? } catch { std.NotFound { .. } => 0u64 }
-        resolve(oldest, pm_wire.Value.Text("poked".clone()))
-        return done(pm_wire.Value.Null)
+        resolve(oldest, pm_host.Value.Text("poked".clone()))
+        return done(pm_host.Value.Null)
     }
     if function == 6u32 {
         if !wants("ping") { return count(0u64) }
@@ -98,36 +98,36 @@ priv fn run_host(mut g: Game, function: u32, call: u64, move args: Vec<pm_wire.V
     if function == 7u32 {
         let on: bool = args.len() > 1u64 && args[1u64] is .Bool(true)
         pause(number(args, 0u64).to_u64(), on)
-        return done(pm_wire.Value.Null)
+        return done(pm_host.Value.Null)
     }
     if function == 8u32 {
         drive(mut g, pump(false, 4000u64))
-        return done(pm_wire.Value.Null)
+        return done(pm_host.Value.Null)
     }
     if function == 9u32 {
-        resolve(call, pm_wire.Value.Text("later".clone()))
-        return Answer.Pending
+        resolve(call, pm_host.Value.Text("later".clone()))
+        return pm_host.Answer.Pending
     }
     if function == 10u32 {
-        let first: pm_wire.Value = try { args.pop()? } catch { NotFound { .. } => pm_wire.Value.Undefined }
+        let first: pm_host.Value = try { args.pop()? } catch { NotFound { .. } => pm_host.Value.Undefined }
         return done(move first)
     }
     g.slow += 1u64
     let until: u64 = std.sys.Clock.now() + number(args, 0u64).to_u64() * 1000u64
     while std.sys.Clock.now() < until {}
-    done(pm_wire.Value.Null)
+    done(pm_host.Value.Null)
 }
 
 /// Replies to what the engine asks until the command is through, as a hook of the mod does.
-priv fn drive(mut g: Game, move first: Step) -> () needs { Native, std.sys.Clock } {
-    let step: Step = move first
+priv fn drive(mut g: Game, move first: pm_host.Step) -> () needs { Native, std.sys.Clock } {
+    let step: pm_host.Step = move first
     loop {
-        let next: Step = match move step {
+        let next: pm_host.Step = match move step {
             .Done { value } => break,
             .Call { script, function, call, args } => {
                 g.depth += 1u64
                 if g.depth > g.deepest { g.deepest = g.depth }
-                let given: Answer = run_host(mut g, function, call, move args)
+                let given: pm_host.Answer = run_host(mut g, function, call, move args)
                 g.depth -= 1u64
                 answer(given)
             }
@@ -177,7 +177,7 @@ priv fn boot() -> Game needs { Native, std.sys.Env } {
     game()
 }
 
-priv fn show(v: pm_wire.Value) -> str {
+priv fn show(v: pm_host.Value) -> str {
     match v {
         .Text(s) => s.clone(),
         .Number(n) => "$n",
@@ -198,24 +198,24 @@ priv fn pumps(mut g: Game, n: u64) needs { Native, std.sys.Clock } {
     for _ in 0u64..n { drive(mut g, pump(false, 4000u64)) }
 }
 
-priv fn run(code: str, move options: pm_wire.Value) -> u64 needs { Native } {
+priv fn run(code: str, move options: pm_host.Value) -> u64 needs { Native } {
     try { start("test.ts", code, options)? } catch {
         pm_wire.WireError.TooDeep { .. } | pm_wire.WireError.TooLong { .. } | pm_wire.WireError.Truncated { .. }
             | pm_wire.WireError.BadTag { .. } => 0u64,
     }
 }
 
-priv fn send(name: str, move value: pm_wire.Value) -> u32 needs { Native } {
+priv fn send(name: str, move value: pm_host.Value) -> u32 needs { Native } {
     try { event(0u64, name, value)? } catch {
         pm_wire.WireError.TooDeep { .. } | pm_wire.WireError.TooLong { .. } | pm_wire.WireError.Truncated { .. }
             | pm_wire.WireError.BadTag { .. } => 0u32,
     }
 }
 
-priv fn no_args() -> pm_wire.Value { pm_wire.Value.Map(Vec.new<pm_wire.Field>()) }
+priv fn no_args() -> pm_host.Value { pm_host.Value.Map(Vec.new<pm_host.Field>()) }
 
-priv fn one_field(key: str, n: f64) -> pm_wire.Value {
-    pm_wire.Value.Map([pm_wire.Field { key: key.clone(), value: pm_wire.Value.Number(n) }])
+priv fn one_field(key: str, n: f64) -> pm_host.Value {
+    pm_host.Value.Map([pm_host.Field { key: key.clone(), value: pm_host.Value.Number(n) }])
 }
 
 /// Whether what was told is just this, which is forgotten then.
@@ -256,7 +256,7 @@ test "an asynchronous call is resolved later" {
         let _ = run("const said = await never()\nreturn said + '!'", no_args())
         pumps(mut g, 3u64)
         assert says(mut g, Vec.new<str>())
-        resolve(g.waiting[0u64], pm_wire.Value.Text("later".clone()))
+        resolve(g.waiting[0u64], pm_host.Value.Text("later".clone()))
         pumps(mut g, 3u64)
         assert says(mut g, ["done later!".clone()])
     }
@@ -291,7 +291,7 @@ test "a script stopped while it waits says nothing but that its call is dropped"
         let want: str = "cancelled $call"
         assert says(mut g, [move want])
         // A late answer is nobody's.
-        resolve(call, pm_wire.Value.Null)
+        resolve(call, pm_host.Value.Null)
         pumps(mut g, 2u64)
         assert says(mut g, Vec.new<str>())
     }
@@ -328,8 +328,8 @@ test "an answer that can't be sent is an error" {
         let g = boot()
         let _ = run("try { await never() } catch (e) { return e.message }", no_args())
         pumps(mut g, 2u64)
-        let deep: pm_wire.Value = pm_wire.Value.Null
-        for _ in 0u64..300u64 { deep = pm_wire.Value.List([std.mem.replace(mut deep, pm_wire.Value.Null)]) }
+        let deep: pm_host.Value = pm_host.Value.Null
+        for _ in 0u64..300u64 { deep = pm_host.Value.List([std.mem.replace(mut deep, pm_host.Value.Null)]) }
         resolve(g.waiting[0u64], deep)
         pumps(mut g, 3u64)
         assert says(mut g, ["done the value is nested too deeply to be sent".clone()])
@@ -341,8 +341,8 @@ test "a large value goes there and back" {
         let g = boot()
         let long: str = "".clone()
         for _ in 0u64..200000u64 { long.push("x") }
-        let _ = run("return same(args.s).length", pm_wire.Value.Map([
-            pm_wire.Field { key: "s".clone(), value: pm_wire.Value.Text(move long) },
+        let _ = run("return same(args.s).length", pm_host.Value.Map([
+            pm_host.Field { key: "s".clone(), value: pm_host.Value.Text(move long) },
         ]))
         pumps(mut g, 3u64)
         assert says(mut g, ["done 200000.0".clone()])
@@ -489,7 +489,7 @@ test "a request left open is abandoned, and the engine goes on" {
     provide { Native, std.sys.Host } {
         let g = boot()
         let _ = run("try { return same(1) } catch (e) { return e.message }", no_args())
-        let step: Step = pump(false, 4000u64)
+        let step: pm_host.Step = pump(false, 4000u64)
         // A hook that is lost here replies to nothing.
         assert step is .Call { .. }
         abandon()
@@ -506,12 +506,12 @@ test "a command while a request is open runs inside it" {
     provide { Native, std.sys.Host } {
         let g = boot()
         let _ = run("return same('outer')", no_args())
-        let step: Step = pump(false, 4000u64)
+        let step: pm_host.Step = pump(false, 4000u64)
         assert step is .Call { .. }
         let _ = run("return 'inner'", no_args())
         pumps(mut g, 3u64)
         assert says(mut g, ["done inner".clone()])
-        drive(mut g, answer(Answer.Done(pm_wire.Value.Text("late".clone()))))
+        drive(mut g, answer(pm_host.Answer.Done(pm_host.Value.Text("late".clone()))))
         assert says(mut g, ["done late".clone()])
     }
 }
@@ -633,5 +633,38 @@ test "what comes with the mod has no type errors" {
             }
         }
         assert checked_files > 20u64
+    }
+}
+
+test "a script runs through the service a mod knows" {
+    provide { Native, std.sys.Host } {
+        let library: str = var("PM_ENGINE_DLL")
+        let folder: str = var("PM_SCRIPTS")
+        provide { Engine.Rust(library) } {
+            try { pm_host.Engine.load(FUNCTIONS, folder)? } catch {
+                pm_host.LoadError.Unavailable { why } => assert false,
+                pm_host.LoadError.Twice => assert false,
+            }
+            let id: u64 = try {
+                pm_host.Engine.start("through", "return 6 * 7", no_args())?
+            } catch {
+                pm_host.ValueError.TooDeep | pm_host.ValueError.TooLong => 0u64,
+            }
+            assert id != 0u64
+            let result: f64 = 0.0
+            let step: pm_host.Step = pm_host.Engine.pump(false, 100000u64)
+            loop {
+                match step {
+                    .Done { .. } => break,
+                    .Exit { ok, value, .. } => {
+                        assert ok
+                        if value is .Number(n) { result = n }
+                        step = pm_host.Engine.resume()
+                    }
+                    _ => step = pm_host.Engine.resume(),
+                }
+            }
+            assert result == 42.0
+        }
     }
 }

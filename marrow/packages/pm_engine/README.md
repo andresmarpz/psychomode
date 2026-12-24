@@ -7,6 +7,8 @@ a root can provide: `main`, a test, an `@c_fn` or an `@export`.
 Tests need `PM_ENGINE_DLL` (a built `psychomode.dll`) and `PM_SCRIPTS`, a folder with `api.d.ts` (`src/dev`'s
 `psychomode.d.ts` appended), the bundled scripts, `dev/tests/scripts` as `test/` and `dev/tests/*.ts` as `live/`.
 
+A mod knows only `pm_host.Engine` (`../pm_host`), for which this package is the layer `Engine.Rust`.
+
 ## No callbacks into Blood
 
 The engine asks the game things while it runs, and in Marrow only the hook that is called can reach the game. So the

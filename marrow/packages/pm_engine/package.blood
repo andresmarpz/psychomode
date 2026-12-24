@@ -22,6 +22,7 @@ Package {
         }
     }
     deps: [
+        Dep { name: "pm_host", caps: [] },
         Dep { name: "pm_wire", caps: [] },
     ]
 }

@@ -14,14 +14,14 @@ priv fn hex_digit(c: u8) -> u8 {
 
 priv fn same(a: [u8], b: [u8]) -> bool { std.bytes.eq(a, b) }
 
-priv fn bytes_of(v: Value) -> Vec<u8> {
+priv fn bytes_of(v: pm_host.Value) -> Vec<u8> {
     try { encode(v)? } catch { WireError.Truncated { .. } | WireError.BadTag { .. } | WireError.TooDeep { .. } | WireError.TooLong { .. } => Vec.new<u8>() }
 }
 
 /// The bytes written again after reading them, or nothing when they were refused.
 priv fn again(b: [u8]) -> Vec<u8> {
     try {
-        let v: Value = decode(b)?
+        let v: pm_host.Value = decode(b)?
         encode(v)?
     } catch { WireError.Truncated { .. } | WireError.BadTag { .. } | WireError.TooDeep { .. } | WireError.TooLong { .. } => Vec.new<u8>() }
 }
@@ -29,35 +29,35 @@ priv fn again(b: [u8]) -> Vec<u8> {
 priv fn refused(b: [u8]) -> bool { again(b).len() == 0u64 }
 
 /// Written by us and by the other side, and read back to the same bytes.
-priv fn agrees(v: Value, theirs: str) -> bool {
+priv fn agrees(v: pm_host.Value, theirs: str) -> bool {
     let want: Vec<u8> = hex(theirs)
     same(bytes_of(v), want) && same(again(want), want)
 }
 
-priv fn field(key: str, move value: Value) -> Field { Field { key: key.clone(), value: move value } }
+priv fn field(key: str, move value: pm_host.Value) -> pm_host.Field { pm_host.Field { key: key.clone(), value: move value } }
 
-priv fn text(s: str) -> Value { Value.Text(s.clone()) }
+priv fn text(s: str) -> pm_host.Value { pm_host.Value.Text(s.clone()) }
 
 // ---------- bytes made by the Java side (Wire.java of this commit's parent) ----------
 
 test "the same bytes as Java" {
-    assert agrees(Value.Null, "01")
-    assert agrees(Value.Bool(false), "02")
-    assert agrees(Value.Bool(true), "03")
-    assert agrees(Value.Number(-1.5), "04000000000000f8bf")
-    assert agrees(Value.Number(std.f64.from_bits(0x7ff8_0000_0000_0000u64)), "04000000000000f87f")
-    assert agrees(Value.Number(std.f64.from_bits(0x8000_0000_0000_0000u64)), "040000000000000080")
-    assert agrees(Value.Number(std.f64.MAX), "04ffffffffffffef7f")
+    assert agrees(pm_host.Value.Null, "01")
+    assert agrees(pm_host.Value.Bool(false), "02")
+    assert agrees(pm_host.Value.Bool(true), "03")
+    assert agrees(pm_host.Value.Number(-1.5), "04000000000000f8bf")
+    assert agrees(pm_host.Value.Number(std.f64.from_bits(0x7ff8_0000_0000_0000u64)), "04000000000000f87f")
+    assert agrees(pm_host.Value.Number(std.f64.from_bits(0x8000_0000_0000_0000u64)), "040000000000000080")
+    assert agrees(pm_host.Value.Number(std.f64.MAX), "04ffffffffffffef7f")
     assert agrees(text("hallo A\u{df} \u{1f600}"), "050e00000068616c6c6f2041c39f20f09f9880")
     assert agrees(text(""), "0500000000")
-    assert agrees(Value.List([Value.Bool(true), Value.Null, Value.Number(1.0)]), "0603000000030104000000000000f03f")
+    assert agrees(pm_host.Value.List([pm_host.Value.Bool(true), pm_host.Value.Null, pm_host.Value.Number(1.0)]), "0603000000030104000000000000f03f")
     assert agrees(
-        Value.Map([field("a", Value.List(Vec.new<Value>())), field("b\u{e9}", Value.Map(Vec.new<Field>()))]),
+        pm_host.Value.Map([field("a", pm_host.Value.List(Vec.new<pm_host.Value>())), field("b\u{e9}", pm_host.Value.Map(Vec.new<pm_host.Field>()))]),
         "0702000000010000006106000000000300000062c3a90700000000")
-    assert agrees(Value.Bytes([0u8, 1u8, 255u8, 127u8, 128u8]), "08050000000001ff7f80")
-    assert agrees(Value.Ints([0i32, 1i32, -1i32, -2147483648i32, 2147483647i32]), "09050000000000000001000000ffffffff00000080ffffff7f")
-    assert agrees(Value.List([Value.Number(2.0)]), "0601000000040000000000000040")
-    assert agrees(Value.Error { name: "Error".clone(), message: "no text".clone() }, "0a050000004572726f72070000006e6f2074657874")
+    assert agrees(pm_host.Value.Bytes([0u8, 1u8, 255u8, 127u8, 128u8]), "08050000000001ff7f80")
+    assert agrees(pm_host.Value.Ints([0i32, 1i32, -1i32, -2147483648i32, 2147483647i32]), "09050000000000000001000000ffffffff00000080ffffff7f")
+    assert agrees(pm_host.Value.List([pm_host.Value.Number(2.0)]), "0601000000040000000000000040")
+    assert agrees(pm_host.Value.Error { name: "Error".clone(), message: "no text".clone() }, "0a050000004572726f72070000006e6f2074657874")
 }
 
 // ---------- what `native/tests/wire.rs` and `ScriptTest.valuesComeBackAsTheyWent` hold ----------
@@ -65,9 +65,9 @@ test "the same bytes as Java" {
 test "a value comes back as it was" {
     let long: str = "".clone()
     for _ in 0u64..10000u64 { long.push("x") }
-    let v: Value = Value.List([
-        Value.Bool(true), Value.Number(1.5), text("\u{f8} \u{1f600}"),
-        Value.Map([field("a", Value.List(Vec.new<Value>()))]), Value.Text(move long),
+    let v: pm_host.Value = pm_host.Value.List([
+        pm_host.Value.Bool(true), pm_host.Value.Number(1.5), text("\u{f8} \u{1f600}"),
+        pm_host.Value.Map([field("a", pm_host.Value.List(Vec.new<pm_host.Value>()))]), pm_host.Value.Text(move long),
     ])
     let b: Vec<u8> = bytes_of(v)
     assert b.len() > 10000u64
@@ -112,8 +112,8 @@ test "nesting over 256 is refused" {
         deep.push_u32_le(1u32)
     }
     assert refused(deep)
-    let v: Value = Value.Null
-    for _ in 0u64..257u64 { v = Value.List([std.mem.replace(mut v, Value.Null)]) }
+    let v: pm_host.Value = pm_host.Value.Null
+    for _ in 0u64..257u64 { v = pm_host.Value.List([std.mem.replace(mut v, pm_host.Value.Null)]) }
     assert bytes_of(v).len() == 0u64
 }
 
@@ -140,44 +140,44 @@ priv fn some_text(mut d: Dice) -> str {
     }
 }
 
-priv fn some_value(mut d: Dice, depth: u64) -> Value {
+priv fn some_value(mut d: Dice, depth: u64) -> pm_host.Value {
     let kind: u64 = roll(mut d, if depth == 0u64 { 8u64 } else { 10u64 })
     let n: u64 = roll(mut d, 4u64)
     match kind {
-        0u64 => Value.Undefined,
-        1u64 => Value.Null,
-        2u64 => Value.Bool(n > 1u64),
+        0u64 => pm_host.Value.Undefined,
+        1u64 => pm_host.Value.Null,
+        2u64 => pm_host.Value.Bool(n > 1u64),
         // Any eight bytes are a number, NaNs with their own bits included.
-        3u64 => Value.Number(std.f64.from_bits(roll(mut d, 0xFFFF_FFFF_FFFF_FFFFu64))),
-        4u64 => Value.Text(some_text(mut d)),
+        3u64 => pm_host.Value.Number(std.f64.from_bits(roll(mut d, 0xFFFF_FFFF_FFFF_FFFFu64))),
+        4u64 => pm_host.Value.Text(some_text(mut d)),
         5u64 => {
             let b: Vec<u8> = Vec.new<u8>()
             for _ in 0u64..n { b.push(roll(mut d, 256u64).to_u8()) }
-            Value.Bytes(move b)
+            pm_host.Value.Bytes(move b)
         }
         6u64 => {
             let ints: Vec<i32> = Vec.new<i32>()
             for _ in 0u64..n { ints.push(roll(mut d, 0x1_0000_0000u64).to_u32().to_i32()) }
-            Value.Ints(move ints)
+            pm_host.Value.Ints(move ints)
         }
-        7u64 => Value.Error { name: some_text(mut d), message: some_text(mut d) },
+        7u64 => pm_host.Value.Error { name: some_text(mut d), message: some_text(mut d) },
         8u64 => {
-            let items: Vec<Value> = Vec.new<Value>()
+            let items: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
             for _ in 0u64..n { items.push(some_value(mut d, depth - 1u64)) }
-            Value.List(move items)
+            pm_host.Value.List(move items)
         }
         _ => {
-            let fields: Vec<Field> = Vec.new<Field>()
+            let fields: Vec<pm_host.Field> = Vec.new<pm_host.Field>()
             for _ in 0u64..n {
                 let key: str = some_text(mut d)
-                fields.push(Field { key: move key, value: some_value(mut d, depth - 1u64) })
+                fields.push(pm_host.Field { key: move key, value: some_value(mut d, depth - 1u64) })
             }
-            Value.Map(move fields)
+            pm_host.Value.Map(move fields)
         }
     }
 }
 
-priv fn kind_of(v: Value) -> u64 {
+priv fn kind_of(v: pm_host.Value) -> u64 {
     match v {
         .Undefined => 0u64,
         .Null => 1u64,
@@ -196,7 +196,7 @@ test "any value comes back as it was" {
     let d = Dice { state: 0x9E37_79B9_7F4A_7C15u64 }
     let seen: u64 = 0u64
     for _ in 0u64..5000u64 {
-        let v: Value = some_value(mut d, 4u64)
+        let v: pm_host.Value = some_value(mut d, 4u64)
         seen = seen | (1u64 << kind_of(v))
         let sent: Vec<u8> = bytes_of(v)
         assert sent.len() > 0u64

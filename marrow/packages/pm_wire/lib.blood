@@ -6,38 +6,13 @@ namespace pm_wire
 //   8 bytes u32 len, bytes; 9 Int32Array u32 n, i32*; 10 error string name, string message.
 // 0 undefined, 1 null, 2 false and 3 true have no body. A string's "string" is u32 len, utf8, without a tag.
 
-/// As deep as lists and maps may be in one another; more would run out of stack, and end the game.
-pub const DEEPEST: u64 = 256u64
-
-/// A value that crosses between the game and a script.
-pub enum Value {
-    Undefined,
-    Null,
-    Bool(bool),
-    Number(f64),
-    Text(str),
-    List(Vec<Value>),
-    /// In the order they were written; a key may be there twice, as both sides allow.
-    Map(Vec<Field>),
-    Bytes(Vec<u8>),
-    Ints(Vec<i32>),
-    /// What the receiving script throws.
-    Error { name: str, message: str },
-}
-
-/// One entry of a map.
-pub struct Field {
-    pub key: str
-    pub value: Value
-}
-
 /// Why bytes could not be read, or a value not written.
 @derive(Copy)
 pub enum WireError {
     /// The bytes end in the middle of a value; `at` is where more were wanted.
     Truncated { at: u64 },
     BadTag { at: u64, tag: u8 },
-    /// Nested over `DEEPEST`.
+    /// Nested over `pm_host.DEEPEST`.
     TooDeep { at: u64 },
     /// A length that does not fit the four bytes of the format.
     TooLong { at: u64 },
@@ -56,8 +31,8 @@ priv fn put_text(mut out: Vec<u8>, s: str) fails { WireError } {
     for b in bytes { out.push(b) }
 }
 
-priv fn put_at(mut out: Vec<u8>, v: Value, depth: u64) fails { WireError } {
-    if depth > DEEPEST { fail .TooDeep { at: out.len() } }
+priv fn put_at(mut out: Vec<u8>, v: pm_host.Value, depth: u64) fails { WireError } {
+    if depth > pm_host.DEEPEST { fail .TooDeep { at: out.len() } }
     match v {
         .Undefined => out.push(0u8),
         .Null => out.push(1u8),
@@ -102,11 +77,11 @@ priv fn put_at(mut out: Vec<u8>, v: Value, depth: u64) fails { WireError } {
 }
 
 /// Appends one value. On failure `out` holds a part of it.
-pub fn encode_into(mut out: Vec<u8>, v: Value) fails { WireError } {
+pub fn encode_into(mut out: Vec<u8>, v: pm_host.Value) fails { WireError } {
     put_at(mut out, v, 0u64)?
 }
 
-pub fn encode(v: Value) -> Vec<u8> fails { WireError } {
+pub fn encode(v: pm_host.Value) -> Vec<u8> fails { WireError } {
     let out: Vec<u8> = Vec.new<u8>()
     put_at(mut out, v, 0u64)?
     out
@@ -146,40 +121,40 @@ priv fn take_text(b: [u8], mut at: u64) -> str fails { WireError } {
     s
 }
 
-priv fn take_value(b: [u8], mut at: u64, depth: u64) -> Value fails { WireError } {
-    if depth > DEEPEST { fail .TooDeep { at: at } }
+priv fn take_value(b: [u8], mut at: u64, depth: u64) -> pm_host.Value fails { WireError } {
+    if depth > pm_host.DEEPEST { fail .TooDeep { at: at } }
     let start: u64 = at
     let tag: u8 = take_u8(b, mut at)?
     match tag {
-        0u8 => Value.Undefined,
-        1u8 => Value.Null,
-        2u8 => Value.Bool(false),
-        3u8 => Value.Bool(true),
-        4u8 => Value.Number(std.f64.from_bits(take_le(b, mut at, 8u64)?)),
-        5u8 => Value.Text(take_text(b, mut at)?),
+        0u8 => pm_host.Value.Undefined,
+        1u8 => pm_host.Value.Null,
+        2u8 => pm_host.Value.Bool(false),
+        3u8 => pm_host.Value.Bool(true),
+        4u8 => pm_host.Value.Number(std.f64.from_bits(take_le(b, mut at, 8u64)?)),
+        5u8 => pm_host.Value.Text(take_text(b, mut at)?),
         6u8 => {
             let n: u64 = take_count(b, mut at)?
             // A count is not trusted to size anything: every item takes at least one byte.
-            let items: Vec<Value> = Vec.new<Value>()
+            let items: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
             for _ in 0u64..n { items.push(take_value(b, mut at, depth + 1u64)?) }
-            Value.List(move items)
+            pm_host.Value.List(move items)
         }
         7u8 => {
             let n: u64 = take_count(b, mut at)?
-            let fields: Vec<Field> = Vec.new<Field>()
+            let fields: Vec<pm_host.Field> = Vec.new<pm_host.Field>()
             for _ in 0u64..n {
                 let key: str = take_text(b, mut at)?
-                let value: Value = take_value(b, mut at, depth + 1u64)?
-                fields.push(Field { key: move key, value: move value })
+                let value: pm_host.Value = take_value(b, mut at, depth + 1u64)?
+                fields.push(pm_host.Field { key: move key, value: move value })
             }
-            Value.Map(move fields)
+            pm_host.Value.Map(move fields)
         }
         8u8 => {
             let n: u64 = take_count(b, mut at)?
             need(b, at, n)?
             let out: Vec<u8> = b[at..at + n].to_vec()
             at = at + n
-            Value.Bytes(move out)
+            pm_host.Value.Bytes(move out)
         }
         9u8 => {
             let n: u64 = take_count(b, mut at)?
@@ -187,28 +162,28 @@ priv fn take_value(b: [u8], mut at: u64, depth: u64) -> Value fails { WireError 
             need(b, at, n * 4u64)?
             let ints: Vec<i32> = Vec.with_capacity<i32>(n)
             for _ in 0u64..n { ints.push(take_le(b, mut at, 4u64)?.to_u32().to_i32()) }
-            Value.Ints(move ints)
+            pm_host.Value.Ints(move ints)
         }
         10u8 => {
             let name: str = take_text(b, mut at)?
             let message: str = take_text(b, mut at)?
-            Value.Error { name: move name, message: move message }
+            pm_host.Value.Error { name: move name, message: move message }
         }
         _ => fail .BadTag { at: start, tag: tag },
     }
 }
 
 /// The first value in `b`; what follows it is not looked at, as on the other sides.
-pub fn decode(b: [u8]) -> Value fails { WireError } {
+pub fn decode(b: [u8]) -> pm_host.Value fails { WireError } {
     let at: u64 = 0u64
     take_value(b, mut at, 0u64)?
 }
 
 /// The arguments of a host call: u32 n, then n values.
-pub fn decode_args(b: [u8]) -> Vec<Value> fails { WireError } {
+pub fn decode_args(b: [u8]) -> Vec<pm_host.Value> fails { WireError } {
     let at: u64 = 0u64
     let n: u64 = take_count(b, mut at)?
-    let args: Vec<Value> = Vec.new<Value>()
+    let args: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
     for _ in 0u64..n { args.push(take_value(b, mut at, 0u64)?) }
     args
 }

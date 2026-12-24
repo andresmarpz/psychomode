@@ -1,0 +1,39 @@
+namespace pm_host
+
+/// Runs what is due and answers each call with its first argument's line number, as a mod's loop does.
+priv fn drive() -> u64 needs { Engine } {
+    let step: Step = Engine.pump(false, 1000u64)
+    let calls: u64 = 0u64
+    loop {
+        match step {
+            .Done { .. } => break,
+            .Call { .. } => {
+                calls += 1u64
+                step = Engine.answer(Answer.Done(Value.Null))
+            }
+            .Text { .. } => step = Engine.answer_text("text"),
+            .Cancel { .. } | .Log { .. } | .Exit { .. } => step = Engine.resume(),
+        }
+    }
+    calls
+}
+
+/// One hook of a mod: the state it keeps comes in as a parameter, which is what a layer may borrow.
+priv fn hook(state: std.sync.Mutex<Script>) -> u64 {
+    provide { Engine.Scripted(state) } {
+        drive()
+    }
+}
+
+test "a scripted engine keeps its steps from one use to the next" {
+    let script = Script.new()
+    // The next one last.
+    script.steps.push(Step.Log { script: 1u64, level: 0u32, text: "hello".clone() })
+    script.steps.push(Step.Call { script: 1u64, function: 0u32, call: 0u64, args: Vec.new<Value>() })
+    let state = std.sync.Mutex.new(move script)
+    assert hook(state) == 1u64
+    assert hook(state) == 0u64
+    let left = std.sync.Mutex.into_inner(move state)
+    assert left.asked.len() == 4u64
+    assert left.asked[0u64] == "pump" && left.asked[1u64] == "answer done" && left.asked[2u64] == "resume"
+}

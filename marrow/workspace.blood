@@ -1,5 +1,6 @@
 Workspace {
     members: [
+        "packages/pm_host",
         "packages/pm_wire",
         "packages/pm_engine",
         "packages/pm_nav",

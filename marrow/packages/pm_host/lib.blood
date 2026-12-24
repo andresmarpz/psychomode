@@ -1,0 +1,171 @@
+namespace pm_host
+
+// What a mod knows of a script engine: `Engine`, the values that cross it and the steps it takes. No native code here
+// and nothing of the game. A layer makes an engine of it: `pm_engine.Engine.Rust` is one, `Engine.Scripted` below
+// stands in for one in tests.
+//
+// An engine never calls into the mod. `pump` and `stop` return a `Step`; while it is not `Done`, the engine asks
+// something and waits for the reply, which gives the next step:
+//
+//     let step: pm_host.Step = pm_host.Engine.pump(false, 4000u64)
+//     loop {
+//         match step {
+//             .Done { value } => break,
+//             .Call { script, function, call, args } => step = pm_host.Engine.answer(..),
+//             .Text { script, object } => step = pm_host.Engine.answer_text(..),
+//             .Cancel { call } => step = pm_host.Engine.resume(),
+//             .Log { script, level, text } => step = pm_host.Engine.resume(),
+//             .Exit { script, ok, value } => step = pm_host.Engine.resume(),
+//         }
+//     }
+//
+// Every step is replied to once. Before the reply the mod may use the engine in any way, `pump` and `stop` with their
+// own steps to the end included.
+
+// ---------- values ----------
+
+/// As deep as lists and maps may be in one another; more would run out of stack, and end the game.
+pub const DEEPEST: u64 = 256u64
+
+/// A value that crosses between the game and a script.
+pub enum Value {
+    Undefined,
+    Null,
+    Bool(bool),
+    Number(f64),
+    Text(str),
+    List(Vec<Value>),
+    /// In the order they were written; a key may be there twice.
+    Map(Vec<Field>),
+    Bytes(Vec<u8>),
+    Ints(Vec<i32>),
+    /// What the receiving script throws.
+    Error { name: str, message: str },
+}
+
+/// One entry of a map.
+pub struct Field {
+    pub key: str
+    pub value: Value
+}
+
+// ---------- what the engine asks ----------
+
+pub enum Step {
+    /// The command is through: what it gave.
+    Done { value: u64 },
+    /// Runs host function `function`; `call` is not 0 for an asynchronous one. Reply with `answer`.
+    Call { script: u64, function: u32, call: u64, args: Vec<Value> },
+    /// The text of one of the game's objects. Reply with `answer_text`.
+    Text { script: u64, object: u64 },
+    /// Nobody waits for this call any more. This and those below are replied to with `resume`.
+    Cancel { call: u64 },
+    /// A line a script logged; level 0 log, 1 warn, 2 error.
+    Log { script: u64, level: u32, text: str },
+    /// A script ended, with its value, or with what went wrong.
+    Exit { script: u64, ok: bool, value: Value },
+}
+
+/// What a host function gives.
+pub enum Answer {
+    Done(Value),
+    /// The call is asynchronous and goes on; `resolve` ends it.
+    Pending,
+}
+
+// ---------- the engine ----------
+
+pub enum LoadError {
+    /// There is no engine to be had; `why` is for the player.
+    Unavailable { why: str },
+    /// `load` was done before.
+    Twice,
+}
+
+/// A value that can't be given to the engine.
+@derive(Copy)
+pub enum ValueError {
+    /// Nested over `DEEPEST`.
+    TooDeep,
+    TooLong,
+}
+
+pub service Engine {
+    /// Once, before all else. `functions` has a line `s path` (answered at once) or `a path` (asynchronous) for each
+    /// host function, whose id in `Step.Call` is its line; `scripts` is the scripts folder.
+    fn load(functions: str, scripts: str) fails { LoadError };
+    /// Starts a script and returns its id, or 0 before `load`. Compile errors arrive as its exit.
+    fn start(name: str, code: str, args: Value) -> u64 fails { ValueError };
+    /// Stops a script. The engine may tell of calls of it that nobody waits for any more, so this is a `Step` too.
+    fn stop(script: u64) -> Step;
+    fn pause(script: u64, paused: bool);
+    /// Runs what is due after a tick or in a frame, for at most about `budget_us`, the time the mod takes to reply
+    /// included. `Done` has how many scripts are alive.
+    fn pump(frame: bool, budget_us: u64) -> Step;
+    /// Replies to a `Call`.
+    fn answer(answer: Answer) -> Step;
+    /// Replies to a `Text`.
+    fn answer_text(text: str) -> Step;
+    /// Replies to a `Cancel`, `Log` or `Exit`. A `Call` replied to like this gets an error, a `Text` is empty.
+    fn resume() -> Step;
+    /// Ends what a loop over steps left open, as one that trapped half way did. Does nothing when nothing is open, so
+    /// a mod can call it first thing in a tick.
+    fn abandon();
+    /// Ends an asynchronous call with a value, or with `Value.Error`, which the script's call then throws.
+    fn resolve(call: u64, value: Value);
+    /// Whether any script waits for events of this type.
+    fn wants(name: str) -> bool;
+    /// An event for one script, or for all when `script` is 0. Returns how many listen for it.
+    fn event(script: u64, name: str, value: Value) -> u32 fails { ValueError };
+}
+
+// ---------- for tests ----------
+
+/// What an `Engine.Scripted` gives and what it was asked.
+pub struct Script {
+    /// The steps it has yet to take, the next one last. With none left a command is `Done` with 0.
+    pub steps: Vec<Step>
+    /// One line for each use: the operation and its numbers or text.
+    pub asked: Vec<str>
+}
+
+pub fn Script.new() -> Script { Script { steps: Vec.new<Step>(), asked: Vec.new<str>() } }
+
+/// Notes what was asked, and takes the next step.
+priv fn take(state: std.sync.Mutex<Script>, what: str) -> Step {
+    std.sync.Mutex.with(state) { mut s =>
+        s.asked.push(what.clone())
+        s.steps.pop() ?? Step.Done { value: 0u64 }
+    }
+}
+
+priv fn note(state: std.sync.Mutex<Script>, what: str) {
+    std.sync.Mutex.with(state) { mut s => s.asked.push(what.clone()) }
+}
+
+/// Stands in for an engine: it takes the steps a test put into `state`, and runs no code.
+pub layer Engine.Scripted(state: std.sync.Mutex<Script>): Engine {
+    fn load(functions: str, scripts: str) { note(state, "load") }
+    fn start(name: str, code: str, args: Value) -> u64 {
+        note(state, "start ${name}")
+        1u64
+    }
+    fn stop(script: u64) -> Step { take(state, "stop ${script}") }
+    fn pause(script: u64, paused: bool) { note(state, "pause ${script}") }
+    fn pump(frame: bool, budget_us: u64) -> Step { take(state, "pump") }
+    fn answer(answer: Answer) -> Step {
+        take(state, match answer { .Done(_) => "answer done", .Pending => "answer pending" })
+    }
+    fn answer_text(text: str) -> Step { take(state, "answer_text ${text}") }
+    fn resume() -> Step { take(state, "resume") }
+    fn abandon() { note(state, "abandon") }
+    fn resolve(call: u64, value: Value) { note(state, "resolve ${call}") }
+    fn wants(name: str) -> bool {
+        note(state, "wants ${name}")
+        false
+    }
+    fn event(script: u64, name: str, value: Value) -> u32 {
+        note(state, "event ${name}")
+        0u32
+    }
+}

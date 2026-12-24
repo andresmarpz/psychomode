@@ -4,26 +4,10 @@ namespace pm_engine
 // is for the client thread only.
 //
 // The engine runs on a thread of its own (`c/pm_glue.c`) and the mod's thread takes turns with it: no Blood code runs
-// in a callback. `pump` and `stop` return a `Step`. While it is not `Done`, the engine asks something and waits for
-// the reply, which gives the next step:
-//
-//     let step: pm_engine.Step = pm_engine.pump(false, 4000u64)
-//     loop {
-//         match step {
-//             .Done { value } => break,
-//             .Call { script, function, call, args } => step = pm_engine.answer(..),
-//             .Text { script, object } => step = pm_engine.answer_text(..),
-//             .Cancel { call } => step = pm_engine.resume(),
-//             .Log { script, level, text } => step = pm_engine.resume(),
-//             .Exit { script, ok, value } => step = pm_engine.resume(),
-//         }
-//     }
-//
-// Every step is replied to once. Before the reply the mod may do anything here, `pump` and `stop` with their own steps
-// to the end included: the engine takes it as done from inside the callback, as the Java host does it.
+// in a callback. A mod uses it as `pm_host.Engine`, through the layer `Engine.Rust` at the end; `pm_host` says what a
+// `Step` is and how it is replied to. The functions here are that layer's.
 //
 // A function here needs `pm_engine.Native`, which only a root can provide.
-
 /// The version of the library's ABI that this package speaks.
 pub const ABI: u32 = 4u32
 
@@ -88,13 +72,13 @@ pub fn init(functions: str, scripts: str) needs { Native } fails { StartError } 
 // ---------- to the engine ----------
 
 /// Starts a script and returns its id, or 0 before `init`. Compile errors arrive as its exit.
-pub fn start(name: str, code: str, args: pm_wire.Value) -> u64 needs { Native } fails { pm_wire.WireError } {
+pub fn start(name: str, code: str, args: pm_host.Value) -> u64 needs { Native } fails { pm_wire.WireError } {
     let bytes: Vec<u8> = pm_wire.encode(args)?
     Native.start(name, code, bytes)
 }
 
 /// Stops a script. The engine may tell of calls of it that nobody waits for any more, so this is a `Step` too.
-pub fn stop(script: u64) -> Step needs { Native } {
+pub fn stop(script: u64) -> pm_host.Step needs { Native } {
     step(Native.stop(script))
 }
 
@@ -104,12 +88,12 @@ pub fn pause(script: u64, paused: bool) needs { Native } {
 
 /// Runs what is due after a tick or in a frame, for at most about `budget_us`, the time the mod takes to reply
 /// included. `Done` has how many scripts are alive.
-pub fn pump(frame: bool, budget_us: u64) -> Step needs { Native } {
+pub fn pump(frame: bool, budget_us: u64) -> pm_host.Step needs { Native } {
     step(Native.pump(if frame { 1u32 } else { 0u32 }, budget_us))
 }
 
 /// The bytes of a value, or of an error that says why it has none: the script waits for an answer all the same.
-priv fn sendable(value: pm_wire.Value) -> Vec<u8> {
+priv fn sendable(value: pm_host.Value) -> Vec<u8> {
     try {
         pm_wire.encode(value)?
     } catch {
@@ -134,8 +118,8 @@ priv fn put_text(mut out: Vec<u8>, s: str) {
     for b in bytes { out.push(b) }
 }
 
-/// Ends an asynchronous call with a value, or with `pm_wire.Value.Error`, which the script's call then throws.
-pub fn resolve(call: u64, value: pm_wire.Value) needs { Native } {
+/// Ends an asynchronous call with a value, or with `pm_host.Value.Error`, which the script's call then throws.
+pub fn resolve(call: u64, value: pm_host.Value) needs { Native } {
     let bytes: Vec<u8> = sendable(value)
     Native.resolve(call, bytes)
 }
@@ -146,7 +130,7 @@ pub fn wants(name: str) -> bool needs { Native } {
 }
 
 /// An event for one script, or for all when `script` is 0. Returns how many listen for it.
-pub fn event(script: u64, name: str, value: pm_wire.Value) -> u32 needs { Native } fails { pm_wire.WireError } {
+pub fn event(script: u64, name: str, value: pm_host.Value) -> u32 needs { Native } fails { pm_wire.WireError } {
     let bytes: Vec<u8> = pm_wire.encode(value)?
     Native.event(script, name, bytes)
 }
@@ -164,30 +148,8 @@ pub fn check(dir: str, name: str, code: str, args: str) -> Option<str> needs { N
 
 // ---------- what the engine asks ----------
 
-pub enum Step {
-    /// The command is through: what it gave.
-    Done { value: u64 },
-    /// Runs host function `function`; `call` is not 0 for an asynchronous one. Reply with `answer`.
-    Call { script: u64, function: u32, call: u64, args: Vec<pm_wire.Value> },
-    /// The text of one of the game's objects. Reply with `answer_text`.
-    Text { script: u64, object: u64 },
-    /// Nobody waits for this call any more. This and those below are replied to with `resume`.
-    Cancel { call: u64 },
-    /// A line a script logged; level 0 log, 1 warn, 2 error.
-    Log { script: u64, level: u32, text: str },
-    /// A script ended, with its value, or with what went wrong.
-    Exit { script: u64, ok: bool, value: pm_wire.Value },
-}
-
-/// What a host function gives.
-pub enum Answer {
-    Done(pm_wire.Value),
-    /// The call is asynchronous and goes on; `resolve` ends it.
-    Pending,
-}
-
 /// Replies to a `Call`.
-pub fn answer(answer: Answer) -> Step needs { Native } {
+pub fn answer(answer: pm_host.Answer) -> pm_host.Step needs { Native } {
     match answer {
         .Pending => step(Native.reply(2u32, Vec.new<u8>())),
         .Done(value) => {
@@ -198,12 +160,12 @@ pub fn answer(answer: Answer) -> Step needs { Native } {
 }
 
 /// Replies to a `Text`.
-pub fn answer_text(text: str) -> Step needs { Native } {
+pub fn answer_text(text: str) -> pm_host.Step needs { Native } {
     step(Native.reply(1u32, text))
 }
 
 /// Replies to a `Cancel`, `Log` or `Exit`. A `Call` replied to like this gets an error, a `Text` is empty.
-pub fn resume() -> Step needs { Native } {
+pub fn resume() -> pm_host.Step needs { Native } {
     step(Native.reply(0u32, Vec.new<u8>()))
 }
 
@@ -216,9 +178,9 @@ pub fn abandon() needs { Native } {
     }
 }
 
-priv fn step(asked: u32) -> Step needs { Native } {
+priv fn step(asked: u32) -> pm_host.Step needs { Native } {
     loop (kind: u32 = asked) {
-        if kind == 0u32 { break Step.Done { value: Native.returned() } }
+        if kind == 0u32 { break pm_host.Step.Done { value: Native.returned() } }
         let script: u64 = 0u64
         let id: u64 = 0u64
         let call: u64 = 0u64
@@ -227,22 +189,22 @@ priv fn step(asked: u32) -> Step needs { Native } {
         Native.request(mut script, mut id, mut call, mut level, mut len)
         let data: Vec<u8> = Vec.filled(len, 0u8)
         Native.request_data(mut data)
-        if kind == 2u32 { break Step.Text { script: script, object: id } }
-        if kind == 3u32 { break Step.Cancel { call: call } }
+        if kind == 2u32 { break pm_host.Step.Text { script: script, object: id } }
+        if kind == 3u32 { break pm_host.Step.Cancel { call: call } }
         if kind == 4u32 {
-            break Step.Log { script: script, level: level, text: std.text.from_utf8_lossy(data) }
+            break pm_host.Step.Log { script: script, level: level, text: std.text.from_utf8_lossy(data) }
         }
         if kind == 5u32 {
-            let value: pm_wire.Value = try {
+            let value: pm_host.Value = try {
                 pm_wire.decode(data)?
             } catch {
                 pm_wire.WireError.Truncated { .. } | pm_wire.WireError.BadTag { .. } | pm_wire.WireError.TooDeep { .. }
                     | pm_wire.WireError.TooLong { .. } =>
-                    pm_wire.Value.Error { name: "Error".clone(), message: "the engine sent a malformed value".clone() },
+                    pm_host.Value.Error { name: "Error".clone(), message: "the engine sent a malformed value".clone() },
             }
-            break Step.Exit { script: script, ok: level != 0u32, value: move value }
+            break pm_host.Step.Exit { script: script, ok: level != 0u32, value: move value }
         }
-        let args: Option<Vec<pm_wire.Value>> = try {
+        let args: Option<Vec<pm_host.Value>> = try {
             .Some(pm_wire.decode_args(data)?)
         } catch {
             pm_wire.WireError.Truncated { .. } | pm_wire.WireError.BadTag { .. } | pm_wire.WireError.TooDeep { .. }
@@ -250,6 +212,60 @@ priv fn step(asked: u32) -> Step needs { Native } {
         }
         // As the Java host does: the script gets the error, and no function runs.
         let .Some(given) = move args else { continue(Native.reply(1u32, refusal("the arguments can't be read"))) }
-        break Step.Call { script: script, function: id.to_u32(), call: call, args: move given }
+        break pm_host.Step.Call { script: script, function: id.to_u32(), call: call, args: move given }
+    }
+}
+
+// ---------- as `pm_host.Engine` ----------
+
+priv fn unavailable(why: str) -> pm_host.LoadError { pm_host.LoadError.Unavailable { why: why.clone() } }
+
+/// What can't be written for the engine, as `pm_host` names it. `encode` fails in no other way than these two.
+priv fn unsendable(why: pm_wire.WireError) -> pm_host.ValueError {
+    match why {
+        .TooDeep { .. } => pm_host.ValueError.TooDeep,
+        .TooLong { .. } | .Truncated { .. } | .BadTag { .. } => pm_host.ValueError.TooLong,
+    }
+}
+
+/// This engine behind the service a mod knows, loaded from the file `library`.
+pub layer Engine.Rust(library: str): pm_host.Engine needs { Native } {
+    fn load(functions: str, scripts: str) fails { pm_host.LoadError } {
+        try {
+            pm_engine.load(library)?
+        } catch {
+            pm_engine.LoadError.NoLibrary => fail unavailable("there is no engine library at ${library}"),
+            pm_engine.LoadError.NoFunction => fail unavailable("${library} is not the engine library"),
+            pm_engine.LoadError.WrongAbi { found } => fail unavailable("${library} speaks version ${found}, not ${ABI}"),
+        }
+        try {
+            pm_engine.init(functions, scripts)?
+        } catch {
+            pm_engine.StartError.Twice => fail pm_host.LoadError.Twice,
+            pm_engine.StartError.NotLoaded | pm_engine.StartError.Failed => fail unavailable("the engine did not start"),
+        }
+    }
+    fn start(name: str, code: str, args: pm_host.Value) -> u64 fails { pm_host.ValueError } {
+        try {
+            pm_engine.start(name, code, args)?
+        } catch {
+            e => fail unsendable(e),
+        }
+    }
+    fn stop(script: u64) -> pm_host.Step { pm_engine.stop(script) }
+    fn pause(script: u64, paused: bool) { pm_engine.pause(script, paused) }
+    fn pump(frame: bool, budget_us: u64) -> pm_host.Step { pm_engine.pump(frame, budget_us) }
+    fn answer(answer: pm_host.Answer) -> pm_host.Step { pm_engine.answer(answer) }
+    fn answer_text(text: str) -> pm_host.Step { pm_engine.answer_text(text) }
+    fn resume() -> pm_host.Step { pm_engine.resume() }
+    fn abandon() { pm_engine.abandon() }
+    fn resolve(call: u64, value: pm_host.Value) { pm_engine.resolve(call, value) }
+    fn wants(name: str) -> bool { pm_engine.wants(name) }
+    fn event(script: u64, name: str, value: pm_host.Value) -> u32 fails { pm_host.ValueError } {
+        try {
+            pm_engine.event(script, name, value)?
+        } catch {
+            e => fail unsendable(e),
+        }
     }
 }
