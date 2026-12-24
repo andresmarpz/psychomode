@@ -1,0 +1,72 @@
+/// Reads block models and textures from the player's own Minecraft jar. Nothing of them is kept or shipped here.
+namespace render.assets
+
+pub enum Error {
+    /// Not a zip, or a damaged one.
+    Zip
+    /// The jar has no such file.
+    Missing { path: str }
+    /// A model that is no JSON, or a texture that is no PNG.
+    Damaged { path: str }
+}
+
+pub struct Model {
+    pub parent: Option<str>
+    /// Texture names by the name of the slot; a value may be another slot, as `#side`.
+    pub textures: Vec<(str, str)>
+}
+
+pub fn open(jar: [u8]) -> zip.Archive fails { Error } {
+    // A Minecraft jar has more files than the package allows by itself.
+    zip.Archive.from_bytes_with(jar, zip.Options { max_entries: 262_144, max_inflated_bytes: 1_073_741_824 }) catch { _ => fail Error.Zip }
+}
+
+priv fn bytes(jar: zip.Archive, path: str) -> Vec<u8> fails { Error } {
+    if jar.find(path) is .None { fail Error.Missing { path: path.clone() } }
+    jar.bytes(path, zip.Options {}) catch { _ => fail Error.Damaged { path: path.clone() } }
+}
+
+/// `minecraft:block/stone` and `block/stone` are one name.
+priv fn bare(name: str) -> view str {
+    if name.starts_with("minecraft:") { name[10..] } else { name }
+}
+
+priv fn parse_model(json: [u8]) -> Model fails { std.json.Bad } {
+    let root = std.json.Cursor.new(json)
+    let parent = root.opt_str("parent")?
+    let textures: Vec<(str, str)> = []
+    if root.opt_field("textures")? is .Some(slots) {
+        let at = slots
+        while at.next_field()? is .Some(f) {
+            // Newer models may hold an object with settings in place of the name.
+            let name = match f.value.kind()? {
+                .Object => f.value.field("sprite")?.as_str()?
+                _ => f.value.as_str()?
+            }
+            textures.push((f.key_str()?, move name))
+        }
+    }
+    Model { parent: move parent, textures: move textures }
+}
+
+/// The model of that name, such as `block/furnace`, without what it takes from its parent.
+pub fn model(jar: zip.Archive, name: str) -> Model fails { Error } {
+    let path = "assets/minecraft/models/${bare(name)}.json"
+    let json = bytes(jar, path)?
+    parse_model(json) catch { _ => fail Error.Damaged { path: path.clone() } }
+}
+
+/// The texture of that name, such as `block/furnace_front`.
+pub fn texture(jar: zip.Archive, name: str) -> render.raster.Texture fails { Error } {
+    let path = "assets/minecraft/textures/${bare(name)}.png"
+    let png = bytes(jar, path)?
+    let picture = image.decode(png, image.Caps {}) catch { _ => fail Error.Damaged { path: path.clone() } }
+    texture_of(picture)
+}
+
+pub fn texture_of(picture: image.Image) -> render.raster.Texture {
+    let n = picture.w.to_u64() * picture.h.to_u64()
+    let texels: Vec<u32> = Vec.with_capacity(n)
+    for i in 0..n { texels.push(std.bytes.load_u32_le(picture.pixels, i * 4)) }
+    render.raster.Texture { w: picture.w.to_u64(), h: picture.h.to_u64(), texels: move texels }
+}

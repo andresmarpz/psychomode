@@ -33,7 +33,8 @@ pub fn bits_for(n: u64) -> u64 {
     bits
 }
 
-/// Unpacks `count` states of `bits` bits each. They are packed without gaps, so one may begin in a long and end in the next.
+/// Unpacks `count` states of `bits` bits each. They are packed without gaps, so one may begin in a long and end in
+/// the next.
 pub fn unpack(longs: [u64], bits: u64, count: u64) -> Vec<u32> fails { Error } {
     let need = (count * bits + 63) / 64
     if longs.len() < need { fail Error.Missing { what: "block states" } }

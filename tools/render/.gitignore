@@ -7,3 +7,7 @@
 *.o
 *.obj
 /render
+# Pictures, schematics and jars of the player: never committed.
+*.png
+*.litematic
+*.jar

@@ -1,0 +1,122 @@
+/// An invented landscape with invented textures, to measure the drawing with.
+namespace render.bench
+
+const SIDE: u64 = 110
+
+/// Spreads the bits of a number, so that neighbours look unrelated. The same on every run.
+@overflow(wrap)
+priv fn mix(x: u64) -> u64 {
+    let a = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9
+    let b = (a ^ (a >> 27)) * 0x94d049bb133111eb
+    b ^ (b >> 31)
+}
+
+/// Eight textures of 16 x 16, each a colour with grain.
+pub fn textures() -> Vec<render.raster.Texture> {
+    let tints: [u32; 8] = [0x4c9a5b, 0x4a6a8c, 0x8a8a8a, 0x3a62a8, 0x6fb0d0, 0x50c0e0, 0x3f7fbf, 0x9a7a5a]
+    let out: Vec<render.raster.Texture> = []
+    for t in 0u64..8 {
+        let texels: Vec<u32> = []
+        for i in 0u64..256 {
+            let grain = (mix(t * 256 + i) % 72).to_u32() + 184
+            let c = tints[t]
+            let r = ((c & 255) * grain) >> 8
+            let g = (((c >> 8) & 255) * grain) >> 8
+            let b = (((c >> 16) & 255) * grain) >> 8
+            texels.push(0xff000000 | r | g << 8 | b << 16)
+        }
+        out.push(render.raster.Texture { w: 16, h: 16, texels: move texels })
+    }
+    out
+}
+
+priv fn height(x: u64, z: u64) -> i64 {
+    let hills = (x.to_f32() * 0.11).sin() * 4.0 + (z.to_f32() * 0.13).cos() * 4.0 + 9.0
+    let house = if mix(x / 7 * 1000 + z / 7) % 5 == 0 && x % 7 > 1 && z % 7 > 1 { 5 } else { 0 }
+    hills.to_i64() + house
+}
+
+pub fn face(a: math.Vec3, right: math.Vec3, up: math.Vec3, texture: u64, light: u32) -> render.raster.Quad {
+    let b = a.add(right)
+    render.raster.Quad {
+        corners: [
+            render.raster.Corner { at: a, u: 0.0, v: 1.0 }
+            render.raster.Corner { at: b, u: 1.0, v: 1.0 }
+            render.raster.Corner { at: b.add(up), u: 1.0, v: 0.0 }
+            render.raster.Corner { at: a.add(up), u: 0.0, v: 0.0 }
+        ]
+        texture
+        light
+    }
+}
+
+/// Every face of the landscape that the air touches, one quad for each side of a block: `limit` of them at most.
+pub fn landscape(limit: u64) -> Vec<render.raster.Quad> {
+    let out: Vec<render.raster.Quad> = []
+    let one: f32 = 1.0
+    let x1 = math.Vec3.new(one, 0.0, 0.0)
+    let y1 = math.Vec3.new(0.0, one, 0.0)
+    let z1 = math.Vec3.new(0.0, 0.0, one)
+    for z in 0..SIDE {
+        for x in 0..SIDE {
+            let h = height(x, z)
+            let at = math.Vec3.new(x.to_f32(), h.to_f32(), z.to_f32())
+            let kind = mix(x * 7919 + z) % 8
+            out.push(face(at.add(z1), x1, z1.neg(), kind, 256))
+            let north = if z == 0 { 0 } else { height(x, z - 1) }
+            let south = height(x, z + 1)
+            let west = if x == 0 { 0 } else { height(x - 1, z) }
+            let east = height(x + 1, z)
+            for y in 0..h {
+                let foot = math.Vec3.new(x.to_f32(), y.to_f32(), z.to_f32())
+                let wall = mix(kind + y.to_u64()) % 8
+                if y >= south { out.push(face(foot.add(z1), x1, y1, wall, 204)) }
+                if y >= north { out.push(face(foot.add(x1), x1.neg(), y1, wall, 204)) }
+                if y >= east { out.push(face(foot.add(x1).add(z1), z1.neg(), y1, wall, 153)) }
+                if y >= west { out.push(face(foot, z1, y1, wall, 153)) }
+            }
+        }
+    }
+    out.truncate(limit)
+    out
+}
+
+pub fn camera(w: u64, h: u64) -> math.Mat4 {
+    let view_of = math.Mat4.look_at_rh(math.Vec3.new(-6.0, 38.0, -6.0), math.Vec3.new(44.0, 6.0, 44.0), math.Vec3.new(0.0, 1.0, 0.0))
+    math.Mat4.perspective_rh_zo(0.87, w.to_f32() / h.to_f32(), 0.05, 400.0).mul(view_of)
+}
+
+pub fn ms(ns: u64) -> str {
+    "${ns / 1_000_000}.${ns / 100_000 % 10} ms"
+}
+
+/// Draws `rounds` times over and says how long it took.
+priv fn time(mut c: render.raster.Canvas, quads: [render.raster.Quad], pictures: [render.raster.Texture], eye: math.Mat4, rounds: u64) -> str {
+    let times: Vec<u64> = []
+    for _ in 0..rounds {
+        c.clear(0xfff0c99c)
+        let t = std.perf.now_ns()
+        render.raster.draw(mut c, quads, pictures, eye)
+        times.push(std.perf.now_ns() - t)
+    }
+    times.sort()
+    "best ${ms(times[0])}, median ${ms(times[rounds / 2])}, worst ${ms(times[rounds - 1])} of $rounds; ${c.written} pixels written"
+}
+
+/// Draws the landscape and says what each step took. `scale` 2 draws at twice the size and shrinks it.
+pub fn run(w: u64, h: u64, scale: u64, limit: u64, rounds: u64) -> (render.raster.Canvas, str) {
+    let quads = landscape(limit)
+    let pictures = textures()
+    let eye = camera(w, h)
+    let c = render.raster.Canvas.new(w * scale, h * scale, 0xfff0c99c)
+    let out = "${quads.len()} quads at ${c.w} x ${c.h}\n"
+    out.push("near ones first: ${time(mut c, quads, pictures, eye, rounds)}\n")
+    // The other way round nearly everything hidden is drawn first, and then covered: the worst order there is.
+    quads.reverse()
+    out.push("far ones first: ${time(mut c, quads, pictures, eye, rounds)}\n")
+    if scale == 1 { return (move c, move out) }
+    let t = std.perf.now_ns()
+    let small = render.raster.shrink(c, scale)
+    out.push("shrink: ${ms(std.perf.now_ns() - t)}\n")
+    (move small, move out)
+}
