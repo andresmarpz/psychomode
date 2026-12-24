@@ -68,6 +68,22 @@ Each needs the one before it. What is not proven here is not begun by many at on
 6. All of that again on the official Psychoscript in Blood, without the Rust engine and its patch. Only that can be
    released.
 
+## Moving the pin
+
+One commit of its own, with what had to change and why in its body.
+
+1. Fetch Marrow and take the commit: its newest `main`, or the oldest that has what is needed when `main` is broken for
+   us (then write the fault down as a bug report).
+2. In a clone at that commit, `git apply --check` every patch of `marrow/patches`. One that no longer applies is redone
+   against it.
+3. Write the commit's first 8 characters into `marrow/UPSTREAM`. Let that write finish before the build starts: the
+   build reads the file at once.
+4. `node dev/game.mjs marrow mod`: builds Marrow (a few minutes), runs the mod's tests and packs it. Check that
+   `run/marrow/src` is at the new commit: "Marrow is built already" means it was not rebuilt.
+5. New services or capability bits may need `needs { … }` rows, and a new field of a struct the simulated host fills
+   may need it in the tests.
+6. In a game, run the live tests that passed before (`marrow up`, `marrow test <names>`) and compare.
+
 ## Working on it
 
 - `node dev/game.mjs marrow build` builds the fork's runtime, command line and host jars into `run/marrow/out`. It takes
