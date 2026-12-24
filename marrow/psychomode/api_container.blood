@@ -35,10 +35,130 @@ pub fn opened_by_script(mut c: Calls, container_id: i32) {
 }
 
 pub fn container_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } {
-    match name {
-        "container.state" => .Some(menu_state(mut c)),
-        _ => .None,
+    let answered: Option<pm_host.Answer> = try {
+        match name {
+            "container.state" => .Some(menu_state(mut c)),
+            "container.take" => .Some(transfer(mut c, args, true)?),
+            "container.put" => .Some(transfer(mut c, args, false)?),
+            "container.click" => .Some(click_call(args)?),
+            "container.button" => .Some(button_call(args)?),
+            _ => .None,
+        }
+    } catch {
+        Wrong { name, message } => .Some(fails_with(name, message)),
     }
+    answered
+}
+
+fn bad(message: str) -> Wrong { Wrong { name: "TypeError".clone(), message: message.clone() } }
+
+fn no_menu() -> Wrong { Wrong { name: "NoMenu".clone(), message: "no container is open".clone() } }
+
+/// A whole number that a script gave, from 0 up to a limit.
+fn whole(v: pm_host.Value, below: u64) -> Option<u64> {
+    if v is .Number(n) && n >= 0.0 && n == std.f64.floor(n) && n < below.to_f64() { return .Some(n.to_i32().to_u32().to_u64()) }
+    .None
+}
+
+/// Every key of an options object has to be one of these.
+fn known_options(v: pm_host.Value, names: str) fails { Wrong } {
+    if v is .Undefined || v is .Null { return }
+    let .Map(fields) = v else { fail bad("the options are an object with ${names}") }
+    for f in fields {
+        if !std.text.split(names, ", ").contains(f.key) { fail bad("there is no option \"${f.key}\"; there are: ${names}") }
+    }
+}
+
+const EVERY: u64 = 1000000u64
+
+/// `take(item | slot, count?)` and `put(item | slot, count?, {slot?})`.
+fn transfer(mut c: Calls, args: [pm_host.Value], take: bool) -> pm_host.Answer needs { Game } fails { Wrong } {
+    load_catalog(mut c)
+    let now: Option<View> = view()
+    let .Some(v) = now else { fail no_menu() }
+    let what = arg(args, 0u64)
+    let from: Option<u64> = .None
+    let which: Wanted = if what is .Number(_) {
+        let slots: u64 = if take { v.size } else { 36u64 }
+        let .Some(n) = whole(what, slots) else { fail bad("expected an item, or a slot from 0 to ${slots - 1u64}") }
+        if take {
+            from = .Some(n)
+        } else {
+            need_player()?
+            from = .Some(menu_slot(v, n))
+        }
+        // What the slot holds is what is counted.
+        let any: Vec<Choice> = Vec.new<Choice>()
+        if from is .Some(f) && f < v.slots.len() && v.slots[f].hash != 0u64 {
+            any.push(Choice { kind: 0u32, hash: v.slots[f].hash, text: "".clone() })
+        }
+        Wanted { any: move any }
+    } else {
+        wanted(c, what)?
+    }
+    let limit = arg(args, 1u64)
+    let count: u64 = if limit is .Number(n) {
+        if n >= EVERY.to_f64() { EVERY } else if n >= 1.0 { std.f64.floor(n).to_i32().to_u32().to_u64() } else { 0u64 }
+    } else {
+        EVERY
+    }
+    let into: Option<u64> = .None
+    if !take {
+        let options = arg(args, 2u64)
+        known_options(options, "slot")?
+        let slot = get(options, "slot")
+        if !(slot is .Undefined) {
+            let .Some(n) = whole(slot, v.size) else { fail bad("options.slot is a slot of the menu, from 0 to ${v.size - 1u64}") }
+            into = .Some(n)
+        }
+    }
+    if v.slots.len() != v.size + 36u64 { fail no_menu() }
+    c.moving = .Some(Move.new(c.call, v, take, which, from, into, count))
+    wait(mut c, pm_host.Value.Undefined, 0u64)
+}
+
+/// `click(slot, {button?, mode?})`: the one click, whatever it does.
+fn click_call(args: [pm_host.Value]) -> pm_host.Answer needs { Game } fails { Wrong } {
+    let now: Option<View> = view()
+    let .Some(v) = now else { fail no_menu() }
+    let .Some(slot) = whole(arg(args, 0u64), v.slots.len()) else { fail bad("expected a slot from 0 to ${v.slots.len() - 1u64}") }
+    let options = arg(args, 1u64)
+    known_options(options, "button, mode")?
+    let given = get(options, "button")
+    let button: u64 = if given is .Undefined {
+        0u64
+    } else {
+        let .Some(n) = whole(given, 41u64) else { fail bad("options.button is 0, 1, or a hotbar slot, or 40") }
+        n
+    }
+    let mode = get(options, "mode")
+    let kind: u32 = if mode is .Undefined {
+        marrow.MENU_CLICK_PICKUP
+    } else {
+        let .Text(s) = mode else { fail bad("options.mode is a text") }
+        match s {
+            "pickup" => marrow.MENU_CLICK_PICKUP,
+            "quick_move" => marrow.MENU_CLICK_QUICK_MOVE,
+            "swap" => marrow.MENU_CLICK_SWAP,
+            "throw" => marrow.MENU_CLICK_THROW,
+            "pickup_all" => marrow.MENU_CLICK_PICKUP_ALL,
+            _ => fail bad("options.mode is pickup, quick_move, swap, throw or pickup_all"),
+        }
+    }
+    if !marrow.MenuWrite.menu_click(v.id, slot.to_u32().to_i32(), button.to_u32().to_i32(), kind) {
+        fail Wrong { name: "Refused".clone(), message: "the game takes no click there".clone() }
+    }
+    done(pm_host.Value.Null)
+}
+
+fn button_call(args: [pm_host.Value]) -> pm_host.Answer needs { Game } fails { Wrong } {
+    let now: Option<marrow.MenuInfo> = open_menu()
+    let .Some(info) = now else { fail no_menu() }
+    let .Some(id) = whole(arg(args, 0u64), EVERY) else { fail bad("expected the number of a button") }
+    if !marrow.MenuWrite.menu_button(info.container_id, id.to_u32().to_i32()) {
+        fail Wrong { name: "Refused".clone(), message: "the game takes no press of that button".clone() }
+    }
+    done(pm_host.Value.Null)
 }
 
 fn stack_value(c: Calls, s: marrow.StackHandle, slot: Option<u64>) -> pm_host.Value fails { Wrong } {
@@ -121,6 +241,30 @@ fn trades(c: Calls) -> pm_host.Value needs { marrow.Ui } fails { Wrong } {
     pm_host.Value.List(move out)
 }
 
-pub fn container_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } { .Some(pm_host.Value.Undefined) }
-pub fn container_drop(mut c: Calls, j: Job) needs { Game } {}
+pub fn container_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
+    let held_move: Option<Move> = std.mem.replace<Option<Move>>(mut c.moving, .None)
+    let .Some(m) = held_move else { return .Some(replaced()) }
+    if m.call != j.call {
+        c.moving = .Some(move m)
+        return .Some(replaced())
+    }
+    let out: Option<pm_host.Value> = move_step(mut c, mut m)
+    if out.is_none() { c.moving = .Some(move m) }
+    out
+}
+
+fn replaced() -> pm_host.Value {
+    pm_host.Value.Error { name: "Replaced".clone(), message: "a newer action took the hands".clone() }
+}
+
+pub fn container_drop(mut c: Calls, j: Job) needs { Game } {
+    let held_move: Option<Move> = std.mem.replace<Option<Move>>(mut c.moving, .None)
+    let .Some(m) = held_move else { return }
+    if m.call != j.call {
+        c.moving = .Some(move m)
+        return
+    }
+    move_stop(c, m)
+}
+
 pub fn container_tick(mut c: Calls) needs { Game } {}

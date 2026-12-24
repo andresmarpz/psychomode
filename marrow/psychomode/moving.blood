@@ -1,0 +1,389 @@
+// `container.take` and `container.put`: moving items between the open menu and the player, one click at a time as a
+// player does it. Each step looks at what the menu shows, checks what the last click did, and makes at most one more.
+namespace psychomode
+
+/// Between two clicks: quick, and still to be followed by the eye.
+const CLICK_TICKS: u64 = 2u64
+/// After the last click the server has this long to take something back before the call ends.
+const SETTLE_TICKS: u64 = 10u64
+/// How long a slot may look otherwise in the menu than in the inventory before it is left alone.
+const AGREE_TICKS: u64 = 40u64
+
+const LEFT: i32 = 0i32
+const RIGHT: i32 = 1i32
+
+/// What a slot of the menu shows.
+pub struct Stack {
+    pub hash: u64
+    pub count: u32
+}
+
+pub struct View {
+    pub id: i32
+    /// The menu's own slots come first, the player's after them.
+    pub size: u64
+    pub slots: Vec<Stack>
+    pub cursor: Stack
+}
+
+pub fn view() -> Option<View> needs { marrow.Ui } {
+    let .Some(info) = open_menu() else { return .None }
+    let raw: Vec<marrow.StackHandle> = Vec.filled<marrow.StackHandle>(512u64, marrow.stack_handle_empty())
+    let got: u64 = marrow.Ui.menu_slots(mut raw.view_of_mut()).to_u64()
+    let slots: Vec<Stack> = Vec.with_capacity<Stack>(got)
+    for i in 0u64..got {
+        slots.push(seen(raw[i]))
+    }
+    let size: u64 = (info.slot_count - info.player_slot_count).to_u64()
+    .Some(View { id: info.container_id, size: size, slots: slots, cursor: seen(marrow.Ui.menu_carried()) })
+}
+
+fn seen(h: marrow.StackHandle) -> Stack {
+    if h.amount <= 0i64 { return Stack { hash: 0u64, count: 0u32 } }
+    Stack { hash: h.key.bits, count: h.amount.to_u32() }
+}
+
+/// The inventory slot behind a slot of the menu that is the player's: 9-35 come first there, then the hotbar.
+pub fn own_slot(v: View, menu_slot: u64) -> u64 {
+    let n: u64 = menu_slot - v.size
+    if n < 27u64 { 9u64 + n } else { n - 27u64 }
+}
+
+pub fn menu_slot(v: View, own: u64) -> u64 {
+    v.size + if own < 9u64 { 27u64 + own } else { own - 9u64 }
+}
+
+const IDLE: u32 = 0u32
+const QUICK: u32 = 1u32
+const PICKED: u32 = 2u32
+const PLACED: u32 = 3u32
+const PUT_BACK: u32 = 4u32
+const SETTLE: u32 = 5u32
+const UNDO: u32 = 6u32
+
+pub struct Move {
+    /// The call that waits for it; a newer one takes its place.
+    pub call: u64
+    pub menu: i32
+    pub take: bool
+    pub which: Wanted
+    /// Only out of this slot of the menu.
+    pub from: Option<u64>
+    /// Only into this slot of the menu.
+    pub into: Option<u64>
+    pub left: u64
+    pub moved: u64
+    pub phase: u32 = IDLE
+    pub due: u64 = 0u64
+    pub source: u64 = 0u64
+    pub target: u64 = 0u64
+    /// What the source held when it was picked, and what the other side or the target had before the last click.
+    pub had: u64 = 0u64
+    pub before: u64 = 0u64
+    pub carried: u64 = 0u64
+    pub hash: u64 = 0u64
+    /// What was on the cursor before the last placing click, and whether that placed all of it or one.
+    pub held: u64 = 0u64
+    pub one: bool = false
+    /// The slot that the stack on the cursor is being put into, one by one.
+    pub filling: Option<u64> = .None
+    pub clicked: bool = false
+    /// Slots and items that a click did nothing with.
+    pub dead_sources: Vec<u64>
+    pub dead_targets: Vec<u64>
+    pub dead_items: Vec<u64>
+    /// Stacks left where they were as something was changed on them.
+    pub kept: u64 = 0u64
+    /// Since when the menu and the inventory disagree about a slot, or 0.
+    pub waits: u64 = 0u64
+    /// How many there were in the inventory at first.
+    pub first: u64 = 0u64
+}
+
+pub fn Move.new(call: u64, v: View, take: bool, move which: Wanted, from: Option<u64>, into: Option<u64>, left: u64) -> Move {
+    Move {
+        call: call, menu: v.id, take: take, which: which, from: from, into: into, left: left, moved: 0u64,
+        dead_sources: Vec.new<u64>(), dead_targets: Vec.new<u64>(), dead_items: Vec.new<u64>(),
+    }
+}
+
+/// How many of these the player's side of the menu has.
+fn carried_count(c: Calls, m: Move, v: View) -> u64 needs { marrow.Data } {
+    let n: u64 = 0u64
+    for i in v.size..v.slots.len() {
+        if matches(c, m.which, v.slots[i].hash) { n += v.slots[i].count.to_u64() }
+    }
+    n
+}
+
+fn side_count(v: View, container: bool, hash: u64) -> u64 {
+    let from: u64 = if container { 0u64 } else { v.size }
+    let to: u64 = if container { v.size } else { v.slots.len() }
+    let n: u64 = 0u64
+    for i in from..to {
+        if v.slots[i].hash == hash { n += v.slots[i].count.to_u64() }
+    }
+    n
+}
+
+/// How many of this item go into one stack, or 0 when that is not known.
+fn stack_size(c: Calls, hash: u64) -> u64 {
+    match c.catalog.items.get_view(hash) {
+        .Some(known) => known.stack.to_u64(),
+        .None => 0u64,
+    }
+}
+
+/// Where a click may put items of `hash` on one side: an empty slot, else a started stack. Stacks of one item with
+/// other names look the same here and would swap places, so an empty slot comes first.
+fn room(c: Calls, v: View, container: bool, hash: u64, dead: Vec<u64>) -> Option<u64> {
+    let from: u64 = if container { 0u64 } else { v.size }
+    let to: u64 = if container { v.size } else { v.slots.len() }
+    let size: u64 = stack_size(c, hash)
+    let started: Option<u64> = .None
+    for i in from..to {
+        if dead.contains(i) { continue }
+        if v.slots[i].hash == 0u64 { return .Some(i) }
+        if started.is_none() && v.slots[i].hash == hash && v.slots[i].count.to_u64() < size { started = .Some(i) }
+    }
+    started
+}
+
+fn click(v: View, slot: u64, button: i32, kind: u32) -> bool needs { marrow.MenuWrite } {
+    marrow.MenuWrite.menu_click(v.id, slot.to_u32().to_i32(), button, kind)
+}
+
+/// Where what is on the cursor can go without harm: the player's side first, the menu's own slots else.
+fn anywhere(c: Calls, v: View, dead: Vec<u64>) -> Option<u64> {
+    match room(c, v, false, v.cursor.hash, dead) {
+        .Some(slot) => .Some(slot),
+        .None => room(c, v, true, v.cursor.hash, dead),
+    }
+}
+
+enum Step {
+    Go,
+    /// Looked, and there is nothing to click in this tick.
+    Wait,
+    End,
+}
+
+/// The source to pick next, or none. A stack by name that has something changed on it stays: Marrow does not say what,
+/// and it may be enchantments or a name, which a script that knows only the id would treat as nothing.
+fn choose(mut c: Calls, mut m: Move, v: View) -> Option<u64> needs { Game } {
+    let from: u64 = if m.take { 0u64 } else { v.size }
+    let to: u64 = if m.take { v.size } else { v.slots.len() }
+    m.kept = 0u64
+    for i in from..to {
+        let s_hash: u64 = v.slots[i].hash
+        if s_hash == 0u64 || m.dead_sources.contains(i) || m.dead_items.contains(s_hash) { continue }
+        if m.into is .Some(t) && t == i { continue }
+        match m.from {
+            .Some(f) => if f != i { continue },
+            .None => if !matches(c, m.which, s_hash) { continue },
+        }
+        if !m.take && m.from.is_none() {
+            let h = held(own_slot(v, i))
+            if h.hash != s_hash {
+                // The server has yet to tell of the last clicks.
+                if m.waits == 0u64 { m.waits = c.tick }
+                if c.tick < m.waits + AGREE_TICKS { return .Some(v.slots.len()) }
+                m.kept += 1u64
+                continue
+            }
+            if h.meta != 0u64 {
+                m.kept += 1u64
+                continue
+            }
+        }
+        m.waits = 0u64
+        return .Some(i)
+    }
+    .None
+}
+
+/// Counts what a placing click put down.
+fn placed(mut m: Move, there: u64, cursor: u64) {
+    let gone: u64 = if there > m.before { there - m.before } else { 0u64 }
+    m.moved += gone
+    m.left = if gone < m.left { m.left - gone } else { 0u64 }
+    if gone == 0u64 {
+        m.dead_targets.push(m.target)
+        m.filling = .None
+    } else {
+        m.filling = .Some(m.target)
+    }
+    m.phase = if cursor == 0u64 { IDLE } else { PICKED }
+}
+
+/// What the last click did, and then the next one.
+fn step(mut c: Calls, mut m: Move, v: View) -> Step needs { Game } {
+    let cursor: u64 = v.cursor.count.to_u64()
+    if m.phase == QUICK {
+        let gone: u64 = if v.slots[m.source].hash == m.hash {
+            let now: u64 = v.slots[m.source].count.to_u64()
+            if now < m.had { m.had - now } else { 0u64 }
+        } else {
+            m.had
+        }
+        // Within its own side a stack only changes places, as between inventory and hotbar.
+        if gone > 0u64 && side_count(v, !m.take, m.hash) > m.before {
+            m.moved += gone
+            m.left = if gone < m.left { m.left - gone } else { 0u64 }
+            if gone < m.had { m.dead_sources.push(m.source) }
+        } else {
+            m.dead_items.push(m.hash)
+        }
+        m.phase = IDLE
+    } else if m.phase == PLACED {
+        let there: u64 = if v.slots[m.target].hash == m.hash { v.slots[m.target].count.to_u64() } else { 0u64 }
+        if cursor > 0u64 && v.cursor.hash != m.hash {
+            // It swapped with something that only looked the same: swap back.
+            m.dead_targets.push(m.target)
+            if !click(v, m.target, LEFT, marrow.MENU_CLICK_PICKUP) { return .End }
+            m.phase = PICKED
+            return .Go
+        }
+        // The target now holds what was on the cursor and the other way round: two stacks of one item that differ.
+        if m.before > 0u64 && there == m.held && cursor == m.before && !(m.one && m.held == m.before + 1u64) {
+            if !click(v, m.target, LEFT, marrow.MENU_CLICK_PICKUP) { return .End }
+            m.phase = UNDO
+            return .Go
+        }
+        placed(mut m, there, cursor)
+    } else if m.phase == UNDO {
+        let there: u64 = if v.slots[m.target].hash == m.hash { v.slots[m.target].count.to_u64() } else { 0u64 }
+        placed(mut m, there, cursor)
+    } else if m.phase == PUT_BACK {
+        m.phase = IDLE
+        if cursor > 0u64 { m.dead_sources.push(m.target) }
+    }
+    if m.phase == PICKED {
+        if cursor == 0u64 {
+            m.phase = IDLE
+        } else {
+            let target: Option<u64> = if m.left == 0u64 {
+                .None
+            } else {
+                match m.into {
+                    .Some(t) => if m.dead_targets.contains(t) || (v.slots[t].hash != 0u64 && v.slots[t].hash != m.hash) {
+                        .None
+                    } else {
+                        .Some(t)
+                    },
+                    .None => match m.filling {
+                        .Some(t) => if v.slots[t].hash == m.hash {
+                            .Some(t)
+                        } else {
+                            room(c, v, !m.take, m.hash, m.dead_targets)
+                        },
+                        .None => room(c, v, !m.take, m.hash, m.dead_targets),
+                    },
+                }
+            }
+            let .Some(t) = target else {
+                // The rest goes back where it came from.
+                if !click(v, m.source, LEFT, marrow.MENU_CLICK_PICKUP) { return .End }
+                m.target = m.source
+                m.phase = PUT_BACK
+                if m.left > 0u64 { m.dead_items.push(m.hash) }
+                return .Go
+            }
+            m.target = t
+            m.before = if v.slots[t].hash == m.hash { v.slots[t].count.to_u64() } else { 0u64 }
+            // All of it at once when all of it is wanted, else one by one.
+            m.held = cursor
+            m.one = cursor > m.left
+            if !click(v, t, if m.one { RIGHT } else { LEFT }, marrow.MENU_CLICK_PICKUP) { return .End }
+            m.phase = PLACED
+            return .Go
+        }
+    }
+    // Idle. Something on the cursor that is not from here is put down first.
+    if cursor > 0u64 {
+        let .Some(t) = anywhere(c, v, m.dead_sources) else { return .End }
+        if !click(v, t, LEFT, marrow.MENU_CLICK_PICKUP) { return .End }
+        m.target = t
+        m.phase = PUT_BACK
+        return .Go
+    }
+    if m.left == 0u64 { return .End }
+    let .Some(source) = choose(mut c, mut m, v) else { return .End }
+    if source >= v.slots.len() { return .Wait }
+    m.source = source
+    m.filling = .None
+    m.hash = v.slots[source].hash
+    m.had = v.slots[source].count.to_u64()
+    if m.had <= m.left && m.into.is_none() {
+        m.before = side_count(v, !m.take, m.hash)
+        if !click(v, source, LEFT, marrow.MENU_CLICK_QUICK_MOVE) { return .End }
+        m.phase = QUICK
+    } else {
+        let possible: bool = match m.into {
+            .Some(t) => v.slots[t].hash == 0u64 || v.slots[t].hash == m.hash,
+            .None => room(c, v, !m.take, m.hash, m.dead_targets).is_some(),
+        }
+        if !possible { return .End }
+        if !click(v, source, LEFT, marrow.MENU_CLICK_PICKUP) { return .End }
+        m.phase = PICKED
+    }
+    .Go
+}
+
+/// What the call gives, or nothing while there is more to do.
+pub fn move_step(mut c: Calls, mut m: Move) -> Option<pm_host.Value> needs { Game } {
+    let now: Option<View> = view()
+    let .Some(v) = now else { return .Some(num(m.moved.to_f64())) }
+    // Another menu: what was meant is gone.
+    if v.id != m.menu { return .Some(num(m.moved.to_f64())) }
+    if c.tick < m.due { return .None }
+    if m.phase == SETTLE {
+        // The server may have taken something back: the inventory has the last word.
+        let has: u64 = carried_count(c, m, v)
+        let got: u64 = if m.take {
+            if has > m.first { has - m.first } else { 0u64 }
+        } else {
+            if m.first > has { m.first - has } else { 0u64 }
+        }
+        return .Some(outcome(m, if got < m.moved { got } else { m.moved }))
+    }
+    if !m.clicked { m.first = carried_count(c, m, v) }
+    match step(mut c, mut m, v) {
+        .Go => {
+            m.clicked = true
+            m.due = c.tick + CLICK_TICKS
+            .None
+        }
+        .Wait => .None,
+        .End => {
+            if !m.clicked { return .Some(outcome(m, 0u64)) }
+            m.phase = SETTLE
+            m.due = c.tick + SETTLE_TICKS
+            .None
+        }
+    }
+}
+
+fn outcome(m: Move, moved: u64) -> pm_host.Value {
+    if moved == 0u64 && m.kept > 0u64 {
+        return pm_host.Value.Error {
+            name: "Refused".clone(),
+            message: "something is changed on it, such as damage, a name or enchantments, and Marrow does not say what; put it by its slot".clone(),
+        }
+    }
+    num(moved.to_f64())
+}
+
+/// The script waits no longer: nothing stays on the cursor.
+pub fn move_stop(c: Calls, m: Move) needs { Game } {
+    let now: Option<View> = view()
+    let .Some(v) = now else { return }
+    if v.id != m.menu || v.cursor.count == 0u32 { return }
+    let back: Option<u64> = if m.phase == PICKED || m.phase == PLACED {
+        let s_hash: u64 = v.slots[m.source].hash
+        if s_hash == 0u64 || s_hash == v.cursor.hash { .Some(m.source) } else { anywhere(c, v, Vec.new<u64>()) }
+    } else {
+        anywhere(c, v, Vec.new<u64>())
+    }
+    if back is .Some(t) { let _ = click(v, t, LEFT, marrow.MENU_CLICK_PICKUP) }
+}

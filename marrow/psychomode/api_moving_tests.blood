@@ -1,0 +1,314 @@
+// `container.take`, `put`, `click` and `button`, against a simulated menu that does with each click what the game does.
+// A chest of 27: its slots are 0-26, then the player's 9-35 (27-53) and the hotbar (54-62).
+namespace psychomode
+
+priv fn stack_of(id: str, count: i64) -> marrow.StackHandle { stack(id, count, 0u64) }
+
+/// As the game: only the pickaxe does not stack.
+priv fn size_of(h: marrow.StackHandle) -> i64 {
+    if h.key.bits == id_hash("iron_pickaxe") { 1i64 } else { 64i64 }
+}
+
+/// Two stacks that the game would merge; the number beside them stands for all that could differ.
+priv fn alike(a: marrow.StackHandle, b: marrow.StackHandle) -> bool { a.key.bits == b.key.bits && a.aux_val == b.aux_val }
+
+priv fn with_count(h: marrow.StackHandle, count: i64) -> marrow.StackHandle {
+    if count <= 0i64 { return marrow.stack_handle_empty() }
+    marrow.StackHandle { key: h.key, amount: count, aux_val: h.aux_val }
+}
+
+/// Moves a stack to the slots from `from` to `to`: onto its like first, then into an empty one.
+priv fn quick(mut slots: Vec<marrow.StackHandle>, at: u64, from: u64, to: u64) {
+    for pass in 0u64..2u64 {
+        for i in from..to {
+            let moving = slots[at]
+            if moving.amount <= 0i64 { return }
+            let there = slots[i]
+            if pass == 0u64 && there.amount > 0i64 && alike(there, moving) {
+                let space: i64 = size_of(there) - there.amount
+                let n: i64 = if moving.amount < space { moving.amount } else { space }
+                slots[i] = with_count(there, there.amount + n)
+                slots[at] = with_count(moving, moving.amount - n)
+            } else if pass == 1u64 && there.amount <= 0i64 {
+                slots[i] = moving
+                slots[at] = marrow.stack_handle_empty()
+            }
+        }
+    }
+}
+
+priv fn pickup(mut slots: Vec<marrow.StackHandle>, mut cursor: marrow.StackHandle, at: u64, right: bool) {
+    let there = slots[at]
+    let held = cursor
+    if held.amount <= 0i64 {
+        let n: i64 = if right { (there.amount + 1i64) / 2i64 } else { there.amount }
+        cursor = with_count(there, n)
+        slots[at] = with_count(there, there.amount - n)
+    } else if there.amount <= 0i64 || alike(there, held) {
+        let has: i64 = if there.amount <= 0i64 { 0i64 } else { there.amount }
+        let space: i64 = size_of(held) - has
+        let wish: i64 = if right { 1i64 } else { held.amount }
+        let n: i64 = if wish < space { wish } else { space }
+        slots[at] = with_count(held, has + n)
+        cursor = with_count(held, held.amount - n)
+    } else {
+        slots[at] = held
+        cursor = there
+    }
+}
+
+/// Does what was clicked, and tells the inventory, as a server in the same computer does.
+priv fn play(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> u64 {
+    std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut st: marrow.SimState| -> u64 {
+        let n: u64 = st.menu_actions.len()
+        for k in 0u64..n {
+            let at: u64 = st.menu_actions[k].slot.to_u32().to_u64()
+            let size: u64 = st.menu_slots.len() - 36u64
+            if st.menu_actions[k].kind == marrow.MENU_CLICK_QUICK_MOVE {
+                if at < size {
+                    quick(mut st.menu_slots, at, size, size + 36u64)
+                } else {
+                    quick(mut st.menu_slots, at, 0u64, size)
+                }
+            } else if st.menu_actions[k].kind == marrow.MENU_CLICK_PICKUP {
+                pickup(mut st.menu_slots, mut st.menu_carried, at, st.menu_actions[k].button == 1i32)
+            }
+        }
+        st.menu_actions.clear()
+        let size: u64 = st.menu_slots.len() - 36u64
+        for i in 0u64..36u64 {
+            let own: u64 = if i < 27u64 { 9u64 + i } else { i - 27u64 }
+            let s = st.menu_slots[size + i]
+            // In the inventory the number beside a stack says that something is changed on it.
+            st.players[0u64].inv[own] = if s.amount <= 0i64 { marrow.stack_handle_empty() } else { s }
+        }
+        n
+    })
+}
+
+/// A world with a chest open, holding these.
+priv fn at_chest(chest: Vec<marrow.StackHandle>, own: Vec<marrow.StackHandle>) -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
+    let sim = carrying()
+    let slots = empty_slots(27u64)
+    for i in 0u64..chest.len() {
+        slots[i] = chest[i]
+    }
+    for i in 0u64..own.len() {
+        slots[27u64 + i] = own[i]
+    }
+    show_menu(sim, "generic_9x3", 36u32, slots, Vec.new<i32>())
+    let _ = play(sim)
+    sim
+}
+
+priv fn stacks() -> Vec<marrow.StackHandle> { Vec.new<marrow.StackHandle>() }
+
+priv fn of(move a: marrow.StackHandle) -> Vec<marrow.StackHandle> {
+    let out = stacks()
+    out.push(move a)
+    out
+}
+
+priv fn in_menu(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, slot: u64) -> str {
+    std.sync.Shared.with_mutex<marrow.SimState, str>(sim, |mut st: marrow.SimState| -> str {
+        let s = st.menu_slots[slot]
+        if s.amount <= 0i64 { return "-".clone() }
+        "${s.amount}"
+    })
+}
+
+priv fn on_cursor(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> i64 {
+    std.sync.Shared.with_mutex<marrow.SimState, i64>(sim, |mut st: marrow.SimState| -> i64 { st.menu_carried.amount })
+}
+
+/// Makes the call and lets ticks pass until it ends; gives its answer.
+priv fn moves(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, name: str, move args: Vec<pm_host.Value>) -> str {
+    let state = calling(name, 5u64, move args)
+    let h = Host.new("")
+    provide { marrow.SimHost(sim) } { drive_scripted(state, mut h) }
+    let clicks: u64 = 0u64
+    for _ in 0u64..2000u64 {
+        if h.calls.jobs.len() == 0u64 { break }
+        h.calls.tick += 1u64
+        provide { marrow.SimHost(sim) } { finish_scripted(state, mut h) }
+        let n: u64 = play(sim)
+        // One click at a time, as a player makes them.
+        assert n <= 1u64
+        clicks += n
+    }
+    assert h.calls.jobs.len() == 0u64
+    let after = std.sync.Mutex.into_inner(move state)
+    shown(after.given[after.given.len() - 1u64], 0u64)
+}
+
+priv fn args2(move a: pm_host.Value, move b: pm_host.Value) -> Vec<pm_host.Value> {
+    let out = one(move a)
+    out.push(move b)
+    out
+}
+
+priv fn into_slot(a: str, n: f64, slot: f64) -> Vec<pm_host.Value> {
+    let out = args2(text(a), num(n))
+    let options = object()
+    put(mut options, "slot", num(slot))
+    out.push(record(move options))
+    out
+}
+
+test "all of an item is taken, stack by stack" {
+    let chest = of(stack_of("stone", 64i64))
+    chest.push(stack_of("oak_log", 3i64))
+    chest.push(stack_of("stone", 10i64))
+    let sim = at_chest(chest, stacks())
+    assert moves(sim, "container.take", one(text("stone"))) == "74"
+    assert in_menu(sim, 0u64) == "-" && in_menu(sim, 1u64) == "3" && in_menu(sim, 2u64) == "-"
+    assert in_menu(sim, 27u64) == "64" && in_menu(sim, 28u64) == "10"
+    marrow.sim_close(move sim)
+}
+
+test "some of a stack are taken and the rest goes back" {
+    let sim = at_chest(of(stack_of("stone", 20i64)), stacks())
+    assert moves(sim, "container.take", args2(text("stone"), num(3.0))) == "3"
+    assert in_menu(sim, 0u64) == "17" && in_menu(sim, 27u64) == "3" && on_cursor(sim) == 0i64
+    marrow.sim_close(move sim)
+}
+
+test "no more is taken than there is room for" {
+    let own = stacks()
+    for _ in 0u64..36u64 {
+        own.push(stack_of("oak_log", 64i64))
+    }
+    own[5u64] = stack_of("stone", 60i64)
+    let sim = at_chest(of(stack_of("stone", 20i64)), own)
+    assert moves(sim, "container.take", one(text("stone"))) == "4"
+    assert in_menu(sim, 0u64) == "16" && in_menu(sim, 32u64) == "64" && on_cursor(sim) == 0i64
+    assert moves(sim, "container.take", args2(text("stone"), num(2.0))) == "0"
+    assert on_cursor(sim) == 0i64
+    marrow.sim_close(move sim)
+}
+
+test "a stack is put into the slot asked for, onto what is there" {
+    let sim = at_chest(of(stack_of("stone", 5i64)), of(stack_of("stone", 20i64)))
+    assert moves(sim, "container.put", into_slot("stone", 8.0, 0.0)) == "8"
+    assert in_menu(sim, 0u64) == "13" && in_menu(sim, 27u64) == "12" && on_cursor(sim) == 0i64
+    marrow.sim_close(move sim)
+}
+
+test "a slot that holds something else takes nothing" {
+    let sim = at_chest(of(stack_of("oak_log", 5i64)), of(stack_of("stone", 20i64)))
+    assert moves(sim, "container.put", into_slot("stone", 8.0, 0.0)) == "0"
+    assert in_menu(sim, 0u64) == "5" && in_menu(sim, 27u64) == "20"
+    marrow.sim_close(move sim)
+}
+
+test "two stacks of one item that differ are not swapped" {
+    // The one in the chest has something changed on it, which the menu does not show the mod.
+    let sim = at_chest(of(stack("stone", 1i64, 9u64)), of(stack_of("stone", 20i64)))
+    assert moves(sim, "container.put", into_slot("stone", 20.0, 0.0)) == "0"
+    assert in_menu(sim, 0u64) == "1" && in_menu(sim, 27u64) == "20" && on_cursor(sim) == 0i64
+    marrow.sim_close(move sim)
+}
+
+test "by name a stack that is not plain stays, and by its slot it goes" {
+    let own = of(stack("iron_pickaxe", 1i64, 4u64))
+    let sim = at_chest(stacks(), own)
+    assert moves(sim, "container.put", one(text("iron_pickaxe"))) == "Refused: something is changed on it, such as damage, a name or enchantments, and Marrow does not say what; put it by its slot"
+    assert in_menu(sim, 27u64) == "1" && in_menu(sim, 0u64) == "-"
+    // Slot 9 of the inventory is the first of the player's in the menu.
+    assert moves(sim, "container.put", one(num(9.0))) == "1"
+    assert in_menu(sim, 27u64) == "-" && in_menu(sim, 0u64) == "1"
+    marrow.sim_close(move sim)
+}
+
+test "the plain ones go and the others stay" {
+    let own = of(stack("stone", 4i64, 2u64))
+    own.push(stack_of("stone", 6i64))
+    let sim = at_chest(stacks(), own)
+    assert moves(sim, "container.put", one(text("stone"))) == "6"
+    assert in_menu(sim, 27u64) == "4" && in_menu(sim, 28u64) == "-"
+    marrow.sim_close(move sim)
+}
+
+test "take out of one slot of the menu" {
+    let chest = of(stack_of("stone", 5i64))
+    chest.push(stack_of("stone", 7i64))
+    let sim = at_chest(chest, stacks())
+    assert moves(sim, "container.take", one(num(1.0))) == "7"
+    assert in_menu(sim, 0u64) == "5" && in_menu(sim, 1u64) == "-"
+    marrow.sim_close(move sim)
+}
+
+test "without a menu nothing is moved" {
+    let sim = carrying()
+    let h = Host.new("")
+    assert asks(sim, mut h, "container.take", one(text("stone"))) == "NoMenu: no container is open"
+    assert asks(sim, mut h, "container.click", one(num(0.0))) == "NoMenu: no container is open"
+    assert asks(sim, mut h, "container.button", one(num(0.0))) == "NoMenu: no container is open"
+    marrow.sim_close(move sim)
+}
+
+test "a script that stops while something is on the cursor puts it back" {
+    let sim = at_chest(of(stack_of("stone", 20i64)), stacks())
+    let state = calling("container.take", 5u64, args2(text("stone"), num(3.0)))
+    let h = Host.new("")
+    provide { marrow.SimHost(sim) } { drive_scripted(state, mut h) }
+    h.calls.tick += 1u64
+    provide { marrow.SimHost(sim) } { finish_scripted(state, mut h) }
+    let _ = play(sim)
+    assert on_cursor(sim) == 20i64
+    if h.calls.jobs.try_remove(0u64) is .Some(j) {
+        provide { marrow.SimHost(sim) } { drop_job(mut h.calls, j) }
+    }
+    assert h.calls.moving.is_none()
+    let _ = play(sim)
+    assert on_cursor(sim) == 0i64 && in_menu(sim, 0u64) == "20"
+    let _ = std.sync.Mutex.into_inner(move state)
+    marrow.sim_close(move sim)
+}
+
+test "a newer move takes the place of the one that runs" {
+    let sim = at_chest(of(stack_of("stone", 20i64)), stacks())
+    let state = calling("container.take", 5u64, args2(text("stone"), num(3.0)))
+    state_push(state, "container.take", 6u64, args2(text("stone"), num(1.0)))
+    let h = Host.new("")
+    provide { marrow.SimHost(sim) } { drive_scripted(state, mut h) }
+    for _ in 0u64..200u64 {
+        if h.calls.jobs.len() == 0u64 { break }
+        h.calls.tick += 1u64
+        provide { marrow.SimHost(sim) } { finish_scripted(state, mut h) }
+        let _ = play(sim)
+    }
+    let after = std.sync.Mutex.into_inner(move state)
+    assert shown(after.given[after.given.len() - 2u64], 0u64) == "Replaced: a newer action took the hands"
+    assert shown(after.given[after.given.len() - 1u64], 0u64) == "1"
+    assert in_menu(sim, 0u64) == "19" && on_cursor(sim) == 0i64
+    marrow.sim_close(move sim)
+}
+
+/// Another call for the script to make before the first.
+priv fn state_push(state: std.sync.Mutex<pm_host.Script>, name: str, call: u64, move args: Vec<pm_host.Value>) {
+    std.sync.Mutex.with(state) { mut s =>
+        let first = s.steps.pop() ?? pm_host.Step.Done { value: 0u64 }
+        s.steps.push(pm_host.Step.Call { script: 1u64, function: id_of(name), call: call, args: move args })
+        s.steps.push(move first)
+    }
+}
+
+test "a click and a button are passed on, and a wrong one says what is right" {
+    let sim = at_chest(of(stack_of("stone", 20i64)), stacks())
+    let h = Host.new("")
+    let options = object()
+    put(mut options, "mode", text("quick_move"))
+    assert asks(sim, mut h, "container.click", args2(num(0.0), record(move options))) == "null"
+    let _ = play(sim)
+    assert in_menu(sim, 0u64) == "-" && in_menu(sim, 27u64) == "20"
+    assert asks(sim, mut h, "container.click", one(num(63.0))) == "TypeError: expected a slot from 0 to 62"
+    let wrong = object()
+    put(mut wrong, "mode", text("drag"))
+    assert asks(sim, mut h, "container.click", args2(num(0.0), record(move wrong))) == "TypeError: options.mode is pickup, quick_move, swap, throw or pickup_all"
+    let odd = object()
+    put(mut odd, "shift", flag(true))
+    assert asks(sim, mut h, "container.click", args2(num(0.0), record(move odd))) == "TypeError: there is no option \"shift\"; there are: button, mode"
+    assert asks(sim, mut h, "container.button", one(num(1.0))) == "null"
+    marrow.sim_close(move sim)
+}
