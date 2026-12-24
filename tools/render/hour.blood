@@ -1,0 +1,78 @@
+/// Times of day: what colour the levels of light have, and where the sun is.
+namespace render.hour
+
+/// How much brighter than its level a lamp is, and its colour, as the game has both.
+const LAMP: f32 = 1.4
+const WARM: math.Vec3 = math.Vec3 { x: 1.0, y: 0.847, z: 0.549 }
+/// The light that is everywhere in the overworld.
+const AMBIENT: f32 = 0.039
+
+pub struct Hour {
+    /// No light at all: every face has only the fixed shade of its direction.
+    pub flat: bool
+    /// The colour of what is behind the build, 0xAABBGGRR.
+    pub backdrop: u32
+    /// The colour of the sky's light, times its strength.
+    priv sky: math.Vec3
+    /// What even the darkest place has. The game has none; a picture for planning has to show what is there.
+    priv least: f32
+    /// Of the light of the sky, the part that also falls into the shadow of the sun.
+    priv shadow: f32
+    /// From the build to the sun, one long, and its light on a face that looks at it.
+    pub sun: math.Vec3
+    pub beam: math.Vec3
+}
+
+/// The times that there are: so far the day, without a sun.
+pub fn named(name: str) -> Option<Hour> {
+    if name == "day" {
+        return .Some(Hour {
+            flat: false
+            backdrop: 0xfff0c99c
+            sky: math.Vec3.ONE
+            least: 0.32
+            shadow: 1.0
+            sun: math.Vec3.ZERO
+            beam: math.Vec3.ZERO
+        })
+    }
+    .None
+}
+
+/// As pictures were before there was light in them.
+pub fn flat() -> Hour {
+    Hour { flat: true, backdrop: 0xfff0c99c, sky: math.Vec3.ONE, least: 1.0, shadow: 1.0, sun: math.Vec3.ZERO, beam: math.Vec3.ZERO }
+}
+
+pub fn Hour.sunny(h: Hour) -> bool { h.sun.y > 0.0 }
+
+/// The strength of a level: every step up counts more than the one before.
+priv fn strength(level: f32) -> f32 {
+    let part = level / 15.0
+    part / (4.0 - 3.0 * part)
+}
+
+/// The colour of light, from the levels of lamps and sky, as the game's shader reckons it at its usual brightness.
+pub fn Hour.colour(h: Hour, lamp: f32, sky: f32) -> math.Vec3 {
+    let l = lamp / 15.0
+    let white = 0.9 * (2.0 * l - 1.0) * (2.0 * l - 1.0)
+    let glow = WARM.add(math.Vec3.ONE.sub(WARM).scale(white)).scale(strength(lamp) * LAMP)
+    let c = math.Vec3.splat(AMBIENT).add(h.sky.scale(strength(sky))).add(glow).min(math.Vec3.ONE)
+    let most = std.f32.max(c.x, std.f32.max(c.y, c.z))
+    let dark = 1.0 - most
+    let lifted = c.scale((1.0 - dark * dark * dark * dark) / most)
+    c.add(lifted).scale(0.5 * (1.0 - h.least)).add(math.Vec3.splat(h.least))
+}
+
+/// What light at a corner makes of the colours of a face there, without the sun. `shade` of 256 is that of its direction. In
+/// water there are no shadows of the sun, so there it has all of the light.
+pub fn Hour.tone(h: Hour, s: render.light.Sample, shade: u32, wet: bool) -> math.Vec3 {
+    let c = h.colour(s.lamp, s.sky)
+    if !wet {
+        // The light of a lamp is as strong in the shadow, but under a bright sky nobody sees it.
+        let shaded = c.scale(h.shadow)
+        let more = h.colour(s.lamp, 0.0).sub(shaded).max(math.Vec3.ZERO)
+        c = shaded.add(more.scale(1.0 - strength(s.sky) * h.sky.x))
+    }
+    c.scale(s.shade * shade.to_f32() / 256.0)
+}

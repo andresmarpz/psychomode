@@ -4,6 +4,7 @@ namespace render.scene
 /// The shape of what lies outside of every region, and of air.
 const NOTHING: u32 = 0
 
+
 /// A region at its place, with the number of a shape in each cell.
 struct Part {
     at: [i64; 3]
@@ -113,6 +114,21 @@ pub fn Scene.at(s: Scene, x: i64, y: i64, z: i64) -> u32 {
     NOTHING
 }
 
+/// Puts all blocks, with or without a cut, into a grid of its own that has `rim` more cells on every side.
+pub fn Scene.pour_into(s: Scene, mut cells: Vec<u32>, size: [u64; 3], rim: u64) {
+    for p in s.parts {
+        for j in 0..p.size[1] {
+            for k in 0..p.size[2] {
+                let row = (((p.at[1].to_u64() + j + rim) * size[2]) + p.at[2].to_u64() + k + rim) * size[0] + p.at[0].to_u64() + rim
+                let own = (j * p.size[2] + k) * p.size[0]
+                for i in 0..p.size[0] {
+                    if p.cells[own + i] != NOTHING { cells[row + i] = p.cells[own + i] }
+                }
+            }
+        }
+    }
+}
+
 /// Whether a point is under water.
 pub fn Scene.wet(s: Scene, p: math.Vec3) -> bool {
     let x = p.x.floor().to_i64()
@@ -201,7 +217,9 @@ priv fn same_fluid(a: render.bake.Fluid, b: render.bake.Fluid) -> bool {
 }
 
 /// Water and lava, flat at the height of their cell: the game slopes them towards lower neighbours.
-priv fn pour(s: Scene, me: render.bake.Shape, x: i64, y: i64, z: i64, texture: u64, mut quads: Vec<render.raster.Quad>, mut panes: Vec<Pane>) {
+priv fn pour(s: Scene, me: render.bake.Shape, x: i64, y: i64, z: i64, texture: u64, mut quads: Vec<render.raster.Quad>, mut panes: Vec<Pane>, light: render.light.Field, hour: render.hour.Hour) {
+    let glow = render.light.Sample { shade: 1.0, lamp: 15.0, sky: 15.0 }
+    if !hour.flat { glow = light.on_fluid(x, y, z) }
     let at = math.Vec3.new(x.to_f32(), y.to_f32(), z.to_f32())
     let deep = same_fluid(me.fluid, s.shapes[s.at(x, y + 1, z).to_u64()].fluid)
     let top: f32 = if deep { 1.0 } else { me.height }
@@ -222,16 +240,32 @@ priv fn pour(s: Scene, me: render.bake.Shape, x: i64, y: i64, z: i64, texture: u
         // is smaller than its cell leaves a seam to the next one.
         let f = render.bake.cuboid(math.Vec3.new(0.0, from, 0.0), math.Vec3.new(1.0, top, 1.0), side, texture)
         let inwards = math.Vec3.new((0 - d.0).to_f32(), (0 - d.1).to_f32(), (0 - d.2).to_f32()).scale(0.001)
-        if me.fluid is .Water {
-            panes.push(Pane { quad: placed(f, at.add(inwards), .Water), cell: [x, y, z] })
-        } else {
-            quads.push(placed(f, at.add(inwards), .Solid))
-        }
+        let q = placed(f, at.add(inwards), if me.fluid is .Water { .Water } else { .Solid })
+        if !hour.flat { q.tones = [hour.tone(glow, q.light, true), hour.tone(glow, q.light, true), hour.tone(glow, q.light, true), hour.tone(glow, q.light, true)] }
+        if me.fluid is .Water { panes.push(Pane { quad: q, cell: [x, y, z] }) } else { quads.push(q) }
     }
 }
 
-/// Every face that can be seen from somewhere.
+/// Gives a face of the block at a place its light.
+priv fn lighten(s: Scene, mut q: render.raster.Quad, f: render.bake.Face, x: i64, y: i64, z: i64, light: render.light.Field, hour: render.hour.Hour) {
+    let on = light.on(x, y, z, f)
+    let d = step(f.side)
+    let wet = s.shapes[s.at(x, y, z).to_u64()].fluid is .Water
+    if f.edge != render.bake.INSIDE { wet = s.shapes[s.at(x + d.0, y + d.1, z + d.2).to_u64()].fluid is .Water }
+    for i in 0u64..4 { q.tones[i] = hour.tone(on[i], f.light, wet) }
+    if hour.sunny() && !wet {
+        let k = q.corners
+        q.sun = std.f32.max(k[1].at.sub(k[0].at).cross(k[2].at.sub(k[0].at)).normalize_or_zero().dot(hour.sun), 0.0)
+    }
+}
+
+/// Every face that can be seen from somewhere, without light.
 pub fn Scene.draw(s: Scene, mut l: render.bake.Library) -> Drawing fails { render.assets.Error } {
+    s.draw_at(mut l, render.light.none(), render.hour.flat())?
+}
+
+/// The same with the light of that time.
+pub fn Scene.draw_at(s: Scene, mut l: render.bake.Library, light: render.light.Field, hour: render.hour.Hour) -> Drawing fails { render.assets.Error } {
     let out: Vec<render.raster.Quad> = []
     let panes: Vec<Pane> = []
     let low: [i64; 3] = [std.i64.MAX, std.i64.MAX, std.i64.MAX]
@@ -258,11 +292,11 @@ pub fn Scene.draw(s: Scene, mut l: render.bake.Library) -> Drawing fails { rende
                     high = [std.num.max(high[0], x + 1), std.num.max(high[1], y + 1), std.num.max(high[2], z + 1)]
                     if me.fluid is .Water {
                         if water is .None { water = .Some(render.bake.fluid_texture(mut l, false)?) }
-                        pour(s, me, x, y, z, water ?? 0, mut out, mut panes)
+                        pour(s, me, x, y, z, water ?? 0, mut out, mut panes, light, hour)
                     }
                     if me.fluid is .Lava {
                         if lava is .None { lava = .Some(render.bake.fluid_texture(mut l, true)?) }
-                        pour(s, me, x, y, z, lava ?? 0, mut out, mut panes)
+                        pour(s, me, x, y, z, lava ?? 0, mut out, mut panes, light, hour)
                     }
                     if me.parts.len() == 0 { continue }
                     // The faces that a neighbour hides: one that covers them, or more of the same glass.
@@ -281,11 +315,9 @@ pub fn Scene.draw(s: Scene, mut l: render.bake.Library) -> Drawing fails { rende
                         let w = if ways.len() == 1 { 0 } else { pick(ways, scatter(x, y, z)) }
                         for f in ways[w].faces {
                             if hidden[f.edge] { continue }
-                            if l.clear[f.texture] {
-                                panes.push(Pane { quad: placed(f, at, .Clear), cell: [x, y, z] })
-                            } else {
-                                out.push(placed(f, at, .Solid))
-                            }
+                            let q = placed(f, at, if l.clear[f.texture] { .Clear } else { .Solid })
+                            if !hour.flat { lighten(s, mut q, f, x, y, z, light, hour) }
+                            if l.clear[f.texture] { panes.push(Pane { quad: q, cell: [x, y, z] }) } else { out.push(q) }
                         }
                     }
                 }

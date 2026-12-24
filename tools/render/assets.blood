@@ -41,6 +41,8 @@ pub struct Element {
     pub turn: Option<Turn>
     /// The side whose shade all faces take, if not each its own.
     pub shade: Option<u64>
+    /// Light that it has by itself, 0 to 15. It lights nothing around it.
+    pub glow: u64
     pub faces: Vec<Face>
 }
 
@@ -50,6 +52,8 @@ pub struct Model {
     pub textures: Vec<(str, str)>
     /// None if the model leaves them to its parent.
     pub elements: Option<Vec<Element>>
+    /// Whether its corners get darker beside other blocks. None if the model leaves it to its parent.
+    pub soft: Option<bool>
 }
 
 pub fn open(jar: [u8]) -> zip.Archive fails { Error } {
@@ -125,7 +129,7 @@ priv fn parse_element(c: std.json.Cursor) -> Element fails { std.json.Bad } {
     if c.opt_str("shade_direction_override")? is .Some(name) { shade = side_of(name) }
     // Older versions of the game had this in its place: as bright as from above.
     if !c.bool_or("shade", true)? { shade = .Some(1) }
-    Element { from: vec3(c.field("from")?)?, to: vec3(c.field("to")?)?, turn, shade, faces: move faces }
+    Element { from: vec3(c.field("from")?)?, to: vec3(c.field("to")?)?, turn, shade, glow: std.num.min(c.u64_or("light_emission", 0)?, 15), faces: move faces }
 }
 
 priv fn parse_model(json: [u8]) -> Model fails { std.json.Bad } {
@@ -150,7 +154,9 @@ priv fn parse_model(json: [u8]) -> Model fails { std.json.Bad } {
         while at.next_elem()? is .Some(e) { all.push(parse_element(e)?) }
         elements = .Some(move all)
     }
-    Model { parent: move parent, textures: move textures, elements: move elements }
+    let soft: Option<bool> = .None
+    if root.opt_field("ambientocclusion")? is .Some(_) { soft = .Some(root.bool_or("ambientocclusion", true)?) }
+    Model { parent: move parent, textures: move textures, elements: move elements, soft }
 }
 
 /// The model of that name, such as `block/furnace`, without what it takes from its parent.
@@ -171,6 +177,7 @@ pub fn whole(jar: zip.Archive, name: str) -> Model fails { Error } {
             if out.slot(slot.0) is .None { out.textures.push(slot.clone()) }
         }
         if out.elements is .None { out.elements = m.elements.clone() }
+        if out.soft is .None { out.soft = m.soft }
         next = m.parent.clone()
     }
     fail Error.Damaged { path: path_of("models", name, "json") }

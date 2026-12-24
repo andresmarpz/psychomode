@@ -1,0 +1,276 @@
+/// What a block does to light: how much it gives off and stops, and whether a monster can stand on it or in it. The game
+/// has this in its code, not in the jar's data. Most of it follows from the model; the lists here are the rest, for 26.4.1.
+/// `render states` compares both with what the game itself says.
+namespace render.glow
+
+/// The game lets no monster appear on what is as bright as this.
+const BRIGHT: u64 = 14
+/// Where the legs of a monster of usual width are in the middle of its block, and how high up they may not touch anything.
+const LEG: f32 = 0.2
+const HIP: f32 = 0.9
+
+@derive(Copy)
+pub struct Body {
+    /// Light that it gives off, 0 to 15.
+    pub gives: u64
+    /// What light loses on its way into it: 15 for a full block, 1 for leaves and water, 0 for what the sky shines through
+    /// unweakened. Spreading aside, light loses at least 1 a block in any case.
+    pub stops: u64
+    /// Whether single sides stop light too, as those of slabs and stairs do, and which 256th parts of each side.
+    pub shaped: bool
+    pub sides: [[u64; 4]; 6]
+    /// It darkens the corners of its neighbours.
+    pub dims: bool
+    /// It fills its block and nothing shines through.
+    pub closed: bool
+    /// Nobody can walk into it anywhere.
+    pub cube: bool
+    /// It is drawn as bright as can be, whatever the light around it is.
+    pub burns: bool
+    /// A monster can appear on it.
+    pub floor: bool
+    /// The lower half of a monster has room in it, and the upper half.
+    pub legs: bool
+    pub head: bool
+}
+
+/// Air, and all that light and monsters pass through.
+pub fn nothing() -> Body {
+    let none: [u64; 4] = [0, 0, 0, 0]
+    Body {
+        gives: 0
+        stops: 0
+        shaped: false
+        sides: [none, none, none, none, none, none]
+        dims: false
+        closed: false
+        cube: false
+        burns: false
+        floor: false
+        legs: true
+        head: true
+    }
+}
+
+priv fn count(s: render.state.State, key: str) -> u64 { std.num.parse_u64(s.value(key) ?? "0") ?? 0 }
+
+/// The light that a block gives off.
+pub fn gives(s: render.state.State) -> u64 {
+    let id = s.id
+    let lit = s.has("lit", "true")
+    if id.ends_with("candle") { return if lit { 3 * count(s, "candles") } else { 0 } }
+    if id.ends_with("candle_cake") { return if lit { 3 } else { 0 } }
+    if id.ends_with("copper_lantern") || id.ends_with("_froglight") { return 15 }
+    if id.ends_with("copper_bulb") {
+        if !lit { return 0 }
+        return if id.contains("exposed") { 12 } else if id.contains("weathered") { 8 } else if id.contains("oxidized") { 4 } else { 15 }
+    }
+    if id is "lava" | "lava_cauldron" | "fire" | "glowstone" | "jack_o_lantern" | "end_portal" | "end_gateway" { return 15 }
+    if id is "beacon" | "sea_lantern" | "conduit" | "lantern" | "shroomlight" { return 15 }
+    if id is "torch" | "wall_torch" | "copper_torch" | "copper_wall_torch" | "end_rod" { return 14 }
+    if id is "nether_portal" { return 11 }
+    if id is "soul_fire" | "soul_torch" | "soul_wall_torch" | "soul_lantern" | "crying_obsidian" { return 10 }
+    if id is "enchanting_table" | "ender_chest" { return 7 }
+    if id == "sculk_catalyst" { return 6 }
+    if id == "amethyst_cluster" { return 5 }
+    if id is "large_amethyst_bud" | "ice_crystal" { return 4 }
+    if id == "magma_block" { return 3 }
+    if id is "medium_amethyst_bud" | "firefly_bush" { return 2 }
+    if id is "brown_mushroom" | "brewing_stand" | "end_portal_frame" | "dragon_egg" | "small_amethyst_bud" { return 1 }
+    if id is "sculk_sensor" | "calibrated_sculk_sensor" { return 1 }
+    if id == "light" { return if s.value("level") is .None { 15 } else { count(s, "level") } }
+    if id is "redstone_lamp" | "campfire" { return if lit { 15 } else { 0 } }
+    if id is "furnace" | "smoker" | "blast_furnace" { return if lit { 13 } else { 0 } }
+    if id == "soul_campfire" { return if lit { 10 } else { 0 } }
+    if id is "redstone_ore" | "deepslate_redstone_ore" { return if lit { 9 } else { 0 } }
+    if id is "redstone_torch" | "redstone_wall_torch" { return if lit { 7 } else { 0 } }
+    if id is "cave_vines" | "cave_vines_plant" { return if s.has("berries", "true") { 14 } else { 0 } }
+    if id == "sea_pickle" { return if s.has("waterlogged", "true") { 3 + 3 * std.num.max(count(s, "pickles"), 1) } else { 0 } }
+    if id == "respawn_anchor" { return [0u64, 3, 7, 11, 15][std.num.min(count(s, "charges"), 4)] }
+    if id == "glow_lichen" {
+        for side in render.assets.SIDES {
+            if s.has(side, "true") { return 7 }
+        }
+        return 0
+    }
+    if id == "trial_spawner" {
+        return match s.value("trial_spawner_state") ?? "" {
+            "waiting_for_players" => 4
+            "active" | "waiting_for_reward_ejection" | "ejecting_reward" => 8
+            _ => 0
+        }
+    }
+    if id == "vault" { return if (s.value("vault_state") ?? "inactive") == "inactive" { 6 } else { 12 } }
+    0
+}
+
+/// Full blocks that light passes, but not unweakened. They dim the corners beside them all the same.
+priv fn cloudy(id: str) -> bool {
+    id.ends_with("leaves") || id.ends_with("shulker_box") || id is "mangrove_roots" | "spawner" | "ice" | "frosted_ice" | "brittle_ice" | "beacon" | "slime_block" | "chorus_flower" | "test_instance_block" | "trial_spawner" | "vault"
+}
+
+/// What takes 1 from the light of the sky though it is no full block.
+priv fn thin(id: str) -> bool {
+    id is "cobweb" | "chorus_plant" | "end_gateway" | "honey_block" | "powder_snow" | "sculk_shrieker"
+}
+
+/// Blocks whose single sides stop light, by the shape of each.
+priv fn shaped(id: str) -> bool {
+    id.ends_with("_slab") || id.ends_with("_stairs") || id.ends_with("_shelf") || id is "piston" | "sticky_piston" | "piston_head" | "farmland" | "dirt_path" | "snow" | "enchanting_table" | "end_portal_frame" | "daylight_detector" | "lectern" | "stonecutter" | "sculk_sensor" | "calibrated_sculk_sensor" | "sculk_shrieker"
+}
+
+/// What gives a redstone signal: no monster appears in it.
+priv fn signals(id: str) -> bool {
+    id.ends_with("_pressure_plate") || id.ends_with("_button") || id.ends_with("lightning_rod") || id is "redstone_wire" | "lever" | "redstone_torch" | "redstone_wall_torch" | "repeater" | "comparator" | "tripwire_hook" | "trapped_chest" | "daylight_detector" | "lectern" | "sculk_sensor" | "calibrated_sculk_sensor" | "detector_rail" | "redstone_block" | "observer" | "target" | "jukebox"
+}
+
+/// What hurts: monsters don't appear in it, nor on rails.
+priv fn shunned(id: str) -> bool {
+    id is "lava" | "wither_rose" | "cactus" | "lava_cauldron" | "magma_block" | "sweet_berry_bush" | "powder_snow" | "fire" | "soul_fire" | "rail" | "powered_rail" | "detector_rail" | "activator_rail"
+}
+
+/// What one walks through although it has a shape.
+priv fn airy(s: render.state.State) -> bool {
+    let id = s.id
+    if id.starts_with("potted_") || id == "shelf_mushroom" || id.ends_with("_wall_hanging_sign") { return false }
+    for end in ["torch", "_sign", "_banner", "_sapling", "_propagule", "_tulip", "_orchid", "_mushroom", "_shrub", "_coral", "_coral_fan", "_coral_wall_fan", "_fungus", "_petals", "_vines", "_vines_plant", "_eyeblossom", "_grass", "_fern", "melon_stem", "pumpkin_stem", "_bluet", "_daisy", "_bush", "_vein"] {
+        if id.ends_with(end) { return true }
+    }
+    if id.ends_with("_roots") { return id != "mangrove_roots" }
+    if id.ends_with("_fence_gate") { return s.has("open", "true") }
+    if id == "snow" { return count(s, "layers") < 2 }
+    if id == "pitcher_crop" { return s.has("half", "upper") }
+    if id == "small_amethyst_bud" { return !s.has("facing", "up") && !s.has("facing", "down") }
+    if id == "big_dripleaf" { return s.has("tilt", "full") }
+    if id == "pale_moss_carpet" { return s.has("bottom", "false") }
+    if id is "cobweb" | "fern" | "bush" | "dandelion" | "golden_dandelion" | "torchflower" | "poppy" | "allium" | "cornflower" { return true }
+    if id is "lily_of_the_valley" | "wheat" | "cactus_flower" | "sugar_cane" | "nether_portal" | "vine" | "glow_lichen" { return true }
+    if id is "resin_clump" | "nether_wart" | "end_portal" | "end_gateway" | "tripwire" | "carrots" | "potatoes" | "beetroots" { return true }
+    if id is "sunflower" | "lilac" | "peony" | "torchflower_crop" | "pitcher_plant" | "nether_sprouts" | "moving_piston" { return true }
+    id is "spore_blossom" | "wildflowers" | "leaf_litter" | "big_dripleaf_stem" | "small_dripleaf" | "frogspawn" | "pale_hanging_moss"
+}
+
+/// The 256th parts of a side that a face covers, a bit for each.
+priv fn cover(f: render.bake.Face, mut bits: [u64; 4]) {
+    let low = f.corners[0].at
+    let high = low
+    for i in 1u64..4 {
+        low = low.min(f.corners[i].at)
+        high = high.max(f.corners[i].at)
+    }
+    let across = if f.edge < 4 { (low.x, high.x) } else { (low.z, high.z) }
+    let along = if f.edge < 2 { (low.z, high.z) } else { (low.y, high.y) }
+    for v in 0u64..16 {
+        let y = (v.to_f32() + 0.5) / 16.0
+        if y < along.0 || y > along.1 { continue }
+        for u in 0u64..16 {
+            let x = (u.to_f32() + 0.5) / 16.0
+            if x >= across.0 && x <= across.1 { bits[v / 4] |= 1u64 << (v % 4 * 16 + u) }
+        }
+    }
+}
+
+priv fn whole(bits: [u64; 4]) -> bool { bits[0] & bits[1] & bits[2] & bits[3] == std.u64.MAX }
+
+/// Whether no light gets from a block to the next one, that lies on its side `side`, because of their shapes.
+pub fn between(a: Body, b: Body, side: u64) -> bool {
+    if !a.shaped && !b.shaped { return false }
+    let p = a.sides[side]
+    let q = b.sides[side ^ 1]
+    whole([p[0] | q[0], p[1] | q[1], p[2] | q[2], p[3] | q[3]])
+}
+
+/// Whether anything of the model is where the legs of a monster would be.
+priv fn in_the_way(s: render.bake.Shape) -> bool {
+    let low = math.Vec3.splat(9.0)
+    let high = math.Vec3.splat(-9.0)
+    for part in s.parts {
+        for f in part[0].faces {
+            for i in 0u64..4 {
+                low = low.min(f.corners[i].at)
+                high = high.max(f.corners[i].at)
+            }
+        }
+    }
+    low.y < HIP && low.x < 1.0 - LEG && high.x > LEG && low.z < 1.0 - LEG && high.z > LEG
+}
+
+/// All of it, for a state with its properties and what its model fills.
+pub fn body(s: render.state.State, shape: render.bake.Shape) -> Body {
+    let out = nothing()
+    if shape.known is .Air { return out }
+    let id = s.id
+    out.gives = gives(s)
+    if shape.known is .Invisible {
+        let wet = s.has("waterlogged", "true")
+        out.stops = if wet { 1 } else { 0 }
+        out.cube = id == "barrier"
+        out.legs = !out.cube && !wet
+        out.head = out.legs
+        return out
+    }
+    // A block of another mod most likely is a full one. A wall may have neither post nor arms, and then is nothing at all.
+    let bare = shape.known is .Unknown && id.ends_with("_wall")
+    let full = shape.known is .Unknown && !bare
+    if shape.known is .Model && shape.parts.len() > 0 && !cloudy(id) {
+        full = true
+        for c in shape.covers { full = full && c }
+        // Its front is of six parts, none of which fills it.
+        full = full && id != "powder_snow" || id == "chiseled_bookshelf"
+    }
+    let wet = !(shape.fluid is .None)
+    out.closed = full
+    out.stops = if full || id == "tinted_glass" {
+        15
+    } else if id.ends_with("copper_grate") {
+        0
+    } else if wet || cloudy(id) || thin(id) {
+        1
+    } else {
+        0
+    }
+    if !full && shaped(id) {
+        out.shaped = true
+        for part in shape.parts {
+            for f in part[0].faces {
+                if f.edge != render.bake.INSIDE { cover(f, mut out.sides[f.edge]) }
+            }
+        }
+    }
+    out.dims = full || cloudy(id)
+    out.burns = id == "magma_block" || s.has("sculk_sensor_phase", "active")
+    out.cube = out.dims && !(id is "soul_sand" | "mud" | "snow") || id == "glass" || id.ends_with("_glass") || id.ends_with("copper_grate")
+    let top = shape.covers[1] || out.shaped && whole(out.sides[1])
+    out.floor = (full || top || id is "mangrove_roots" | "spawner" | "slime_block" | "azalea" | "flowering_azalea" | "trial_spawner" | "vault" | "test_instance_block" || id.ends_with("shulker_box")) && (out.gives < BRIGHT || id is "jack_o_lantern" | "redstone_lamp") && !id.ends_with("leaves") && !id.ends_with("_trapdoor") && !(id is "bedrock" | "magma_block" | "powder_snow" | "icicle" | "ice" | "frosted_ice" | "brittle_ice")
+    out.head = !out.cube && !signals(id) && !wet && !shunned(id)
+    out.legs = out.head && (airy(s) || bare || !in_the_way(shape))
+    out
+}
+
+/// The parts of a side as text, for `render states`: 64 digits, or nothing for none.
+pub fn written(b: Body, side: u64) -> str {
+    let s = b.sides[side]
+    if !b.shaped || s[0] | s[1] | s[2] | s[3] == 0 { return "-" }
+    "${s[0]}.${s[1]}.${s[2]}.${s[3]}"
+}
+
+/// The same from rectangles in sixteenths, as the list of the game has them: F is all of a side.
+pub fn rewritten(list: str) -> str {
+    let out: Vec<str> = []
+    for side in list.split(",") {
+        if side == "-" {
+            out.push("-")
+            continue
+        }
+        let bits: [u64; 4] = [0, 0, 0, 0]
+        for box in (if side == "F" { "0.0.16.16" } else { side.clone() }).split("+") {
+            let e: Vec<u64> = []
+            for n in box.split(".") { e.push(std.num.parse_u64(n) ?? 0) }
+            for v in e[1]..e[3] {
+                for u in e[0]..e[2] { bits[v / 4] |= 1u64 << (v % 4 * 16 + u) }
+            }
+        }
+        out.push("${bits[0]}.${bits[1]}.${bits[2]}.${bits[3]}")
+    }
+    std.text.join(out, ",")
+}
