@@ -1,0 +1,104 @@
+// Holds fixed keys for a number of ticks and logs where the player is after each, as marrow/golden/record_moves.ts does
+// in the Fabric game. Asked through the config `courses.go`: `<number> <keys> <ticks>`, the keys joined by `+`.
+// dev/marrow-courses.mjs builds the courses and compares.
+namespace courses
+
+/// Ticks that are logged after the keys are let go, as in the recorder.
+const AFTER: i32 = 12i32
+
+pub struct Run {
+    asked: str,
+    number: str = "",
+    /// The keys, as bits of Marrow's logical actions.
+    keys: u32 = 0u32,
+    ticks: i32 = 0i32,
+    at: i32 = -1i32,
+}
+
+fn claim() -> Option<marrow.StateLease<Run>> needs { marrow.Core } {
+    marrow.state_claim<Run>(|| -> Run { Run { asked: marrow.Core.cfg_get_str("courses.go", "") } })
+}
+
+pub fn on_init() needs { marrow.Core } {
+    if claim() is .Some(lease) {
+        marrow.state_release<Run>(move lease)
+    }
+}
+
+fn words(text: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new<str>()
+    for w in text.split(" ") { out.push(w.clone()) }
+    out
+}
+
+fn action(name: str) -> u32 {
+    let id = if name == "forward" {
+        marrow.ACTION_FORWARD
+    } else if name == "back" {
+        marrow.ACTION_BACK
+    } else if name == "left" {
+        marrow.ACTION_LEFT
+    } else if name == "right" {
+        marrow.ACTION_RIGHT
+    } else if name == "jump" {
+        marrow.ACTION_JUMP
+    } else if name == "sneak" {
+        marrow.ACTION_SNEAK
+    } else {
+        marrow.ACTION_SPRINT
+    }
+    1u32 << id
+}
+
+fn hold(keys: u32, down: bool) needs { marrow.InputWrite } {
+    for id in 0u32..marrow.ACTION_COUNT {
+        if (keys & (1u32 << id)) != 0u32 { marrow.InputWrite.action_set_held(id, down) }
+    }
+}
+
+fn see(r: Run) needs { marrow.Core, marrow.WorldRead } {
+    let pos = marrow.WorldRead.player_pos(marrow.LOCAL_PLAYER_ID)
+    let ground: i32 = match marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) {
+        .Some(v) => if (v.flags & marrow.PLAYER_FLAG_ON_GROUND) != 0u32 { 1i32 } else { 0i32 },
+        .None => -1i32,
+    }
+    marrow.Core.log(.Info, "course ${r.number} ${r.at} ${pos.x} ${pos.y} ${pos.z} ${ground}")
+}
+
+fn step(mut r: Run) needs { marrow.Core, marrow.InputWrite, marrow.WorldRead } {
+    let asked: str = marrow.Core.cfg_get_str("courses.go", "")
+    if asked != r.asked {
+        r.asked = asked.clone()
+        let w = words(asked)
+        if w.len() == 3u64 {
+            r.number = w[0u64].clone()
+            r.keys = 0u32
+            for name in w[1u64].split("+") { r.keys = r.keys | action(name.clone()) }
+            let ticks: i64 = try { std.num.parse_i64(w[2u64])? } catch {
+                std.Malformed { .. } => 0i64,
+                std.Overflow => 0i64,
+            }
+            r.ticks = ticks.to_i32()
+            r.at = 0i32
+            see(r)
+            hold(r.keys, true)
+        }
+        return
+    }
+    if r.at < 0i32 { return }
+    r.at += 1i32
+    see(r)
+    if r.at == r.ticks { hold(r.keys, false) }
+    if r.at == r.ticks + AFTER {
+        r.at = -1i32
+        marrow.Core.log(.Info, "done ${r.number}")
+    }
+}
+
+pub fn on_client_tick() -> u64 needs { marrow.Core, marrow.InputWrite, marrow.WorldRead } {
+    if claim() is .Some(lease) {
+        step(mut lease.value)
+        marrow.state_release<Run>(move lease)
+    }
+    marrow.Core.tick()
+}

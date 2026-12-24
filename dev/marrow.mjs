@@ -184,8 +184,8 @@ function runner(file, log, env) {
  * `mods`: Marrow (at 1663bc51) loads one built from several mods as a single slot, so all but the first get no services.
  */
 export const MOD = 'pack.clot'
-/** The two that check Marrow in a game; each goes alone into `mods`, in place of ours. */
-export const CHECKS = ['probe', 'clock']
+/** Those that check Marrow in a game; each goes alone into `mods`, in place of ours. */
+export const CHECKS = ['probe', 'clock', 'courses']
 
 /** What a manifest leaves out of its sources it names from the workspace, so that moves with the package. */
 function moved(dir, from, to) {

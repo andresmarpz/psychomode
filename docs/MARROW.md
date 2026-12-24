@@ -79,6 +79,8 @@ Each needs the one before it. What is not proven here is not begun by many at on
   single player it needs `marrow/patches/0002`: without it the position comes late and the walk overshoots.
 - `marrow/packages/pm_sim` is a player's body for tests, held to 15 courses recorded in the game. Whole walks are tested
   in it, so a fault in walking is first made to show there.
+- `marrow/courses` holds the fixed keys of those courses in the game with Marrow: `marrow up courses`, then
+  `node dev/marrow-courses.mjs`. At `ce39edd8` all 15 take the same way as in the Fabric game.
 - `marrow/probe` is our live check of Marrow: asked through a config, it logs what the host tells a client mod, to hold
   against what the server says through `marrow cmd`. `marrow/clock` only times frames, to compare with a game in which
   nothing reads the world. `marrow mod probe` builds one, and `marrow up probe` puts only that one in the game.

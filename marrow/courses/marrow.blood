@@ -1,0 +1,11 @@
+Mod {
+    id: "courses"
+    name: "Psychomode courses"
+    version: "0.1.0"
+    side: .Both
+    sdk: "^0.3.1"
+    mc: ["26.4.1"]
+    caps: [.Input, .InputWrite, .WorldRead]
+    hooks: [.Init, .ClientTick]
+    deps: []
+}
