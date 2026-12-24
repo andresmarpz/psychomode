@@ -1,6 +1,6 @@
-From e907197d706b7ce9599f072d7db732048a1310d5 Mon Sep 17 00:00:00 2001
+From 871c79cca7733e678c79639d1c9dec1f4ba538e8 Mon Sep 17 00:00:00 2001
 From: andresmarpz <78830288+andresmarpz@users.noreply.github.com>
-Date: Thu, 24 Dec 2026 07:28:51 -0300
+Date: Thu, 24 Dec 2026 07:35:40 -0300
 Subject: [PATCH] feat(cli, manifest): let fused mods provide their own extern
  services to hooks
 
@@ -17,10 +17,10 @@ fusing needs --allow-host-caps.
  7 files changed, 310 insertions(+), 18 deletions(-)
 
 diff --git a/cli/cmd_fuse_inspect.blood b/cli/cmd_fuse_inspect.blood
-index 55d58197..b9d6b470 100644
+index a35b4e87..9eb6e941 100644
 --- a/cli/cmd_fuse_inspect.blood
 +++ b/cli/cmd_fuse_inspect.blood
-@@ -3730,7 +3730,50 @@ priv fn fuse_workspace_dir(lockfile_text: str, mc_ver: str, salt: u64) -> str ne
+@@ -3836,7 +3836,50 @@ priv fn fuse_workspace_dir(lockfile_text: str, mc_ver: str, salt: u64) -> str ne
      temp_stage_dir("fuse", h)
  }
  
@@ -72,7 +72,7 @@ index 55d58197..b9d6b470 100644
      let b: std.bytes.Bytes = std.bytes.Bytes.new()
      b.push_str("Package {\n")
      b.push_str("    name: \"fused_pack\"\n")
-@@ -3762,6 +3805,9 @@ priv fn gen_fused_pack_package(mod_pkg_names: Vec<str>) -> str {
+@@ -3868,6 +3911,9 @@ priv fn gen_fused_pack_package(mod_pkg_names: Vec<str>) -> str {
              seen.push(nm.clone())
              b.push_str("        Dep { name: ")
              json_push_str(mut b, nm)
@@ -82,7 +82,7 @@ index 55d58197..b9d6b470 100644
              b.push_str(", caps: [] },\n")
          }
          i += 1u64
-@@ -4481,7 +4527,11 @@ priv fn emit_and_build_fused_bmod(
+@@ -4618,7 +4664,11 @@ priv fn emit_and_build_fused_bmod(
          all_members.push(FUSE_CONTENT_EXPORTER_PKG.clone())
      }
  
@@ -95,7 +95,7 @@ index 55d58197..b9d6b470 100644
      let shim_src: str = match manifest.emit_fused_bmod_shim_checked("fused_pack", pack_id, mods, order, mod_namespaces) {
          .Ok { value } => move value,
          .Err { error } => return .Err(move error),
-@@ -5029,6 +5079,13 @@ priv fn compile_mods_to_bmod_with_db(
+@@ -5196,6 +5246,13 @@ priv fn compile_mods_to_bmod_with_db(
          .Err { error } => return .Err(move error),
      }
      let allowed_caps: u64 = if allow_host_caps { manifest.CAP_HOST_MASK } else { 0u64 }
@@ -109,7 +109,7 @@ index 55d58197..b9d6b470 100644
      let mc: str = if mc_ver.len() > 0u64 {
          mc_ver.clone()
      } else {
-@@ -8925,3 +8982,22 @@ test "cli_issue_65_fuse_inspect_errors_json_and_db_flag" {
+@@ -9213,3 +9270,22 @@ test "cli_issue_65_fuse_inspect_errors_json_and_db_flag" {
          assert install_capture_take(out_cap).contains("--db <dir>")
      }
  }
@@ -133,7 +133,7 @@ index 55d58197..b9d6b470 100644
 +    }
 +}
 diff --git a/cli/mod_preflight.blood b/cli/mod_preflight.blood
-index 8e817254..62d26630 100644
+index d57bc0c9..581c3cf7 100644
 --- a/cli/mod_preflight.blood
 +++ b/cli/mod_preflight.blood
 @@ -388,6 +388,20 @@ pub fn scan_mod_hook_sigs(mod_dir: str) -> Vec<HookFnSig> needs { std.sys.Fs } {
@@ -178,7 +178,7 @@ index 8e817254..62d26630 100644
                              },
                          }
                          ni += 1u64
-@@ -665,3 +684,38 @@ test "cli_mod_preflight_hook_caps_and_examples" {
+@@ -677,3 +696,38 @@ test "cli_mod_preflight_hook_caps_and_examples" {
          }
      }
  }
@@ -218,10 +218,10 @@ index 8e817254..62d26630 100644
 +    }
 +}
 diff --git a/packages/core/manifest/codegen.blood b/packages/core/manifest/codegen.blood
-index 725923c4..6ace8e7b 100644
+index 9e598944..6ada2a02 100644
 --- a/packages/core/manifest/codegen.blood
 +++ b/packages/core/manifest/codegen.blood
-@@ -932,9 +932,11 @@ priv fn push_bmod_shim_prelude(
+@@ -941,9 +941,11 @@ priv fn push_bmod_shim_prelude(
  // Emits `bmod_state_save` and `bmod_state_load` for the mods that keep state. The buffer holds one
  // `slot: u32, len: u32, bytes` record per mod, so it still fits when another mod of the pack starts
  // or stops keeping state.
@@ -235,7 +235,7 @@ index 725923c4..6ace8e7b 100644
      let filter_slot: bool = (cap_arg & BMOD_DISPATCH_SLOT_TAG) != 0u64
      let target_slot: u64 = (cap_arg >> BMOD_DISPATCH_SLOT_SHIFT) & 0xFFu64
      let cap: u64 = if filter_slot { cap_arg & 0x0000_FFFF_FFFF_FFFFu64 } else { cap_arg }
-@@ -952,7 +954,11 @@ priv fn bmod_state_save(dst: u64, cap_arg: u64) -> i64 needs { BmodC } {
+@@ -961,7 +963,11 @@ priv fn bmod_state_save(dst: u64, cap_arg: u64) -> i64 needs { BmodC } {
      out.len().to_i64()
  }
  
@@ -248,7 +248,7 @@ index 725923c4..6ace8e7b 100644
      let base_ctx: marrow.VtableCallCtx = bmod_load_ctx()
      let raw: Vec<u8> = Vec.filled<u8>(len, 0u8)
      BmodC.mbmod_mem_read(src, mut raw.view_of_mut())
-@@ -1014,14 +1020,18 @@ priv fn push_bmod_state_calls(
+@@ -1023,14 +1029,18 @@ priv fn push_bmod_state_calls(
      }
  }
  
@@ -260,7 +260,7 @@ index 725923c4..6ace8e7b 100644
      b.push_str("@export(\"bmod_entry\")\n")
      b.push_str("pub fn bmod_entry(op: u64, a0: u64, a1: u64) -> i64 {\n")
      b.push_str("    match op {\n")
-     b.push_str("        0u64 => if a0 == 1u64 { (marrow.SDK_SCHEMA_HASH & 0x7FFF_FFFF_FFFF_FFFFu64).to_i64() } else { BMOD_ABI_VERSION.to_i64() },\n")
+     b.push_str("        0u64 => if a0 == 1u64 { (marrow.SDK_SCHEMA_HASH & 0x7FFF_FFFF_FFFF_FFFFu64).to_i64() } else if a0 == 2u64 { (marrow.SDK_SCHEMA_PREFIX_TAG | marrow.SDK_SERVICE_COUNT.to_u64()).to_i64() } else if a0 == 3u64 { if a1 <= 0xFFFF_FFFFu64 { marrow.op_count_for_service(a1.to_u32()).to_i64() } else { 0i64 } } else { BMOD_ABI_VERSION.to_i64() },\n")
      b.push_str("        1u64 => {\n")
 -    b.push_str("            provide { BmodC } {\n")
 +    b.push_str("            provide { BmodC")
@@ -269,7 +269,7 @@ index 725923c4..6ace8e7b 100644
      b.push_str("                bmod_store_vtable(a1)\n")
      if (clean_hooks & HOOK_INIT) != 0u64 {
          b.push_str("                let _rc: i64 = bmod_dispatch_hook(0x0000000000000001u64, a0)\n")
-@@ -1033,7 +1043,9 @@ priv fn push_bmod_entry_fn(mut b: std.bytes.Bytes, clean_hooks: u64, keeps_state
+@@ -1042,7 +1052,9 @@ priv fn push_bmod_entry_fn(mut b: std.bytes.Bytes, clean_hooks: u64, keeps_state
      b.push_str("        },\n")
      b.push_str("        2u64 => {\n")
      if (clean_hooks & HOOK_SHUTDOWN) != 0u64 {
@@ -280,7 +280,7 @@ index 725923c4..6ace8e7b 100644
          b.push_str("                let _rc: i64 = bmod_dispatch_hook(0x0000000000000002u64, a0)\n")
          b.push_str("            }\n")
      } else {
-@@ -1042,13 +1054,19 @@ priv fn push_bmod_entry_fn(mut b: std.bytes.Bytes, clean_hooks: u64, keeps_state
+@@ -1051,13 +1063,19 @@ priv fn push_bmod_entry_fn(mut b: std.bytes.Bytes, clean_hooks: u64, keeps_state
      b.push_str("            BMOD_ERR_OK.to_i64()\n")
      b.push_str("        },\n")
      b.push_str("        3u64 => {\n")
@@ -303,7 +303,7 @@ index 725923c4..6ace8e7b 100644
      } else {
          b.push_str("        4u64 => {\n")
          b.push_str("            let _buf: u64 = a0\n")
-@@ -1168,7 +1186,7 @@ pub fn emit_bmod_entry_shim(mod_id: str, hooks_mask: u64, caps_mask: u64, hook_f
+@@ -1177,7 +1195,7 @@ pub fn emit_bmod_entry_shim(mod_id: str, hooks_mask: u64, caps_mask: u64, hook_f
          b.push_str("}\n\n")
      }
  
@@ -312,7 +312,7 @@ index 725923c4..6ace8e7b 100644
      finish_utf8(b)
  }
  
-@@ -1237,6 +1255,33 @@ pub fn emit_fused_bmod_shim_checked(
+@@ -1246,6 +1264,33 @@ pub fn emit_fused_bmod_shim_checked(
          .Err { error } => return .Err(move error),
      }
  
@@ -346,7 +346,7 @@ index 725923c4..6ace8e7b 100644
      let canon_ns: str = if pkg_ns.len() == 0u64 { "fused_pack" } else { pkg_ns }
      let canon_id: str = if pack_id.len() == 0u64 { canon_ns } else { pack_id }
      let b: std.bytes.Bytes = std.bytes.Bytes.new()
-@@ -1250,7 +1295,9 @@ pub fn emit_fused_bmod_shim_checked(
+@@ -1259,7 +1304,9 @@ pub fn emit_fused_bmod_shim_checked(
          BMOD_FN_DISPATCH_PER_SLOT,
      )
  
@@ -357,7 +357,7 @@ index 725923c4..6ace8e7b 100644
      b.push_str("    let _frame: u64 = frame_addr\n")
      if union_hooks == 0u64 {
          b.push_str("    let _hook_arg: u64 = hook_arg\n")
-@@ -1321,8 +1368,8 @@ pub fn emit_fused_bmod_shim_checked(
+@@ -1330,8 +1377,8 @@ pub fn emit_fused_bmod_shim_checked(
      }
  
      if keeps_state {
@@ -491,10 +491,10 @@ index 3577ac36..f30f1ab6 100644
  
  priv fn strip_outer_brackets(s: str) -> str {
 diff --git a/packages/core/manifest/tests.blood b/packages/core/manifest/tests.blood
-index 8eac387e..f5e735bb 100644
+index f6936ede..9e03f3d3 100644
 --- a/packages/core/manifest/tests.blood
 +++ b/packages/core/manifest/tests.blood
-@@ -2184,4 +2184,49 @@ test "explain_manifest_error names offending fields hooks caps and variants" {
+@@ -2213,4 +2213,49 @@ test "explain_manifest_error names offending fields hooks caps and variants" {
      assert explain_of("Mod {\n    id: \"ok\"\n    version: \"1\"\n") == "syntax error at line 4"
      assert explain_manifest_error("", ManifestError.Syntax { line: 0u32 }) == "syntax error at line 0"
      assert explain_manifest_error("", ManifestError.Cycle { mod_idx: 2u32 }) == "dependency cycle involving mod #2"
@@ -547,12 +547,12 @@ index 8eac387e..f5e735bb 100644
 +    assert emit_fused_bmod_shim("fused_pack", "fused_pack", [bad], [0u32], []) == ""
 +}
 diff --git a/site/content/docs/quickstart.md b/site/content/docs/quickstart.md
-index ff68e216..94c77e59 100644
+index 3f682ac6..906ddef5 100644
 --- a/site/content/docs/quickstart.md
 +++ b/site/content/docs/quickstart.md
-@@ -71,6 +71,24 @@ When you launch Minecraft with `--agent --headless`, `marrow drive` can open you
+@@ -68,6 +68,24 @@ marrow inspect pack.clot --json
+ When you launch Minecraft with `--agent --headless`, `marrow drive` can open your HUD, advance an exact number of frames, and save a PNG without stealing focus from your editor.
  
- Unmodified vanilla Minecraft 26.1.2 title screen with the standalone Marrow overlay.
  
 +## Native code in a fused mod {#native-code}
 +
@@ -572,6 +572,6 @@ index ff68e216..94c77e59 100644
 +- The `.bmod` entry provides every listed service to the hooks of the pack. Its package gets `allow_ffi`.
 +- It is native code with the game's full rights, so `marrow fuse --compile` needs `--allow-host-caps`. `marrow build` allows it, as it does host capabilities.
 +
- ## All 46 CLI commands {#commands}
+ ## All 47 CLI commands {#commands}
  
  Everything ships in one native binary. Pass `-h` or `--help` to view flags, or `-V` for the version.
