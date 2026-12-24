@@ -19,3 +19,5 @@ pub fn player_pressed_hand(c: Calls) -> bool needs { marrow.Input } { marrow.Inp
 pub fn keys_applied(mut c: Calls) needs { marrow.InputWrite } {}
 
 pub fn dev_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } { .None }
+pub fn dev_job(mut c: Calls, j: Job) -> Option<pm_host.Value> { .Some(pm_host.Value.Undefined) }
+pub fn dev_drop(mut c: Calls, j: Job) {}

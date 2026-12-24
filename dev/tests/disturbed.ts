@@ -5,7 +5,6 @@ import { arena, check, command, done, settled } from './test/check.ts'
 
 const at = (x: number, y: number, z: number) => ({ x, y, z })
 const chest = at(200, 101, 203)
-const mc = java.type('net.minecraft.client.Minecraft').getInstance(), KeyMapping = java.type('net.minecraft.client.KeyMapping')
 const lying = () => world.entities({ type: 'item', range: 20 }).length
 /** The arena with a chest that has 5 diamonds, and an inventory without room for them. */
 async function set(full: boolean) {
@@ -73,11 +72,9 @@ await check('the guard leaves a chest alone that the player opened', async () =>
   await set(false)
   scripts.run('guard')
   await player.look({ x: 200.5, y: 101.5, z: 203.5 })
-  const key = java.get(mc.options.keyUse, 'key')
-  KeyMapping.click(key)
-  KeyMapping.set(key, true)
+  psychomodeDev.use(true)
   await tick(3)
-  KeyMapping.set(key, false)
+  psychomodeDev.use(false)
   if (!(await until(() => container.state(), 40))) return 'the player could not open it'
   command('summon zombie 200 101 198')
   await settled()

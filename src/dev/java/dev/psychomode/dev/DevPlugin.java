@@ -2,11 +2,17 @@ package dev.psychomode.dev;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.mojang.blaze3d.platform.InputConstants;
 import dev.psychomode.engine.ScriptError;
 import dev.psychomode.plugin.Registry;
 import dev.psychomode.plugin.ScriptPlugin;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 
 import java.io.IOException;
 import java.net.Socket;
@@ -47,6 +53,26 @@ public final class DevPlugin implements ScriptPlugin {
 		// Sets up tests, so the limit for what scripts send does not count here.
 		registry.now("command", c -> {
 			Minecraft.getInstance().player.connection.sendCommand(c.text(0));
+			return null;
+		});
+		// The player's own finger on the use button, a click of their own on a block, and their own closing of a menu.
+		registry.now("use", c -> {
+			var mc = Minecraft.getInstance();
+			var key = InputConstants.getKey(mc.options.keyUse.saveString());
+			boolean down = Boolean.TRUE.equals(c.get(0));
+			if (down) KeyMapping.click(key);
+			KeyMapping.set(key, down);
+			return null;
+		});
+		registry.now("useOn", c -> {
+			var mc = Minecraft.getInstance();
+			var at = c.block(0);
+			var hit = new BlockHitResult(new Vec3(at.getX() + 0.5, at.getY() + 1, at.getZ() + 0.5), Direction.UP, at, false);
+			mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, hit);
+			return null;
+		});
+		registry.now("closeMenu", c -> {
+			Minecraft.getInstance().player.closeContainer();
 			return null;
 		});
 		registry.now("console", c -> {

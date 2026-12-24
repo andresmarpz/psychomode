@@ -5,14 +5,11 @@ import { arena, check, command, done } from './test/check.ts'
 
 const at = (x: number, y: number, z: number) => ({ x, y, z })
 const chest = at(200, 101, 203)
-const mc = java.type('net.minecraft.client.Minecraft').getInstance(), KeyMapping = java.type('net.minecraft.client.KeyMapping')
 /** The player's own finger on the use button, as the game gets it. */
 async function press() {
-  const key = java.get(mc.options.keyUse, 'key')
-  KeyMapping.click(key)
-  KeyMapping.set(key, true)
+  psychomodeDev.use(true)
   await tick(3)
-  KeyMapping.set(key, false)
+  psychomodeDev.use(false)
 }
 const within = (action: Promise<unknown>, ticks: number) => Promise.race([action.then(() => 'done', (e) => `${e.name}: ${e.message}`), tick(ticks).then(() => 'waits')])
 

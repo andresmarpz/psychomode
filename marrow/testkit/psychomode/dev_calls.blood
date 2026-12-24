@@ -1,7 +1,7 @@
 // Only in test games, never in the released mod: what the live tests in `dev/tests` need beside `api.d.ts`.
 namespace psychomode
 
-pub const DEV_NAMES: str = "s psychomodeDev.command\n"
+pub const DEV_NAMES: str = "s psychomodeDev.command\ns psychomodeDev.use\ns psychomodeDev.useOn\ns psychomodeDev.closeMenu\ns psychomodeDev.above\ns psychomodeDev.fail\na psychomodeDev.slow\na psychomodeDev.never\ns psychomodeDev.cancelled\n"
 
 /// A test game is a world of one's own, where the Fabric mod has no limit on chat and commands either.
 pub const TALK_LIMITED: bool = false
@@ -9,8 +9,81 @@ pub const TALK_LIMITED: bool = false
 pub fn dev_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } {
     match name {
         "psychomodeDev.command" => .Some(operator(mut c, arg(args, 0u64))),
+        "psychomodeDev.use" => .Some(use_key(arg(args, 0u64))),
+        "psychomodeDev.useOn" =>
+            .Some(fails_with("NotThere", "psychomodeDev.useOn: Marrow lets no mod click a block that it names")),
+        "psychomodeDev.closeMenu" => .Some(close_menu()),
+        "psychomodeDev.above" => .Some(above(args)),
+        "psychomodeDev.fail" => .Some(broken(arg(args, 0u64))),
+        "psychomodeDev.slow" => .Some(slow(mut c, arg(args, 0u64))),
+        "psychomodeDev.never" => {
+            remember(mut c, "dev.cancelled", flag(false))
+            .Some(wait(mut c, pm_host.Value.Null, 0u64))
+        }
+        "psychomodeDev.cancelled" => .Some(done(flag(recall(c, "dev.cancelled") is .Bool(true)))),
         _ => .None,
     }
+}
+
+pub fn dev_job(mut c: Calls, j: Job) -> Option<pm_host.Value> {
+    if j.name != "psychomodeDev.slow" || c.tick < j.until { return .None }
+    let ms: f64 = if j.data is .Number(n) { n } else { 0.0 }
+    let out = object()
+    put(mut out, "ms", num(ms))
+    emit(mut c, "psychomodeDev.slept", record(move out))
+    .Some(num(ms))
+}
+
+pub fn dev_drop(mut c: Calls, j: Job) {
+    if j.name == "psychomodeDev.never" { remember(mut c, "dev.cancelled", flag(true)) }
+}
+
+/// The player's own finger on the use button, down or up again. The mod's hands know nothing of it.
+fn use_key(down: pm_host.Value) -> pm_host.Answer needs { marrow.InputWrite } {
+    let .Bool(held) = down else { return fails_with("TypeError", "psychomodeDev.use takes true or false") }
+    if held { marrow.InputWrite.action_click(marrow.ACTION_USE) }
+    marrow.InputWrite.action_set_held(marrow.ACTION_USE, held)
+    done(pm_host.Value.Null)
+}
+
+fn close_menu() -> pm_host.Answer needs { marrow.Ui } {
+    let _ = marrow.Ui.close_local_screen()
+    done(pm_host.Value.Null)
+}
+
+// The calls below are those of the Fabric tests' own mod (`src/dev`, DevPlugin): what the test of plugins sees of a
+// call. No other mod can add functions on Marrow.
+
+fn above(args: [pm_host.Value]) -> pm_host.Answer {
+    let .Some((x, y, z)) = position(arg(args, 0u64)) else {
+        return fails_with("TypeError", "psychomodeDev.above: argument 1 must be a position")
+    }
+    let up: f64 = if arg(args, 1u64) is .Number(n) { std.f64.floor(n) } else { 1.0 }
+    let at = object()
+    put(mut at, "x", num(std.f64.floor(x)))
+    put(mut at, "y", num(std.f64.floor(y) + up))
+    put(mut at, "z", num(std.f64.floor(z)))
+    let zero = object()
+    put(mut zero, "x", num(0.0))
+    put(mut zero, "y", num(0.0))
+    put(mut zero, "z", num(0.0))
+    let all = Vec.new<pm_host.Value>()
+    all.push(record(move zero))
+    let out = object()
+    put(mut out, "at", record(move at))
+    put(mut out, "all", pm_host.Value.List(move all))
+    done(record(move out))
+}
+
+fn broken(why: pm_host.Value) -> pm_host.Answer {
+    if why is .Text(s) { return fails_with("NoLuck", s) }
+    fails_with("IllegalStateException", "broken")
+}
+
+fn slow(mut c: Calls, ms: pm_host.Value) -> pm_host.Answer {
+    let .Number(n) = ms else { return fails_with("TypeError", "psychomodeDev.slow takes milliseconds") }
+    let until: u64 = c.tick + std.f64.ceil(std.num.clamp(n, 0.0, 60000.0) / 50.0).to_i64().to_u64()
+    wait(mut c, num(n), until)
 }
 
 /// A command as the player types it, without the limit of `player.command`. The test world has cheats on, so the player

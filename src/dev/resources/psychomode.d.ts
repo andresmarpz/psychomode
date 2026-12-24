@@ -6,6 +6,12 @@ declare const psychomodeDev: {
   console(command: string): void
   /** Nothing gets from or to the test server for so many milliseconds, and then all of it at once. */
   hold(ms: number): void
+  /** The player's own finger on the use button: down with true, up again with false. */
+  use(down: boolean): void
+  /** A click of the player's own on the top of a block, also while a menu is open. */
+  useOn(at: At): void
+  /** The player closes the menu that is open. */
+  closeMenu(): void
   above(at: At, by?: number): { at: Pos; all: Pos[] }
   /** Always fails, with NoLuck when it gets a text. */
   fail(text?: string): never

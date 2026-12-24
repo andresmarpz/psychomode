@@ -29,7 +29,6 @@ await check('a wrong option says so', async () => { const e = await error(() => 
 
 // ---------- the player's own hand ----------
 
-const mc = java.type('net.minecraft.client.Minecraft').getInstance(), KeyMapping = java.type('net.minecraft.client.KeyMapping')
 const entry = (x: number) => { const c = memory.get(`chest overworld ${x} 101 204`); return c && JSON.stringify({ ...c, seen: c.seen > 0 }) }
 const forget = () => { for (const k in memory.get()) if (k.startsWith('chest ')) memory.set(k) }
 /** Stands before a block, presses the use key as the player does, and closes what opens. */
@@ -37,14 +36,12 @@ async function byHand(x: number) {
   command(`tp @s ${x}.5 101 202.5 0 30`)
   await settled()
   await tick(5)
-  const key = java.get(mc.options.keyUse, 'key')
-  KeyMapping.click(key)
-  KeyMapping.set(key, true)
+  psychomodeDev.use(true)
   await tick(2)
-  KeyMapping.set(key, false)
+  psychomodeDev.use(false)
   if (!(await until(() => container.state(), 60))) throw new Error('nothing opened')
   await tick(5)
-  mc.player.closeContainer()
+  psychomodeDev.closeMenu()
   await tick(5)
 }
 command('setblock 203 101 204 air', 'setblock 203 101 204 chest[facing=north,type=left]', 'setblock 204 101 204 chest[facing=north,type=right]', 'setblock 207 101 204 ender_chest[facing=north]',

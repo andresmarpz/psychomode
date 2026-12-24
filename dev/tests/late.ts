@@ -39,8 +39,6 @@ for (const after of [1, 2, 3, 4, 5]) {
 }
 // Another click on the table is still on its way, such as one too many when it was put down: the server opens it again, and
 // what was asked in the menu before that is lost without a word.
-const mc = java.type('net.minecraft.client.Minecraft').getInstance(), V = java.type('net.minecraft.world.phys.Vec3')
-const hit = () => java.type('net.minecraft.world.phys.BlockHitResult').new(V.new(202.5, 102, 200.5), java.type('net.minecraft.core.Direction').UP, java.type('net.minecraft.core.BlockPos').new(202, 101, 200), false)
 for (const [what, needs, n] of [['furnace', { cobblestone: 8 }, 1], ['oak_planks', { oak_log: 2 }, 8]] as const) await check(`crafts ${what} although a table opens once more`, async () => {
   const went: string[] = []
   for (let round = 0; round < 20; round++) {
@@ -51,7 +49,7 @@ for (const [what, needs, n] of [['furnace', { cobblestone: 8 }, 1], ['oak_planks
     const crafted = inventory.craft(what, n).then((n) => `${n}`, (e) => `${e.name}: ${e.message}`)
     if (what === 'furnace') await until(() => !!container.state(), 100)
     await tick(after)
-    mc.gameMode.useItemOn(mc.player, java.type('net.minecraft.world.InteractionHand').MAIN_HAND, hit())
+    psychomodeDev.useOn({ x: 202, y: 101, z: 200 })
     const got = await crafted
     await settled()
     container.close()

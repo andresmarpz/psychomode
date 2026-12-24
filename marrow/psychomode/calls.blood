@@ -322,6 +322,7 @@ pub fn job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game, pm_host.
         "memory" | "places" => memory_job(mut c, j),
         "agent" => agent_job(mut c, j),
         "body" => body_job(mut c, j),
+        "psychomodeDev" => dev_job(mut c, j),
         _ => .Some(pm_host.Value.Undefined),
     }
 }
@@ -340,6 +341,7 @@ pub fn drop_job(mut c: Calls, j: Job) needs { Game } {
         "memory" | "places" => memory_drop(mut c, j),
         "agent" => agent_drop(mut c, j),
         "body" => body_drop(mut c, j),
+        "psychomodeDev" => dev_drop(mut c, j),
         _ => {}
     }
 }
