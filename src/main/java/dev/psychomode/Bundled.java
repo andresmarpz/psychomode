@@ -72,7 +72,10 @@ public final class Bundled {
 		String code = text("scripts/" + name), before = installed.get(name);
 		Path file = dir.resolve(name);
 		// One that was deleted stays deleted, and one that was edited stays as it is.
-		if (Files.exists(file) ? !hash(ScriptFile.read(file)).equals(before) : before != null) return;
+		String there = Files.exists(file) ? hash(ScriptFile.read(file)) : null;
+		// The settings that knew of it may be lost.
+		if (hash(code).equals(there)) before = there;
+		if (there != null ? !there.equals(before) : before != null) return;
 		write(file, code);
 		installed.put(name, hash(code));
 	}

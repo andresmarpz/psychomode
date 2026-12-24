@@ -3,6 +3,7 @@ package dev.psychomode;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import net.fabricmc.loader.api.FabricLoader;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -51,9 +52,14 @@ public final class Config {
 	}
 
 	private static Config load() {
+		return read(file());
+	}
+
+	/** The defaults when there is none, or none that can be read: that one is kept beside it, as the next save replaces it. */
+	public static Config read(Path file) {
 		try {
-			if (Files.exists(file())) {
-				Config c = GSON.fromJson(Files.readString(file()), Config.class);
+			if (Files.exists(file)) {
+				Config c = GSON.fromJson(Files.readString(file), Config.class);
 				if (c != null) {
 					if (c.corner == null) c.corner = Corner.TOP_RIGHT;
 					if (c.autostart == null) c.autostart = new TreeSet<>();
@@ -66,7 +72,12 @@ public final class Config {
 				}
 			}
 		} catch (IOException | RuntimeException e) {
-			Psychomode.LOG.warn("the settings could not be read; using the defaults", e);
+			LoggerFactory.getLogger("Psychomode").warn("the settings could not be read; using the defaults, and keeping them as {}.damaged", file.getFileName(), e);
+			try {
+				Files.copy(file, file.resolveSibling(file.getFileName() + ".damaged"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+			} catch (IOException again) {
+				LoggerFactory.getLogger("Psychomode").warn("they could not be kept", again);
+			}
 		}
 		return new Config();
 	}
