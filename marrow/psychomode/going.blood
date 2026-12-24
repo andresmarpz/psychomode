@@ -62,6 +62,8 @@ pub struct Trip {
     aimed: pm_nav.Pos = pm_nav.Pos { x: 0i32, y: 0i32, z: 0i32 }
     planned_at: u64 = 0u64
     moves: i32 = 0i32
+    /// For how many ticks in a row it has waited for a screen or for the hands.
+    waited: u64 = 0u64
 }
 
 fn digs(t: Trip) -> bool { !(t.dig is .Undefined) }
@@ -469,7 +471,16 @@ pub fn walk_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
     let interrupted: bool = c.tick > c.legs.ran_at + 1u64
     c.legs.ran_at = c.tick
     // No key is held into a screen, nor while the hands are at the inventory.
-    if screen_in_the_way(mut c) || hands_busy(c) { return .None }
+    if screen_in_the_way(mut c) || hands_busy(c) {
+        // Nothing else would tell why a walk stands.
+        c.legs.trips[i].waited += 1u64
+        if c.legs.trips[i].waited == 200u64 {
+            let why: str = if hands_busy(c) { "the hands are at the inventory" } else { "a screen is open that it may not close" }
+            marrow.Core.log(.Info, "psychomode: goTo has waited for 10 seconds: ${why}")
+        }
+        return .None
+    }
+    c.legs.trips[i].waited = 0u64
     let .Some(s) = sense() else { return walk_error("NoWorld", "not in a world") }
     let settled: bool = s.on_ground || s.in_water || s.flying
     if c.legs.trips[i].entity is .Some(id) {
