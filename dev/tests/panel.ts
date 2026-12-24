@@ -53,6 +53,15 @@ await check('it leads to the key binds and back', () => {
 })
 command('dev esc', 'dev esc')
 await tick(3)
+await check('all answers to a long question are on the screen', async () => {
+  const answers = Array.from({ length: 12 }, (_, i) => `answer ${i + 1}`)
+  const asked = ui.ask(answers.map((a) => `What ${a} means.`).join('\n'), answers)
+  await until(() => is('AskScreen'), 20)
+  const out = java.list(open().children()).filter((w: any) => w.getY() < 0 || w.getY() + w.getHeight() > open().height).map((w: any) => w.getMessage().getString())
+  const all = answers.every((a) => shown().includes(a))
+  await press('answer 12')
+  return !out.length && all && await asked === 'answer 12' || out
+})
 hand.setKey(usual)
 Keys.resetMapping()
 mc.options.save()

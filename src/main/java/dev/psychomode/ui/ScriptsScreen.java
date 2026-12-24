@@ -82,7 +82,8 @@ public final class ScriptsScreen extends Screen {
 	/** Reads the folder; new files appear while the panel is open. */
 	private void refresh(boolean always) {
 		String text = search.getValue().toLowerCase();
-		List<ScriptFile> files = Psychomode.scripts().files().stream().filter(f -> f.name().toLowerCase().contains(text) || f.description().toLowerCase().contains(text)).toList();
+		// Without the engine there is only the reason to show.
+		List<ScriptFile> files = Psychomode.scripts().broken() != null ? List.of() : Psychomode.scripts().files().stream().filter(f -> f.name().toLowerCase().contains(text) || f.description().toLowerCase().contains(text)).toList();
 		if (!always && files.equals(shown)) return;
 		shown = files;
 		rows.replaceEntries(files.stream().map(Row::new).toList());
@@ -97,8 +98,10 @@ public final class ScriptsScreen extends Screen {
 	public void extractRenderState(GuiGraphicsExtractor g) {
 		super.extractRenderState(g);
 		String broken = Psychomode.scripts().broken();
-		if (broken != null) g.centeredText(font, broken, width / 2, height / 2, Overlay.RED);
-		else if (shown.isEmpty()) g.centeredText(font, Component.translatable("psychomode.none"), width / 2, height / 2, Overlay.GREY);
+		if (broken != null) {
+			List<String> lines = Overlay.wrap(font, broken, Math.min(340, width - 40), 10);
+			for (int i = 0; i < lines.size(); i++) g.centeredText(font, lines.get(i), width / 2, height / 2 + 10 * i - 5 * lines.size(), Overlay.RED);
+		} else if (shown.isEmpty()) g.centeredText(font, Component.translatable("psychomode.none"), width / 2, height / 2, Overlay.GREY);
 	}
 
 	@Override
@@ -147,6 +150,8 @@ public final class ScriptsScreen extends Screen {
 		Row(ScriptFile file) {
 			this.file = file;
 			run = Button.builder(toggleText(null), b -> toggle(file)).size(50, 20).build();
+			// The row has room for a few words of it, and a player should know what a script does before it does it.
+			if (!file.description().isEmpty()) run.setTooltip(Tooltip.create(Component.literal(file.description())));
 			more = Button.builder(Component.literal("…"), b -> minecraft.gui.setScreen(new ScriptScreen(ScriptsScreen.this, file))).size(20, 20)
 				.tooltip(Tooltip.create(Component.translatable("psychomode.more"))).createNarration(n -> Component.translatable("psychomode.more")).build();
 		}
@@ -162,7 +167,7 @@ public final class ScriptsScreen extends Screen {
 			run.extractRenderState(g);
 			Font font = minecraft.font;
 			int x = getContentX() + 6, room = run.getX() - x - 6;
-			String name = font.plainSubstrByWidth(file.name(), room);
+			String name = Overlay.cut(font, file.name(), room);
 			g.text(font, name, x, y, Overlay.WHITE);
 			int after = font.width(name) + 6;
 			if (file.internals() && after < room) g.text(font, font.plainSubstrByWidth(Component.translatable("psychomode.internals").getString(), room - after), x + after, y, Overlay.ORANGE);
@@ -183,8 +188,8 @@ public final class ScriptsScreen extends Screen {
 	}
 
 	static String state(Run r) {
-		String state = Component.translatable("psychomode.state." + r.state().name().toLowerCase()).getString();
-		String detail = r.state() == Run.State.FAILED ? r.error : r.status;
+		String state = Component.translatable("psychomode.state." + (Overlay.blocked(r) ? "blocked" : r.state().name().toLowerCase())).getString();
+		String detail = r.state() == Run.State.FAILED ? Overlay.reason(r) : r.status;
 		return state + " · " + Overlay.time(r) + (detail == null || detail.isEmpty() ? "" : " · " + detail.replace('\n', ' '));
 	}
 }
