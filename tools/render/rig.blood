@@ -90,6 +90,20 @@ pub fn Rig.cube_with(mut r: Rig, m: math.Mat4, at: [f32; 3], size: [f32; 3], uv:
     }
 }
 
+/// Takes over faces that were made for a block, moved by `m`, with the light of these boxes. `glow` is light of their own.
+pub fn Rig.adopt(mut r: Rig, faces: Vec<render.bake.Face>, m: math.Mat4, glow: u64) {
+    let own = r.texture
+    for f in faces {
+        let k = f.corners
+        for i in 0u64..4 { k[i].at = m.transform_point3(k[i].at) }
+        r.texture = f.texture
+        let n = r.faces.len()
+        r.push(k)
+        if r.faces.len() > n { r.faces[n].glow = std.num.max(f.glow, glow) }
+    }
+    r.texture = own
+}
+
 /// Four corners as a face, if they have an area at all: flat boxes have only two sides.
 pub fn Rig.push(mut r: Rig, k: [render.raster.Corner; 4]) {
     let n = k[1].at.sub(k[0].at).cross(k[2].at.sub(k[0].at))

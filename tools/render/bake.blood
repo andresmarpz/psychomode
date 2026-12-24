@@ -136,14 +136,77 @@ pub fn texture(mut l: Library, name: str, tint: u32) -> u64 fails { render.asset
     keep(mut l, move key, move t)
 }
 
+/// One of several textures that lie on top of each other.
+pub struct Layer {
+    pub name: str
+    pub tint: u32 = 0xffffff
+    /// Without what clothes of a villager have on and around the head.
+    pub bald: bool = false
+}
+
+pub fn hat(l: Library, texture: str) -> str fails { render.assets.Error } { render.assets.hat(l.jar, texture)? }
+
+/// An item as it hangs in a frame, in a block of its own.
+pub struct Item {
+    pub faces: Vec<Face>
+    /// A picture that looks to the south, not a block.
+    pub flat: bool
+}
+
+/// None: there is no shape for it here.
+pub fn item(mut l: Library, id: str) -> Option<Item> fails { render.assets.Error } {
+    let found = render.assets.item(l.jar, id) catch {
+        render.assets.Error.Missing { .. } => { return .None }
+        _ => ?
+    }
+    let .Some(named) = found else {
+        // Drawn in code, as the block of that name is, if there is one. Banners look the other way at their first turn.
+        if id.ends_with("_banner") { return .Some(Item { faces: shape(mut l, "$id[rotation=8]")?.parts[0][0].faces.clone(), flat: false }) }
+        if id == "shield" { return .None }
+        let s = shape(mut l, id)?
+        if s.known != .Model || s.parts.len() == 0 { return .None }
+        return .Some(Item { faces: s.parts[0][0].faces.clone(), flat: false })
+    }
+    let .Some(m) = model(mut l, named.0)? else { return .None }
+    let faces: Vec<Face> = []
+    if m.elements is .Some(elements) {
+        let as_is = render.state.Choice { model: "", x: 0, y: 0, z: 0, uvlock: false, weight: 1 }
+        let s = render.state.parse(id)
+        for e in elements {
+            for f in e.faces {
+                let tint = match f.tint {
+                    .Some(i) => tint_of(s, i)
+                    .None => WHITE
+                }
+                faces.push(face(e, f, as_is, texture(mut l, m.texture(f.texture) ?? "missingno", tint)?, false))
+            }
+        }
+        return .Some(Item { faces: move faces, flat: false })
+    }
+    let layers: Vec<Layer> = []
+    for i in 0u64..8 {
+        let .Some(name) = m.texture("#layer$i") else { break }
+        let c = if i < named.1.len() { named.1[i] } else { WHITE }
+        layers.push(Layer { name: move name, tint: (c & 255) << 16 | c & 0xff00 | c >> 16 })
+    }
+    if layers.len() == 0 { return .None }
+    let n = layered(mut l, layers)?
+    // As thick as in the game, but without the sides of its pixels.
+    let low = math.Vec3.new(0.0, 0.0, 0.468_75)
+    let high = math.Vec3.new(1.0, 1.0, 0.531_25)
+    faces.push(cuboid(low, high, 3, n))
+    faces.push(cuboid(low, high, 2, n))
+    .Some(Item { faces: move faces, flat: true })
+}
+
 /// Several textures on top of each other as one, each with its colour. What the jar lacks is left out and named.
-pub fn layered(mut l: Library, layers: Vec<(str, u32)>) -> u64 fails { render.assets.Error } {
+pub fn layered(mut l: Library, layers: Vec<Layer>) -> u64 fails { render.assets.Error } {
     let key = "layers"
-    for x in layers { key.push("#${x.0}#${x.1}") }
+    for x in layers { key.push("#${x.name}#${x.tint}#${x.bald}") }
     if l.by_name.lookup(key) is .Some(n) { return n }
     let out = render.raster.Texture { w: 0, h: 0, texels: [] }
     for x in layers {
-        let t = render.assets.texture(l.jar, x.0) catch {
+        let t = render.assets.texture(l.jar, x.name) catch {
             render.assets.Error.Missing { path } => {
                 if !l.missing.contains(path) { l.missing.push(path.clone()) }
                 continue
@@ -158,8 +221,10 @@ pub fn layered(mut l: Library, layers: Vec<(str, u32)>) -> u64 fails { render.as
             for i in 0..w {
                 let under: u32 = if out.w == 0 { 0 } else { out.texels[j * out.h / h * out.w + i * out.w / w] }
                 let p = t.texels[j * t.h / h * t.w + i * t.w / w]
-                let over = channel(p, x.1, 0) | channel(p, x.1, 8) | channel(p, x.1, 16)
+                let over = channel(p, x.tint, 0) | channel(p, x.tint, 8) | channel(p, x.tint, 16)
                 let alpha = p >> 24
+                // Head, nose and hat fill the top of the texture, the rim its lower right corner, reckoned as 64 by 64.
+                if x.bald && (j * 64 / h < 18 || j * 64 / h >= 47 && i * 64 / w >= 30) { alpha = 0 }
                 texels.push(if alpha == 0 {
                     under
                 } else if under >> 24 == 0 {
@@ -177,7 +242,7 @@ pub fn layered(mut l: Library, layers: Vec<(str, u32)>) -> u64 fails { render.as
 
 /// The texture of the boxes that stand for blocks without a model: one colour with a dark rim and a cross, so that nobody
 /// takes it for the block itself.
-priv fn crate(mut l: Library, colour: u32) -> u64 {
+pub fn crate(mut l: Library, colour: u32) -> u64 {
     let key = "box#$colour"
     if l.by_name.lookup(key) is .Some(n) { return n }
     let dark = 0xff000000 | (colour >> 1 & 0x7f7f7f)

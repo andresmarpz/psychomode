@@ -31,6 +31,8 @@ pub struct Options {
     pub time: Option<str> = Option.None
     /// Marks the ground on which monsters can appear at night.
     pub dark: bool = false
+    /// Leaves out villagers and all else that is no block.
+    pub empty: bool = false
     /// Blocks between two lines of the grid, if not chosen by the size.
     pub step: Option<i64> = Option.None
     /// Where the lowest north-west corner of the build is in the world. All coordinates then are those of the world.
@@ -128,6 +130,10 @@ pub fn options(args: Vec<str>) -> Options fails { render.Bad } {
         }
         if a == "--flat" {
             o.flat = true
+            continue
+        }
+        if a == "--no-entities" {
+            o.empty = true
             continue
         }
         if a == "--dark" {
@@ -277,7 +283,31 @@ priv fn doubts(s: render.scene.Scene, l: render.bake.Library, lit: bool) -> str 
     if unknown.len() > 0 { out.push("magenta boxes, as the jar doesn't know such a block or state: $unknown\n") }
     let unseen = list(s, .Invisible)
     if unseen.len() > 0 { out.push("not drawn, as nobody sees them in the game: $unseen\n") }
+    // How many there are of each, by what was done with them.
+    let sorts: [(render.bake.Known, str); 4] = [
+        (render.bake.Known.Model, "entities")
+        (render.bake.Known.NoModel, "entities as boxes of their size, as there is no shape for them here")
+        (render.bake.Known.Unknown, "entities that nobody knows here, as boxes of the size of a player")
+        (render.bake.Known.Invisible, "entities that are not drawn, as they have no body or are invisible")
+    ]
     let lacking: Map<str, u64> = Map.new()
+    for sort in sorts {
+        let sums: Map<str, u64> = Map.new()
+        for b in s.beings {
+            if b.known != sort.0 { continue }
+            let before = sums.lookup(b.id) ?? 0
+            sums.insert(b.id.clone(), before + 1)
+        }
+        let named: Vec<str> = []
+        for key in sums.keys() { named.push("${sums.lookup(key) ?? 0} $key") }
+        if named.len() > 0 { out.push("${sort.1}: ${std.text.join(named, ", ")}\n") }
+    }
+    for b in s.beings {
+        if b.lacks.len() == 0 { continue }
+        let key = "${b.id} (${b.lacks})"
+        let before = lacking.lookup(key) ?? 0
+        lacking.insert(move key, before + 1)
+    }
     for i in 0..s.shapes.len() {
         let shape = s.shapes[i]
         if shape.lacks.len() == 0 || s.counts[i] == 0 { continue }
@@ -367,6 +397,9 @@ priv fn shine(d: render.scene.Drawing, textures: Vec<render.raster.Texture>, hou
 /// Everything from the bytes of the files to the picture, with what there is to say about it.
 pub fn picture(o: Options, jar: [u8], file: [u8]) -> (render.raster.Canvas, str) fails { render.Bad, render.assets.Error } {
     let regions = render.litematic.read(file) catch { e => fail bad("${o.file}: ${render.litematic_error(e)}") }
+    if o.empty {
+        for r in mut regions { r.entities.clear() }
+    }
     let files = render.assets.open(jar)?
     let font: Option<render.font.Font> = .None
     if o.grid || o.labels.len() > 0 { font = .Some(render.font.open(files)?) }

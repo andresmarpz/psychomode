@@ -206,6 +206,15 @@ priv fn along(p: math.Vec3, side: u64) -> (f32, f32) {
 @inline
 priv fn Field.passes(f: Field, i: u64) -> bool { !f.bodies[f.cells[i].to_u64()].closed }
 
+/// The light in the cell of a point, for what is no block. Far outside of the build it is that at its rim.
+pub fn Field.around(f: Field, p: math.Vec3) -> Sample {
+    let at: [f32; 3] = [p.x, p.y, p.z]
+    let cell: [i64; 3] = [0, 0, 0]
+    for i in 0u64..3 { cell[i] = std.f32.clamp(at[i].floor(), -1.0, (f.size[i] - 2 * RIM).to_f32()).to_i64() }
+    let i = f.place(cell[0], cell[1], cell[2])
+    Sample { shade: 1.0, lamp: f.lamp[i].to_f32(), sky: f.sky[i].to_f32() }
+}
+
 /// The light at the four corners of a face of the block at a place, as the game has it with smooth lighting. A face at the
 /// side of its block has the light of the cell before it, one inside that of its own.
 pub fn Field.on(f: Field, x: i64, y: i64, z: i64, face: render.bake.Face) -> [Sample; 4] {

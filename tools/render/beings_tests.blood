@@ -1,0 +1,223 @@
+/// Entities: where they stand among the blocks, where they look, and what is said of them.
+namespace render.beings
+
+const AROUND: [str; 4] = ["south", "west", "north", "east"]
+
+/// A texture of one colour, or with its upper part, down to `split`, in another.
+priv fn paint(mut jar: zip.Archive, name: str, size: u32, split: u32, top: [u8; 4], rest: [u8; 4]) fails { zip.Error, image.Error } {
+    let pixels: Vec<u8> = []
+    for y in 0..size {
+        for _ in 0..size {
+            for i in 0u64..4 { pixels.push(if y < split { top[i] } else { rest[i] }) }
+        }
+    }
+    jar.put("assets/minecraft/textures/$name.png", image.png_encode(image.Image { w: size, h: size, pixels: move pixels })?, .Stored)?
+}
+
+priv fn json(mut jar: zip.Archive, path: str, text: str) fails { zip.Error } {
+    jar.put("assets/minecraft/$path", std.bytes.of_str(text.replace("'", "\"")), .Deflated)?
+}
+
+priv fn jar() -> Vec<u8> fails { zip.Error, image.Error } {
+    let out = zip.Archive.new()
+    let hole: [u8; 4] = [0, 0, 0, 0]
+    let skin: [u8; 4] = [200, 150, 120, 255]
+    let green: [u8; 4] = [0, 200, 0, 255]
+    let blue: [u8; 4] = [0, 0, 200, 255]
+    let red: [u8; 4] = [200, 0, 0, 255]
+    paint(mut out, "entity/villager/villager", 64, 0, skin, skin)?
+    paint(mut out, "entity/villager/villager_baby", 64, 0, skin, skin)?
+    // Biomes colour the head and the body, trades only what they cover of the head.
+    paint(mut out, "entity/villager/type/plains", 64, 18, green, green)?
+    paint(mut out, "entity/villager/type/snow", 64, 18, green, green)?
+    paint(mut out, "entity/villager/baby/plains", 64, 0, green, green)?
+    for name in ["mason", "farmer", "butcher"] { paint(mut out, "entity/villager/profession/$name", 64, 18, if name == "farmer" { blue } else { hole }, hole)? }
+    json(mut out, "textures/entity/villager/profession/farmer.png.mcmeta", "{'villager':{'hat':'full'}}")?
+    json(mut out, "textures/entity/villager/profession/butcher.png.mcmeta", "{'villager':{'hat':'partial'}}")?
+    json(mut out, "textures/entity/villager/type/snow.png.mcmeta", "{'villager':{'hat':'full'}}")?
+    for name in ["stone", "iron", "gold", "emerald", "diamond"] { paint(mut out, "entity/villager/profession_level/$name", 64, 0, hole, hole)? }
+    paint(mut out, "entity/armorstand/armorstand", 64, 0, skin, skin)?
+    paint(mut out, "entity/boat/oak", 64, 0, skin, skin)?
+    paint(mut out, "block/white", 16, 0, [255, 255, 255, 255], [255, 255, 255, 255])?
+    paint(mut out, "item/thing", 16, 0, red, red)?
+    let faces = "'down':{'texture':'#all'},'up':{'texture':'#all'},'north':{'texture':'#all'},'south':{'texture':'#all'},'west':{'texture':'#all'},'east':{'texture':'#all'}"
+    json(mut out, "models/block/stone.json", "{'textures':{'all':'block/white'},'elements':[{'from':[0,0,0],'to':[16,16,16],'faces':{$faces}}]}")?
+    json(mut out, "models/block/item_frame.json", "{'textures':{'all':'block/white'},'elements':[{'from':[2,2,15],'to':[14,14,16],'faces':{$faces}}]}")?
+    json(mut out, "blockstates/stone.json", "{'variants':{'':{'model':'block/stone'}}}")?
+    json(mut out, "blockstates/glowstone.json", "{'variants':{'':{'model':'block/stone'}}}")?
+    json(mut out, "blockstates/item_frame.json", "{'variants':{'map=false':{'model':'block/item_frame'},'map=true':{'model':'block/item_frame'}}}")?
+    json(mut out, "models/item/thing.json", "{'parent':'minecraft:item/flat','textures':{'layer0':'item/thing'}}")?
+    json(mut out, "models/item/flat.json", "{'parent':'builtin/generated'}")?
+    json(mut out, "items/thing.json", "{'model':{'type':'minecraft:condition','on_false':{'type':'minecraft:model','model':'item/thing'},'on_true':{'type':'minecraft:model','model':'item/other'}}}")?
+    json(mut out, "items/stone.json", "{'model':{'type':'minecraft:model','model':'block/stone'}}")?
+    out.to_bytes()
+}
+
+/// A floor of stone of 4 x 4, one block of air above it, and entities.
+priv fn file(entities: Vec<str>) -> Vec<u8> {
+    let cells: Vec<str> = Vec.filled(32, "air")
+    for i in 0u64..16 { cells[i] = "stone" }
+    let b = render.sample.begin()
+    render.sample.put_region_with(mut b, "one", [0, 0, 0], [4, 2, 4], cells, render.sample.Extras { entities: entities.clone() })
+    render.sample.close(mut b)
+}
+
+priv fn being(more: str) -> Being fails { render.assets.Error, render.litematic.Error, zip.Error, image.Error } {
+    let l = render.bake.Library.new(render.assets.open(jar()?)?)
+    let r = render.litematic.read(file(["{'Pos':[1.5,1.0,2.5],$more}"]))?
+    look(mut l, r[0].entities[0].data, math.Vec3.new(1.5, 1.0, 2.5))?
+}
+
+priv fn bounds(b: Being) -> (math.Vec3, math.Vec3) {
+    let low = math.Vec3.splat(99.0)
+    let high = math.Vec3.splat(-99.0)
+    for f in b.faces {
+        for i in 0u64..4 {
+            low = low.min(f.corners[i].at)
+            high = high.max(f.corners[i].at)
+        }
+    }
+    (low, high)
+}
+
+priv fn near(a: f32, b: f32) -> bool { (a - b).abs() < 0.01 }
+
+/// The side that this part of the texture looks to, in 64ths.
+priv fn side_of(b: Being, box: [f32; 4]) -> str {
+    for f in b.faces {
+        let inside = true
+        for i in 0u64..4 {
+            let k = f.corners[i]
+            inside = inside && k.u * 64.0 > box[0] - 0.01 && k.v * 64.0 > box[1] - 0.01 && k.u * 64.0 < box[2] + 0.01 && k.v * 64.0 < box[3] + 0.01
+        }
+        if inside { return render.assets.SIDES[f.side].clone() }
+    }
+    "none"
+}
+
+test "a villager stands on its feet at its place and looks where its angle says" {
+    for i in 0u64..4 {
+        let b = being("'id':'minecraft:villager','Rotation':[${i * 90}.0,0.0]")?
+        assert side_of(b, [8.0, 8.0, 16.0, 18.0]) == AROUND[i]
+        // Its nose goes ahead of all else but the rim of its hat.
+        let (low, high) = bounds(b)
+        assert near(low.y, 1.0) && high.y > 2.9 && high.y < 3.05
+        assert near((low.x + high.x) * 0.5, 1.5) && near((low.z + high.z) * 0.5, 2.5)
+    }
+    let small = bounds(being("'id':'villager','Age':-1")?)
+    assert near(small.0.y, 1.0) && small.1.y < 2.1
+}
+
+/// The colour of the head of a villager, and that of its body: s for skin, b for its biome, t for its trade.
+priv fn worn(biome: str, trade: str) -> str fails { render.assets.Error, render.litematic.Error, zip.Error, image.Error } {
+    let l = render.bake.Library.new(render.assets.open(jar()?)?)
+    let r = render.litematic.read(file(["{'id':'villager','Pos':[1.5,1.0,2.5],'VillagerData':{'type':'minecraft:$biome','profession':'minecraft:$trade','level':3}}"]))?
+    let b = look(mut l, r[0].entities[0].data, math.Vec3.ZERO)?
+    let t = l.textures[b.faces[0].texture]
+    let out = ""
+    for at in [5 * 64 + 5u64, 60 * 64 + 40, 60 * 64 + 5] {
+        let p = t.texels[at]
+        out.push(if p >> 16 & 255 > 180 { "t" } else if p & 255 > 100 { "s" } else { "b" })
+    }
+    out
+}
+
+test "of the hats of biome and trade the one of the trade counts, as the game has it" {
+    // Head, rim of the hat, body.
+    assert worn("plains", "none")? == "bbb"
+    assert worn("plains", "mason")? == "bbb"
+    assert worn("plains", "farmer")? == "tsb"
+    // A trade that covers a part of the head takes away only a hat that covers all of it.
+    assert worn("plains", "butcher")? == "bbb"
+    assert worn("snow", "butcher")? == "ssb"
+}
+
+test "entities count from the position of their region, blocks from its lowest corner" {
+    let b = render.sample.begin()
+    // From 9 back to 7; the position itself is the highest corner.
+    render.sample.put_region_with(mut b, "one", [9, 0, 0], [-3, 1, 1], ["stone", "stone", "stone"], render.sample.Extras { entities: ["{'id':'cow','Pos':[-0.75,1.0,0.25]}"] })
+    let l = render.bake.Library.new(render.assets.open(jar()?)?)
+    let s = render.scene.build(mut l, render.litematic.read(render.sample.close(mut b))?, 99)?
+    let (low, high) = bounds(s.beings[0])
+    // 8.25 in the file is 1.25 from the lowest corner. A cow is 0.9 wide and 1.4 high.
+    assert near(low.x, 0.8) && near(high.x, 1.7) && near(low.z, -0.2) && near(high.z, 0.7) && near(low.y, 1.0) && near(high.y, 2.4)
+}
+
+test "a frame hangs at the wall behind it, and its item is before it" {
+    // Facing counts down, up, north, south, west, east; the middle of the frame is 1/32 from the wall.
+    let places: [(u64, str); 6] = [(0, "1.5,1.96875,2.5"), (1, "1.5,1.03125,2.5"), (2, "1.5,1.5,2.96875"), (3, "1.5,1.5,2.03125"), (4, "1.96875,1.5,2.5"), (5, "1.03125,1.5,2.5")]
+    let l = render.bake.Library.new(render.assets.open(jar()?)?)
+    for p in places {
+        let r = render.litematic.read(file(["{'id':'item_frame','Facing':${p.0},'Pos':[${p.1}],'Item':{'id':'minecraft:thing','count':1}}"]))?
+        let e = r[0].entities[0].at
+        let b = look(mut l, r[0].entities[0].data, math.Vec3.new(e[0].to_f32(), e[1].to_f32(), e[2].to_f32()))?
+        assert b.known == .Model && b.lacks == ""
+        let (low, high) = bounds(b)
+        let deep: [f32; 6] = [2.0 - high.y, low.y - 1.0, 3.0 - high.z, low.z - 2.0, 2.0 - high.x, low.x - 1.0]
+        assert near(deep[p.0], 0.0)
+        // The picture of the item, which is the last but one, looks away from the wall.
+        assert b.faces[b.faces.len() - 2].side == p.0
+    }
+    assert being("'id':'item_frame','Facing':3,'Item':{'id':'minecraft:lost','count':1}")?.lacks == "without its lost"
+    // Drawn as a block, a quarter as large.
+    let b = being("'id':'item_frame','Facing':3,'Invisible':1,'Item':{'id':'minecraft:stone','count':1}")?
+    let (low, high) = bounds(b)
+    assert b.faces.len() == 6 && near(high.x - low.x, 0.25)
+}
+
+test "a stand shows its arms, plate and pose as its file says" {
+    let bare = being("'id':'armor_stand'")?
+    assert near(bounds(bare).0.y, 1.0) && near(bounds(bare).1.y, 2.876)
+    assert being("'id':'armor_stand','ShowArms':1")?.faces.len() == bare.faces.len() + 12
+    assert being("'id':'armor_stand','NoBasePlate':1")?.faces.len() == bare.faces.len() - 6
+    assert being("'id':'armor_stand','Invisible':1")?.known == .Invisible
+    let small = bounds(being("'id':'armor_stand','Small':1")?)
+    assert near(small.0.y, 1.0) && small.1.y < 2.1
+    // An arm straight ahead: to the south, as it looks there.
+    let ahead = bounds(being("'id':'armor_stand','ShowArms':1,'Pose':{'RightArm':[-90.0,0.0,0.0]}")?)
+    assert ahead.1.z > 3.0 && ahead.0.z > 2.0
+    assert being("'id':'armor_stand','equipment':{'head':{'id':'x','count':1}}")?.lacks != "" && bare.lacks == ""
+}
+
+test "a boat lies along the way that it looks" {
+    let (low, high) = bounds(being("'id':'oak_boat','Rotation':[0.0,0.0]")?)
+    assert high.z - low.z > 1.6 && low.y > 0.7 && low.y < 1.3
+    let l = bounds(being("'id':'oak_boat','Rotation':[90.0,0.0]")?)
+    assert near(l.1.x - l.0.x, high.z - low.z)
+}
+
+priv fn draw(entities: Vec<str>, more: Vec<str>) -> (render.raster.Canvas, str) fails { render.Bad, render.assets.Error, zip.Error, image.Error } {
+    let list: Vec<str> = ["g.jar", "a.litematic", "a.png", "--view", "top", "--size", "64x64"]
+    list.append_cloned(more)
+    render.draw.picture(render.draw.options(list)?, jar()?, file(entities))?
+}
+
+test "all entities are named, those without a shape apart, and --no-entities leaves them out" {
+    let some: Vec<str> = ["{'id':'minecraft:villager','Pos':[1.5,1.0,1.5]}", "{'id':'minecraft:villager','Pos':[2.5,1.0,1.5]}", "{'id':'minecraft:cow','Pos':[2.5,1.0,2.5]}", "{'id':'mod:beast','Pos':[0.5,1.0,0.5]}", "{'id':'minecraft:marker','Pos':[0.5,1.0,0.5]}", "{'id':'minecraft:cow','Pos':[1.0]}", "{'id':'minecraft:cow'}"]
+    let (full, said) = draw(some, ["--flat"])?
+    assert said.contains("entities: 2 villager\n") && said.contains("there is no shape for them here: 1 cow\n")
+    assert said.contains("nobody knows here, as boxes of the size of a player: 1 mod:beast\n") && said.contains("not drawn, as they have no body or are invisible: 1 marker\n")
+    let (left, silent) = draw(some, ["--flat", "--no-entities"])?
+    let (none, _) = draw([], ["--flat"])?
+    assert !silent.contains("entities") && left.colour == none.colour && full.colour != none.colour
+    // They stand in the layer above the ground, and a cut at the ground takes them away.
+    let (low, _) = draw(some, ["--flat", "--cut", "0"])?
+    let (ground, _) = draw([], ["--flat", "--cut", "0"])?
+    assert low.colour == ground.colour
+}
+
+test "an entity is as bright as its place, and far outside of the build it does no harm" {
+    let cells: Vec<str> = Vec.filled(14 * 2, "air")
+    for i in 0u64..14 { cells[i] = "stone" }
+    cells[14] = "glowstone"
+    let b = render.sample.begin()
+    render.sample.put_region_with(mut b, "one", [0, 0, 0], [14, 2, 1], cells, render.sample.Extras { entities: ["{'id':'cow','Pos':[1.5,1.0,0.5]}", "{'id':'cow','Pos':[13.5,1.0,0.5]}", "{'id':'cow','Pos':[9000.5,-700.0,0.5]}"] })
+    let l = render.bake.Library.new(render.assets.open(jar()?)?)
+    let s = render.scene.build(mut l, render.litematic.read(render.sample.close(mut b))?, 99)?
+    let light = render.light.lamps(s)
+    light.open(99)
+    let hour = render.hour.named("night") ?? render.hour.flat()
+    let q = s.draw_at(mut l, light, hour)?.quads
+    let first = q.len() - 18
+    assert q[first].tones[0].x > q[first + 6].tones[0].x * 2.0
+}

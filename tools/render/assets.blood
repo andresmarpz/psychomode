@@ -172,6 +172,8 @@ pub fn whole(jar: zip.Archive, name: str) -> Model fails { Error } {
     let next = out.parent.clone()
     for _ in 0..MAX_PARENTS {
         let .Some(above) = next.clone() else { return out }
+        // Flat items end with one that is in the game's code.
+        if render.state.bare(above.clone()).starts_with("builtin/") { return out }
         let m = model(jar, above)?
         for slot in m.textures {
             if out.slot(slot.0) is .None { out.textures.push(slot.clone()) }
@@ -202,6 +204,63 @@ pub fn Model.texture(m: Model, name: str) -> Option<str> {
         }
     }
     .None
+}
+
+/// The model that an item has when nobody uses it, and the colours of its layers, 0xRRGGBB. None: the game draws it in code.
+priv fn item_model(c: std.json.Cursor) -> Option<(str, Vec<u32>)> fails { std.json.Bad } {
+    let at = c
+    for _ in 0..MAX_PARENTS {
+        match render.state.bare(at.field("type")?.as_str()?) {
+            "model" => {
+                let colours: Vec<u32> = []
+                if at.opt_field("tints")? is .Some(list) {
+                    let each = list
+                    while each.next_elem()? is .Some(e) {
+                        let n = e.i64_or("default", e.i64_or("value", 0xffffff)?)?
+                        colours.push(((n % 0x1000000 + 0x1000000) % 0x1000000).to_u32())
+                    }
+                }
+                return .Some((at.field("model")?.as_str()?, move colours))
+            }
+            "condition" => { at = at.field("on_false")? }
+            "select" | "range_dispatch" => {
+                // Without one the first of the list: a clock at noon.
+                if at.opt_field("fallback")? is .Some(f) {
+                    at = f
+                } else if at.opt_field("entries")? is .Some(list) {
+                    at = list.index(0)?.field("model")?
+                } else if at.opt_field("cases")? is .Some(list) {
+                    at = list.index(0)?.field("model")?
+                } else {
+                    return .None
+                }
+            }
+            _ => { return .None }
+        }
+    }
+    .None
+}
+
+pub fn item(jar: zip.Archive, id: str) -> Option<(str, Vec<u32>)> fails { Error } {
+    let path = path_of("items", id, "json")
+    let json = bytes(jar, path)?
+    let root = std.json.Cursor.new(json)
+    let out = item_model(root.field("model") catch { _ => fail Error.Damaged { path: path.clone() } }) catch { _ => fail Error.Damaged { path: path.clone() } }
+    out
+}
+
+priv fn hat_in(json: [u8]) -> Option<str> fails { std.json.Bad } {
+    if std.json.Cursor.new(json).opt_field("villager")? is .Some(v) { return v.opt_str("hat")? }
+    .None
+}
+
+/// How much of the head the clothes of a villager cover: none, partial or full, as a file beside their texture says.
+pub fn hat(jar: zip.Archive, texture: str) -> str fails { Error } {
+    let path = "${path_of("textures", texture, "png")}.mcmeta"
+    if jar.find(path) is .None { return "none" }
+    let json = bytes(jar, path)?
+    let found = hat_in(json) catch { _ => fail Error.Damaged { path: path.clone() } }
+    found ?? "none"
 }
 
 /// The height of one picture of an animated texture; none if it isn't one.

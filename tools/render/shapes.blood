@@ -140,13 +140,13 @@ priv fn shulker(mut l: render.bake.Library, colour: str, facing: str) -> Vec<ren
 /// A banner on a pole at `turn` degrees, or on a wall.
 priv fn banner(mut l: render.bake.Library, colour: str, turn: f32, wall: bool, patterns: Vec<str>) -> Vec<render.bake.Face> fails { render.assets.Error } {
     let bare = render.bake.texture(mut l, "entity/banner/banner_base", WHITE)?
-    let layers: Vec<(str, u32)> = [("entity/banner/banner_base", WHITE), ("entity/banner/base", dye(colour))]
+    let layers: Vec<render.bake.Layer> = [render.bake.Layer { name: "entity/banner/banner_base" }, render.bake.Layer { name: "entity/banner/base", tint: dye(colour) }]
     for line in patterns {
         let words = line.split(" ")
         if words.len() != 2 { continue }
         let at = words[0].find(":") ?? words[0].len()
         let path = if at < words[0].len() { "${words[0][..at]}:entity/banner/${words[0][at + 1..]}" } else { "entity/banner/${words[0]}" }
-        layers.push((move path, dye(words[1])))
+        layers.push(render.bake.Layer { name: move path, tint: dye(words[1]) })
     }
     let two: f32 = 2.0 / 3.0
     let m = render.rig.scaled(render.rig.stand(0.5, 0.0, 0.5, 0.0 - turn), two, 0.0 - two, 0.0 - two)
