@@ -100,7 +100,7 @@ async function run(all: Entity[], far: number, ticks: number) {
     const y = ground(x, me.y, z, [0, 1, -1, -2])
     if (y === undefined) continue
     await Promise.race([
-      player.goTo({ x, y, z }, { minutes: 0.1 }).catch(() => {}),
+      player.goTo({ x, y, z }, { seconds: 6 }).catch(() => {}),
       until(() => all.every((e) => (world.entity(e)?.distance ?? 99) > far), ticks),
     ])
     return
@@ -122,7 +122,7 @@ async function eat() {
   await until(() => done || nearest() < (ticks() - from < 24 ? CLOSE : 3), 250)
   if (done && !ate) nothing = ticks() + 100
   // Whatever needs the hands ends it; this has nothing to do.
-  if (!done) await Promise.race([player.goTo(player.pos(), { reach: 2, dig: 'bedrock' }).catch(() => {}), tick(3)])
+  if (!done) await Promise.race([player.goTo(player.pos(), { within: 2, dig: 'bedrock' }).catch(() => {}), tick(3)])
 }
 
 async function shoot(target: Entity) {
@@ -212,7 +212,7 @@ async function fight() {
       if (up) {
         player.press(up, 3).catch(() => { /* the next step takes over */ })
         await tick()
-      } else await player.goTo(foe, { reach: 2, minutes: 0.02 }).catch(() => {})
+      } else await player.goTo(foe, { within: 2, seconds: 1.2 }).catch(() => {})
     }
     else await tick()
   }

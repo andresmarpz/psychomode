@@ -61,7 +61,7 @@ final class PlayerApi {
 			return start(a, new Hands.Look(block ? at.add(0.5, 0.5, 0.5) : at, null, 0, 0));
 		});
 		later("player.goTo", a -> {
-			Args.Options o = a.options(1, "reach", "see", "build", "exact", "sprint", "dig", "place", "avoid", "minutes");
+			Args.Options o = a.options(1, "within", "touch", "build", "exact", "sprint", "dig", "place", "avoid", "seconds");
 			Integer entity = a.entity(0);
 			boolean anyHeight = entity == null && a.get(0) instanceof Map<?, ?> m && m.get("y") == null && m.get("x") instanceof Number && m.get("z") instanceof Number;
 			List<BlockPos> targets = List.of();
@@ -89,8 +89,8 @@ final class PlayerApi {
 				avoid = new LongOpenHashSet();
 				for (Object at : l) if (Args.point(at) instanceof Vec3 v) avoid.add(BlockPos.containing(v).asLong());
 			}
-			return start(a, new Walk(new Walk.Order(targets, wants, anyHeight, entity, o.num("reach", -1), o.flag("see", false), o.flag("exact", false),
-				o.flag("sprint", true), digs, digAt, blocks, avoid, o.num("minutes", 10))));
+			return start(a, new Walk(new Walk.Order(targets, wants, anyHeight, entity, o.num("within", -1), o.flag("touch", false), o.flag("exact", false),
+				o.flag("sprint", true), digs, digAt, blocks, avoid, o.num("seconds", 600))));
 		});
 		later("player.press", a -> {
 			List<String> keys = a.get(0) instanceof String s ? List.of(s.split("[+ ]+")) : a.get(0) instanceof List<?> l ? l.stream().map(String::valueOf).toList() : null;
@@ -195,13 +195,13 @@ final class PlayerApi {
 
 	/** The first argument as blocks with positions. */
 	private static List<Placing.Want> wants(Args a) {
-		String expected = "a list such as [{ x: 1, y: 64, z: 1, block: \"stone\" }]";
+		String expected = "a list such as [{ x: 1, y: 64, z: 1, state: \"stone\" }]";
 		if (!(a.get(0) instanceof List<?> list)) throw a.bad(0, expected);
 		List<Placing.Want> wants = new ArrayList<>(list.size());
 		for (Object item : list) {
 			Vec3 at = Args.point(item);
-			if (at == null || !(item instanceof Map<?, ?> m) || !(m.get("block") instanceof String block)) throw a.bad(0, expected);
-			wants.add(Blocks.want(BlockPos.containing(at), block));
+			if (at == null || !(item instanceof Map<?, ?> m) || !(m.get("state") instanceof String state)) throw a.bad(0, expected);
+			wants.add(Blocks.want(BlockPos.containing(at), state));
 		}
 		return wants;
 	}
@@ -224,7 +224,7 @@ final class PlayerApi {
 		}
 		Vec3 v = p.getDeltaMovement();
 		return map("x", p.getX(), "y", p.getY(), "z", p.getZ(), "yaw", (double) net.minecraft.util.Mth.wrapDegrees(p.getYRot()), "pitch", p.getXRot(),
-			"block", Args.at(Walk.cell(p)), "speed", v.length(), "health", p.getHealth(), "maxHealth", p.getMaxHealth(), "food", p.getFoodData().getFoodLevel(),
+			"at", Args.at(Walk.cell(p)), "speed", v.length(), "health", p.getHealth(), "maxHealth", p.getMaxHealth(), "food", p.getFoodData().getFoodLevel(),
 			"air", p.getAirSupply(), "armor", p.getArmorValue(), "level", p.experienceLevel, "onGround", p.onGround(), "inWater", p.isInWater(), "inLava", p.isInLava(),
 			"onFire", p.isOnFire(), "sneaking", p.isShiftKeyDown(), "sprinting", p.isSprinting(), "using", p.isUsingItem(), "sleeping", p.isSleeping(), "gliding", p.isFallFlying(), "flying", p.getAbilities().flying, "motion", pos(v),
 			"riding", p.getVehicle() == null ? null : WorldApi.entity(p, p.getVehicle()), "fishing", p.fishing == null ? null : map("x", p.fishing.getX(), "y", p.fishing.getY(), "z", p.fishing.getZ(), "bite", p.fishing.biting, "water", p.fishing.isInWater()),
@@ -237,8 +237,7 @@ final class PlayerApi {
 		HitResult hit = p.raycastHitResult(1, p);
 		if (hit instanceof EntityHitResult e) return map("entity", WorldApi.entity(p, e.getEntity()));
 		if (hit instanceof BlockHitResult b && hit.getType() == HitResult.Type.BLOCK) {
-			Map<String, Object> out = Args.at(b.getBlockPos());
-			out.put("block", Blocks.text(p.level().getBlockState(b.getBlockPos())));
+			Map<String, Object> out = Blocks.put(Args.at(b.getBlockPos()), p.level().getBlockState(b.getBlockPos()));
 			out.put("face", b.getDirection().getName());
 			return out;
 		}

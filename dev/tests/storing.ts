@@ -46,7 +46,7 @@ for (const [name, height, arm] of [['takes down a tower with an arm', 8, 4], ['a
     const tower = () => world.find('cobblestone', { range: 11, limit: 99, near: { x: 204, y: 106, z: 203 } })
     const all = await tower()
     const left = await clear(all)
-    return all.length === height + arm && left === 0 && !(await tower()).length || [all.length, left, player.state().block, await tower()]
+    return all.length === height + arm && left === 0 && !(await tower()).length || [all.length, left, player.state().at, await tower()]
   })
 }
 await arena()

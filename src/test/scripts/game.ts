@@ -44,6 +44,8 @@ const DROPS: Record<string, string> = { stone: 'cobblestone', grass_block: 'dirt
 const CROPS: Record<string, [string, Record<string, number>]> = { wheat: ['wheat_seeds', { wheat: 1, wheat_seeds: 2 }], carrots: ['carrot', { carrot: 3 }] }
 const FUEL: Record<string, number> = { coal: 1600, charcoal: 1600, coal_block: 16000, ...Object.fromEntries([...planks, ...logs].map((p) => [p, 300])) }
 
+/** What goTo can be told; another option is an error, as in the game. */
+const GO = ['within', 'touch', 'build', 'exact', 'sprint', 'dig', 'place', 'avoid', 'seconds']
 const key = (p: Pos) => `${p.x} ${p.y} ${p.z}`
 const cell = (x: number, y: number, z: number) => ((x + 512) * 1024 + z + 512) * 256 + y + 64
 const far = (a: Pos, b: Pos) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
@@ -258,15 +260,16 @@ export class Game {
         set: (k: string, v?: any) => { if (game.time >= game.cut) return; if (v === undefined) delete game.memory[k]; else game.memory[k] = JSON.parse(JSON.stringify(v)) },
       },
       player: {
-        state: () => ({ ...game.me, block: whole(game.me), yaw: 0, pitch: 0, health: 20, food: 20, dead: game.dead, dimension: 'overworld', sneaking: false }),
+        state: () => ({ ...game.me, at: whole(game.me), yaw: 0, pitch: 0, health: 20, food: 20, dead: game.dead, dimension: 'overworld', sneaking: false }),
         pos: () => ({ ...game.me }),
         target: () => null,
         respawn: () => { game.dead = false; game.me = { ...game.spawn } },
         goTo: async (to: any, o: any = {}) => {
+          for (const k in o) if (!GO.includes(k)) throw new TypeError(`player.goTo: there is no option "${k}"`)
           const all = [to].flat().map((t: any) => t.y === undefined ? { ...t, y: 1 } : t)
           game.searches++
           if (o.dig?.includes?.('dirt')) game.dug++
-          const found = all.filter((t: Pos) => !game.closed(t)).map((t: Pos) => game.stand(t, o.reach ?? (o.see || o.build ? 3 : 1.5))).filter((s: any) => !!s).sort((a: any, b: any) => a.far - b.far)[0] as { at: Pos; far: number } | undefined
+          const found = all.filter((t: Pos) => !game.closed(t)).map((t: Pos) => game.stand(t, o.within ?? (o.touch || o.build ? 3 : 1.5))).filter((s: any) => !!s).sort((a: any, b: any) => a.far - b.far)[0] as { at: Pos; far: number } | undefined
           if (!found && o.dig?.includes?.('dirt') && all.length) {
             // A shaft down to the nearest.
             const t = whole(all.sort((a: Pos, b: Pos) => far(a, game.me) - far(b, game.me))[0])
@@ -300,9 +303,9 @@ export class Game {
           return id
         }),
         place,
-        build: async (cells: (Pos & { block: string })[]) => {
+        build: async (cells: (Pos & { state: string })[]) => {
           let placed = 0
-          for (const c of cells) try { await place(c, c.block); placed++ } catch (e: any) { if (!['Unreachable', 'Refused', 'NoItem'].includes(e.name)) throw e }
+          for (const c of cells) try { await place(c, c.state); placed++ } catch (e: any) { if (!['Unreachable', 'Refused', 'NoItem'].includes(e.name)) throw e }
           return { placed, left: cells.length - placed, total: cells.length, missing: [], refused: [] }
         },
         look: () => game.takes(3, () => true),
@@ -367,9 +370,9 @@ export class Game {
         sees: (p: Pos) => game.exposed(whole(p)),
         find: async (names: string | string[], o: any = {}) => {
           const out: any[] = [], from = whole(o.near ?? game.me)
-          for (const [c, block] of game.blocks) {
-            const xz = Math.floor(c / 256), p = { x: Math.floor(xz / 1024) - 512, y: c % 256 - 64, z: xz % 1024 - 512 }
-            if (matches(names, block.split('[')[0]) && far(p, from) <= (o.range ?? 48) && (!o.open || game.exposed(p))) out.push({ ...p, block, distance: far(p, from), ...(o.open && { sky: game.dark(p) ? 0 : 15, dry: !game.wet(p) }) })
+          for (const [c, state] of game.blocks) {
+            const xz = Math.floor(c / 256), p = { x: Math.floor(xz / 1024) - 512, y: c % 256 - 64, z: xz % 1024 - 512 }, block = state.split('[')[0]
+            if (matches(names, block) && far(p, from) <= (o.range ?? 48) && (!o.open || game.exposed(p))) out.push({ ...p, block, state, distance: far(p, from), ...(o.open && { sky: game.dark(p) ? 0 : 15, dry: !game.wet(p) }) })
           }
           return out.sort((a, b) => a.distance - b.distance).slice(0, o.limit ?? 16)
         },

@@ -37,9 +37,9 @@ async function check(name, fn) {
 }
 const walks = (seconds) => `import { arena } from './test/check.ts'
 await arena()
-const to = await agent.ask('Nothing more here. Where to?', { data: player.state().block, seconds: ${seconds}, otherwise: { x: 196, y: 101, z: 198 } })
+const to = await agent.ask('Nothing more here. Where to?', { data: player.state().at, seconds: ${seconds}, otherwise: { x: 196, y: 101, z: 198 } })
 await player.goTo(to)
-player.state().block`
+player.state().at`
 
 try {
   await check('the tool is there', async () => (await ask('tools/list')).result.tools.some((t) => t.name === 'answer'))

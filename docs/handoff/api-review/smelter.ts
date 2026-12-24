@@ -2,7 +2,7 @@
 // @description Smelts all raw iron in the nearest furnace.
 const [furnace] = await world.find('furnace', { range: 16 })
 if (!furnace) throw new Error('no furnace near')
-await player.goTo(furnace, { see: true })
+await player.goTo(furnace, { touch: true })
 await player.interact(furnace, { menu: true })
 const n = await container.put('raw_iron')
 await container.put('coal', Math.ceil(n / 8))

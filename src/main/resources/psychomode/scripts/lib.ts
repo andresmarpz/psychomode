@@ -8,7 +8,7 @@ export const distance = (a: Pos, b: Pos) => Math.hypot(a.x - b.x, a.y - b.y, a.z
 
 /** Goes to a block that has a menu and opens it. */
 export async function open(at: Pos) {
-  await player.goTo(at, { see: true })
+  await player.goTo(at, { touch: true })
   await player.interact(at, { menu: true })
   return container.state()!
 }
@@ -99,8 +99,8 @@ export async function pickUp(items: Names = '*', range = 8, given = new Set<numb
     given.add(drop.id)
     try {
       // It may have rolled on while it was too new to be picked up: then right onto it.
-      for (const reach of [1, 0]) {
-        await player.goTo(drop, { reach, minutes: 0.3 })
+      for (const within of [1, 0]) {
+        await player.goTo(drop, { within, seconds: 18 })
         if (await until(() => !world.entity(drop), 12)) break
       }
     } catch { /* out of reach: leave it */ }
@@ -119,7 +119,7 @@ export function orders(options: Record<string, any>) {
     fresh = { ...fresh, ...to }
     // A newer action takes the place of the older ones. This one has nothing to do; as it may dig, it takes the hands too,
     // and bedrock is what nobody can dig.
-    player.goTo(player.pos(), { reach: 2, dig: 'bedrock' }).catch(() => {})
+    player.goTo(player.pos(), { within: 2, dig: 'bedrock' }).catch(() => {})
   })
   return {
     changed: () => fresh !== null,
@@ -256,10 +256,10 @@ export async function gather(blocks: Names, count: number, options: { item?: Nam
     options.onProgress?.(inventory.count(item))
     try {
       // Leaves are broken only when there is no other way, such as down from a tree.
-      await player.goTo(found, { see: true }).catch((error) => {
-        const { block: b } = player.state()
+      await player.goTo(found, { touch: true }).catch((error) => {
+        const { at: b } = player.state()
         if (error.name !== 'NoPath' || !digs() && !tree && !world.is({ ...b, y: b.y - 1 }, '*_leaves')) throw error
-        return player.goTo(found, { see: true, dig: digs() ? GROUND : '*_leaves[persistent=false]' })
+        return player.goTo(found, { touch: true, dig: digs() ? GROUND : '*_leaves[persistent=false]' })
       })
     } catch (error) {
       if (options.stop?.()) break
@@ -325,7 +325,7 @@ export async function fillBuckets(count: number, keep: (p: Pos) => boolean = () 
     if (!water.length) break
     const had = inventory.count('water_bucket')
     try {
-      await player.goTo(water, { see: true })
+      await player.goTo(water, { touch: true })
       const seen = water.find((w) => world.sees(w))
       if (seen) await player.interact(seen, { item: 'bucket' })
       if (seen && await until(() => inventory.count('water_bucket') > had, 10)) continue
@@ -382,7 +382,7 @@ export function noteChest(at: Pos & { block?: string }): Chest | null {
   const items: Record<string, number> = {}, taken: Record<string, number> = {}, odd: Record<string, number> = {}
   for (const i of s.items) { const k = kind(i); items[k] = (items[k] ?? 0) + i.count; taken[k] = (taken[k] ?? 0) + 1 }
   for (const k in taken) if (taken[k] > Math.ceil(items[k] / Math.max(1, stackOf(k.split(' ')[0])))) odd[k] = taken[k]
-  const c: Chest = { x: at.x, y: at.y, z: at.z, block: (at.block ?? world.block(at)).split('[')[0], size: s.size, used: s.items.length, items, seen: Math.floor(Date.now() / 1000), ...(Object.keys(odd).length && { odd }) }
+  const c: Chest = { x: at.x, y: at.y, z: at.z, block: at.block ?? world.block(at), size: s.size, used: s.items.length, items, seen: Math.floor(Date.now() / 1000), ...(Object.keys(odd).length && { odd }) }
   memory.set(chestKey(at), c)
   return c
 }
@@ -393,7 +393,7 @@ const held = (c: Pos) => { const known = knownChest(c); return known && Object.k
 /** The chests of the storage areas nearby, nearest first; a double one once. Others are not the player's to open. */
 export async function chests(range = 24, near?: Pos) {
   if (!areas('storage').length) throw failure('NoArea', 'mark a storage area first, with the script Areas')
-  return (await world.find(CHESTS, { range, limit: 4000, near })).filter((c) => !c.block.includes('type=right') && allowed(c, 'storage'))
+  return (await world.find(CHESTS, { range, limit: 4000, near })).filter((c) => !c.state.includes('type=right') && allowed(c, 'storage'))
 }
 
 /** Opens chests one after another and runs fn with what is in each, until it gives false. Ones it can't get to are left out. */
@@ -491,14 +491,14 @@ async function workplaces(block: string, range = 16, most = 8) {
 export async function station(block: string, range = 16): Promise<{ at: Pos; done: () => Promise<void> }> {
   for (const near of await workplaces(block, range, 3)) {
     try {
-      await player.goTo(near, { see: true })
+      await player.goTo(near, { touch: true })
       return { at: near, done: async () => {} }
     } catch (error) {
       if (!ELSEWHERE.includes(error.name)) throw error
     }
   }
   if (!inventory.count(block) && !(await make(block))) throw failure('NoItem', `no ${block} here, and nothing to make one of`)
-  const { block: feet } = player.state(), never = keepOut()
+  const { at: feet } = player.state(), never = keepOut()
   for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
     const at = { x: feet.x + dx, y: feet.y, z: feet.z + dz }
     if (never(at) || !world.is(at, ['air', 'short_grass', 'tall_grass', 'snow']) || world.is({ ...at, y: at.y - 1 }, ['air', 'water', 'lava'])) continue
@@ -509,7 +509,7 @@ export async function station(block: string, range = 16): Promise<{ at: Pos; don
       at,
       done: async () => {
         // Without a pickaxe nothing of a furnace would be left, so it stays.
-        await player.goTo(at, { see: true })
+        await player.goTo(at, { touch: true })
         await player.mine(at, { drop: true }).then(() => pickUp(block, 4), (error) => { if (error.name !== 'NoTool') throw error })
       },
     }
@@ -661,7 +661,7 @@ export async function make(item: string, count = 1, options: { range?: number } 
         const more = (await workplaces('furnace', options.range)).filter((f) => place(f) !== place(furnace))
         await cook(input, step.uses[input], [furnace, ...more].slice(0, Math.ceil(step.uses[input] / 16)))
       } else {
-        if (step.at) await player.goTo(own.get(step.at)!.at, { see: true })
+        if (step.at) await player.goTo(own.get(step.at)!.at, { touch: true })
         await inventory.craft(step.id, step.count)
       }
     }
@@ -689,7 +689,7 @@ export async function clear(blocks: Pos[], reach?: (to: Pos[]) => Promise<unknow
   // It still tells of places that are empty by now: what it puts there to climb is to go again.
   const before = new Set(player.scaffolding().filter((b) => !left.has(place(b)) && !world.is(b, FREE)).map(place))
   const mined = new Set(FILLERS)
-  reach ??= (to) => player.goTo(to, { see: true, dig: [...left.values()], place: true }).catch(failed)
+  reach ??= (to) => player.goTo(to, { touch: true, dig: [...left.values()], place: true }).catch(failed)
   /** What the last walk ended in front of. */
   let aim: Pos | undefined
   /** What could not be taken, and the cell it stood in: not again from there. `world.sees` looks through glass. */
@@ -705,7 +705,7 @@ export async function clear(blocks: Pos[], reach?: (to: Pos[]) => Promise<unknow
     if (left.size < fewest) { idle = failures = 0; stale = hard.size > 0 }
     fewest = Math.min(fewest, left.size)
     if (!left.size) break
-    const { block: at } = player.state()
+    const { at } = player.state()
     const eye = eyes()
     const under = (b: Pos) => b.x === at.x && b.z === at.z && b.y < at.y
     let y = at.y - 1
@@ -743,7 +743,7 @@ export async function clear(blocks: Pos[], reach?: (to: Pos[]) => Promise<unknow
     }
     if (on && !floats) {
       try {
-        await player.goTo({ x: at.x, y, z: at.z }, { dig: [...left.values()].filter(under), minutes: 0.5 })
+        await player.goTo({ x: at.x, y, z: at.z }, { dig: [...left.values()].filter(under), seconds: 30 })
         continue
       } catch (error) { failed(error) }
     }
@@ -755,7 +755,7 @@ export async function clear(blocks: Pos[], reach?: (to: Pos[]) => Promise<unknow
     aim = got?.aim
     low = !!got && !heaps.length
     // Still at the same place, in front of what it can't take from there.
-    if (aim && refused.get(place(aim)) === place(player.state().block)) await aside(at, left).catch(failed)
+    if (aim && refused.get(place(aim)) === place(player.state().at)) await aside(at, left).catch(failed)
     if (!got && heaps.length) {
       for (const b of to) hard.add(place(b))
       // Each heap is looked at once, however many there are.
@@ -848,8 +848,8 @@ export async function rest(range = 32) {
   const [bed] = await world.find('*_bed', { range, limit: 1 })
   if (!bed) return false
   // Nobody can sleep in a bed that is more than 3 blocks away, though it can be seen and touched from there.
-  await player.goTo(bed, { reach: 2 })
-  await player.goTo(bed, { see: true })
+  await player.goTo(bed, { within: 2 })
+  await player.goTo(bed, { touch: true })
   await player.interact(bed)
   if (!(await until(() => player.state().sleeping, 20))) return false
   await until(() => !player.state().sleeping, 12000)
@@ -885,13 +885,13 @@ export async function fish(times: number, onCatch?: (caught: number) => void) {
  * Steers what it rides, a boat or a horse, straight to a place, without looking for a way around things. False when it
  * gets stuck or falls off.
  */
-export async function ride(to: { x: number; z: number }, options: { reach?: number; minutes?: number } = {}) {
+export async function ride(to: { x: number; z: number }, options: { within?: number; seconds?: number } = {}) {
   let best = Infinity, since = 0
-  for (let i = 0; i < (options.minutes ?? 5) * 1200; i++) {
+  for (let i = 0; i < (options.seconds ?? 300) * 20; i++) {
     const { x, z, riding } = player.state()
     if (!riding) return false
     const left = Math.hypot(to.x + 0.5 - x, to.z + 0.5 - z)
-    if (left <= (options.reach ?? 3)) return true
+    if (left <= (options.within ?? 3)) return true
     if (left < best - 0.5) { best = left; since = i }
     if (i - since > 100) return false
     const wanted = (Math.atan2(to.z + 0.5 - z, to.x + 0.5 - x) * 180) / Math.PI - 90
@@ -910,9 +910,9 @@ export async function ride(to: { x: number; z: number }, options: { reach?: numb
 
 /**
  * Flies to a place with an elytra, high over what is in between, and lands there. Firework rockets in the inventory keep
- * it up; without them it glides as far as it gets. False when it came down more than `reach` blocks away.
+ * it up; without them it glides as far as it gets. False when it came down more than `within` blocks away.
  */
-export async function fly(to: { x: number; z: number }, options: { height?: number; reach?: number; minutes?: number } = {}) {
+export async function fly(to: { x: number; z: number }, options: { height?: number; within?: number; seconds?: number } = {}) {
   if (!inventory.worn().some((i) => i.slot === 38 && i.id === 'elytra')) inventory.wear('elytra')
   const left = () => { const { x, z } = player.pos(); return Math.hypot(to.x + 0.5 - x, to.z + 0.5 - z) }
   for (let i = 0; i < 3 && !player.state().gliding; i++) {
@@ -924,7 +924,7 @@ export async function fly(to: { x: number; z: number }, options: { height?: numb
   if (!player.state().gliding) throw failure('Refused', 'no room to take off here')
   const cruise = player.pos().y + (options.height ?? 40)
   let rocket = -100, landing = false
-  for (let i = 0; i < (options.minutes ?? 10) * 1200; i++) {
+  for (let i = 0; i < (options.seconds ?? 600) * 20; i++) {
     const { x, y, z, gliding, motion } = player.state()
     if (!gliding) break
     const far = left()
@@ -946,5 +946,5 @@ export async function fly(to: { x: number; z: number }, options: { height?: numb
     }
     await tick()
   }
-  return left() <= (options.reach ?? 16)
+  return left() <= (options.within ?? 16)
 }

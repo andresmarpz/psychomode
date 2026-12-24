@@ -25,6 +25,8 @@
 // a tag ("#logs"), have block properties ("wheat[age=7]"), or be a list of names. A name that the game and its mods don't
 // have is a TypeError that says what may have been meant; so is a property or a value that the block never has. A "*" or
 // a tag that matches nothing is no error. Items and blocks may differ: "potato" is the item, "potatoes" the block.
+// What is called `block` is always the bare id, "oak_log", and `state` always the text with properties, "oak_log[axis=y]".
+// So compare `block` with a name, and look for a property in `state`. Where a call takes a `state`, a bare id will do.
 // This file is all that a script can rely on. lib.ts, base.ts and the other scripts that come with the mod are for each
 // other, and what they export may change with every version: copy what you need into a file of your own.
 // When the player presses a movement key they take the controls: actions wait until they give them back.
@@ -71,8 +73,8 @@ interface Events {
   actionbar: { text: string }
   /** The player pressed a key while no screen was open: "g", "f6", "left.shift". */
   key: { key: string }
-  /** A block near enough to be loaded changed. */
-  block: Pos & { block: string; before: string }
+  /** A block near enough to be loaded changed: what it is now, and what it was before. */
+  block: Pos & { block: string; state: string; before: { block: string; state: string } }
 }
 /** Calls fn for each event of a type, one at a time. Other types are what scripts.send sends, or an agent. The result stops it. */
 declare function on<K extends keyof Events>(type: K, fn: (event: Events[K]) => unknown): () => void
@@ -128,7 +130,9 @@ interface Entity extends Pos {
 
 declare const player: {
   state(): {
-    x: number; y: number; z: number; yaw: number; pitch: number; block: Pos; speed: number
+    x: number; y: number; z: number; yaw: number; pitch: number; speed: number
+    /** The place of the block that its feet are in, in whole numbers; on a slab the one above. */
+    at: Pos
     health: number; maxHealth: number; food: number; air: number; armor: number; level: number
     onGround: boolean; inWater: boolean; inLava: boolean; onFire: boolean; sneaking: boolean; sprinting: boolean
     using: boolean; sleeping: boolean; gliding: boolean; flying: boolean; dead: boolean; motion: Pos
@@ -147,7 +151,7 @@ declare const player: {
   /** Where the feet are; cheaper than state. */
   pos(): Pos
   /** What the crosshair is on. */
-  target(): (Pos & { block: string; face: string }) | { entity: Entity } | null
+  target(): (Pos & { block: string; state: string; face: string }) | { entity: Entity } | null
 
   /** Turns to a block, an exact point, an entity or an angle. */
   look(at: At | Entity | number | { yaw: number; pitch?: number }): Promise<true>
@@ -155,13 +159,16 @@ declare const player: {
    * Walks there, around what is in the way: it jumps, swims, climbs, opens doors and shuts them behind it, and does not
    * fall, burn or drown. Goes to the nearest of several positions. Without `y`, to any height there. An entity is followed
    * until it is reached.
+   *
+   * `build`, `avoid`, `built`, `aim` and `scaffolding` are made for the schematic builder and not stable: they may
+   * change with every version.
    */
-  goTo(to: At | At[] | (Pos & { block: string })[] | { x: number; z: number } | Entity | number, options?: {
+  goTo(to: At | At[] | (Pos & { state: string })[] | { x: number; z: number } | Entity | number, options?: {
     /** How near is near enough, in blocks. When left out: in that block, or beside it if nobody can stand there. */
-    reach?: number
-    /** Ends where one of the blocks can be seen and touched, to mine or use it. */
-    see?: boolean
-    /** Ends where one of the blocks can be placed; the list is as for `build`. */
+    within?: number
+    /** Ends where the hand can get at one of the blocks, to mine or use it. */
+    touch?: boolean
+    /** Not stable. Ends where one of the blocks can be placed; the list is as for `player.build`. */
     build?: boolean
     /** Ends in the middle of the block. */
     exact?: boolean
@@ -173,20 +180,20 @@ declare const player: {
     dig?: boolean | Names | At[]
     /** May place blocks to climb or cross: true for dirt, stone and the like, or the names of the blocks. */
     place?: boolean | Names
-    /** Where `place` had better put none, as something else belongs there; it does so only to save a long way. */
+    /** Not stable. Where `place` had better put none, as something else belongs there; it does so to save a long way. */
     avoid?: At[]
-    /** Gives up after so many; 10 when left out. */
-    minutes?: number
+    /** Gives up after so many, with Timeout; 600 when left out. */
+    seconds?: number
   }): Promise<Pos & {
     /** Blocks put down to stand on. */
     placed: Pos[]
     mined: number
-    /** How many of the blocks to `build` it placed on the way; it does so when it also may dig or place. */
+    /** Not stable. How many of the blocks to `build` it placed on the way; it does so when it also may dig or place. */
     built: number
-    /** With `build`: the block that can be placed from here. With `see`: one that the hand can get at from here. */
+    /** Not stable. The block that can be placed from here, with `build`, or that the hand can get at, with `touch`. */
     aim?: Pos
   }>
-  /** Blocks that `goTo` with `place` has put down to stand on since the script started. */
+  /** Not stable. Blocks that `goTo` with `place` has put down to stand on since the script started. */
   scaffolding(): Pos[]
   /** Holds keys for some ticks: "forward+jump"; forward, back, left, right, jump, sneak, sprint, attack, use. */
   press(keys: string | string[], ticks?: number): Promise<true>
@@ -199,14 +206,14 @@ declare const player: {
     drop?: boolean
   }): Promise<string>
   /** Places one block within reach. It comes out as asked, "oak_stairs[facing=east]", or fails with NoItem, Unreachable or Refused. */
-  place(at: At, block: string): Promise<true>
+  place(at: At, state: string): Promise<true>
   /**
    * Places many blocks, several a second, each as soon as it is within reach: also while goTo walks past them. Blocks
    * next to each other in the list should be so in the world. "water" and "lava" are poured from buckets. Ends when all
    * are there, or when for `patience` ticks (10) none could be placed; `left` counts those, and `missing` has the items
    * that ran out. `anyOrder` is faster: it goes by what is nearest to where you look, not by the list.
    */
-  build(blocks: (Pos & { block: string })[], options?: { patience?: number; anyOrder?: boolean }): Promise<{ placed: number; left: number; total: number; missing: string[]; refused: string[] }>
+  build(blocks: (Pos & { state: string })[], options?: { patience?: number; anyOrder?: boolean }): Promise<{ placed: number; left: number; total: number; missing: string[]; refused: string[] }>
   /**
    * Right-clicks a block or an entity within reach. `menu` waits until its menu is open; `item` is held for it: a
    * "bucket" takes up a source of water or lava.
@@ -347,12 +354,14 @@ declare const container: {
 interface Region {
   min: Pos
   size: Pos
+  /** Each `state` there is in it, once. */
   palette: string[]
   /** Indices into the palette; x goes first, then z, then y. */
   data: Int32Array
+  /** The id of a block, "oak_log"; null outside. */
+  block(x: number, y: number, z: number): string | null
   /** The block with its properties, "oak_log[axis=y]"; null outside. */
-  at(x: number, y: number, z: number): string | null
-  id(x: number, y: number, z: number): string | null
+  state(x: number, y: number, z: number): string | null
 }
 /** Copies a box of blocks at once: far faster than asking for each. */
 declare function region(from: Pos, to: Pos): Region
@@ -371,7 +380,7 @@ declare const world: {
   /** The height just above the highest block or water at a place. */
   height(x: number, z: number): number
   /** The first block on the line between two points, and where it is hit; null when nothing is in between. */
-  ray(from: At, to: At, options?: { fluids?: boolean }): (Pos & { block: string; face: string; point: Pos }) | null
+  ray(from: At, to: At, options?: { fluids?: boolean }): (Pos & { block: string; state: string; face: string; point: Pos }) | null
   /** What is written on a sign; null when there is none. */
   sign(at: At): { front: string[]; back: string[] } | null
   time(): { time: number; day: number; dark: boolean; raining: boolean; thundering: boolean }
@@ -385,7 +394,7 @@ declare const world: {
    * ever found when they are in sight. `open` leaves out those with no free side, and tells with `sky` how much light of
    * the sky gets to them, 0 in a cave, and with `dry` whether a side is free that is not under water.
    */
-  find(block: Names, options?: { range?: number; limit?: number; visible?: boolean; open?: boolean; near?: At; minY?: number; maxY?: number }): Promise<(Pos & { block: string; distance: number; sky?: number; dry?: boolean })[]>
+  find(block: Names, options?: { range?: number; limit?: number; visible?: boolean; open?: boolean; near?: At; minY?: number; maxY?: number }): Promise<(Pos & { block: string; state: string; distance: number; sky?: number; dry?: boolean })[]>
   /** Entities, nearest first; `range` is 32 and `limit` 64 when left out. */
   entities(options?: { type?: Names; range?: number; hostile?: boolean; visible?: boolean; limit?: number }): Entity[]
   /** An entity as it is now, or null when it is gone. */
@@ -414,18 +423,21 @@ declare const schematic: {
   placements(): { name: string; file: string; at: Pos; rotation: 0 | 90 | 180 | 270; mirror: 'none' | 'left_right' | 'front_back'; enabled: boolean }[]
   /** Reads one where it goes in the world: one of placements(), or a file with a place. */
   open(source: { file: string; at: At; rotation?: 0 | 90 | 180 | 270; mirror?: 'none' | 'left_right' | 'front_back' }): Promise<Schematic>
-  /** The block it has at a place in the world; null outside of it or where it says nothing. */
-  block(schematic: Schematic, at: At): string | null
+  /**
+   * The block it has at a place in the world, with the properties that placing it decides; null outside of it or where
+   * it says nothing.
+   */
+  state(schematic: Schematic, at: At): string | null
   /**
    * What is not yet as in the schematic, from the bottom up in rows there and back; up to `limit` (256) blocks.
    * "wrong" and "extra" ones have to be mined first. `item` is what makes the block, a bucket for water and lava.
    * `left` counts all, and `items` what they take. `extra: false` leaves out what is only too much, `fluid` asks for
    * only water and lava or none, and `ready` for blocks that have something to be placed against and would stay. With `near` the
-   * nearest come first, a layer counting as four blocks.
+   * nearest come first, a layer counting as four blocks. `now` is what is there instead, of "wrong" and "extra" ones.
    */
   todo(schematic: Schematic, options?: { limit?: number; minY?: number; maxY?: number; extra?: boolean; fluid?: boolean; ready?: boolean; near?: At }): {
     left: number; unloaded: number; items: Record<string, number>
-    blocks: (Pos & { block: string; kind: 'missing' | 'wrong' | 'extra'; item?: string; now?: string })[]
+    blocks: (Pos & { block: string; state: string; kind: 'missing' | 'wrong' | 'extra'; item?: string; now?: { block: string; state: string } })[]
   }
 }
 

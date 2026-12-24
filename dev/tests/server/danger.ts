@@ -26,8 +26,8 @@ async function gap(items: Record<string, number>, wide = 8) {
 
 await gap({ cobblestone: 64 })
 await check('puts a bridge across and does not fall', async () => {
-  const r = await watched(() => player.goTo(at(200, 119, 207), { place: 'cobblestone', minutes: 2 }))
-  return r.low > 118.9 && r.least === 20 && !r.failed && player.state().block.z === 207 || [r, now()]
+  const r = await watched(() => player.goTo(at(200, 119, 207), { place: 'cobblestone', seconds: 120 }))
+  return r.low > 118.9 && r.least === 20 && !r.failed && player.state().at.z === 207 || [r, now()]
 })
 for (const after of [30, 45, 60, 75]) {
   await gap({ cobblestone: 64 })
@@ -64,12 +64,12 @@ await arena({ cobblestone: 64, iron_pickaxe: 1 })
 command('fill 206 101 206 208 115 208 stone')
 await settled()
 await check('climbs on blocks of its own', async () => {
-  const r = await watched(() => player.goTo(at(207, 116, 207), { place: 'cobblestone', minutes: 2 }))
-  return r.least === 20 && !r.failed && player.state().block.y === 116 || [r, now()]
+  const r = await watched(() => player.goTo(at(207, 116, 207), { place: 'cobblestone', seconds: 120 }))
+  return r.least === 20 && !r.failed && player.state().at.y === 116 || [r, now()]
 })
 await gap({ cobblestone: 64 }, 3)
 await check('leaps over a gap', async () => {
-  const r = await watched(() => player.goTo(at(200, 119, 202), { minutes: 1 }))
+  const r = await watched(() => player.goTo(at(200, 119, 202), { seconds: 60 }))
   return r.least === 20 && (r.low > 118.9 || r.failed !== '') || [r, now()]
 })
 await check('a server that takes the bridge away again', async () => {
@@ -77,7 +77,7 @@ await check('a server that takes the bridge away again', async () => {
   // As when someone else digs it away, or a claim takes it back.
   let on = true
   const refuses = (async () => { while (on) { if (world.is(at(200, 118, 199), 'cobblestone')) { command('fill 198 118 197 202 118 204 air'); on = false } await tick() } })()
-  const r = await watched(() => player.goTo(at(200, 119, 207), { place: 'cobblestone', minutes: 1 }))
+  const r = await watched(() => player.goTo(at(200, 119, 207), { place: 'cobblestone', seconds: 60 }))
   on = false
   await refuses
   console.log(`the bridge went away: ${JSON.stringify(r)}`)
@@ -88,8 +88,8 @@ command('fill 190 95 190 210 100 210 water')
 await settled()
 await tick(20)
 await check('gets out of deep water', async () => {
-  const r = await watched(() => player.goTo(at(200, 101, 213), { minutes: 1 }))
-  return r.least === 20 && !r.failed && player.state().block.z === 213 || [r, now()]
+  const r = await watched(() => player.goTo(at(200, 101, 213), { seconds: 60 }))
+  return r.least === 20 && !r.failed && player.state().at.z === 213 || [r, now()]
 })
 await arena()
 done()

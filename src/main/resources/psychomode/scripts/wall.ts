@@ -15,7 +15,7 @@ const facing = Math.round(yaw / 90) & 3
 const [fx, fz] = [[0, 1], [-1, 0], [0, -1], [1, 0]][facing]
 const [rx, rz] = [-fz, fx]
 
-type Cell = Pos & { block: string }
+type Cell = Pos & { state: string }
 /** What is still free of it. */
 function plan() {
   const cells: Cell[] = []
@@ -25,7 +25,7 @@ function plan() {
       const l = h % 2 ? args.length - 1 - i : i
       const at = args.shape === 'floor' ? { x: start.x + rx * l + fx * h, y: start.y, z: start.z + rz * l + fz * h } : { x: start.x + rx * l, y: start.y + 1 + h, z: start.z + rz * l }
       // What is there already stays, such as the ground a floor begins at.
-      if (world.is(at, FREE)) cells.push({ ...at, block: args.block })
+      if (world.is(at, FREE)) cells.push({ ...at, state: args.block })
     }
   }
   if (inventory.count(args.block) < cells.length) ui.toast('Wall', `${cells.length} ${args.block} are needed, ${inventory.count(args.block)} are there`)
@@ -36,7 +36,7 @@ const order = orders(args)
 /** `planned` has the cells of the plans before too: what is built of them stays when the wall changes. */
 const planned: Cell[] = []
 let blocks: Cell[] = [], built = 0, out: string[] = []
-const rest = () => blocks.filter((b) => !world.is(b, b.block))
+const rest = () => blocks.filter((b) => !world.is(b, b.state))
 /** To where most of it can be placed, on scaffolding when it is too high. */
 const go = () => player.goTo(rest(), { build: true }).catch((error) => {
   if (order.changed()) throw error
@@ -55,7 +55,7 @@ async function build() {
     if (idle) await tick(10)
   }
   const same = (a: Pos, b: Pos) => a.x === b.x && a.y === b.y && a.z === b.z
-  if (!order.changed()) await clear(player.scaffolding().filter((b) => !blocks.some((o) => same(o, b)) && !planned.some((o) => same(o, b) && world.is(b, o.block))))
+  if (!order.changed()) await clear(player.scaffolding().filter((b) => !blocks.some((o) => same(o, b)) && !planned.some((o) => same(o, b) && world.is(b, o.state))))
 }
 
 do {
