@@ -69,14 +69,15 @@ Each needs the one before it. What is not proven here is not begun by many at on
   the folders of Blood and LLVM from `BLOOD_HOME` and `LLVM_HOME`, and does nothing while the sources are the same.
 - `node dev/game.mjs marrow mod` tests `marrow/psychomode` against Marrow's simulated host and builds
   `run/marrow/out/psychomode.bmod.dll`. Marrow loads it from the `mods` folder of the game; `marrow up` puts it there.
-- The mod walks with `marrow/packages/pm_walk` (Java's `Walk`, `Goals.near` and `column`, `LevelTerrain` without digging).
-  In a game started with `marrow up`, `POST /config` of Marrow's agent with `{"key": "psychomode.goto", "value": "x z"}`
-  or `"x y z"` starts a walk and `"stop"` ends it. A movement key, a menu, death and leaving the world end it too, and
-  `psychomode.trace` set to `1` logs each tick. `going.blood` fills `Sense`, holds the keys, turns the view and spreads
-  the search over ticks; `blocks.blood` reads blocks ahead, 8x8x8 at a time. It differs from Java's `Walk` on purpose in
-  that it does not go back to a step it passed in the air or while bobbing in water, and does not let go of the keys over
-  the middle of a step. In Java a sprint-jump over a one-wide gap turns the view right round (seen in the game). In
-  single player it needs `marrow/patches/0002`: without it the position comes late and the walk overshoots.
+- `player.goTo` walks with `marrow/packages/pm_walk` (Java's `Walk`, `Goals.near` and `column`, `LevelTerrain` without
+  digging): to a block, the nearest of a list, a column or an entity, with `within`, `exact`, `sprint` and `seconds`.
+  `dig`, `place`, `build` and `touch` fail with NotThere. `going.blood` fills `Sense`, holds the keys through
+  body.blood, turns the view and spreads the search over ticks; `blocks.blood` reads blocks ahead, 8x8x8 at a time. With
+  the config `psychomode.trace` set to `1` each tick of a walk is logged. It differs from Java's `Walk` on purpose: it
+  does not go back to a step it passed in the air or while bobbing in water, does not let go of the keys over the middle
+  of a step, holds no key while a screen is open or the hands are at the inventory, and plans again when it has the
+  character back. In Java a sprint-jump over a one-wide gap turns the view right round (seen in the game). In single
+  player it needs `marrow/patches/0002`: without it the position comes late and the walk overshoots.
 - `marrow/packages/pm_sim` is a player's body for tests, held to 15 courses recorded in the game. Whole walks are tested
   in it, so a fault in walking is first made to show there.
 - `marrow/courses` holds the fixed keys of those courses in the game with Marrow: `marrow up courses`, then

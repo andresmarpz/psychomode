@@ -15,18 +15,24 @@ pub fn player_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_
         "player.chat" => .Some(say(mut c, arg(args, 0u64), "")),
         "player.command" => .Some(say(mut c, arg(args, 0u64), "/")),
         "player.press" => .Some(press(mut c, arg(args, 0u64), arg(args, 1u64))),
+        "player.goTo" => .Some(go_to(mut c, arg(args, 0u64), arg(args, 1u64))),
+        // Nothing is placed to stand on yet.
+        "player.scaffolding" => .Some(done(pm_host.Value.List(Vec.new<pm_host.Value>()))),
         _ => .None,
     }
 }
 
 pub fn player_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
-    // `player.press`: the only action so far.
+    if j.name == "player.goTo" { return walk_job(mut c, j) }
+    // `player.press`.
     if j.age >= j.until { return .Some(pm_host.Value.Bool(true)) }
     if j.data is .Number(mask) { press_keys(mut c, mask.to_i32().to_u32()) }
     .None
 }
 
-pub fn player_drop(mut c: Calls, j: Job) needs { Game } {}
+pub fn player_drop(mut c: Calls, j: Job) needs { Game } {
+    if j.name == "player.goTo" { walk_drop(mut c, j.call) }
+}
 
 /// `hurt` and `death`, as the health falls.
 pub fn player_tick(mut c: Calls) needs { Game } {
@@ -177,4 +183,107 @@ fn press(mut c: Calls, keys: pm_host.Value, ticks: pm_host.Value) -> pm_host.Ans
     let lasts: u64 = if ticks is .Number(n) && n >= 1.0 && n <= 1000000.0 { n.to_i32().to_u32().to_u64() } else { 1u64 }
     let uses: u32 = if (mask & 0x180u32) != 0u32 { USES_LEGS | USES_HANDS } else { USES_LEGS }
     act(mut c, uses, num(mask.to_f64()), lasts)
+}
+
+// ---------- goTo ----------
+
+/// The options of `goTo` in `api.d.ts`.
+const GO_OPTIONS: str = "within, touch, build, exact, sprint, dig, place, avoid, seconds"
+
+/// A position in the world's bounds, as a block.
+fn block_given(v: pm_host.Value) -> Option<pm_nav.Pos> {
+    let .Some((x, y, z)) = position(v) else { return .None }
+    for n in [x, y, z] {
+        if !std.f64.is_finite(n) || std.f64.abs(n) > 30000000.0 { return .None }
+    }
+    .Some(pm_nav.Pos { x: x.floor().to_i64().to_i32(), y: y.floor().to_i64().to_i32(), z: z.floor().to_i64().to_i32() })
+}
+
+/// The id in a number, or in an entity as `world.entities` gives it.
+fn entity_given(v: pm_host.Value) -> Option<u64> {
+    let id: pm_host.Value = if v is .Map(_) {
+        if !(get(v, "type") is .Text(_)) { return .None }
+        get(v, "id")
+    } else {
+        v.clone()
+    }
+    let .Number(n) = id else { return .None }
+    if !(n >= 0.0 && n < 9007199254740992.0) { return .None }
+    .Some(n.to_i64().to_u64())
+}
+
+/// What JavaScript takes as given and not `false`.
+fn switched_on(v: pm_host.Value) -> bool {
+    match v {
+        .Undefined | .Null => false,
+        .Bool(b) => b,
+        .List(items) => items.len() > 0u64,
+        _ => true,
+    }
+}
+
+fn bad_place(what: str) -> pm_host.Answer {
+    fails_with("TypeError", "player.goTo: argument 1 must be a position such as { x: 1, y: 64, z: 1 }, a list of them, { x, z }, or an entity, not ${what}")
+}
+
+/// Reads what `goTo` was asked, and starts the walk as an action that uses the legs.
+fn go_to(mut c: Calls, to: pm_host.Value, options: pm_host.Value) -> pm_host.Answer needs { Game, pm_host.Engine } {
+    let trip = Trip { call: c.call, targets: Vec.new<pm_nav.Pos>() }
+    match options {
+        .Undefined | .Null => {}
+        .Map(fields) => {
+            let known: Vec<str> = std.text.split(GO_OPTIONS, ", ")
+            for f in fields {
+                let listed = false
+                for k in known {
+                    if k == f.key { listed = true }
+                }
+                if !listed {
+                    return fails_with("TypeError", "player.goTo: there is no option \"${f.key}\", only ${GO_OPTIONS}")
+                }
+            }
+            for name in ["touch", "build", "dig", "place"] {
+                if switched_on(get(options, name)) {
+                    return fails_with("NotThere", "player.goTo: ${name} is not in the Marrow version of Psychomode yet")
+                }
+            }
+            for name in ["within", "seconds"] {
+                match get(options, name) {
+                    .Undefined | .Null => {}
+                    .Number(n) => {
+                        if name == "within" { trip.within = n } else { trip.seconds = n }
+                    }
+                    _ => return fails_with("TypeError", "player.goTo: ${name} must be a number"),
+                }
+            }
+            trip.exact = switched_on(get(options, "exact"))
+            trip.sprint = !(get(options, "sprint") is .Bool(false))
+        }
+        _ => return fails_with("TypeError", "player.goTo: argument 2 must be options such as { }"),
+    }
+    let column: bool = to is .Map(_) && get(to, "x") is .Number(_) && get(to, "z") is .Number(_) && get(to, "y") is .Undefined
+    if entity_given(to) is .Some(id) {
+        trip.entity = .Some(id)
+    } else if column {
+        let out = object()
+        put(mut out, "x", get(to, "x"))
+        put(mut out, "y", num(0.0))
+        put(mut out, "z", get(to, "z"))
+        let .Some(b) = block_given(record(move out)) else { return bad_place("that") }
+        trip.column = true
+        trip.targets.push(b)
+    } else if block_given(to) is .Some(b) {
+        trip.targets.push(b)
+    } else if to is .List(items) {
+        if items.len() == 0u64 { return bad_place("an empty list") }
+        for item in items {
+            let .Some(b) = block_given(item) else { return bad_place("that list") }
+            trip.targets.push(b)
+        }
+    } else {
+        return bad_place(shown(to, 0u64))
+    }
+    if marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) is .None { return fails_with("NoWorld", "not in a world") }
+    c.legs.trips.push(move trip)
+    act(mut c, USES_LEGS, pm_host.Value.Null, 0u64)
 }

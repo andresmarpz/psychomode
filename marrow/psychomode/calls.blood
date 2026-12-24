@@ -48,6 +48,8 @@ pub struct Calls {
     pub files: Vec<ScriptFile>
     /// Whose turn the character is.
     pub turns: pm_act.Turns
+    /// The walks of `player.goTo`.
+    pub legs: Legs
     /// The keys that actions ask for in this tick, and those that are held.
     pub keys: u32 = 0u32
     pub held: u32 = 0u32
@@ -75,6 +77,7 @@ pub fn Calls.new() -> Calls {
         files: Vec.new<ScriptFile>(),
         turns: pm_act.Turns.new(),
         mem: Memory.new(),
+        legs: Legs.new(),
     }
 }
 

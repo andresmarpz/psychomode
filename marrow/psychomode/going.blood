@@ -1,9 +1,11 @@
-// The walk of pm_walk in the game: what Marrow shows as its `Sense`, the blocks it reads, its keys and view turns, and
-// the search for its way, a few milliseconds of it each tick. lib.blood holds one `Going` and calls it from its hooks.
+// The walk of `player.goTo`: pm_walk in the game. What Marrow shows as its `Sense`, the blocks it reads, the keys and
+// view turns it answers with, and the search for its way, a few milliseconds of it each tick. body.blood says whose turn
+// the character is; api_player.blood reads what a script asked for.
+//
+// There is one walker for all scripts, so that the view keeps its speed from one walk to the next. A call keeps only its
+// `Trip`: a walk that had to stop for a while begins again from where the body then is.
 namespace psychomode
 
-/// The config that says where to walk. Only a change of it does something.
-pub const GOTO_KEY: str = "psychomode.goto"
 /// Set to 1, each tick of a walk is logged.
 pub const TRACE_KEY: str = "psychomode.trace"
 
@@ -17,20 +19,33 @@ const PAUSE_NS: u64 = 250000000u64
 const OURS: u32 = 0x17Fu32
 /// Ticks after which everything near is read again, not only what is next to the feet.
 const STALE: i32 = 10i32
+/// How often a walk begins again because the character was moved, before it gives up.
+const MOST_MOVES: i32 = 5i32
 
-/// Where the walk is to end: a column, or a block.
+/// What one call of `goTo` asked for.
+pub struct Trip {
+    pub call: u64
+    /// The blocks to end at; of a column, its x and z.
+    pub targets: Vec<pm_nav.Pos>
+    /// At any height.
+    pub column: bool = false
+    pub entity: Option<u64> = .None
+    /// Below 0 when the script did not say.
+    pub within: f64 = -1.0
+    pub exact: bool = false
+    pub sprint: bool = true
+    pub seconds: f64 = 600.0
+    /// The block the entity was in when the way to it was last planned, and when that was.
+    aimed: pm_nav.Pos = pm_nav.Pos { x: 0i32, y: 0i32, z: 0i32 }
+    planned_at: u64 = 0u64
+    moves: i32 = 0i32
+}
+
+/// Where a search is to end: a column, or near some blocks.
 struct Target {
     flat: bool,
     near: pm_walk.Near<pm_walk.LevelTerrain<Cache>>,
     column: pm_walk.Column<pm_walk.LevelTerrain<Cache>>,
-}
-
-fn Target.new(x: i32, y: i32, z: i32, flat: bool) -> Target {
-    Target {
-        flat,
-        near: pm_walk.Near.new<pm_walk.LevelTerrain<Cache>>([pm_nav.Pos { x, y, z }], 0.0, pm_walk.Slope.walk()),
-        column: pm_walk.Column.new<pm_walk.LevelTerrain<Cache>>(x, z, 0.0),
-    }
 }
 
 impl pm_nav.Goal<pm_walk.LevelTerrain<Cache>> for Target {
@@ -51,57 +66,93 @@ impl pm_nav.Goal<pm_walk.LevelTerrain<Cache>> for Target {
     }
 }
 
+/// The goal of a trip over these blocks. As in Java, a walk that was not told how near ends in one of the blocks, or
+/// beside them when nobody can stand in any.
+fn goal_of(t: Trip, mut world: pm_walk.LevelTerrain<Cache>) -> Target needs { marrow.WorldRead } {
+    let targets: Vec<pm_nav.Pos> = Vec.new<pm_nav.Pos>()
+    let reach: f64 = std.f64.max(0.0, t.within)
+    if t.entity is .Some(_) {
+        targets.push(t.aimed)
+        if t.within < 0.0 { reach = 1.5 }
+    } else if !t.column && t.within < 0.0 {
+        for i in 0u64..t.targets.len() {
+            let b = t.targets[i]
+            world.blocks.need_around(b.x, b.y, b.z)
+            if pm_nav.Terrain.stand(mut world, b.x, b.y, b.z) || pm_nav.Terrain.cell(mut world, b.x, b.y, b.z).kind == pm_nav.Kind.Unknown {
+                targets.push(b)
+            }
+        }
+        if targets.len() == 0u64 {
+            reach = 1.5
+            for i in 0u64..t.targets.len() { targets.push(t.targets[i]) }
+        }
+    } else {
+        for i in 0u64..t.targets.len() { targets.push(t.targets[i]) }
+    }
+    let (x, z): (i32, i32) = if t.column { (t.targets[0u64].x, t.targets[0u64].z) } else { (0i32, 0i32) }
+    Target {
+        flat: t.column,
+        near: pm_walk.Near.new<pm_walk.LevelTerrain<Cache>>(move targets, reach, pm_walk.Slope.walk()),
+        column: pm_walk.Column.new<pm_walk.LevelTerrain<Cache>>(x, z, reach),
+    }
+}
+
 /// A search that is under way.
 struct Search {
     planner: pm_nav.Planner<pm_walk.LevelTerrain<Cache>>,
+    goal: Target,
     ask: pm_walk.Ask,
     ticks: i32 = 0i32,
     spent: u64 = 0u64,
     longest: u64 = 0u64,
 }
 
-pub struct Going {
-    walker: pm_walk.Walker,
-    near: pm_walk.LevelTerrain<Cache>,
-    target: Target,
-    search: Option<Search>,
-    /// The keys held now, as bits of Marrow's logical actions.
-    held: u32 = 0u32,
-    /// The last value of `GOTO_KEY` that was seen.
-    asked: str,
-    trace: bool = false,
-    last_frame: u64 = 0u64,
-    ticks: i32 = 0i32,
+/// All that walking keeps from tick to tick.
+pub struct Legs {
+    pub walker: pm_walk.Walker
+    pub trips: Vec<Trip>
+    near: pm_walk.LevelTerrain<Cache>
+    search: Option<Search>
+    /// The call that the walker walks for, and the last tick in which it was its turn.
+    active: u64 = 0u64
+    ran_at: u64 = 0u64
+    /// Ticks since this walk began.
+    ticks: i32 = 0i32
     /// Where the feet were at the last tick, for the speed.
-    seen: bool = false,
-    last_x: f64 = 0.0,
-    last_y: f64 = 0.0,
-    last_z: f64 = 0.0,
-    dim: i32 = 0i32,
+    seen: bool = false
+    last_x: f64 = 0.0
+    last_y: f64 = 0.0
+    last_z: f64 = 0.0
+    dim: i32 = 0i32
+    last_frame: u64 = 0u64
+    trace: bool = false
 }
 
-pub fn Going.new(asked: str) -> Going needs { marrow.Core } {
-    Going {
+pub fn Legs.new() -> Legs {
+    Legs {
         walker: pm_walk.Walker.new(),
+        trips: Vec.new<Trip>(),
         near: pm_walk.LevelTerrain.new(Cache.new()),
-        target: Target.new(0i32, 0i32, 0i32, true),
         search: .None,
-        asked: asked.clone(),
-        trace: marrow.Core.cfg_get_str(TRACE_KEY, "") == "1",
     }
 }
 
 fn flagged(flags: u32, flag: u32) -> bool { (flags & flag) != 0u32 }
 
-/// The body at this moment, or none without a world.
-fn Going.sense(mut g: Going) -> Option<pm_walk.Sense> needs { marrow.Core, marrow.Input, marrow.Ui, marrow.WorldRead } {
+/// Whether the player holds a movement key.
+fn player_moves() -> bool needs { marrow.Input } {
+    for action in 0u32..PLAYER_KEYS {
+        if marrow.Input.action_raw_down(action) { return true }
+    }
+    false
+}
+
+/// The body at this moment, or none without a world. Who has the controls and what a screen does is not said here: the
+/// host pauses a walk for the player, and `goTo` waits out a screen.
+fn sense() -> Option<pm_walk.Sense> needs { marrow.Input, marrow.WorldRead } {
     let .Some((pos, _, _)) = marrow.WorldRead.player_pose(marrow.LOCAL_PLAYER_ID) else { return .None }
     let .Some(v) = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) else { return .None }
     let (yaw, pitch): (f32, f32) = marrow.Input.view_angles()
-    let player = false
-    for action in 0u32..PLAYER_KEYS {
-        if marrow.Input.action_raw_down(action) { player = true }
-    }
     let looks: Option<pm_nav.Pos> = if v.target_kind == marrow.TARGET_BLOCK {
         .Some(pm_nav.Pos { x: v.target_bx, y: v.target_by, z: v.target_bz })
     } else {
@@ -118,25 +169,12 @@ fn Going.sense(mut g: Going) -> Option<pm_walk.Sense> needs { marrow.Core, marro
         in_water: flagged(v.flags, marrow.PLAYER_FLAG_IN_WATER),
         flying: flagged(v.flags, marrow.PLAYER_FLAG_FLYING),
         bumped: flagged(v.flags, marrow.PLAYER_FLAG_HORIZONTAL_COLLISION),
-        screen: marrow.Ui.gui_screen_open(),
         dead: flagged(v.flags, marrow.PLAYER_FLAG_DEAD) || v.health <= 0.0f32,
-        player: player,
         dim: marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID),
         health: v.health,
         air: v.air,
         looks_at: looks,
     })
-}
-
-/// Holds exactly these keys.
-fn Going.hold(mut g: Going, keys: u32) needs { marrow.InputWrite } {
-    for action in 0u32..marrow.ACTION_COUNT {
-        let bit: u32 = 1u32 << action
-        if (keys & bit) != (g.held & bit) {
-            marrow.InputWrite.action_set_held(action, (keys & bit) != 0u32)
-        }
-    }
-    g.held = keys
 }
 
 fn bits(k: pm_walk.Keys) -> u32 {
@@ -152,7 +190,7 @@ fn bits(k: pm_walk.Keys) -> u32 {
     out
 }
 
-/// Lets go of every key a walk can hold, whether or not one is thought to be held.
+/// Lets go of every key a walk can hold, for when nothing is known of what is held.
 pub fn let_go() needs { marrow.InputWrite } {
     for action in 0u32..marrow.ACTION_COUNT {
         if (OURS & (1u32 << action)) != 0u32 {
@@ -161,79 +199,49 @@ pub fn let_go() needs { marrow.InputWrite } {
     }
 }
 
-/// Takes up a new value of `GOTO_KEY`: `x z`, `x y z`, or anything else to stop.
-pub fn Going.ask(mut g: Going, value: str) needs { marrow.Core, marrow.InputWrite, marrow.WorldRead } {
-    g.trace = marrow.Core.cfg_get_str(TRACE_KEY, "") == "1"
-    if value == g.asked { return }
-    g.asked = value.clone()
-    g.search = .None
-    let before = g.walker.walking
-    match parse_goto(value) {
-        .Some((x, y, z)) => {
-            g.target = Target.new(x.floor().to_i64().to_i32(), (y ?? 0.0).floor().to_i64().to_i32(), z.floor().to_i64().to_i32(), y is .None)
-            g.near.blocks.clear(marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID))
-            g.dim = g.near.blocks.dim
-            g.seen = false
-            g.ticks = 0i32
-            g.walker.start(pm_walk.Order {})
-            marrow.Core.log(.Info, "psychomode: walking to ${value}")
-        }
-        .None => {
-            g.walker.finish(.Stopped)
-            g.hold(0u32)
-            g.say_end(before)
-        }
+/// One tick of the walker: looks at the blocks next to the body, and asks for the keys it answers with.
+fn drive_walker(mut c: Calls, felt: pm_walk.Sense) -> u32 needs { marrow.WorldRead } {
+    let s = felt
+    // What the game moved it in the last tick. The velocity that Marrow shows is what friction left for the next one.
+    if c.legs.seen {
+        s.vx = s.x - c.legs.last_x
+        s.vy = s.y - c.legs.last_y
+        s.vz = s.z - c.legs.last_z
     }
-}
-
-fn Going.say_end(g: Going, before: bool) needs { marrow.Core } {
-    if !before || g.walker.walking { return }
-    let why: str = match g.walker.end {
-        .Arrived => "arrived",
-        .Player => "the player took the controls",
-        .Screen => "a menu opened or the world is gone",
-        .Dead => "died",
-        .Moved => "the character was moved",
-        .Stuck => "stuck",
-        .NoPath => "no way there",
-        .Timeout => "it took too long",
-        .Stopped => "stopped",
-        .None => "ended",
-    }
-    marrow.Core.log(.Info, "psychomode: ${why}")
-}
-
-/// Reads again what is next to the body, and all that is near now and then.
-fn Going.look(mut g: Going, s: pm_walk.Sense) needs { marrow.WorldRead } {
-    let c = pm_walk.feet_cell(s)
-    if g.ticks % STALE == 0i32 { g.near.blocks.clear(s.dim) }
-    g.near.blocks.need(c.x - 2i32, c.y - 4i32, c.z - 2i32, c.x + 2i32, c.y + 3i32, c.z + 2i32, true)
+    c.legs.seen = true
+    c.legs.last_x = s.x
+    c.legs.last_y = s.y
+    c.legs.last_z = s.z
+    let at = pm_walk.feet_cell(s)
+    if c.legs.ticks % STALE == 0i32 { c.legs.near.blocks.clear(s.dim) }
+    c.legs.near.blocks.need(at.x - 2i32, at.y - 4i32, at.z - 2i32, at.x + 2i32, at.y + 3i32, at.z + 2i32, true)
     // As far as a straight line over the next steps of the way may be tried.
-    g.near.blocks.need(c.x - 9i32, c.y - 3i32, c.z - 9i32, c.x + 9i32, c.y + 2i32, c.z + 9i32, false)
+    c.legs.near.blocks.need(at.x - 9i32, at.y - 3i32, at.z - 9i32, at.x + 9i32, at.y + 2i32, at.z + 9i32, false)
     // Under a waterfall the question is what it would carry the body down to.
-    if s.in_water { g.near.blocks.need(c.x, c.y - 64i32, c.z, c.x, c.y, c.z, false) }
-}
-
-/// What the body shows, with what only the blocks can tell.
-fn Going.felt(mut g: Going, mut s: pm_walk.Sense) {
+    if s.in_water { c.legs.near.blocks.need(at.x, at.y - 64i32, at.z, at.x, at.y, at.z, false) }
     let fx = s.x.floor().to_i64().to_i32()
     let fz = s.z.floor().to_i64().to_i32()
-    if pm_walk.Blocks.block(mut g.near.blocks, fx, s.y.floor().to_i64().to_i32(), fz) is .Some(b) {
+    if pm_walk.Blocks.block(mut c.legs.near.blocks, fx, s.y.floor().to_i64().to_i32(), fz) is .Some(b) {
         s.climbing = b.climbs && !s.flying
     }
-    if pm_walk.Blocks.block(mut g.near.blocks, fx, (s.y + s.eye).floor().to_i64().to_i32(), fz) is .Some(b) {
+    if pm_walk.Blocks.block(mut c.legs.near.blocks, fx, (s.y + s.eye).floor().to_i64().to_i32(), fz) is .Some(b) {
         s.under_water = b.fluid == .Water
     }
+    let keys: u32 = bits(c.legs.walker.tick(mut c.legs.near, s))
+    c.legs.ticks += 1i32
+    // A click is a press that is let go of in the next tick.
+    let use_key: u32 = 1u32 << marrow.ACTION_USE
+    if (c.held & use_key) != 0u32 { keys & ~use_key } else { keys }
 }
 
 /// Searches for the way that the walk waits for, for as long as a tick may.
-fn Going.think(mut g: Going, s: pm_walk.Sense) needs { marrow.Core, marrow.WorldRead } {
-    let .Some(ask) = g.walker.wants() else {
-        g.search = .None
+fn think(mut c: Calls, i: u64, s: pm_walk.Sense) needs { marrow.Core, marrow.WorldRead } {
+    let .Some(ask) = c.legs.walker.wants() else {
+        c.legs.search = .None
         return
     }
     let begun = marrow.Core.monotonic_ns()
-    let fresh = match g.search {
+    let fresh = match c.legs.search {
         .Some(search) => search.ask.from.x != ask.from.x || search.ask.from.y != ask.from.y || search.ask.from.z != ask.from.z || search.ask.extend != ask.extend,
         .None => true,
     }
@@ -241,14 +249,17 @@ fn Going.think(mut g: Going, s: pm_walk.Sense) needs { marrow.Core, marrow.World
         let blocks = Cache.new()
         blocks.clear(s.dim)
         blocks.need_around(ask.from.x, ask.from.y, ask.from.z)
-        let planner = pm_nav.Planner.new(pm_walk.LevelTerrain.new(move blocks), false, 0i32, MOST)
+        let world = pm_walk.LevelTerrain.new(move blocks)
+        let goal = goal_of(c.legs.trips[i], mut world)
+        let planner = pm_nav.Planner.new(move world, false, 0i32, MOST)
         planner.deepest(ask.deepest)
-        planner.begin(ask.from.x, ask.from.y, ask.from.z, mut g.target)
-        g.search = .Some(Search { planner, ask })
+        planner.begin(ask.from.x, ask.from.y, ask.from.z, mut goal)
+        c.legs.search = .Some(Search { planner, goal, ask })
+        c.legs.trips[i].planned_at = c.tick
     }
     let done: Option<Option<pm_nav.Path>> = .None
     // Out of its place while it is worked on, and back when it is not done.
-    if g.search.take() is .Some(search) {
+    if c.legs.search.take() is .Some(search) {
         search.ticks += 1i32
         let n = 0u32
         while done is .None {
@@ -256,7 +267,7 @@ fn Going.think(mut g: Going, s: pm_walk.Sense) needs { marrow.Core, marrow.World
             if n % 8u32 == 7u32 && marrow.Core.monotonic_ns() - begun > SEARCH_NS { break }
             n += 1u32
             if search.planner.ahead() is .Some(at) { search.planner.view.world.blocks.need_around(at.x, at.y, at.z) }
-            done = search.planner.step(mut g.target)
+            done = search.planner.step(mut search.goal)
         }
         let took = marrow.Core.monotonic_ns() - begun
         search.spent += took
@@ -265,105 +276,186 @@ fn Going.think(mut g: Going, s: pm_walk.Sense) needs { marrow.Core, marrow.World
             let steps: u64 = if found is .Some(path) { path.steps.len() } else { 0u64 }
             marrow.Core.log(.Info, "psychomode: searched ${search.planner.expanded()} cells and ${search.planner.view.world.blocks.reads} blocks in ${search.ticks} ticks, ${search.spent / 1000u64} us, at most ${search.longest / 1000u64} us a tick, ${steps} steps")
         } else {
-            g.search = .Some(move search)
+            c.legs.search = .Some(move search)
         }
     }
     if done is .Some(found) {
-        g.search = .None
-        g.walker.planned(s, found)
-    }
-}
-
-/// One game tick.
-pub fn Going.tick(mut g: Going) needs { marrow.Core, marrow.Input, marrow.InputWrite, marrow.Ui, marrow.WorldRead } {
-    let before = g.walker.walking
-    if !before && g.walker.coasting == 0i32 {
-        if g.held != 0u32 { g.hold(0u32) }
-        return
-    }
-    let begun = marrow.Core.monotonic_ns()
-    let .Some(s) = g.sense() else {
-        g.walker.finish(.Screen)
-        g.hold(0u32)
-        g.say_end(before)
-        return
-    }
-    if s.dim != g.dim { g.walker.finish(.Moved) }
-    // What the game moved it in the last tick. The velocity that Marrow shows is what friction left for the next one.
-    if g.seen {
-        s.vx = s.x - g.last_x
-        s.vy = s.y - g.last_y
-        s.vz = s.z - g.last_z
-    }
-    g.seen = true
-    g.last_x = s.x
-    g.last_y = s.y
-    g.last_z = s.z
-    g.look(s)
-    g.felt(mut s)
-    let keys = g.walker.tick(mut g.near, s)
-    // A click is a press that is let go of in the next tick.
-    let held = bits(keys)
-    g.hold(if (g.held & (1u32 << marrow.ACTION_USE)) != 0u32 { held & ~(1u32 << marrow.ACTION_USE) } else { held })
-    if g.walker.walking { g.think(s) }
-    if g.trace {
-        let ground: i32 = if s.on_ground { 1i32 } else { 0i32 }
-        let took = (marrow.Core.monotonic_ns() - begun) / 1000u64
-        marrow.Core.log(.Info, "trace ${g.ticks} ${s.x} ${s.y} ${s.z} ${ground} ${s.yaw} ${s.pitch} ${g.held} ${took}")
-    }
-    g.ticks += 1i32
-    g.say_end(before)
-}
-
-/// Turns the view each frame, and lets go at once without waiting for the tick.
-pub fn Going.frame(mut g: Going) needs { marrow.Core, marrow.Input, marrow.InputWrite, marrow.Ui, marrow.WorldRead } {
-    let now = marrow.Core.monotonic_ns()
-    let since = now - g.last_frame
-    let paused = g.last_frame == 0u64 || since > PAUSE_NS
-    g.last_frame = now
-    if paused { g.walker.camera.stop() }
-    let before = g.walker.walking
-    let .Some(s) = g.sense() else { return }
-    if g.walker.yields(s) {
-        g.hold(0u32)
-        g.search = .None
-    } else if !paused {
-        let (dyaw, dpitch): (f64, f64) = g.walker.turn(s, since.to_f64() / 1000000000.0)
-        if dyaw != 0.0 || dpitch != 0.0 {
-            marrow.InputWrite.turn_view(dyaw.to_f32(), dpitch.to_f32())
+        c.legs.search = .None
+        // No way to where an entity has gone to is no reason to stop on the way to where it was.
+        if found is .None && c.legs.walker.found && c.legs.trips[i].entity is .Some(_) {
+            c.legs.walker.asks = .None
+        } else {
+            c.legs.walker.planned(s, found)
         }
     }
-    g.say_end(before)
+}
+
+/// Begins the walk of a trip from where the body is. The speed of the view is kept.
+fn set_off(mut c: Calls, i: u64, dim: i32) needs { marrow.Core } {
+    // The job counts the seconds: it knows how long the walk had the character.
+    c.legs.walker.start(pm_walk.Order { exact: c.legs.trips[i].exact, sprint: c.legs.trips[i].sprint, seconds: 1.0e12 })
+    c.legs.active = c.legs.trips[i].call
+    c.legs.search = .None
+    c.legs.near.blocks.clear(dim)
+    c.legs.dim = dim
+    c.legs.seen = false
+    c.legs.ticks = 0i32
+    c.legs.trace = marrow.Core.cfg_get_str(TRACE_KEY, "") == "1"
+}
+
+fn walk_error(name: str, message: str) -> Option<pm_host.Value> {
+    .Some(pm_host.Value.Error { name: name.clone(), message: message.clone() })
+}
+
+/// What `goTo` gives when it is there.
+fn arrived(s: pm_walk.Sense) -> Option<pm_host.Value> {
+    let out = object()
+    put(mut out, "x", num(s.x))
+    put(mut out, "y", num(s.y))
+    put(mut out, "z", num(s.z))
+    put(mut out, "placed", pm_host.Value.List(Vec.new<pm_host.Value>()))
+    put(mut out, "mined", num(0.0))
+    put(mut out, "built", num(0.0))
+    .Some(record(move out))
+}
+
+fn block_under(x: f64, y: f64, z: f64) -> pm_nav.Pos {
+    pm_nav.Pos { x: x.floor().to_i64().to_i32(), y: y.floor().to_i64().to_i32(), z: z.floor().to_i64().to_i32() }
+}
+
+/// Where an entity is now, or none when it is gone or in another dimension.
+fn where_is(id: u64, dim: i32) -> Option<marrow.Vec3d> needs { marrow.WorldRead } {
+    let .Some(e) = marrow.WorldRead.entity_get(ai.EntityId { bits: id }) else { return .None }
+    if (e.flags & marrow.ENTITY_FLAG_DEAD) != 0u32 || e.dim != dim { return .None }
+    .Some(e.pos)
+}
+
+/// One tick of a `goTo` that has the character.
+pub fn walk_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
+    let i: u64 = 0u64
+    while i < c.legs.trips.len() && c.legs.trips[i].call != j.call { i += 1u64 }
+    if i == c.legs.trips.len() { return .Some(pm_host.Value.Undefined) }
+    if j.age.to_f64() >= c.legs.trips[i].seconds * 20.0 {
+        return walk_error("Timeout", "still not there after ${c.legs.trips[i].seconds.round().to_i64()} seconds")
+    }
+    // Something was skipped: another walked, or the player had the controls.
+    let interrupted: bool = c.tick > c.legs.ran_at + 1u64
+    c.legs.ran_at = c.tick
+    // No key is held into a screen, nor while the hands are at the inventory.
+    if marrow.Ui.gui_screen_open() || hands_busy(c) { return .None }
+    let .Some(s) = sense() else { return walk_error("NoWorld", "not in a world") }
+    let settled: bool = s.on_ground || s.in_water || s.flying
+    if c.legs.trips[i].entity is .Some(id) {
+        if where_is(id, s.dim) is .Some(at) {
+            let block = block_under(at.x, at.y + 0.5, at.z)
+            let dx = block.x - c.legs.trips[i].aimed.x
+            let dy = block.y - c.legs.trips[i].aimed.y
+            let dz = block.z - c.legs.trips[i].aimed.z
+            if c.legs.active != j.call {
+                c.legs.trips[i].aimed = block
+            } else if dx * dx + dy * dy + dz * dz > 2i32 && c.tick > c.legs.trips[i].planned_at + 8u64 && settled && c.legs.walker.wants() is .None {
+                c.legs.trips[i].aimed = block
+                c.legs.walker.replan(mut c.legs.near, s)
+            }
+        } else {
+            // An item is picked up on arrival.
+            let a = c.legs.trips[i].aimed
+            let dx = a.x.to_f64() + 0.5 - s.x
+            let dy = a.y.to_f64() + 0.5 - s.y
+            let dz = a.z.to_f64() + 0.5 - s.z
+            if c.legs.active == j.call && dx * dx + dy * dy + dz * dz < 2.5 * 2.5 {
+                c.legs.walker.finish(.Arrived)
+                return arrived(s)
+            }
+            return walk_error("Gone", "that entity is gone")
+        }
+    }
+    if c.legs.active != j.call || interrupted || s.dim != c.legs.dim { set_off(mut c, i, s.dim) }
+    let keys: u32 = drive_walker(mut c, s)
+    press_keys(mut c, keys)
+    if c.legs.walker.walking { think(mut c, i, s) }
+    if c.legs.trace {
+        let ground: i32 = if s.on_ground { 1i32 } else { 0i32 }
+        marrow.Core.log(.Info, "trace ${c.legs.ticks - 1i32} ${s.x} ${s.y} ${s.z} ${ground} ${s.yaw} ${s.pitch} ${keys}")
+    }
+    if c.legs.walker.walking { return .None }
+    match c.legs.walker.end {
+        .Arrived => arrived(s),
+        .NoPath => walk_error("NoPath", "there is no way there; digging and placing blocks on the way are not in the Marrow version yet"),
+        // Something else moved the character: from there again.
+        .Moved | .Screen => {
+            c.legs.trips[i].moves += 1i32
+            if c.legs.trips[i].moves > MOST_MOVES {
+                walk_error("Stuck", "the character is moved again and again on the way")
+            } else {
+                c.legs.active = 0u64
+                .None
+            }
+        }
+        _ => {
+            let at = pm_walk.feet_cell(s)
+            walk_error("Stuck", "stuck at ${at.x}, ${at.y}, ${at.z} on the way")
+        }
+    }
+}
+
+/// Nobody waits for this call any more: it ended, was replaced, or its script did.
+pub fn walk_drop(mut c: Calls, call: u64) {
+    let i: u64 = 0u64
+    while i < c.legs.trips.len() {
+        if c.legs.trips[i].call == call {
+            let _ = c.legs.trips.try_remove(i)
+        } else {
+            i += 1u64
+        }
+    }
+    if c.legs.active == call {
+        c.legs.active = 0u64
+        c.legs.search = .None
+        c.legs.walker.finish(.Stopped)
+    }
+}
+
+/// After the jobs of a tick: for some ticks after a walk it still sneaks where its last steps would carry it over an
+/// edge, also when the script has ended.
+pub fn walk_coast(mut c: Calls) needs { Game } {
+    if c.legs.walker.coasting == 0i32 { return }
+    if c.paused {
+        c.legs.walker.coasting = 0i32
+        c.legs.walker.camera.stop()
+        return
+    }
+    // A walk had this tick, or another action holds keys of its own.
+    if c.legs.ran_at == c.tick || c.legs.walker.walking || c.keys != 0u32 { return }
+    let .Some(s) = sense() else { return }
+    if player_moves() || marrow.Ui.gui_screen_open() {
+        c.legs.walker.coasting = 0i32
+        return
+    }
+    press_keys(mut c, drive_walker(mut c, s))
+}
+
+/// Turns the view each frame.
+pub fn walk_frame(mut c: Calls) needs { Game } {
+    let now = marrow.Core.monotonic_ns()
+    let since = now - c.legs.last_frame
+    let resting = c.legs.last_frame == 0u64 || since > PAUSE_NS
+    c.legs.last_frame = now
+    if resting { c.legs.walker.camera.stop() }
+    if c.paused {
+        c.legs.walker.camera.stop()
+        return
+    }
+    let walks: bool = c.legs.walker.walking && c.legs.ran_at + 1u64 >= c.tick
+    if resting || (!walks && c.legs.walker.coasting == 0i32) { return }
+    // The player's mouse and keys come first, without waiting for the tick.
+    if marrow.Ui.gui_screen_open() || hands_busy(c) || player_moves() { return }
+    let .Some(s) = sense() else { return }
+    let (dyaw, dpitch): (f64, f64) = c.legs.walker.turn(s, since.to_f64() / 1000000000.0)
+    if dyaw != 0.0 || dpitch != 0.0 {
+        marrow.InputWrite.turn_view(dyaw.to_f32(), dpitch.to_f32())
+    }
 }
 
 /// The movement keys, any of which means that the player wants the controls: Java's Keys.playerMoves.
 pub const PLAYER_KEYS: u32 = 6u32
-
-/// What `psychomode.goto` asks for: `x z` or `x y z` in blocks.
-pub fn parse_goto(text: str) -> Option<(f64, Option<f64>, f64)> {
-    let parts: Vec<f64> = Vec.new<f64>()
-    let b: [u8] = text
-    let from: u64 = 0u64
-    let i: u64 = 0u64
-    while i <= b.len() {
-        if i == b.len() || b[i] == ' ' {
-            if i > from {
-                let v: f64 = try {
-                    std.num.parse_f64(text[from..i])?
-                } catch {
-                    std.Malformed { .. } => return .None,
-                }
-                // Past the world border is no place.
-                if !std.f64.is_finite(v) || std.f64.abs(v) > 30000000.0 { return .None }
-                parts.push(v)
-            }
-            from = i + 1u64
-        }
-        i += 1u64
-    }
-    match parts.len() {
-        2u64 => .Some((parts[0u64], .None, parts[1u64])),
-        3u64 => .Some((parts[0u64], .Some(parts[1u64]), parts[2u64])),
-        _ => .None,
-    }
-}

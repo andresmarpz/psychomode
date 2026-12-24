@@ -171,6 +171,13 @@ pub fn plan<W: pm_nav.Terrain, G: pm_nav.Goal<W>>(move world: W, ask: Ask, mut g
     p.find(ask.from.x, ask.from.y, ask.from.z, mut goal)
 }
 
+/// Plans again from where the body is, and walks the old way until that is done: for a goal that has moved.
+pub fn Walker.replan<B: Blocks>(mut w: Walker, mut near: LevelTerrain<B>, s: Sense) {
+    if !w.walking || !w.found || !(w.asks is .None) { return }
+    let from = start_of(mut near, s)
+    ask_for(mut w, from, false, s)
+}
+
 /// The way that was asked for, or that there is none.
 pub fn Walker.planned(mut w: Walker, s: Sense, found: Option<pm_nav.Path>) {
     let .Some(ask) = w.asks else { return }

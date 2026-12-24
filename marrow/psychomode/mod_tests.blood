@@ -1,9 +1,9 @@
-// The mod's hooks against Marrow's simulated host: that it finds a way over the blocks it reads, what it holds and
-// when it lets go. How it walks is tested in pm_sim, where a body moves; here the body stands still.
+// `player.goTo` against Marrow's simulated game, called through the host as a script calls it: what it takes, that it
+// finds a way over the blocks it reads, what it holds, when it lets go and how it ends. How it walks is tested in
+// pm_sim, where a body moves; here the body stands still.
 namespace psychomode
 
 priv const FORWARD: u32 = 1u32 << marrow.ACTION_FORWARD
-
 /// A floor of stone around the start, air above it: state 0 is air, state 1 stone.
 priv fn world() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
     let sim = marrow.sim_new()
@@ -30,95 +30,227 @@ priv fn world() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
     sim
 }
 
-/// The world with the mod loaded, which takes what the config says then as old.
-priv fn started() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
-    let sim = world()
-    provide { marrow.SimHost(sim) } { on_init() }
-    sim
+/// The world, a host, and what a script's engine is told.
+priv struct Walk {
+    sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>,
+    host: Host,
 }
 
-priv fn set(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, key: str, value: str) {
-    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
-        st.config.insert(key.clone(), value.clone())
-    })
+priv fn walk_world() -> Walk {
+    Walk { sim: world(), host: Host.new("") }
 }
 
-priv fn go(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, value: str) {
-    set(sim, GOTO_KEY, value)
-    provide { marrow.SimHost(sim) } { walk_config() }
+priv fn script_state() -> std.sync.Mutex<pm_host.Script> { std.sync.Mutex.new(pm_host.Script.new()) }
+
+priv fn close(move state: std.sync.Mutex<pm_host.Script>, move w: Walk) {
+    let _ = std.sync.Mutex.into_inner(move state)
+    let Walk { sim, host } = move w
+    marrow.sim_close(move sim)
 }
 
-priv fn tick(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> u32 {
-    provide { marrow.SimHost(sim) } {
-        if claim() is .Some(lease) {
-            walk_tick(mut lease.value)
-            marrow.state_release<Mod>(move lease)
+/// Script 1 calls `player.goTo(to, options)` as call `call`.
+priv fn go(state: std.sync.Mutex<pm_host.Script>, mut w: Walk, call: u64, move to: pm_host.Value, move options: pm_host.Value) {
+    let id: u32 = 0u32
+    while name_of(id) != "player.goTo" { id += 1u32 }
+    let args = Vec.new<pm_host.Value>()
+    args.push(move to)
+    args.push(move options)
+    std.sync.Mutex.with(state) { mut s =>
+        s.steps.push(pm_host.Step.Call { script: 1u64, function: id, call: call, args: args.clone() })
+    }
+    provide { marrow.SimHost(w.sim) } {
+        provide { pm_host.Engine.Scripted(state) } {
+            drive(mut w.host.calls, pm_host.Engine.pump(false, 1000u64))
         }
     }
-    marrow.sim_mod_held_actions(sim)
+}
+
+/// One tick of the jobs, and the keys held after it.
+priv fn tick(state: std.sync.Mutex<pm_host.Script>, mut w: Walk) -> u32 {
+    provide { marrow.SimHost(w.sim) } {
+        provide { pm_host.Engine.Scripted(state) } {
+            w.host.calls.tick += 1u64
+            body_player(mut w.host.calls)
+            finish_jobs(mut w.host)
+        }
+    }
+    marrow.sim_mod_held_actions(w.sim)
+}
+
+priv fn give_back(state: std.sync.Mutex<pm_host.Script>, mut w: Walk) {
+    provide { marrow.SimHost(w.sim) } {
+        provide { pm_host.Engine.Scripted(state) } { resume(mut w.host.calls) }
+    }
 }
 
 /// Ticks until it holds a key, which takes a search.
-priv fn sets_off(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> u32 {
+priv fn sets_off(state: std.sync.Mutex<pm_host.Script>, mut w: Walk) -> u32 {
     for _ in 0i32..20i32 {
-        let held = tick(sim)
+        let held = tick(state, mut w)
         if held != 0u32 { return held }
     }
     0u32
 }
 
-priv fn close(move sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
-    provide { marrow.SimHost(sim) } { walk_unload() }
-    marrow.sim_close(move sim)
+/// What the script was given last, or "nothing".
+priv fn given(state: std.sync.Mutex<pm_host.Script>) -> str {
+    std.sync.Mutex.with(state) { mut s =>
+        if s.given.len() == 0u64 { "nothing".clone() } else { shown(s.given[s.given.len() - 1u64], 0u64) }
+    }
 }
 
-test "walks to a place it finds a way to over the blocks it reads" {
-    let sim = started()
-    defer close(move sim)
-    assert tick(sim) == 0u32
-    go(sim, "0 20")
-    assert (sets_off(sim) & FORWARD) != 0u32
+priv fn starts(text: str, with: str) -> bool { std.text.starts_with(text, with) }
+
+priv fn map(move pairs: Vec<pm_host.Field>) -> pm_host.Value { pm_host.Value.Map(move pairs) }
+
+priv fn walk_to(x: f64, y: f64, z: f64) -> pm_host.Value {
+    let out = object()
+    put(mut out, "x", num(x))
+    put(mut out, "y", num(y))
+    put(mut out, "z", num(z))
+    map(move out)
 }
 
-test "a key of the player lets go at once, and the same words are no new order" {
-    let sim = started()
-    defer close(move sim)
-    go(sim, "0 20")
-    assert sets_off(sim) != 0u32
-    marrow.sim_set_raw_action(sim, marrow.ACTION_LEFT, true)
-    assert tick(sim) == 0u32
-    marrow.sim_set_raw_action(sim, marrow.ACTION_LEFT, false)
-    go(sim, "0 20")
-    assert sets_off(sim) == 0u32
+priv fn walk_option(key: str, move value: pm_host.Value) -> pm_host.Value {
+    let out = object()
+    put(mut out, key, move value)
+    map(move out)
 }
 
-test "a menu lets go for good" {
-    let sim = started()
-    defer close(move sim)
-    go(sim, "0 20")
-    assert sets_off(sim) != 0u32
-    marrow.sim_set_gui_screen(sim, true, 1u32)
-    assert tick(sim) == 0u32
-    marrow.sim_set_gui_screen(sim, false, 0u32)
-    assert sets_off(sim) == 0u32
+priv fn no_option() -> pm_host.Value { pm_host.Value.Undefined }
+
+test "goTo sets off for a block, a column and the nearest of a list" {
+    for kind in 0u32..4u32 {
+        let state = script_state()
+        let w = walk_world()
+        let to: pm_host.Value = if kind == 0u32 {
+            walk_to(0.0, 65.0, 20.0)
+        } else if kind == 1u32 {
+            let out = object()
+            put(mut out, "x", num(0.0))
+            put(mut out, "z", num(20.0))
+            map(move out)
+        } else if kind == 2u32 {
+            let out = Vec.new<pm_host.Value>()
+            out.push(num(0.0))
+            out.push(num(65.0))
+            out.push(num(20.0))
+            pm_host.Value.List(move out)
+        } else {
+            let out = Vec.new<pm_host.Value>()
+            out.push(walk_to(0.0, 65.0, 22.0))
+            out.push(walk_to(0.0, 65.0, 12.0))
+            pm_host.Value.List(move out)
+        }
+        go(state, mut w, 1u64, move to, no_option())
+        assert (sets_off(state, mut w) & FORWARD) != 0u32
+        close(move state, move w)
+    }
 }
 
-test "stop lets go, and it can be asked for again" {
-    let sim = started()
-    defer close(move sim)
-    go(sim, "0 20")
-    assert sets_off(sim) != 0u32
-    go(sim, "stop")
-    assert marrow.sim_mod_held_actions(sim) == 0u32
-    assert tick(sim) == 0u32
-    go(sim, "0 20")
-    assert sets_off(sim) != 0u32
+test "goTo to where the feet are is there at once, and says where" {
+    let state = script_state()
+    let w = walk_world()
+    go(state, mut w, 1u64, walk_to(0.0, 65.0, 0.0), no_option())
+    for _ in 0i32..5i32 { let _ = tick(state, mut w) }
+    assert given(state) == "{x:0.5,y:65,z:0.5,placed:[],mined:0,built:0}"
+    assert w.host.calls.legs.trips.len() == 0u64 && marrow.sim_mod_held_actions(w.sim) == 0u32
+    close(move state, move w)
 }
 
-test "a place is three numbers or two, and words are none" {
-    assert parse_goto("1 2") is .Some((_, .None, _))
-    assert parse_goto("1 2 3") is .Some((_, .Some(_), _))
-    assert parse_goto("stop") is .None
-    assert parse_goto("1") is .None
-    assert parse_goto("1 2 99999999999") is .None
+test "goTo refuses what it does not know and what is not there yet" {
+    let state = script_state()
+    let w = walk_world()
+    go(state, mut w, 1u64, walk_to(0.0, 65.0, 20.0), walk_option("speed", num(2.0)))
+    assert given(state) == "TypeError: player.goTo: there is no option \"speed\", only within, touch, build, exact, sprint, dig, place, avoid, seconds"
+    go(state, mut w, 2u64, walk_to(0.0, 65.0, 20.0), walk_option("dig", flag(true)))
+    assert given(state) == "NotThere: player.goTo: dig is not in the Marrow version of Psychomode yet"
+    go(state, mut w, 3u64, walk_to(0.0, 65.0, 20.0), walk_option("within", text("near")))
+    assert given(state) == "TypeError: player.goTo: within must be a number"
+    go(state, mut w, 4u64, text("home"), no_option())
+    assert starts(given(state), "TypeError: player.goTo: argument 1 must be a position")
+    go(state, mut w, 5u64, pm_host.Value.List(Vec.new<pm_host.Value>()), no_option())
+    assert starts(given(state), "TypeError: player.goTo: argument 1 must be a position")
+    assert w.host.calls.legs.trips.len() == 0u64 && tick(state, mut w) == 0u32
+    // Saying no to what is not there is no reason to refuse.
+    go(state, mut w, 6u64, walk_to(0.0, 65.0, 20.0), walk_option("dig", flag(false)))
+    assert sets_off(state, mut w) != 0u32
+    close(move state, move w)
+}
+
+test "a newer goTo replaces the older" {
+    let state = script_state()
+    let w = walk_world()
+    go(state, mut w, 1u64, walk_to(0.0, 65.0, 20.0), no_option())
+    assert sets_off(state, mut w) != 0u32
+    go(state, mut w, 2u64, walk_to(0.0, 65.0, 12.0), no_option())
+    assert given(state) == "Replaced: replaced by a newer action"
+    assert w.host.calls.legs.trips.len() == 1u64 && sets_off(state, mut w) != 0u32
+    close(move state, move w)
+}
+
+test "goTo holds no key into a screen, and goes on after it" {
+    let state = script_state()
+    let w = walk_world()
+    go(state, mut w, 1u64, walk_to(0.0, 65.0, 20.0), no_option())
+    assert sets_off(state, mut w) != 0u32
+    marrow.sim_set_gui_screen(w.sim, true, 1u32)
+    assert tick(state, mut w) == 0u32
+    for _ in 0i32..60i32 { assert tick(state, mut w) == 0u32 }
+    marrow.sim_set_gui_screen(w.sim, false, 0u32)
+    assert sets_off(state, mut w) != 0u32
+    assert given(state) == "nothing"
+    close(move state, move w)
+}
+
+test "a key of the player takes the controls, and the walk goes on when they give them back" {
+    let state = script_state()
+    let w = walk_world()
+    go(state, mut w, 1u64, walk_to(0.0, 65.0, 20.0), no_option())
+    assert sets_off(state, mut w) != 0u32
+    marrow.sim_set_raw_action(w.sim, marrow.ACTION_LEFT, true)
+    assert tick(state, mut w) == 0u32
+    marrow.sim_set_raw_action(w.sim, marrow.ACTION_LEFT, false)
+    for _ in 0i32..10i32 { assert tick(state, mut w) == 0u32 }
+    give_back(state, mut w)
+    assert sets_off(state, mut w) != 0u32
+    assert given(state) == "nothing"
+    close(move state, move w)
+}
+
+test "goTo gives up with Timeout, and with Stuck when the body does not move" {
+    let state = script_state()
+    let w = walk_world()
+    go(state, mut w, 1u64, walk_to(0.0, 65.0, 20.0), walk_option("seconds", num(1.0)))
+    for _ in 0i32..25i32 { let _ = tick(state, mut w) }
+    assert given(state) == "Timeout: still not there after 1 seconds"
+    assert marrow.sim_mod_held_actions(w.sim) == 0u32
+    go(state, mut w, 2u64, walk_to(0.0, 65.0, 20.0), no_option())
+    for _ in 0i32..400i32 { let _ = tick(state, mut w) }
+    assert starts(given(state), "Stuck: stuck at 0, 65, 0")
+    close(move state, move w)
+}
+
+test "goTo says when there is no way" {
+    let state = script_state()
+    let w = walk_world()
+    provide { marrow.SimHost(w.sim) } {
+        for side in [(1i32, 0i32), (-1i32, 0i32), (0i32, 1i32), (0i32, -1i32)] {
+            for y in 65i32..67i32 { let _set = marrow.WorldWrite.set_block(0i32, side.0, y, side.1, 1u32) }
+        }
+        let _lid = marrow.WorldWrite.set_block(0i32, 0i32, 67i32, 0i32, 1u32)
+    }
+    go(state, mut w, 1u64, walk_to(0.0, 65.0, 20.0), no_option())
+    for _ in 0i32..10i32 { let _ = tick(state, mut w) }
+    assert starts(given(state), "NoPath: there is no way there")
+    close(move state, move w)
+}
+
+test "goTo an entity that is not there is Gone" {
+    let state = script_state()
+    let w = walk_world()
+    go(state, mut w, 1u64, num(12345.0), no_option())
+    let _ = tick(state, mut w)
+    assert given(state) == "Gone: that entity is gone"
+    close(move state, move w)
 }

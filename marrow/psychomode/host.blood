@@ -221,6 +221,7 @@ fn finish_jobs(mut h: Host) needs { Game, pm_host.Engine } {
         }
     }
     body_settle(mut h.calls)
+    walk_coast(mut h.calls)
     apply_keys(mut h.calls)
 }
 
@@ -250,6 +251,7 @@ pub fn host_tick(mut h: Host) needs { Game, pm_host.Engine } {
     host_ask(mut h)
     if alive_count(h.calls) == 0u64 {
         h.calls.keys = 0u32
+        walk_coast(mut h.calls)
         apply_keys(mut h.calls)
         // What a script left the hands at is finished, so that no screen stays open.
         inventory_tick(mut h.calls)
@@ -276,6 +278,8 @@ pub fn host_tick(mut h: Host) needs { Game, pm_host.Engine } {
 }
 
 pub fn host_frame(mut h: Host) needs { Game, pm_host.Engine } {
+    // Also after the last script: the view comes to rest.
+    walk_frame(mut h.calls)
     if alive_count(h.calls) == 0u64 { return }
     let begun: u64 = marrow.Core.monotonic_ns()
     drive(mut h.calls, pm_host.Engine.pump(true, FRAME_BUDGET_US))
