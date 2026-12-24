@@ -361,7 +361,7 @@ pub fn close_tick(mut c: Calls) needs { Game } {
         return
     }
     // A move ends itself first, and clicks queued in this tick would be dropped with the menu.
-    if c.moving.is_some() || c.tick <= c.hands.clicked_at { return }
+    if c.moving.is_some() || c.trading.is_some() || c.tick <= c.hands.clicked_at { return }
     if v.cursor.count > 0u32 {
         if anywhere(c, v, Vec.new<u64>()) is .Some(t) {
             let _ = click(v, t, 0i32, marrow.MENU_CLICK_PICKUP)
@@ -377,7 +377,7 @@ pub fn close_tick(mut c: Calls) needs { Game } {
 pub fn close_call(mut c: Calls) -> pm_host.Answer needs { Game } fails { Wrong } {
     let now: Option<View> = view()
     let .Some(v) = now else { return done(pm_host.Value.Null) }
-    if c.moving.is_none() && v.cursor.count > 0u32 && anywhere(c, v, Vec.new<u64>()).is_none() {
+    if c.moving.is_none() && c.trading.is_none() && v.cursor.count > 0u32 && anywhere(c, v, Vec.new<u64>()).is_none() {
         fail Wrong { name: "Full".clone(), message: "what is on the cursor fits nowhere, so the menu stays open".clone() }
     }
     c.hands.closing = true

@@ -1,0 +1,84 @@
+// `container.trade` and `rename`, against a simulated villager that puts the result up when a trade is chosen.
+namespace psychomode
+
+/// A trader's menu with one offer of 1 oak_log, and these in the player's part.
+priv fn at_trader(own: Vec<marrow.StackHandle>, sold_out: bool) -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
+    let sim = carrying()
+    let slots = empty_slots(3u64)
+    for i in 0u64..own.len() {
+        slots[3u64 + i] = own[i]
+    }
+    show_menu(sim, "merchant", 36u32, slots, Vec.new<i32>())
+    let offer = marrow.menu_offer_empty()
+    offer.result = stack_of("oak_log", 1i64)
+    offer.out_of_stock = sold_out
+    let offers: [marrow.MenuOffer; 1] = [offer]
+    marrow.sim_set_menu_offers(sim, offers)
+    let _ = play(sim)
+    sim
+}
+
+/// Makes the call and lets ticks pass until it ends; the villager is paid for `pays` trades.
+priv fn trades_with(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, pays: u64, move args: Vec<pm_host.Value>) -> str {
+    let state = calling("container.trade", 5u64, move args)
+    let h = Host.new("")
+    provide { marrow.SimHost(sim) } { drive_scripted(state, mut h) }
+    let left: u64 = pays
+    for _ in 0u64..500u64 {
+        if h.calls.jobs.len() == 0u64 { break }
+        h.calls.tick += 1u64
+        provide { marrow.SimHost(sim) } { finish_scripted(state, mut h) }
+        let chosen: bool = std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut st: marrow.SimState| -> bool {
+            if st.menu_actions.len() == 0u64 || st.menu_actions[0u64].op != marrow.SIM_MENU_ACT_SELECT_TRADE { return false }
+            st.menu_actions.clear()
+            true
+        })
+        if chosen && left > 0u64 {
+            left -= 1u64
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.menu_slots[2u64] = stack_of("oak_log", 1i64)
+            })
+        }
+        assert play(sim) <= 1u64
+    }
+    assert h.calls.jobs.len() == 0u64
+    let after = std.sync.Mutex.into_inner(move state)
+    shown(after.given[after.given.len() - 1u64], 0u64)
+}
+
+test "a trade is made as often as asked, and what is bought goes into the inventory" {
+    let sim = at_trader(stacks(), false)
+    assert trades_with(sim, 10u64, args2(num(0.0), num(3.0))) == "3"
+    assert in_menu(sim, 3u64) == "3" && in_menu(sim, 2u64) == "-" && on_cursor(sim) == 0i64
+    marrow.sim_close(move sim)
+}
+
+test "trading ends when it can't be paid any more" {
+    let sim = at_trader(stacks(), false)
+    assert trades_with(sim, 2u64, args2(num(0.0), num(5.0))) == "2"
+    assert trades_with(sim, 0u64, one(num(0.0))) == "NoItem: not enough to pay for that trade"
+    marrow.sim_close(move sim)
+}
+
+test "without room for it nothing is taken" {
+    let own = stacks()
+    for _ in 0u64..36u64 {
+        own.push(stack_of("stone", 64i64))
+    }
+    let sim = at_trader(own, false)
+    assert trades_with(sim, 5u64, one(num(0.0))) == "Full: no room in the inventory"
+    assert on_cursor(sim) == 0i64
+    marrow.sim_close(move sim)
+}
+
+test "a sold out trade is made no times, and a trade that is not there is an error" {
+    let sim = at_trader(stacks(), true)
+    assert trades_with(sim, 5u64, one(num(0.0))) == "0"
+    let h = Host.new("")
+    assert asks(sim, mut h, "container.rename", one(text("Pick"))) == "NotThere: container.rename: Marrow can't type into an anvil yet"
+    let state = calling("container.trade", 5u64, one(num(3.0)))
+    provide { marrow.SimHost(sim) } { drive_scripted(state, mut h) }
+    let after = std.sync.Mutex.into_inner(move state)
+    assert shown(after.given[0u64], 0u64) == "Error: there is no trade 3"
+    marrow.sim_close(move sim)
+}

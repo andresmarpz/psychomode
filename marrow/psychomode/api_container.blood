@@ -4,7 +4,7 @@ namespace psychomode
 /// The most slots, numbers and trades a menu has in Marrow's mirror.
 const MOST_SLOTS: u64 = 512u64
 const MOST_NUMBERS: u64 = 16u64
-const MOST_TRADES: u64 = 128u64
+pub const MOST_TRADES: u64 = 128u64
 /// The slots of the player's own inventory screen.
 const OWN_MENU_SLOTS: u32 = 46u32
 
@@ -43,6 +43,8 @@ pub fn container_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<
             "container.click" => .Some(click_call(mut c, args)?),
             "container.button" => .Some(button_call(args)?),
             "container.close" => .Some(close_call(mut c)?),
+            "container.trade" => .Some(trade_call(mut c, args)?),
+            "container.rename" => .Some(fails_with("NotThere", "container.rename: Marrow can't type into an anvil yet")),
             _ => .None,
         }
     } catch {
@@ -115,7 +117,39 @@ fn transfer(mut c: Calls, args: [pm_host.Value], take: bool) -> pm_host.Answer n
         }
     }
     if v.slots.len() != v.size + 36u64 { fail no_menu() }
+    end_actions(mut c)
     c.moving = .Some(Move.new(c.call, v, take, which, from, into, count))
+    wait(mut c, pm_host.Value.Undefined, 0u64)
+}
+
+/// The hands do one thing in a menu at a time: a newer action ends the older, which answers `Replaced`.
+fn end_actions(mut c: Calls) needs { Game } {
+    let moving: Option<Move> = std.mem.replace<Option<Move>>(mut c.moving, .None)
+    if moving is .Some(m) { move_stop(mut c, m) }
+    let trading: Option<Trading> = std.mem.replace<Option<Trading>>(mut c.trading, .None)
+    if trading is .Some(t) { trade_stop(mut c, t) }
+}
+
+fn trade_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Game } fails { Wrong } {
+    load_catalog(mut c)
+    let now: Option<View> = view()
+    let .Some(v) = now else { fail no_menu() }
+    if c.hands.closing || !(open_menu() is .Some(info) && menu_name(info.menu_type_hash) == "merchant") {
+        fail Wrong { name: "NoMenu".clone(), message: "no trader's menu is open".clone() }
+    }
+    let .Some(index) = whole(arg(args, 0u64), MOST_TRADES) else { fail bad("expected the index of a trade") }
+    let offers: Vec<marrow.MenuOffer> = Vec.filled<marrow.MenuOffer>(MOST_TRADES, marrow.menu_offer_empty())
+    if index >= marrow.Ui.menu_offers(mut offers.view_of_mut()).to_u64() {
+        fail Wrong { name: "Error".clone(), message: "there is no trade ${index}" }
+    }
+    let given = arg(args, 1u64)
+    let times: u64 = if given is .Number(n) {
+        if n >= EVERY.to_f64() { EVERY } else if n >= 1.0 { std.f64.floor(n).to_i32().to_u32().to_u64() } else { 0u64 }
+    } else {
+        1u64
+    }
+    end_actions(mut c)
+    c.trading = .Some(Trading.new(c.call, v.id, index.to_u32(), times))
     wait(mut c, pm_host.Value.Undefined, 0u64)
 }
 
@@ -246,6 +280,7 @@ fn trades(c: Calls) -> pm_host.Value needs { marrow.Ui } fails { Wrong } {
 }
 
 pub fn container_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
+    if j.name == "container.trade" { return trade_job(mut c, j) }
     let held_move: Option<Move> = std.mem.replace<Option<Move>>(mut c.moving, .None)
     let .Some(m) = held_move else { return .Some(replaced()) }
     if m.call != j.call {
@@ -261,11 +296,37 @@ pub fn container_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game
     out
 }
 
+fn trade_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
+    let held_trade: Option<Trading> = std.mem.replace<Option<Trading>>(mut c.trading, .None)
+    let .Some(t) = held_trade else { return .Some(replaced()) }
+    if t.call != j.call {
+        c.trading = .Some(move t)
+        return .Some(replaced())
+    }
+    if c.hands.closing {
+        trade_stop(mut c, t)
+        return .Some(num(t.done.to_f64()))
+    }
+    let out: Option<pm_host.Value> = trade_step(mut c, mut t)
+    if out.is_none() { c.trading = .Some(move t) }
+    out
+}
+
 fn replaced() -> pm_host.Value {
     pm_host.Value.Error { name: "Replaced".clone(), message: "a newer action took the hands".clone() }
 }
 
 pub fn container_drop(mut c: Calls, j: Job) needs { Game } {
+    if j.name == "container.trade" {
+        let held_trade: Option<Trading> = std.mem.replace<Option<Trading>>(mut c.trading, .None)
+        let .Some(t) = held_trade else { return }
+        if t.call != j.call {
+            c.trading = .Some(move t)
+            return
+        }
+        trade_stop(mut c, t)
+        return
+    }
     let held_move: Option<Move> = std.mem.replace<Option<Move>>(mut c.moving, .None)
     let .Some(m) = held_move else { return }
     if m.call != j.call {

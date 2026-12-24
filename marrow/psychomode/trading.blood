@@ -1,0 +1,133 @@
+// `container.trade`: buys from a villager. The game's own way of choosing a trade puts the price in place; then the
+// result is picked up and put into the inventory, one click at a time.
+namespace psychomode
+
+/// The result should show this long after the trade was asked for, else it can't be paid.
+const PAY_TICKS: u64 = 12u64
+/// What the server says of the offers and the result has this long to arrive before the result is taken.
+const SHOWN_TICKS: u64 = 2u64
+/// The result of a trade, in the menu.
+const RESULT_SLOT: u64 = 2u64
+
+const ASK: u32 = 0u32
+const PAYING: u32 = 1u32
+const PICKED_UP: u32 = 2u32
+
+pub struct Trading {
+    /// The call that waits for it; a newer one takes its place.
+    pub call: u64
+    pub menu: i32
+    pub index: u32
+    pub times: u64
+    pub done: u64 = 0u64
+    pub phase: u32 = ASK
+    pub since: u64 = 0u64
+    pub due: u64 = 0u64
+    /// What is being bought, and where it was last clicked to.
+    pub hash: u64 = 0u64
+    pub target: Option<u64> = .None
+    /// Slots that a click did not put it into.
+    pub dead: Vec<u64>
+}
+
+pub fn Trading.new(call: u64, menu: i32, index: u32, times: u64) -> Trading {
+    Trading { call: call, menu: menu, index: index, times: times, dead: Vec.new<u64>() }
+}
+
+fn offer(index: u32) -> Option<marrow.MenuOffer> needs { marrow.Ui } {
+    let offers: Vec<marrow.MenuOffer> = Vec.filled<marrow.MenuOffer>(MOST_TRADES, marrow.menu_offer_empty())
+    let got: u64 = marrow.Ui.menu_offers(mut offers.view_of_mut()).to_u64()
+    if index.to_u64() >= got { return .None }
+    .Some(offers[index.to_u64()])
+}
+
+/// Where all of what is on the cursor fits on the player's side: a started stack of the same, else an empty slot.
+fn space_for(c: Calls, v: View, hash: u64, count: u64, dead: Vec<u64>) -> Option<u64> {
+    let size: u64 = match c.catalog.items.get_view(hash) {
+        .Some(known) => known.stack.to_u64(),
+        .None => 0u64,
+    }
+    let empty: Option<u64> = .None
+    for i in v.size..v.slots.len() {
+        if dead.contains(i) { continue }
+        if v.slots[i].hash == hash && v.slots[i].count.to_u64() + count <= size { return .Some(i) }
+        if empty.is_none() && v.slots[i].hash == 0u64 { empty = .Some(i) }
+    }
+    empty
+}
+fn no_room() -> pm_host.Value {
+    pm_host.Value.Error { name: "Full".clone(), message: "no room in the inventory".clone() }
+}
+
+/// What the call gives, or nothing while there is more to do.
+pub fn trade_step(mut c: Calls, mut t: Trading) -> Option<pm_host.Value> needs { Game } {
+    let now: Option<View> = view()
+    let .Some(v) = now else { return .Some(num(t.done.to_f64())) }
+    if v.id != t.menu { return .Some(num(t.done.to_f64())) }
+    if c.tick < t.due { return .None }
+    if t.phase == PICKED_UP {
+        let cursor: u64 = v.cursor.count.to_u64()
+        if cursor == 0u64 {
+            t.done += 1u64
+            t.phase = ASK
+            t.target = .None
+            t.dead.clear()
+        } else {
+            if t.target is .Some(at) {
+                // It swapped with something that only looked the same: swap back. Or the click did nothing.
+                t.dead.push(at)
+                t.target = .None
+                if v.cursor.hash != t.hash {
+                    let _ = click(v, at, 0i32, marrow.MENU_CLICK_PICKUP)
+                    c.hands.clicked_at = c.tick
+                    t.due = c.tick + CLICK_TICKS
+                    return .None
+                }
+            }
+            let .Some(to) = space_for(c, v, v.cursor.hash, cursor, t.dead) else { return .Some(no_room()) }
+            if !click(v, to, 0i32, marrow.MENU_CLICK_PICKUP) { return .Some(num(t.done.to_f64())) }
+            t.target = .Some(to)
+            c.hands.clicked_at = c.tick
+            t.due = c.tick + CLICK_TICKS
+            return .None
+        }
+    }
+    let .Some(o) = offer(t.index) else { return .Some(num(t.done.to_f64())) }
+    if t.done >= t.times || o.out_of_stock { return .Some(num(t.done.to_f64())) }
+    if t.phase == ASK {
+        if !marrow.MenuWrite.menu_select_trade(v.id, t.index) { return .Some(num(t.done.to_f64())) }
+        c.hands.clicked_at = c.tick
+        t.phase = PAYING
+        t.since = c.tick
+        t.due = c.tick + SHOWN_TICKS
+        return .None
+    }
+    let wanted_hash: u64 = o.result.key.bits
+    let shows: bool = v.slots.len() > RESULT_SLOT && v.slots[RESULT_SLOT].hash == wanted_hash
+    if !shows {
+        if c.tick < t.since + PAY_TICKS { return .None }
+        if t.done > 0u64 { return .Some(num(t.done.to_f64())) }
+        return .Some(pm_host.Value.Error { name: "NoItem".clone(), message: "not enough to pay for that trade".clone() })
+    }
+    // Paying often empties a slot, so room is looked for only now.
+    if space_for(c, v, wanted_hash, v.slots[RESULT_SLOT].count.to_u64(), Vec.new<u64>()).is_none() {
+        return .Some(no_room())
+    }
+    if !click(v, RESULT_SLOT, 0i32, marrow.MENU_CLICK_PICKUP) { return .Some(num(t.done.to_f64())) }
+    t.hash = wanted_hash
+    t.phase = PICKED_UP
+    c.hands.clicked_at = c.tick
+    t.due = c.tick + CLICK_TICKS
+    .None
+}
+
+/// The script waits no longer: what was bought does not stay on the cursor.
+pub fn trade_stop(mut c: Calls, t: Trading) needs { Game } {
+    let now: Option<View> = view()
+    let .Some(v) = now else { return }
+    if v.id != t.menu || v.cursor.count == 0u32 { return }
+    if anywhere(c, v, Vec.new<u64>()) is .Some(to) {
+        let _ = click(v, to, 0i32, marrow.MENU_CLICK_PICKUP)
+        c.hands.clicked_at = c.tick
+    }
+}
