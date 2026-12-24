@@ -233,10 +233,15 @@ declare const player: {
 
 /**
  * The character belongs to one script at a time: while an action of its runs, or for as long as it takes it. A script
- * with a higher priority interrupts one with a lower, which goes on afterwards where it was.
+ * with a higher priority interrupts one with a lower, which goes on afterwards where it was. It is 0 when nothing is said,
+ * and Guard has 10: a job that must not be interrupted by a fight would take more, and seldom should.
  */
-declare const body: { take(priority?: number): Promise<true>; free(): void }
-/** Runs fn while this script alone has the character. */
+declare const body: {
+  /** Prefer withBody, which also lets go when something fails. */
+  take(priority?: number): Promise<true>
+  free(): void
+}
+/** Runs fn while this script alone has the character: the usual way to keep it for several actions. */
 declare function withBody<T>(fn: () => T | Promise<T>, options?: { priority?: number }): Promise<T>
 
 // ---------- items ----------
@@ -325,6 +330,10 @@ declare const container: {
   rename(name: string): void
   /** Buys from a villager, by the index of the trade. Returns how often it could, 0 when it is sold out or too dear. */
   trade(index: number, times?: number): Promise<number>
+  /**
+   * Clicks a slot by its number in the whole menu: first its own, as in state(), then the player's 9-35, then the hotbar.
+   * `take` and `put` are easier, and wait for the server.
+   */
   click(slot: number, options?: { button?: number; mode?: 'pickup' | 'quick_move' | 'swap' | 'throw' | 'pickup_all' }): void
   /** A button of the menu, such as an enchantment (0-2) or a stonecutter's recipe. */
   button(id: number): void
@@ -369,12 +378,13 @@ declare const world: {
   /** Whether nothing is between the player's eyes and a block or an entity. */
   sees(at: At | Entity | number): boolean
   /**
-   * Finds blocks, nearest first, without holding the game up. `visible` leaves out those out of sight. Ores are only
+   * Finds blocks, nearest first, without holding the game up: 16 of them within 48 blocks, or `limit` and `range`, which is
+   * 256 at most. `visible` leaves out those out of sight. Ores are only
    * ever found when they are in sight. `open` leaves out those with no free side, and tells with `sky` how much light of
    * the sky gets to them, 0 in a cave, and with `dry` whether a side is free that is not under water.
    */
   find(block: Names, options?: { range?: number; limit?: number; visible?: boolean; open?: boolean; near?: At; minY?: number; maxY?: number }): Promise<(Pos & { block: string; distance: number; sky?: number; dry?: boolean })[]>
-  /** Entities, nearest first; `range` is 32 when left out. */
+  /** Entities, nearest first; `range` is 32 and `limit` 64 when left out. */
   entities(options?: { type?: Names; range?: number; hostile?: boolean; visible?: boolean; limit?: number }): Entity[]
   /** An entity as it is now, or null when it is gone. */
   entity(entity: Entity | number): Entity | null
@@ -458,7 +468,7 @@ declare const console: { log(...values: unknown[]): void; warn(...values: unknow
 
 declare const scripts: {
   list(): { name: string; title: string; description: string; state: string | null; status: string | null }[]
-  /** Starts another script beside this one, by the name of its file. */
+  /** Starts another script beside this one, by the name of its file. One that runs already is stopped and begins anew. */
   run(name: string, args?: Record<string, any>): string
   /**
    * Runs another script as a part of this one and gives its result, or fails with its error. It has the character

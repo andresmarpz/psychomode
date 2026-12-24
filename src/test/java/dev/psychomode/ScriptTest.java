@@ -112,7 +112,7 @@ class ScriptTest {
 			while (function.find()) documented.add(object.group(1) + "." + function.group(1));
 		}
 		TreeSet<String> there = new TreeSet<>();
-		for (String path : Api.paths()) if (!path.startsWith("body.") && !path.contains("__")) there.add(path);
+		for (String path : Api.paths()) if (!path.contains("__")) there.add(path);
 		// `java` is made by the engine from hidden functions.
 		String java = Files.readString(Path.of("native/src/java.js"));
 		Matcher member = Pattern.compile("(?m)^  (\\w+): ").matcher(java.substring(java.indexOf("const java = {")));
