@@ -1,0 +1,243 @@
+/// Whole pictures of small schematics, with a jar that these tests make: every side of its blocks has a colour of its own.
+namespace render.draw
+
+const RED: u32 = 0xff0000ff
+const GREEN: u32 = 0xff00ff00
+const BLUE: u32 = 0xffff0000
+
+priv fn colour(mut jar: zip.Archive, name: str, texels: Vec<u8>) fails { zip.Error, image.Error } {
+    let n = (texels.len() / 4).to_u32()
+    let picture = image.Image { w: 1, h: n, pixels: texels.clone() }
+    jar.put("assets/minecraft/textures/block/$name.png", image.png_encode(picture)?, .Stored)?
+}
+
+priv fn json(mut jar: zip.Archive, path: str, text: str) fails { zip.Error } {
+    // Written with ' in place of ", which keeps it readable here.
+    jar.put("assets/minecraft/$path.json", std.bytes.of_str(text.replace("'", "\"")), .Deflated)?
+}
+
+/// `die` has a colour on each side, `slab` is the lower half of a block, `pane` is all holes, `ghost` has no elements,
+/// `stick` is a post that leans to the east by its element.
+priv fn small_jar() -> Vec<u8> fails { zip.Error, image.Error } {
+    let jar = zip.Archive.new()
+    colour(mut jar, "red", [255, 0, 0, 255])?
+    colour(mut jar, "green", [0, 255, 0, 255])?
+    colour(mut jar, "blue", [0, 0, 255, 255])?
+    colour(mut jar, "white", [255, 255, 255, 255])?
+    colour(mut jar, "grey", [128, 128, 128, 255])?
+    colour(mut jar, "hole", [255, 255, 255, 0])?
+    colour(mut jar, "water_still", [200, 200, 200, 180])?
+    // The upper half red, the lower half blue: shows which way up a texture lies.
+    colour(mut jar, "half", [255, 0, 0, 255, 0, 0, 255, 255])?
+    let all = "'down':{'texture':'#down'},'up':{'texture':'#up'},'north':{'texture':'#north'},'south':{'texture':'#south'},'west':{'texture':'#west'},'east':{'texture':'#east'}"
+    json(mut jar, "models/block/cube", "{'elements':[{'from':[0,0,0],'to':[16,16,16],'faces':{$all}}]}")?
+    json(mut jar, "models/block/die", "{'parent':'block/cube','textures':{'down':'block/grey','up':'block/white','north':'block/red','south':'block/green','west':'#north','east':'block/blue'}}")?
+    json(mut jar, "models/block/slab", "{'parent':'block/die','elements':[{'from':[0,0,0],'to':[16,8,16],'faces':{$all}}]}")?
+    json(mut jar, "models/block/pane", "{'parent':'block/cube','textures':{'down':'block/hole','up':'block/hole','north':'block/hole','south':'block/hole','west':'block/hole','east':'block/hole'}}")?
+    json(mut jar, "models/block/ghost", "{'textures':{'particle':'block/green'}}")?
+    json(mut jar, "models/block/striped", "{'parent':'block/cube','textures':{'down':'block/half','up':'block/half','north':'block/half','south':'block/half','west':'block/half','east':'block/half'}}")?
+    for name in ["slab", "pane", "ghost"] { json(mut jar, "blockstates/$name", "{'variants':{'':{'model':'minecraft:block/$name'}}}")? }
+    json(mut jar, "blockstates/die", "{'variants':{'facing=north':{'model':'block/die'},'facing=east':{'model':'block/die','y':90},'facing=down':{'model':'block/die','x':90}}}")?
+    json(mut jar, "blockstates/striped", "{'variants':{'lock=false':{'model':'block/striped','x':180},'lock=true':{'model':'block/striped','x':180,'uvlock':true}}}")?
+    jar.to_bytes()
+}
+
+priv fn one(at: [i64; 3], size: [i64; 3], cells: Vec<str>) -> Vec<u8> {
+    let b = render.sample.begin()
+    render.sample.put_region(mut b, "one", at, size, cells)
+    render.sample.close(mut b)
+}
+
+priv fn args(more: Vec<str>) -> Options fails { render.Bad } {
+    let all: Vec<str> = ["game.jar", "a.litematic", "a.png", "--size", "64x64"]
+    all.append_cloned(more)
+    options(all)?
+}
+
+priv fn pixel(c: render.raster.Canvas, x: u64, y: u64) -> u32 { c.colour[y * c.w + x] }
+
+/// The colour of the middle, with the shade of the face taken out: which of the three channels are lit.
+priv fn hue(p: u32) -> str {
+    let out = ""
+    if p & 255 > 100 { out.push("r") }
+    if (p >> 8) & 255 > 100 { out.push("g") }
+    if (p >> 16) & 255 > 100 { out.push("b") }
+    out
+}
+
+priv fn middle(state: str, view_name: str) -> str fails { render.Bad, render.assets.Error, zip.Error, image.Error } {
+    let o = args(["--view", view_name.clone(), "--pitch", "0"])?
+    let (c, _) = picture(o, small_jar()?, one([0, 0, 0], [1, 1, 1], [state.clone()]))?
+    hue(pixel(c, 32, 32))
+}
+
+test "every side of a block is seen from its own side" {
+    assert middle("die[facing=north]", "north")? == "r"
+    assert middle("die[facing=north]", "south")? == "g"
+    assert middle("die[facing=north]", "west")? == "r"
+    assert middle("die[facing=north]", "east")? == "b"
+}
+
+test "a block turned to the east shows its north side there" {
+    assert middle("die[facing=east]", "east")? == "r"
+    assert middle("die[facing=east]", "south")? == "b"
+    assert middle("die[facing=east]", "west")? == "g"
+}
+
+test "a block turned a quarter about x faces down, and its back is above" {
+    // As the blockstate files of the game turn a piston that faces down.
+    let (c, _) = picture(options(["g.jar", "a.litematic", "a.png", "--size", "64x64", "--view", "top"])?, small_jar()?, one([0, 0, 0], [1, 1, 1], ["die[facing=down]"]))?
+    assert hue(pixel(c, 32, 32)) == "g"
+}
+
+test "with uvlock a texture stays upright when its block is turned over" {
+    let free = picture(args(["--view", "south", "--pitch", "0"])?, small_jar()?, one([0, 0, 0], [1, 1, 1], ["striped[lock=false]"]))?
+    assert hue(pixel(free.0, 32, 20)) == "b" && hue(pixel(free.0, 32, 44)) == "r"
+    let locked = picture(args(["--view", "south", "--pitch", "0"])?, small_jar()?, one([0, 0, 0], [1, 1, 1], ["striped[lock=true]"]))?
+    assert hue(pixel(locked.0, 32, 20)) == "r" && hue(pixel(locked.0, 32, 44)) == "b"
+}
+
+/// An L without symmetry on the ground: the corner block, two more to the east, one to the south.
+priv fn corner_marks() -> Vec<str> {
+    ["die[facing=north]", "die[facing=north]", "die[facing=north]", "die[facing=north]", "air", "air"]
+}
+
+test "a map has north at the top and east at the right, not mirrored" {
+    let o = options(["g.jar", "a.litematic", "a.png", "--size", "60x40", "--view", "top"])?
+    let (c, said) = picture(o, small_jar()?, one([0, 0, 0], [3, 1, 2], corner_marks()))?
+    // Three blocks in the upper half, one at the left in the lower half.
+    assert pixel(c, 10, 10) == 0xffffffff && pixel(c, 30, 10) == 0xffffffff && pixel(c, 50, 10) == 0xffffffff
+    assert pixel(c, 10, 30) == 0xffffffff
+    assert pixel(c, 30, 30) == SKY && pixel(c, 50, 30) == SKY
+    assert said.contains("x (east) runs right; z (south) runs down; y (up) runs towards you")
+}
+
+test "seen from the south, east is at the right; from the north, at the left" {
+    // One block at the west end and two at the east end, with the sky between them.
+    let row: Vec<str> = ["die[facing=north]", "air", "die[facing=north]", "die[facing=north]"]
+    let (south, _) = picture(args(["--view", "south", "--pitch", "0"])?, small_jar()?, one([0, 0, 0], [4, 1, 1], row))?
+    assert pixel(south, 23, 32) == SKY && pixel(south, 41, 32) != SKY
+    let (north, _) = picture(args(["--view", "north", "--pitch", "0"])?, small_jar()?, one([0, 0, 0], [4, 1, 1], row))?
+    assert pixel(north, 41, 32) == SKY && pixel(north, 23, 32) != SKY
+}
+
+test "a region with a negative size reaches back from its position" {
+    let b = render.sample.begin()
+    render.sample.put_region(mut b, "a", [10, 5, 10], [1, 1, 1], ["die[facing=north]"])
+    // From 12 back to 11, east of the first; its first cell is the one at 11.
+    render.sample.put_region(mut b, "b", [12, 5, 10], [-2, 1, -1], ["air", "slab"])
+    let l = render.bake.Library.new(render.assets.open(small_jar()?)?)
+    let s = render.scene.build(mut l, render.litematic.read(render.sample.close(mut b))?, 100)?
+    assert s.size[0] == 3 && s.size[1] == 1 && s.size[2] == 1
+    assert s.origin[0] == 10 && s.origin[1] == 5 && s.origin[2] == 10
+    assert s.shapes[s.at(0, 0, 0).to_u64()].id == "die"
+    assert s.at(1, 0, 0) == 0
+    assert s.shapes[s.at(2, 0, 0).to_u64()].id == "slab"
+}
+
+priv fn quads(size: [i64; 3], cells: Vec<str>, cut: i64) -> u64 fails { render.assets.Error, render.litematic.Error, zip.Error, image.Error } {
+    let l = render.bake.Library.new(render.assets.open(small_jar()?)?)
+    let s = render.scene.build(mut l, render.litematic.read(one([0, 0, 0], size, cells))?, cut)?
+    s.draw(mut l)?.quads.len()
+}
+
+test "faces between full blocks are left out, and no others" {
+    assert quads([1, 1, 1], ["die[facing=north]"], 9)? == 6
+    assert quads([2, 1, 1], ["die[facing=north]", "die[facing=east]"], 9)? == 10
+    // The slab hides nothing of the block beside it, but loses its own side to it.
+    assert quads([2, 1, 1], ["die[facing=north]", "slab"], 9)? == 11
+    // Upon it the slab hides the top, and its own bottom is hidden.
+    assert quads([1, 2, 1], ["die[facing=north]", "slab"], 9)? == 10
+    // Through holes one sees what is behind them.
+    assert quads([2, 1, 1], ["die[facing=north]", "pane"], 9)? == 11
+    // Between two of the same glass there is nothing to see.
+    assert quads([2, 1, 1], ["pane", "pane"], 9)? == 10
+}
+
+test "a lake is closed: only its surface and its rim are drawn, without seams" {
+    let still = quads([3, 1, 3], Vec.filled(9, "water"), 9)?
+    // Nine tops, nine bottoms and twelve sides.
+    assert still == 30
+    let (c, _) = picture(options(["g.jar", "a.litematic", "a.png", "--size", "40x40", "--view", "top"])?, small_jar()?, one([0, 0, 0], [3, 1, 3], Vec.filled(9, "water")))?
+    assert pixel(c, 7, 7) != SKY
+    for i in 3u64..37 { assert pixel(c, i, 7) == pixel(c, 7, 7) && pixel(c, 7, i) == pixel(c, 7, 7) }
+}
+
+test "a cut leaves out all above it and opens what it covered" {
+    assert quads([1, 3, 1], ["die[facing=north]", "die[facing=north]", "die[facing=north]"], 9)? == 14
+    assert quads([1, 3, 1], ["die[facing=north]", "die[facing=north]", "die[facing=north]"], 0)? == 6
+}
+
+test "a block without a model is a box and is named, and so is one that nobody knows" {
+    let (c, said) = picture(args([])?, small_jar()?, one([0, 0, 0], [2, 1, 1], ["ghost", "mod:thing"]))?
+    assert said.contains("no model for them: 1 ghost")
+    assert said.contains("doesn't know such a block or state: 1 mod:thing")
+    let seen: u64 = 0
+    for p in c.colour { if p != SKY { seen += 1 } }
+    assert seen > 500
+}
+
+test "the picture fits the build from every side" {
+    let cells: Vec<str> = Vec.filled(5 * 9 * 3, "die[facing=north]")
+    for name in ["north", "south", "west", "east", "north-west", "north-east", "south-west", "south-east", "top"] {
+        let (c, _) = picture(args(["--view", name.clone()])?, small_jar()?, one([0, 0, 0], [5, 9, 3], cells))?
+        let left: u64 = 64
+        let right: u64 = 0
+        let top: u64 = 64
+        let bottom: u64 = 0
+        for y in 0u64..64 {
+            for x in 0u64..64 {
+                if pixel(c, x, y) != SKY {
+                    left = std.num.min(left, x)
+                    right = std.num.max(right, x)
+                    top = std.num.min(top, y)
+                    bottom = std.num.max(bottom, y)
+                }
+            }
+        }
+        // Nothing touches the rim, and one of the two directions is nearly full.
+        assert left > 0 && top > 0 && right < 63 && bottom < 63
+        assert right - left > 56 || bottom - top > 56
+    }
+}
+
+test "the eye can stand inside, and is told when it is in a block" {
+    // A room of 3 x 3 x 3 with one block in the middle of its east wall that is turned.
+    let cells: Vec<str> = Vec.filled(27, "die[facing=north]")
+    cells[13] = "air"
+    cells[14] = "die[facing=east]"
+    let file = one([0, 0, 0], [3, 3, 3], cells)
+    let (c, said) = picture(args(["--from", "1.5,1.5,1.5", "--to", "2,1.5,1.5"])?, small_jar()?, file)?
+    // Its west side is the south side of the model, green.
+    assert hue(pixel(c, 32, 32)) == "g"
+    assert !said.contains("careful")
+    let (_, inside) = picture(args(["--from", "0.5,0.5,0.5", "--to", "5,0.5,0.5"])?, small_jar()?, file)?
+    assert inside.contains("the eye is inside a block of die")
+}
+
+priv fn refused(list: Vec<str>) -> str {
+    try {
+        let _ = options(list)?
+        ""
+    } catch { render.Bad { why } => why.clone() }
+}
+
+test "wrong options are refused with what is right" {
+    assert refused(["a.jar", "b.litematic"]).contains("GAME.jar FILE.litematic OUT.png")
+    assert refused(["a.jar", "b.litematic", "c.jpg"]).contains(".png")
+    assert refused(["a", "b", "c.png", "--veiw", "top"]).contains("no option --veiw")
+    assert refused(["a", "b", "c.png", "--view", "up"]).contains("south-east")
+    assert refused(["a", "b", "c.png", "--from", "1,2,3"]).contains("belong together")
+    assert refused(["a", "b", "c.png", "--size", "9x9"]).contains("1600x900")
+    assert refused(["a", "b", "c.png", "--cut"]).contains("needs a value")
+    assert refused(["a", "b", "c.png", "--fov", "nan"]).contains("from")
+    assert refused(["a", "b", "c.png", "--view", "top", "--cut", "3"]) == ""
+}
+
+test "the sample has every row, and its mark in the north-west corner" {
+    let regions = render.litematic.read(render.sample.file())?
+    assert regions.len() == 2
+    // The mark is given from its far corner, with negative sizes, and lies on the floor of the rows.
+    assert regions[1].at[0] == regions[0].at[0] && regions[1].at[1] == regions[0].at[1] + 1 && regions[1].at[2] == regions[0].at[2]
+    assert regions[0].palette.contains("minecraft:oak_door[facing=north,half=upper,hinge=left,open=false]")
+}

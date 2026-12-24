@@ -1,0 +1,197 @@
+/// `render draw`: its options, the picture, and what it says about it.
+namespace render.draw
+
+const SKY: u32 = 0xfff0c99c
+/// Drawn at this many times the size and then shrunk, for smooth edges.
+const FINE: u64 = 2
+const MAX_SIDE: u64 = 4096
+
+pub struct Options {
+    pub jar: str
+    pub file: str
+    pub out: str
+    pub view: str = "south-east"
+    pub from: Option<math.Vec3> = Option.None
+    pub to: Option<math.Vec3> = Option.None
+    pub w: u64 = 1600
+    pub h: u64 = 900
+    pub cut: Option<i64> = Option.None
+    pub fov: Option<f32> = Option.None
+    pub pitch: Option<f32> = Option.None
+}
+
+priv fn bad(why: str) -> render.Bad { render.Bad { why: why.clone() } }
+
+priv fn number(text: str, name: str, low: f32, high: f32) -> f32 fails { render.Bad } {
+    let v = std.num.parse_f32(text) ?? std.f32.NAN
+    if !(v >= low && v <= high) { fail bad("$name takes a number from $low to $high, not \"$text\"") }
+    v
+}
+
+priv fn point(text: str, name: str) -> math.Vec3 fails { render.Bad } {
+    let p = text.split(",")
+    if p.len() != 3 { fail bad("$name takes a point as x,y,z without spaces, such as 12.5,3,8, not \"$text\"") }
+    let far: f32 = 100_000.0
+    math.Vec3.new(number(p[0].trim(), name, -far, far)?, number(p[1].trim(), name, -far, far)?, number(p[2].trim(), name, -far, far)?)
+}
+
+/// Reads what follows `draw` on the command line.
+pub fn options(args: Vec<str>) -> Options fails { render.Bad } {
+    let names: Vec<str> = []
+    let o = Options { jar: "", file: "", out: "" }
+    let viewed = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i].clone()
+        i += 1
+        if !a.starts_with("--") {
+            names.push(move a)
+            continue
+        }
+        if !(a is "--view" | "--from" | "--to" | "--size" | "--cut" | "--fov" | "--pitch") {
+            fail bad("there is no option $a; `render help` lists them all")
+        }
+        if i == args.len() { fail bad("$a needs a value after it; see `render help`") }
+        let v = args[i].clone()
+        i += 1
+        if a == "--view" {
+            if v != "top" && render.camera.direction(v, 0.0) is .None {
+                fail bad("--view is top, north, south, west, east, north-west, north-east, south-west or south-east, not \"$v\"")
+            }
+            o.view = move v
+            viewed = true
+        } else if a == "--from" {
+            o.from = .Some(point(v, a)?)
+        } else if a == "--to" {
+            o.to = .Some(point(v, a)?)
+        } else if a == "--size" {
+            let p = v.split("x")
+            let w = if p.len() == 2 { std.num.parse_u64(p[0]) ?? 0 } else { 0 }
+            let h = if p.len() == 2 { std.num.parse_u64(p[1]) ?? 0 } else { 0 }
+            if w < 16 || h < 16 || w > MAX_SIDE || h > MAX_SIDE {
+                fail bad("--size takes width x height, such as 1600x900, each from 16 to $MAX_SIDE, not \"$v\"")
+            }
+            o.w = w
+            o.h = h
+        } else if a == "--cut" {
+            let parsed: Option<i64> = try std.num.parse_i64(v)
+            let .Some(y) = parsed else { fail bad("--cut takes a whole number, the highest layer to draw, not \"$v\"") }
+            if y < 0 { fail bad("--cut counts layers from the lowest one of the build, which is 0; $y leaves nothing") }
+            o.cut = .Some(y)
+        } else if a == "--fov" {
+            o.fov = .Some(number(v, a, 5.0, 140.0)?)
+        } else {
+            o.pitch = .Some(number(v, a, -89.0, 89.0)?)
+        }
+    }
+    if names.len() != 3 {
+        fail bad("draw takes three files, GAME.jar FILE.litematic OUT.png, and got ${names.len()}; see `render help`")
+    }
+    if !names[2].ends_with(".png") { fail bad("the third file is the picture to write and has to end in .png, not \"${names[2]}\"") }
+    if o.from.is_some() != o.to.is_some() { fail bad("--from and --to belong together: where the eye is, and the point that it looks at") }
+    if o.from.is_some() && (viewed || o.pitch.is_some()) { fail bad("--view and --pitch choose the place of the eye by themselves; leave them out with --from and --to") }
+    if o.view == "top" && (o.pitch.is_some() || o.fov.is_some()) { fail bad("--view top looks straight down without perspective; --pitch and --fov do nothing there") }
+    o.jar = names[0].clone()
+    o.file = names[1].clone()
+    o.out = names[2].clone()
+    o
+}
+
+priv fn vec(v: [i64; 3]) -> math.Vec3 { math.Vec3.new(v[0].to_f32(), v[1].to_f32(), v[2].to_f32()) }
+
+/// A number with one digit behind the point.
+priv fn short(v: f32) -> str {
+    let n = (v * 10.0).round().to_i64()
+    let whole = if n < 0 { 0 - n } else { n }
+    "${if n < 0 { "-" } else { "" }}${whole / 10}.${whole % 10}"
+}
+
+priv fn spot(v: math.Vec3) -> str { "${short(v.x)},${short(v.y)},${short(v.z)}" }
+
+/// The camera that the options ask for, and a sentence about it.
+pub fn camera(o: Options, d: render.scene.Drawing) -> (render.camera.Camera, str) fails { render.Bad } {
+    let aspect = o.w.to_f32() / o.h.to_f32()
+    let low = vec(d.low)
+    let high = vec(d.high)
+    if o.from is .Some(eye) {
+        let to = o.to ?? eye
+        let ahead = to.sub(eye)
+        if ahead.length() < 0.001 { fail bad("--from and --to are the same point, so there is no direction to look in") }
+        let c = render.camera.look(eye, ahead.normalize_or_zero(), o.fov ?? 70.0, aspect)
+        return (c, "view: from ${spot(eye)} to ${spot(to)}")
+    }
+    if o.view == "top" { return (render.camera.above(low, high, aspect), "view: straight from above, without perspective") }
+    let pitch = o.pitch ?? render.camera.pitch_of(o.view)
+    let ahead = render.camera.direction(o.view, pitch) ?? math.Vec3.NEG_Y
+    let c = render.camera.fit(low, high, ahead, o.fov ?? 40.0, aspect)
+    let place = if o.view.contains("-") { "corner" } else { "side" }
+    let line = "view: from the ${o.view} $place, looking ${short(pitch)} degrees down; the eye is at ${spot(c.eye)}"
+    (c, line)
+}
+
+/// The blocks that aren't drawn as the game shows them, each kind with its number.
+priv fn list(s: render.scene.Scene, known: render.bake.Known) -> str {
+    let sums: Map<str, u64> = Map.new()
+    for i in 0..s.shapes.len() {
+        let shape = s.shapes[i]
+        if shape.known == known && s.counts[i] > 0 { sums.insert(shape.id.clone(), (sums.lookup(shape.id) ?? 0) + s.counts[i]) }
+    }
+    let words: Vec<str> = []
+    for key in sums.keys() { words.push("${sums.lookup(key) ?? 0} $key") }
+    std.text.join(words, ", ")
+}
+
+/// What was not drawn as it is, or had to be assumed. Counted over the whole file, with or without a cut.
+priv fn doubts(s: render.scene.Scene, l: render.bake.Library) -> str {
+    let out = ""
+    let boxes = list(s, .NoModel)
+    if boxes.len() > 0 { out.push("plain boxes, as the jar has no model for them: $boxes\n") }
+    let unknown = list(s, .Unknown)
+    if unknown.len() > 0 { out.push("magenta boxes, as the jar doesn't know such a block or state: $unknown\n") }
+    let unseen = list(s, .Invisible)
+    if unseen.len() > 0 { out.push("not drawn, as nobody sees them in the game: $unseen\n") }
+    // By block, as one with many properties may come in many states.
+    let taken: Map<str, Vec<str>> = Map.new()
+    for shape in s.shapes {
+        for a in shape.assumed {
+            let have = taken.lookup(shape.id) ?? []
+            if !have.contains(a) { taken.push_entry(shape.id.clone(), a.clone()) }
+        }
+    }
+    let guesses: Vec<str> = []
+    for key in taken.keys() { guesses.push("$key ${std.text.join(taken.lookup(key) ?? [], " ")}") }
+    if guesses.len() > 0 { out.push("the file leaves out properties, taken as: ${std.text.join(guesses, ", ")}\n") }
+    if l.missing.len() > 0 { out.push("the jar lacks: ${std.text.join(l.missing, ", ")}\n") }
+    out
+}
+
+/// Everything from the bytes of the files to the picture, with what there is to say about it.
+pub fn picture(o: Options, jar: [u8], file: [u8]) -> (render.raster.Canvas, str) fails { render.Bad, render.assets.Error } {
+    let regions = render.litematic.read(file) catch { e => fail bad("${o.file}: ${render.litematic_error(e)}") }
+    let l = render.bake.Library.new(render.assets.open(jar)?)
+    let s = render.scene.build(mut l, move regions, o.cut ?? std.i64.MAX)?
+    let d = s.draw(mut l)?
+    if d.quads.len() == 0 {
+        fail bad(if o.cut is .Some(y) { "there is nothing at or below layer $y; the build has layers 0 to ${s.size[1] - 1}" } else { "${o.file} has no block that can be seen" })
+    }
+    let (c, line) = camera(o, d)?
+    let big = render.raster.Canvas.new(o.w * FINE, o.h * FINE, SKY)
+    render.raster.draw(mut big, d.quads, l.textures, c.matrix)
+    let out = "build: ${s.size[0]} x ${s.size[1]} x ${s.size[2]}; x 0 to ${s.size[0]} runs east, y 0 to ${s.size[1]} up, z 0 to ${s.size[2]} south, from its lowest north-west corner"
+    if s.origin[0] != 0 || s.origin[1] != 0 || s.origin[2] != 0 {
+        out.push(", which the file has at ${s.origin[0]},${s.origin[1]},${s.origin[2]}")
+    }
+    out.push("\n$line\n")
+    out.push("in the picture: x (east) runs ${c.runs(math.Vec3.X)}; z (south) runs ${c.runs(math.Vec3.Z)}; y (up) runs ${c.runs(math.Vec3.Y)}\n")
+    if o.cut is .Some(y) { out.push("cut: only layers 0 to $y are drawn\n") }
+    if o.from is .Some(eye) {
+        let n = s.at(eye.x.floor().to_i64(), eye.y.floor().to_i64(), eye.z.floor().to_i64())
+        let around = s.shapes[n.to_u64()]
+        let solid = false
+        for c in around.covers { solid = solid || c }
+        if solid { out.push("careful: the eye is inside a block of ${around.id}\n") }
+    }
+    if big.written == 0 { out.push("careful: nothing of the build is in this picture; its blocks are from ${spot(vec(d.low))} to ${spot(vec(d.high))}\n") }
+    out.push(doubts(s, l))
+    (render.raster.shrink(big, FINE), move out)
+}
