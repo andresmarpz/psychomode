@@ -117,6 +117,7 @@ final class WorldApi {
 		now("world.entities", a -> entities(player(), a.options(0, "type", "range", "hostile", "visible", "limit")));
 		now("world.__region", a -> region((ClientLevel) player().level(), corner(a, false), corner(a, true)));
 		later("world.find", WorldApi::find);
+		later("world.survey", SurveyApi::survey);
 	}
 
 	private static List<String> lines(SignBlockEntity s, SignTextSlot side) {

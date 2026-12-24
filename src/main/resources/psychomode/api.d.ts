@@ -354,6 +354,57 @@ interface Region {
   at(x: number, y: number, z: number): string | null
   id(x: number, y: number, z: number): string | null
 }
+/**
+ * What an area looks like from above. Every column is looked at from the sky down to the ground and no further, so
+ * it doesn't tell of caves, cellars dug into rock, ores, or what stands below an overhang. `from` and `to` are its
+ * corners and the heights that were looked at. A height is that of the space above a block, as in world.height: who stands
+ * on the ground has the feet there.
+ *
+ * Natural or built goes by the id of the block and the dimension. So what players made of blocks that nature has too, such
+ * as a hut of dirt, a wall of stone or logs, counts as land or as a tree, and hides what is under it; and what the game
+ * built, such as a village, counts as built. Trees and plants are neither ground nor built, and are left out.
+ */
+interface Survey {
+  from: Pos
+  to: Pos
+  /** Where no chunk is loaded: nothing is known of these columns, and nothing else here tells of them. */
+  unloaded: { from: { x: number; z: number }; to: { x: number; z: number } }[]
+  /** What is built, each being blocks that touch, the largest first. Fields, paths and rails are apart from the rest. */
+  built: {
+    /** Its lowest corner. */
+    from: Pos
+    size: Pos
+    blocks: number
+    /** The three most common blocks in it, and how many. */
+    main: Record<string, number>
+    /** What holds things, or is to work, sleep or ride at, and how many blocks: a bed has two. */
+    has?: Record<string, number>
+    /** It comes up to the edge of the area, or to where nothing is loaded, so there may be more of it. */
+    cut?: true
+  }[]
+  /** Those that the game knows of: a server tells only of the ones near the player. */
+  villagers: (Pos & { id: number; profession: string; level: number; baby?: true; name?: string })[]
+  /** Of Litematica, also disabled ones, that reach into the area; null when the installed version can't be asked. */
+  placements: Placement[] | null
+  /** Only when asked for. A column is at `(z - from.z) * width + x - from.x` of each. */
+  columns?: {
+    width: number
+    /**
+     * A letter for each: "." land, "~" water, "!" lava, "#" built, "=" built in or over water, "?" not loaded, "_" no
+     * ground down to `from.y`, "%" already inside of the ground at `to.y`, so not looked at.
+     */
+    kinds: string
+    /** Heights, -9999 where there is none. The ground is also there below water and below what is built. */
+    ground: Int32Array
+    /** The surface of water or lava. Ice on water counts as water. */
+    water: Int32Array
+    /** What that stands on, mostly the ground; water - bed is how deep it is. */
+    bed: Int32Array
+    /** The top of what is built. */
+    built: Int32Array
+  }
+}
+
 /** Copies a box of blocks at once: far faster than asking for each. */
 declare function region(from: Pos, to: Pos): Region
 
@@ -368,6 +419,12 @@ declare const world: {
   biome(at: At): string
   /** `server` is its address, or null in a single-player world. */
   info(): { server: string | null; difficulty: 'peaceful' | 'easy' | 'normal' | 'hard'; minY: number; maxY: number }
+  /**
+   * Looks over an area, as before a build: land, water, what is built, villagers. Without `y` it sees all from the sky
+   * down; in the Nether give both corners one below its roof. It works beside the game and holds nothing up. A million columns at
+   * most. For the exact blocks of a small box there is region().
+   */
+  survey(from: At | { x: number; z: number }, to: At | { x: number; z: number }, options?: { columns?: boolean }): Promise<Survey>
   /** The height just above the highest block or water at a place. */
   height(x: number, z: number): number
   /** The first block on the line between two points, and where it is hit; null when nothing is in between. */
@@ -400,11 +457,14 @@ declare const world: {
  */
 interface Schematic { id: number; from: Pos; to: Pos; blocks: number; materials: Record<string, number>; unknown: string[]; supports: Pos[] }
 
+/** `at` is where it was put, `from` and `to` the corners of the room it takes. */
+interface Placement { name: string; file: string; at: Pos; rotation: 0 | 90 | 180 | 270; mirror: 'none' | 'left_right' | 'front_back'; enabled: boolean; from: Pos; to: Pos }
+
 /** Litematica's schematics and vanilla structures, from the schematics folder. */
 declare const schematic: {
   files(): string[]
   /** What is placed in the world with Litematica, if it is installed. */
-  placements(): { name: string; file: string; at: Pos; rotation: 0 | 90 | 180 | 270; mirror: 'none' | 'left_right' | 'front_back'; enabled: boolean }[]
+  placements(): Placement[]
   /** Reads one where it goes in the world: one of placements(), or a file with a place. */
   open(source: { file: string; at: At; rotation?: 0 | 90 | 180 | 270; mirror?: 'none' | 'left_right' | 'front_back' }): Promise<Schematic>
   /** The block it has at a place in the world; null outside of it or where it says nothing. */
