@@ -22,7 +22,7 @@ await check('another script knows what is in them', async () => { const k = awai
 await check('fetches out of several', async () => { const m = await fetch({ iron_ingot: 50, stick: 9 }); return inventory.count('iron_ingot') === 50 && m.stick === 2 && Object.keys(m).length === 1 || m })
 await check('stashes with their like, and keeps some', async () => {
   command('give @s dirt 20', 'give @s bread 5')
-  await until(() => inventory.count('bread') === 5)
+  await until(() => inventory.count('bread') === 5, 200)
   const left = await stash('*', { keep: { iron_ingot: 10 } })
   const s = await survey()
   return !Object.keys(left).length && inventory.count('iron_ingot') === 10 && inventory.count('dirt') === 0 && s.dirt.chests.length === 1 && s.dirt.count === 84 && s.bread.count === 5 || [left, s]

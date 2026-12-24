@@ -216,6 +216,17 @@ fn a_long_computation_goes_on_beside_the_game() {
     assert!(longest < Duration::from_millis(15), "{longest:?}");
 }
 
+#[test]
+fn until_counts_ticks_and_waits_for_ever_without_a_limit() {
+    let e = engine();
+    e.start("a.ts", "const at = ticks(); console.log(await until(async () => { await tick(5); return false }, 12), ticks() - at)", &[]);
+    e.start("b.ts", "console.log('began'); await until(() => ticks() > 400); console.log('ended', ticks() > 400)", &[]);
+    pump(&e, 30);
+    assert_eq!(logs(), ["began", "null 17"]);
+    pump(&e, 400);
+    assert_eq!(logs(), ["began", "null 17", "ended true"]);
+}
+
 /// As in the game: 60 frames and 20 ticks a second, each with its budget. A listener must not slow the loop down.
 #[test]
 fn many_calls_in_one_go_are_quick_beside_a_listener() {

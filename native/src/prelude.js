@@ -23,12 +23,13 @@ const next = async (type, ticks = Infinity) => {
   return ticks === Infinity ? await event : await Promise.race([event, tick(ticks).then(() => null)])
 }
 
-/** Checks every tick until test() gives something truthy, and returns it; null after `ticks` ticks. */
-const until = async (test, ticks = 200) => {
-  for (let i = 0; ; i++) {
+/** Checks every tick until test() gives something truthy, and returns it; null after `limit` ticks, however long a test takes. */
+const until = async (test, limit = Infinity) => {
+  const from = ticks()
+  while (true) {
     const value = await test()
     if (value) return value
-    if (i >= ticks) return null
+    if (ticks() - from >= limit) return null
     await tick()
   }
 }

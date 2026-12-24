@@ -11,7 +11,7 @@ await check('says what is missing', () => { const { missing } = inventory.plan({
 await check('and does not start then', async () => await make('piston', 2) === false)
 await check('what the recipe book does not know is laid out by hand', async () => {
   command('recipe take @s *', 'clear @s', 'give @s oak_planks 32', 'give @s crafting_table')
-  await until(() => inventory.count('oak_planks') === 32 && inventory.count('crafting_table') === 1)
+  await until(() => inventory.count('oak_planks') === 32 && inventory.count('crafting_table') === 1, 200)
   const did = await make('oak_door', 6) && await make('stick', 10)
   return did && inventory.count('oak_door') === 6 && inventory.count('stick') === 12 && inventory.count('oak_planks') === 14 || inventory.items().map((i) => `${i.count} ${i.id}`)
 })

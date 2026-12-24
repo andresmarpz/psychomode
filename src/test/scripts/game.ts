@@ -241,7 +241,7 @@ export class Game {
       result: (value: any) => { game.result = value },
       ticks: () => game.time,
       tick: (n = 1) => game.takes(n, () => { if (!game.dead) game.collect(); return game.time }, true),
-      until: async (test: () => any, n = 200) => { for (let i = 0; ; i++) { const v = await test(); if (v) return v; if (i >= n) return null; await game.takes(1, () => 0, true) } },
+      until: async (test: () => any, n = Infinity) => { const from = game.time; while (true) { const v = await test(); if (v) return v; if (game.time - from >= n) return null; await game.takes(1, () => 0, true) } },
       on: (event: string, f: (value: any) => void) => { if (event === 'death') game.mourners.push(f); if (event === 'retarget') game.listeners.push(f); return () => {} },
       region: (a: Pos, b: Pos) => {
         const size = { x: b.x - a.x + 1, y: b.y - a.y + 1, z: b.z - a.z + 1 }, palette: string[] = [], index = new Map<string, number>(), data = new Int32Array(size.x * size.y * size.z)

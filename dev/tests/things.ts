@@ -122,7 +122,7 @@ command('fill 187 100 187 213 100 213 water', 'setblock 200 100 200 stone')
 await tick(10)
 await check('rides a boat and gets off', async () => {
   command('summon oak_boat 201.5 101 200.5')
-  await until(() => world.entities({ type: 'oak_boat' }).length > 0)
+  await until(() => world.entities({ type: 'oak_boat' }).length > 0, 200)
   await tick(15)
   await player.interact(world.entities({ type: 'oak_boat' })[0])
   if (!(await until(() => player.state().riding, 20))) return 'not in the boat'

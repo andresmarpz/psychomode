@@ -50,7 +50,7 @@ declare function sleep(seconds: number): Promise<void>
 declare function forever(): Promise<never>
 /** Ticks since the script started. */
 declare function ticks(): number
-/** Checks every tick until test gives something truthy, and returns it; null after `ticks` ticks (200 when left out). */
+/** Checks every tick until test gives something truthy, and returns it; null after `ticks` ticks. Without a limit it waits for ever. */
 declare function until<T>(test: () => T | Promise<T>, ticks?: number): Promise<T | null>
 /** Runs fn every so many ticks, never overlapping. The returned function stops it. */
 declare function every(ticks: number, fn: () => unknown): () => void
@@ -77,7 +77,7 @@ interface Events {
 /** Calls fn for each event of a type, one at a time. Other types are what scripts.send sends, or an agent. The result stops it. */
 declare function on<K extends keyof Events>(type: K, fn: (event: Events[K]) => unknown): () => void
 declare function on(type: string, fn: (event: any) => unknown): () => void
-/** The next event of a type, or null after `ticks` ticks. */
+/** The next event of a type, or null after `ticks` ticks. Without a limit it waits for ever. */
 declare function next<K extends keyof Events>(type: K, ticks?: number): Promise<Events[K] | null>
 
 // ---------- player ----------
