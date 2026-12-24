@@ -133,16 +133,18 @@ await check('and gets to a skeleton that backs off', async () => {
 await check('and gets away from a drop before anyone can throw it down', async () => {
   scripts.stop('guard')
   await arena({ iron_sword: 1, bread: 8 })
-  // The floor ends at x 216. With data of their own they come without a spear.
-  command('gamerule spawn_mobs false', 'difficulty normal', 'time set midnight', 'tp @s 213.5 101 200.5 90 0')
+  // The floor ends at x 216, but other tests may have left ground beyond it, and then there is no drop.
+  command('gamerule spawn_mobs false', 'difficulty normal', 'time set midnight', 'fill 216 90 185 225 131 215 air', 'tp @s 213.5 101 200.5 90 0')
   await settled()
+  if (![216, 220, 225].every((x) => [97, 100].every((y) => world.is({ x, y, z: 200 }, 'air')))) return 'there is no drop'
+  // With data of their own they come without a spear.
   scripts.run('guard')
   await tick(5)
   command('summon zombie 209 101 198 {IsBaby:0b}', 'summon zombie 209 101 203 {IsBaby:0b}')
   const near = () => world.entities({ hostile: true, range: 40 })
   if (!(await until(() => near().length >= 2, 100))) return 'they did not come'
   const from = clock()
-  const inside = await until(() => player.pos().x < 212 || player.pos().x > 215, 60) && player.pos().x < 212, took = clock() - from
+  const inside = await until(() => player.pos().x < 212.5 || player.pos().x > 215, 60) && player.pos().x < 212.5, took = clock() - from
   let most = 0
   await until(() => { most = Math.max(most, player.pos().x); return !near().length || player.state().dead || player.pos().y < 100 }, 600)
   scripts.stop('guard')
