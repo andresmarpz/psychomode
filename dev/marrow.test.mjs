@@ -1,12 +1,14 @@
-// The lock of `marrow up`, without any game: node --test dev/marrow.test.mjs
+// What `marrow up` and the commands beside it do without any game: node --test dev/marrow.test.mjs
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { createServer } from 'node:http'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { deflateRawSync } from 'node:zlib'
-import { HIDES, stageMod, unhidden } from './marrow.mjs'
+import { HIDES, ask, logLine, stageMod, toolDir, unhidden, watchdog, watched } from './marrow.mjs'
 
 /** A jar with these files, deflated as `jar` does; checksums are left out, as nothing reads them. */
 function jar(files) {
@@ -88,4 +90,114 @@ test('the mod is built in a workspace with their packages and ours, and nothing 
   assert.ok(!existsSync(join(ws, 'psychomode', 'gone.blood')))
   const members = readFileSync(join(ws, 'workspace.blood'), 'utf8').match(/"[^"]+"/g)
   assert.deepEqual(members, ['"packages/sdk"', '"packages/core/math"', '"packages/pm_act"', '"psychomode"'])
+})
+
+test('a tool is where the variable says, or a file of this copy, or one of its checkout', () => {
+  const main = join(dir, 'main'), tree = join(dir, 'trees', 'one')
+  const put = (file, text) => {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, text)
+  }
+  put(join(tree, '.git'), `gitdir: ${main.replaceAll('\\', '/')}/.git/worktrees/one\n`)
+  assert.equal(toolDir(tree, 'BLOOD_HOME', {}), null)
+  put(join(main, 'run', 'marrow', 'tools.json'), '{ "BLOOD_HOME": "of-main", "LLVM_HOME": "llvm-main" }')
+  assert.equal(toolDir(tree, 'BLOOD_HOME', {}), 'of-main')
+  put(join(tree, 'run', 'marrow', 'tools.json'), '{ "BLOOD_HOME": "of-tree" }')
+  assert.equal(toolDir(tree, 'BLOOD_HOME', {}), 'of-tree')
+  assert.equal(toolDir(tree, 'LLVM_HOME', {}), 'llvm-main')
+  assert.equal(toolDir(tree, 'BLOOD_HOME', { BLOOD_HOME: 'said' }), 'said')
+})
+
+test('the game is asked at its port with its token, which no error shows', async () => {
+  const seen = [], token = 'not-to-be-shown'
+  const server = createServer(async (req, res) => {
+    let body = ''
+    for await (const part of req) body += part
+    seen.push([req.method, req.url, req.headers.authorization, body])
+    const image = req.url === '/screenshot'
+    res.writeHead(req.url === '/bad' ? 400 : 200, { 'Content-Type': image ? 'image/png' : 'application/json' })
+    res.end(image ? 'PNG' : '{"ok":true}')
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const game = join(dir, 'game'), control = join(game, '.marrow', 'control.json')
+  try {
+    await assert.rejects(ask(game, '/state'), /is the game up/)
+    mkdirSync(dirname(control), { recursive: true })
+    writeFileSync(control, `{"port": ${server.address().port}, "token": "${token}"`)
+    await assert.rejects(ask(game, '/state'), (e) => !e.message.includes(token))
+    writeFileSync(control, JSON.stringify({ port: server.address().port, token }))
+    assert.deepEqual(await ask(game, '/state'), { ok: true })
+    assert.deepEqual(await ask(game, '/config', { key: 'a', value: 'b c' }), { ok: true })
+    assert.equal((await ask(game, '/screenshot')).toString(), 'PNG')
+    await assert.rejects(ask(game, '/bad'), (e) => /400/.test(e.message) && !e.message.includes(token))
+    assert.deepEqual(seen[1], ['POST', '/config', `Bearer ${token}`, '{"key":"a","value":"b c"}'])
+    assert.equal(seen[0][0], 'GET')
+  } finally {
+    server.close()
+  }
+})
+
+test('a log line says who and how bad', () => {
+  assert.equal(logLine({ level: 0, mod_id: 'psychomode', msg: 'loaded', trap_msg: '' }), 'info psychomode: loaded')
+  assert.equal(logLine({ level: 2, mod_id: 'x', msg: 'trapped', trap_msg: 'out of bounds' }), 'error x: trapped (out of bounds)')
+})
+
+/** Waits until the watchdog of a folder has said something. */
+async function says(game, what) {
+  for (let i = 0; i < 200; i++) {
+    if (what.test(watched(game))) return
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  assert.fail(`the watchdog did not say ${what}:\n${watched(game)}`)
+}
+
+// A stand-in for the game: a powershell with the game's words on its command line, and with `show` a window of one pixel
+// far off every screen, which takes no focus and is in no task bar.
+const STAND_IN = `param([string]$show)
+if ($args -or $show) {}
+if ($env:STAND_IN_SHOWS) {
+  Add-Type -Name W -Namespace S -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr CreateWindowEx(int ex, string c, string n, uint style, int x, int y, int w, int h, System.IntPtr p, System.IntPtr m, System.IntPtr i, System.IntPtr l);'
+  $null = [S.W]::CreateWindowEx(0x08000080, 'STATIC', 'stand-in', [uint32]'0x90000000', -32000, -32000, 1, 1, 0, 0, 0, 0)
+}
+Start-Sleep -Seconds ([int]$env:STAND_IN_SECONDS)
+`
+
+test('the watchdog watches only the game of its folder, ends with it, and kills one that shows a window', { skip: process.platform !== 'win32' && 'Windows only', timeout: 90_000 }, async () => {
+  const script = join(dir, 'stand-in.ps1')
+  writeFileSync(script, STAND_IN)
+  const children = []
+  const run = (args, env) => {
+    const child = spawn('powershell', args, { windowsHide: true, stdio: 'ignore', env: { ...process.env, ...env } })
+    children.push(child)
+    return { child, ended: new Promise((r) => child.on('exit', r)) }
+  }
+  const game = (folder, seconds, shows) => run(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Dpsychomode.marrow=true', `@${folder}\\java.args`],
+    { STAND_IN_SECONDS: String(seconds), STAND_IN_SHOWS: shows ? '1' : '' })
+  const folder = (name) => {
+    const at = join(dir, name)
+    mkdirSync(at, { recursive: true })
+    return at
+  }
+  try {
+    const quiet = folder('quiet'), loud = folder('loud')
+    const other = game(loud, 30)
+    const watch = run(watchdog(quiet, '-Image', 'powershell.exe'))
+    await says(quiet, / watching /)
+    const mine = game(quiet, 3)
+    await says(quiet, new RegExp(`game ${mine.child.pid} began`))
+    assert.equal(await watch.ended, 0)
+    assert.match(watched(quiet), new RegExp(`game ${mine.child.pid} ended`))
+    assert.equal(other.child.exitCode, null, 'the game of another folder was left alone')
+    other.child.kill()
+    await other.ended
+
+    const eye = run(watchdog(loud, '-Image', 'powershell.exe'))
+    await says(loud, / watching /)
+    const shown = game(loud, 30, true)
+    assert.equal(await eye.ended, 2)
+    assert.match(watched(loud), new RegExp(`KILLED ${shown.child.pid} .*'stand-in' 1x1`))
+    await shown.ended
+  } finally {
+    for (const c of children) if (c.exitCode === null) c.kill()
+  }
 })

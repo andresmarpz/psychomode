@@ -57,9 +57,10 @@ Each needs the one before it. What is not proven here is not begun by many at on
 
 1. Unmodified Marrow builds on Windows with Blood 0.0.22. Done at `f6d09f33`: runtime 163 s, command line 127 s, at the
    lowest priority. Its Java host and a start of the game are not part of that.
-2. The test game starts hidden. Marrow hides SDL's windows since `5bab3282` (their #126, after our #115), but nobody has
-   started 26.4.1 with it yet. The first start is made by the coordinating thread, while nobody plays. It runs as
-   `java.exe`, as `javaw.exe` means the player. `marrow up` refuses a host that does not hide its window.
+2. The test game starts hidden. Done, on Marrow `ee1e7279`: the first start was up in 26 s, its windows were all hidden
+   for the whole run (a watchdog looked every 50 ms), it never had the focus and never held the mouse. The walking mod
+   reached two of three targets. It runs as `java.exe`, as `javaw.exe` means the player. `marrow up` refuses a host
+   that does not hide its window.
 3. One script from `native/` runs in it, presses forward through the game's own key, and the character walks.
 4. The rest of the API, by the tests it makes pass: walking, digging and placing, menus, world, screens, agents.
 5. The bundled scripts and the whole suite.
@@ -74,7 +75,19 @@ Each needs the one before it. What is not proven here is not begun by many at on
   with `{"key": "psychomode.goto", "value": "x z"}` starts a walk and `"stop"` ends it. A movement key, a menu, death
   and leaving the world end it too. It reads the camera for the position, so it needs first person.
 - `node dev/game.mjs marrow up dry` prints how the game with Marrow would start; without `dry` it starts it, and refuses
-  until the host jar hides SDL windows (step 2).
+  until the host jar hides SDL windows (step 2). It starts `dev/marrow-watchdog.ps1` first and does not start without it:
+  that ends the game of this folder, and no other, as soon as it shows a window, takes the focus or holds the mouse, and
+  ends with it. Each worktree can have a game of its own; the limit of test games holds as for Fabric.
+- `marrow down` ends it (it closes the hidden window, which saves the world; if that fails it stops the process by its
+  id) and gives the place back. `marrow state`, `shot <file>`, `config <key> <value>` and `cmd <command>` (as the server's
+  operator, from the world's spawn: use `execute at @p`) ask Marrow's agent through its control port.
+- What a mod logs with `marrow.Core.log` goes into no file: it is in the agent's memory, the last 512 lines. `marrow log`
+  shows it (a mod is named `mod_0`, after its slot), `up` shows the mod's first lines and `down` keeps all in `run/marrow/game/marrow.log`. A game that
+  crashed or was killed loses it.
+- There is no `run`, `script`, `status` or `test` until Psychomode itself runs there (step 3), and `test` also needs what
+  `src/dev` gives the Fabric game. `up` copies `run/saves/psychotest`, which only a Fabric `up` makes.
+- The folders of Blood and LLVM may also stand in `run/marrow/tools.json`, as `{ "BLOOD_HOME": "…", "LLVM_HOME": "…" }`; a
+  worktree without one reads the file of its checkout.
 - Blood and Clang are in no PATH. Every `blood` or `clang` call that compiles, checks or tests goes through
   `node dev/game.mjs room <program> <args>`, which waits for the one place for builds on this computer.
 - Give every `blood` call its own `--db` folder for the worktree, or they wait for each other's lock.

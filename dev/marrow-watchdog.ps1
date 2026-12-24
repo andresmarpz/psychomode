@@ -1,0 +1,81 @@
+# Watches the one hidden game with Marrow of a folder, and ends it as soon as it shows a window, takes the focus or holds
+# the mouse. It ends with that game. With -Close it instead asks a game to quit, as the close button of its window would.
+param([string]$Dir, [string]$Log, [string]$Image = 'java.exe', [int]$Appear = 120, [int]$Close = 0)
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+public static class Eye {
+  delegate bool Each(IntPtr w, IntPtr p);
+  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int L, T, R, B; }
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr p);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr w, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr w, out Rect r);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool GetClipCursor(out Rect r);
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
+  static string Title(IntPtr w) { var s = new StringBuilder(200); GetWindowText(w, s, 200); return s.ToString(); }
+  public static List<string> Windows(uint pid, bool visible) {
+    var found = new List<string>();
+    EnumWindows((w, p) => { uint o; GetWindowThreadProcessId(w, out o);
+      if (o == pid && IsWindowVisible(w) == visible) { Rect r; GetWindowRect(w, out r);
+        found.Add("'" + Title(w) + "' " + (r.R - r.L) + "x" + (r.B - r.T)); } return true; }, IntPtr.Zero);
+    return found; }
+  // The game's own window has its version in the title; its helpers do not.
+  public static int Ask(uint pid) {
+    var asked = 0;
+    EnumWindows((w, p) => { uint o; GetWindowThreadProcessId(w, out o); var t = Title(w);
+      if (o == pid && t.StartsWith("Minecraft ") && t.Length > 10 && char.IsDigit(t[10])) { PostMessage(w, 0x10, IntPtr.Zero, IntPtr.Zero); asked++; }
+      return true; }, IntPtr.Zero);
+    return asked; }
+  public static uint Front() { uint o; GetWindowThreadProcessId(GetForegroundWindow(), out o); return o; }
+  public static bool Clipped() { Rect r; GetClipCursor(out r); return (r.R - r.L) < GetSystemMetrics(78) || (r.B - r.T) < GetSystemMetrics(79); }
+}
+'@
+if ($Close) { "asked $([Eye]::Ask([uint32]$Close))"; exit }
+if (-not $Dir) { throw 'give the folder of the game with -Dir' }
+if (-not $Log) { $Log = Join-Path $Dir 'watchdog.log' }
+function Say($text) { Add-Content -Path $Log -Value "$(Get-Date -Format 'HH:mm:ss.fff') $text" }
+# The player's own game holds the mouse while it is played; that is theirs, not ours.
+function Theirs { $front = Get-Process -Id ([Eye]::Front()) -ErrorAction SilentlyContinue; $front -and $front.ProcessName -match '^(javaw|Minecraft.*)$' }
+
+# Only the game that was started from this folder's arguments, so that each copy of the repository watches its own.
+$mine = "@$Dir\java.args"
+Set-Content -Path $Log -Value ''
+$before = [Eye]::Clipped()
+Say "watching $mine as $PID, mouse clipped before: $before"
+$end = (Get-Date).AddSeconds($Appear)
+$game = $null
+while (-not $game) {
+  if ((Get-Date) -gt $end) { Say 'no game came'; exit 1 }
+  $game = Get-CimInstance Win32_Process -Filter "Name='$Image'" | Where-Object {
+    $_.CommandLine -and $_.CommandLine.IndexOf($mine, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $_.CommandLine.Contains('-Dpsychomode.marrow=true') } | Select-Object -First 1
+  if (-not $game) { Start-Sleep -Milliseconds 150 }
+}
+$id = [uint32]$game.ProcessId
+$process = Get-Process -Id $id -ErrorAction SilentlyContinue
+if (-not $process) { Say "game $id was gone at once"; exit }
+$looks = 0; $hidden = ''
+Say "game $id began"
+try {
+  while (-not $process.HasExited) {
+    $looks++
+    $shown = [Eye]::Windows($id, $true); $front = [Eye]::Front() -eq $id; $clip = [Eye]::Clipped() -and -not $before -and -not (Theirs)
+    if ($shown.Count -or $front -or $clip) {
+      $process.Kill()
+      Say "KILLED $id at look ${looks}: visible [$($shown -join '; ')] focus $front mouse held $clip"
+      exit 2
+    }
+    $now = [Eye]::Windows($id, $false) -join '; '
+    if ($now -ne $hidden) { $hidden = $now; Say "hidden windows: $now" }
+    Start-Sleep -Milliseconds 50
+  }
+  Say "game $id ended after $looks looks"
+} catch {
+  # A game that can't be watched does not run.
+  Say "KILLED ${id}: watching failed: $_"
+  if (-not $process.HasExited) { $process.Kill() }
+  exit 3
+}

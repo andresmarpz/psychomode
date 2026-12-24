@@ -3,7 +3,8 @@ import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
 
 /** What a build makes; all of it lies in run/marrow/out. */
@@ -69,10 +70,34 @@ export function launch({ mc }, dir, host) {
   return { java: join(process.env.JAVA_HOME, 'bin', 'java.exe'), args }
 }
 
-/** A tool's folder from the environment, and the program in it. */
-function tool(variable, program, what) {
-  const dir = process.env[variable]
-  if (!dir) throw new Error(`set ${variable} to the folder of ${what} (the one with bin/${program}.exe in it)`)
+/** The checkout that a worktree belongs to, or null in the checkout itself. */
+function checkout(root) {
+  try {
+    return readFileSync(join(root, '.git'), 'utf8').match(/^gitdir: (.+?)[\\/]\.git[\\/]worktrees[\\/]/m)?.[1] ?? null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The folder of a tool: the variable, or what `run/marrow/tools.json` of this copy says, such as
+ * `{ "BLOOD_HOME": "...", "LLVM_HOME": "..." }`, or else the one of the checkout that this worktree belongs to.
+ */
+export function toolDir(root, variable, env = process.env) {
+  if (env[variable]) return env[variable]
+  for (const at of [root, checkout(root)]) {
+    const file = at && join(at, 'run', 'marrow', 'tools.json')
+    if (!file || !existsSync(file)) continue
+    const dir = JSON.parse(readFileSync(file, 'utf8'))[variable]
+    if (dir) return dir
+  }
+  return null
+}
+
+/** A tool's folder, and the program in it. */
+function tool(root, variable, program, what) {
+  const dir = toolDir(root, variable)
+  if (!dir) throw new Error(`set ${variable} to the folder of ${what} (the one with bin/${program}.exe in it), or name it in run/marrow/tools.json`)
   const exe = join(dir, 'bin', `${program}.exe`)
   if (!existsSync(exe)) throw new Error(`${variable} is ${dir}, and there is no bin/${program}.exe in it`)
   return { dir, exe }
@@ -113,7 +138,7 @@ function upstream(root) {
 
 /** All that a build depends on, and what it needs. */
 export function plan(root) {
-  const blood = tool('BLOOD_HOME', 'blood', 'Blood'), clang = tool('LLVM_HOME', 'clang', 'LLVM')
+  const blood = tool(root, 'BLOOD_HOME', 'blood', 'Blood'), clang = tool(root, 'LLVM_HOME', 'clang', 'LLVM')
   if (!process.env.JAVA_HOME) throw new Error('set JAVA_HOME to a JDK 25')
   const at = join(root, 'run', 'marrow'), mc = game(root), from = upstream(root)
   const stamp = (file) => `${file} ${statSync(file).size} ${statSync(file).mtimeMs}`
@@ -240,3 +265,35 @@ export async function make(p, log) {
     closeSync(file)
   }
 }
+
+/** What ends a game with Marrow that shows itself; it runs beside the game, started before it. */
+export const WATCHDOG = join(dirname(fileURLToPath(import.meta.url)), 'marrow-watchdog.ps1')
+export const watchdog = (dir, ...more) => ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', WATCHDOG, '-Dir', dir, ...more]
+/** What the watchdog of a game's folder has written. */
+export const watched = (dir) => existsSync(join(dir, 'watchdog.log')) ? readFileSync(join(dir, 'watchdog.log'), 'utf8') : ''
+
+/**
+ * Asks Marrow's agent in the game of `dir`: with a body it posts that. The port and the token are the game's own, from
+ * `.marrow/control.json`; the token goes nowhere but into the request.
+ */
+export async function ask(dir, path, body) {
+  let control
+  try {
+    control = JSON.parse(readFileSync(join(dir, '.marrow', 'control.json'), 'utf8'))
+  } catch {
+    // Without what the file said: it holds the token.
+    throw new Error(`there is no readable .marrow/control.json in ${dir}; is the game up?`)
+  }
+  const response = await fetch(`http://127.0.0.1:${control.port}${path}`, {
+    method: body ? 'POST' : 'GET',
+    headers: { Authorization: `Bearer ${control.token}`, ...body && { 'Content-Type': 'application/json' } },
+    body: body && JSON.stringify(body),
+    signal: AbortSignal.timeout(20_000),
+  })
+  const data = Buffer.from(await response.arrayBuffer())
+  if (!response.ok) throw new Error(`${path}: ${response.status} ${data.toString().slice(0, 300)}`)
+  return response.headers.get('content-type')?.includes('json') ? JSON.parse(data.toString()) : data
+}
+
+/** A line of `GET /logs`: all that mods, the runtime and the agent logged, which Marrow writes into no file. */
+export const logLine = ({ level, mod_id, msg, trap_msg }) => `${['info', 'warn', 'error'][level] ?? level} ${mod_id}: ${msg}${trap_msg ? ` (${trap_msg})` : ''}`

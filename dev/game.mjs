@@ -19,8 +19,14 @@
 //                                                 BLOOD_HOME and LLVM_HOME are the folders of Blood and LLVM
 //   node dev/game.mjs marrow mod                  tests marrow/psychomode against Marrow's simulated host and builds it;
 //                                                 `up` puts it into the game's mods folder
-//   node dev/game.mjs marrow up [dry] [now]       builds Marrow and starts the game with it, hidden, in run/marrow/game; with
-//                                                 dry only says how. It refuses while Marrow can't hide its window
+//   node dev/game.mjs marrow up [dry] [now]       builds Marrow and starts the game with it, hidden, in run/marrow/game, and
+//                                                 a watchdog that ends it if it shows itself; with dry only says how. BLOOD_HOME
+//                                                 and LLVM_HOME may also stand in run/marrow/tools.json
+//   node dev/game.mjs marrow down                 ends that game, keeps its log in run/marrow/game/marrow.log
+//   node dev/game.mjs marrow state|log            what it says of itself, and all that was logged (marrow.Core.log too)
+//   node dev/game.mjs marrow shot <file.png>
+//   node dev/game.mjs marrow config <key> <value>   a setting that a mod reads with marrow.Core.cfg_get_str
+//   node dev/game.mjs marrow cmd <command>        a command as the server's operator, from the world's spawn
 //   node dev/game.mjs down                        stops it, and no other game
 //   node dev/game.mjs run <file.ts> [seconds]     runs a file as an agent would
 //   node dev/game.mjs script <name> [args] [seconds]   runs a saved script; args are JSON
@@ -53,7 +59,7 @@ const windows = process.platform === 'win32'
 const suites = join(root, 'run', 'suite'), more = join(suites, 'more')
 /** The game with Marrow has a folder and a place of its own, beside the Fabric game of this copy. */
 const marrowGame = join(run, 'marrow', 'game')
-const me = run.startsWith(suites) ? run : process.argv[2] === 'marrow' && process.argv[3] === 'up' ? marrowGame : root
+const me = run.startsWith(suites) ? run : process.argv[2] === 'marrow' && ['up', 'down'].includes(process.argv[3]) ? marrowGame : root
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
 async function call(name, args = {}) {
@@ -297,6 +303,7 @@ async function marrowUp(words) {
   if (worldless) throw new Error(worldless)
   if (games(dir).length) throw new Error(`a game with Marrow runs in ${dir} already, process ${games(dir).join(', ')}`)
   if (!await take('game', { now: words.includes('now') })) process.exit(3)
+  let dog
   try {
     mkdirSync(host, { recursive: true })
     // Copies, so that the next build does not find its own files held by the game.
@@ -310,23 +317,123 @@ async function marrowUp(words) {
     for (const n of ['java', 'jna', 'lwjgl', 'netty']) mkdirSync(join(dir, 'natives', n), { recursive: true })
     writeFileSync(list, args.map((a) => `"${a.replaceAll('\\', '\\\\')}"`).join('\n'))
     writeFileSync(said, '')
+    // What the last game left would be taken for this one's.
+    rmSync(join(dir, '.marrow', 'control.json'), { force: true })
+    dog = await startWatchdog(dir)
     const begun = Date.now()
     create(line, dir)
     while (Date.now() - begun < 300_000) {
       await wait(1000)
-      const log = readFileSync(said, 'utf8')
+      const log = readFileSync(said, 'utf8'), seen = marrow.watched(dir)
+      if (/KILLED|no game came/.test(seen) || !alive(dog)) throw new Error(`the watchdog ended it, or is gone:\n${seen}`)
+      if (/ game \d+ ended /.test(seen)) throw new Error(`it ended again:\n${log.slice(-1500)}`)
       if (/Game crashed|has crashed|---- Minecraft Crash|Exception in thread "main"|HostCoreAgent\.premain failed|^Error: /m.test(log)) {
         throw new Error(`it did not come up:\n${log.split('\n').filter((l) => /Marrow|ERROR|Exception/.test(l)).slice(0, 60).join('\n')}`)
       }
       if (/Using graphics backend (?!OpenGL)/.test(log)) throw new Error('it started without OpenGL and was stopped; try once more')
-      if (/Tester joined the game/.test(log)) return console.log(`up after ${Math.round((Date.now() - begun) / 1000)} s, process ${games(dir).join(', ')}`)
+      if (/Tester joined the game/.test(log)) {
+        console.log(`up after ${Math.round((Date.now() - begun) / 1000)} s, process ${games(dir).join(', ')}, watched by ${dog}`)
+        // The mod's first lines come with its first ticks.
+        await wait(2000)
+        const { entries } = await marrow.ask(dir, '/logs').catch((e) => ({ entries: [{ level: 1, mod_id: 'dev', msg: e.message }] }))
+        // A mod is there as mod_<its slot>; the runtime and the agent are only worth it when something is wrong.
+        for (const e of entries.filter((e) => e.level > 0 || !['runtime', 'agent'].includes(e.mod_id))) console.log(marrow.logLine(e))
+        return
+      }
     }
     throw new Error(`not up:\n${readFileSync(said, 'utf8').slice(-1500)}`)
   } catch (e) {
     for (const pid of games(dir)) process.kill(pid, 'SIGKILL')
+    // Or it would wait on, and write of that into the log of the next start.
+    if (dog && alive(dog)) process.kill(dog, 'SIGKILL')
     give('game')
     throw e
   }
+}
+
+/** Starts the watchdog of a game's folder and gives its process id, or throws: no game starts unwatched. */
+async function startWatchdog(dir) {
+  rmSync(join(dir, 'watchdog.log'), { force: true })
+  const quoted = marrow.watchdog(dir).map((a) => a.startsWith('-') ? a : `"${a}"`)
+  create(`powershell -WindowStyle Hidden ${quoted.join(' ')}`, dir)
+  for (let i = 0; i < 100; i++) {
+    const pid = marrow.watched(dir).match(/ watching .* as (\d+),/)?.[1]
+    if (pid && alive(+pid)) return +pid
+    await wait(300)
+  }
+  throw new Error('not started: the watchdog of the game does not run')
+}
+
+/** The game with Marrow of this folder, which the commands below talk to. */
+function marrowRuns() {
+  const pids = games(marrowGame)
+  if (!pids.length) throw new Error('no game with Marrow runs here; `node dev/game.mjs marrow up` starts one')
+  return pids
+}
+
+/** Asks the game to quit, then closes its window, which saves the world too, and kills it only if that fails. */
+async function marrowDown() {
+  const dir = marrowGame
+  const gone = async (seconds) => {
+    for (let i = 0; i < seconds && games(dir).length; i++) await wait(1000)
+    return !games(dir).length
+  }
+  if (games(dir).length) {
+    let how = 'quit'
+    await marrow.ask(dir, '/logs').then(({ entries }) => writeFileSync(join(dir, 'marrow.log'), entries.map((e) => `${marrow.logLine(e)}\n`).join(''))).catch((e) => console.log(`its log is lost: ${e.message}`))
+    // Marrow's host does not act on this yet; it is the way it names.
+    await marrow.ask(dir, '/act', { type: 'quit' }).catch(() => {})
+    if (!await gone(3)) {
+      how = 'closed'
+      for (const pid of games(dir)) execFileSync('powershell', [...marrow.watchdog(dir), '-Close', String(pid)], { windowsHide: true })
+      if (!await gone(30)) {
+        how = 'killed, as it did not end'
+        for (const pid of games(dir)) process.kill(pid, 'SIGKILL')
+        if (!await gone(10)) throw new Error(`process ${games(dir).join(', ')} does not end`)
+      }
+    }
+    console.log(`the game with Marrow is down: ${how}`)
+  } else console.log('no game with Marrow runs here')
+  give('game')
+}
+
+async function marrowState() {
+  marrowRuns()
+  console.log(JSON.stringify(await marrow.ask(marrowGame, '/state'), null, 1))
+}
+
+/** The log of the game that is up, or what `down` kept of the last one. */
+async function marrowLog() {
+  const kept = join(marrowGame, 'marrow.log')
+  if (games(marrowGame).length) for (const e of (await marrow.ask(marrowGame, '/logs')).entries) console.log(marrow.logLine(e))
+  else if (existsSync(kept)) console.log(readFileSync(kept, 'utf8').trimEnd())
+  else console.log('no game with Marrow runs here, and `down` has kept no log')
+}
+
+async function marrowShot([file]) {
+  if (!file) throw new Error('marrow shot <file.png>')
+  marrowRuns()
+  writeFileSync(file, await marrow.ask(marrowGame, '/screenshot'))
+}
+
+async function marrowConfig([key, ...value]) {
+  if (!key || !value.length) throw new Error('marrow config <key> <value>')
+  marrowRuns()
+  await marrow.ask(marrowGame, '/config', { key, value: value.join(' ') })
+}
+
+async function marrowCmd(words) {
+  if (!words.length) throw new Error('marrow cmd <command>')
+  marrowRuns()
+  const said = join(marrowGame, 'client.log'), from = statSync(said).size
+  const { next_seq } = await marrow.ask(marrowGame, '/logs')
+  const text = words.join(' ')
+  // With the slash it is run by the server itself, without one it would be said in the chat.
+  await marrow.ask(marrowGame, '/act', { type: 'cmd', text: text.startsWith('/') ? text : `/${text}` })
+  // The answer says only that it was taken; what the server replied is in the game's output.
+  await wait(1000)
+  for (const [, line] of readFileSync(said).subarray(from).toString().matchAll(/\[Server thread\/\w+\]: (?:\[Not Secure\] )?(?:System chat: )?([^\r\n]*)/g)) console.log(line)
+  for (const e of (await marrow.ask(marrowGame, `/logs?since=${next_seq}`)).entries) console.log(marrow.logLine(e))
 }
 
 /** Runs any other compiler, such as Blood's, in the one place there is for a build. */
@@ -849,7 +956,7 @@ async function test(words) {
 // The player's own game comes first.
 setPriority(constants.priority.PRIORITY_BELOW_NORMAL)
 const [what, ...rest] = process.argv.slice(2)
-const marrowCommands = { build: marrowBuild, mod: marrowMod, up: marrowUp }
+const marrowCommands = { build: marrowBuild, mod: marrowMod, up: marrowUp, down: marrowDown, state: marrowState, log: marrowLog, shot: marrowShot, config: marrowConfig, cmd: marrowCmd }
 const commands = {
   build: () => build(rest),
   marrow: () => {
@@ -875,7 +982,7 @@ const commands = {
   test: () => test(rest),
 }
 if (!commands[what]) {
-  console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 34).map((l) => l.slice(3)).join('\n'))
+  console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 40).map((l) => l.slice(3)).join('\n'))
   process.exit(what ? 1 : 0)
 }
 await commands[what]()
