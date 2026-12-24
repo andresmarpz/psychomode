@@ -11,8 +11,8 @@ before you use it on one that is not yours.
 2. Put the Psychomode jar and [Fabric API](https://modrinth.com/mod/fabric-api) in `.minecraft/mods`.
 3. Start the game and open a world.
 
-Nothing else is needed. If a message says that a key does two things, another mod uses it too: choose another key as in
-step 5.
+Nothing else is needed. A message says once which key opens the panel, `J` at first. If a message says that a key does
+two things, another mod uses it too: choose another key as in step 5.
 
 ## 2. Let it cut wood
 

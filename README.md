@@ -25,8 +25,8 @@ agents that write and run scripts. Crafting, enchanting, fishing, boats and glid
 
 Experimental, so stay near and look at what it does:
 
-- **Schematic builder**: finishes small builds such as a hut. The two bigger ones it was tried on, of 149 and 1085
-  blocks, were each left a few blocks short.
+- **Schematic builder**: finishes small builds such as a hut most times, and now and then ends a few blocks short. Of
+  the two bigger ones it was tried on, one of 149 blocks was left short, and one of 1085 had scaffolding left on it.
 - **Materials**, **Organise chests** and **Keeper** move your things between chests, and use every chest in the areas
   you mark. They passed their tests on small test bases, and have never run on a real one.
 - **Wake Agents**: tried with a stand-in for the model. No real model has yet answered an event.
@@ -68,9 +68,9 @@ the turning speed and the rest are in the panel under Settings.
 
 ## Scripts
 
-They are in `.minecraft/psychomode/scripts`; a file saved there appears in the panel. `api.d.ts` beside them documents
-every function, and editors such as VS Code use it for completion. When you start a script, type errors in it appear in
-its log; it runs all the same.
+They are in `.minecraft/psychomode/scripts`; a file saved there appears in the panel.
+[`api.d.ts`](src/main/resources/psychomode/api.d.ts) beside them documents every function, and editors such as VS Code
+use it for completion. When you start a script, type errors in it appear in its log; it runs all the same.
 
 ```ts
 // @name Potato farmer
@@ -145,6 +145,7 @@ The interfaces are in `dev.psychomode.plugin`. The mod works without Psychomode 
 ## Build
 
 Needs JDK 25 and Rust. `gradlew build` makes the jar in `build/libs`. With Node, `node dev/game.mjs up` starts a hidden
-game in a test world, and `node dev/game.mjs test` runs the live tests in it.
+game in a test world, and `node dev/game.mjs test` runs all live tests in games of its own.
+[How it works](docs/HOW-IT-WORKS.md) says where to begin for each change, and [AGENTS.md](AGENTS.md) has the rules.
 
 MIT licensed; the licences of the libraries inside are in `THIRD-PARTY.md`.
