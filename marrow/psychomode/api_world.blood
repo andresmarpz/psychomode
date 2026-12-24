@@ -11,6 +11,7 @@ pub fn world_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_h
         "world.__region" => .Some(box_of_blocks(args)),
         "world.ray" => .Some(ray(arg(args, 0u64), arg(args, 1u64), arg(args, 2u64))),
         "world.height" => .Some(height(arg(args, 0u64), arg(args, 1u64))),
+        "world.settled" => .Some(settled(mut c, arg(args, 0u64))),
         "world.loaded" => .Some(loaded(arg(args, 0u64))),
         "world.light" => .Some(light(arg(args, 0u64))),
         "world.entities" => .Some(entities(mut c, arg(args, 0u64))),
@@ -25,6 +26,7 @@ pub fn world_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_h
 }
 
 pub fn world_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
+    if j.name == "world.settled" { return settled_job(c, j.until) }
     let i: u64 = 0u64
     while i < c.finds.len() && c.finds[i].call != j.call { i += 1u64 }
     if i == c.finds.len() { return .Some(pm_host.Value.Undefined) }
@@ -46,7 +48,56 @@ fn find(mut c: Calls, what: pm_host.Value, options: pm_host.Value) -> pm_host.An
     c.finds.push(move started)
     wait(mut c, pm_host.Value.Null, c.tick)
 }
-pub fn world_tick(mut c: Calls) needs { Game } {}
+pub fn world_tick(mut c: Calls) needs { Game } {
+    if acting(c) { remember(mut c, "world.acted", num(c.tick.to_f64())) }
+}
+
+// ---------- settled ----------
+
+/// How long after the last thing done the server is taken to have answered.
+const ANSWER_TICKS: f64 = 40.0
+const SETTLED_TICKS: f64 = 200.0
+
+/// Whether something that goes to the server is under way: clicks, mining and the like, a menu. Walking is not.
+fn acting(c: Calls) -> bool {
+    if hands_busy(c) || c.moving.is_some() || c.trading.is_some() { return true }
+    for job in c.jobs {
+        if job.action && job.name != "player.goTo" { return true }
+    }
+    false
+}
+
+/// Whether the server has answered all that was done. Marrow passes on nothing that says so, so this is a guess from
+/// the time: nothing under way, and 40 ticks (2 s) since something was, or since a line was sent. A server that lags
+/// longer than that has not answered, and this says it has. With the numbers that the server confirms (asked of
+/// Marrow as `WorldRead.block_acks`) this is the one place to change.
+fn answered(c: Calls) -> bool {
+    if acting(c) { return false }
+    for key in ["world.acted", "player.talked"] {
+        if recall(c, key) is .Number(at) {
+            if c.tick.to_f64() - at < ANSWER_TICKS { return false }
+        }
+    }
+    true
+}
+
+fn settled(mut c: Calls, ticks: pm_host.Value) -> pm_host.Answer {
+    let wait_for: f64 = match ticks {
+        .Number(n) => n,
+        .Undefined | .Null => SETTLED_TICKS,
+        _ => return fails_with("TypeError", "world.settled takes a number of ticks"),
+    }
+    if answered(c) { return done(flag(true)) }
+    if !(wait_for >= 1.0) { return done(flag(false)) }
+    let until: u64 = c.tick + std.f64.min(wait_for, 1000000.0).to_i32().to_u32().to_u64()
+    wait(mut c, pm_host.Value.Null, until)
+}
+
+fn settled_job(c: Calls, until: u64) -> Option<pm_host.Value> {
+    if answered(c) { return .Some(pm_host.Value.Bool(true)) }
+    if c.tick >= until { return .Some(pm_host.Value.Bool(false)) }
+    .None
+}
 
 /// The block a position is in.
 fn cell(at: pm_host.Value) -> Option<(i32, i32, i32)> {

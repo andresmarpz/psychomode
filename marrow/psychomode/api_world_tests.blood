@@ -323,3 +323,19 @@ test "a dropped item tells what it is, and a named thing its name and uuid" {
     }
     marrow.sim_close(move sim)
 }
+
+test "settled is true at once with nothing done, and 40 ticks after the last line sent" {
+    let sim = small_world()
+    provide { marrow.SimHost(sim) } {
+        assert asked("world.settled", Vec.new<pm_host.Value>()) == "true"
+        let h = Host.new("")
+        remember(mut h.calls, "player.talked", num(100.0))
+        h.calls.tick = 139u64
+        h.calls.call = 1u64
+        h.calls.name = "world.settled".clone()
+        assert world_call(mut h.calls, "world.settled", Vec.new<pm_host.Value>().view_of()) is .Some(.Pending)
+        h.calls.tick = 140u64
+        assert world_call(mut h.calls, "world.settled", Vec.new<pm_host.Value>().view_of()) is .Some(.Done(_))
+    }
+    marrow.sim_close(move sim)
+}
