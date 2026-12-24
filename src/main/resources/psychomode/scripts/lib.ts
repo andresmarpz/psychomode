@@ -678,9 +678,13 @@ export async function clear(blocks: Pos[], reach?: (to: Pos[]) => Promise<unknow
   reach ??= (to) => player.goTo(to, { see: true, dig: [...left.values()], place: true }).catch(failed)
   /** What the last walk ended in front of. */
   let aim: Pos | undefined
+  /** What could not be taken, and the cell it stood in: not again from there. `world.sees` looks through glass. */
+  const refused = new Map<string, string>()
+  /** What it found no way to, until something else has come away. */
+  const hard = new Set<string>()
   for (let failures = 0, fewest = Infinity, idle = 0, rounds = 0; failures < 4 && idle < 8 && rounds < 60 + 4 * blocks.length; idle++, rounds++) {
     for (const [k, b] of left) if (world.is(b, FREE)) left.delete(k)
-    if (left.size < fewest) idle = 0
+    if (left.size < fewest) idle = failures = 0
     fewest = Math.min(fewest, left.size)
     if (!left.size) break
     const { block: at } = player.state()
@@ -700,14 +704,13 @@ export async function clear(blocks: Pos[], reach?: (to: Pos[]) => Promise<unknow
     // Not the foot of a pillar whose top is out of reach: that would be left in the air.
     const taken = new Set<string>()
     const near = close.filter((b) => {
+      if (refused.get(place(b)) === place(at)) return false
       const above = place({ ...b, y: b.y + 1 })
       if (!failures && left.has(above) && !taken.has(above)) return false
       return taken.add(place(b))
     })
     if (near.length) {
-      let some = false
-      for (const b of near) await player.mine(b).then((id) => { some = true; mined.add(id) }, failed)
-      if (!some) failures++
+      for (const b of near) await player.mine(b).then((id) => { mined.add(id) }, (error) => { failed(error); refused.set(place(b), place(at)) })
       continue
     }
     if (back.length > 1) {
@@ -724,10 +727,16 @@ export async function clear(blocks: Pos[], reach?: (to: Pos[]) => Promise<unknow
       } catch (error) { failed(error) }
     }
     const others = [...left.values()].filter((b) => !floats || !under(b))
-    const got: any = await (others.length ? reach(failures ? tops(others, 3).flat() : nearest(tops(others, 1), eye)) : aside(at, left).catch(failed))
+    const heaps = tops(others, 1).filter((heap) => !heap.some((b) => hard.has(place(b))))
+    const to = heaps.length ? nearest(heaps, eye) : tops(others, 3).flat()
+    const got: any = await (to.length ? reach(to) : aside(at, left).catch(failed))
     aim = got?.aim
-    if (!got) {
+    // Still at the same place, in front of what it can't take from there.
+    if (aim && refused.get(place(aim)) === place(player.state().block)) await aside(at, left).catch(failed)
+    if (!got && heaps.length) for (const b of to) hard.add(place(b))
+    else if (!got) {
       failures++
+      hard.clear()
       // What fell down may be what it takes to climb.
       await pickUp([...mined])
     }

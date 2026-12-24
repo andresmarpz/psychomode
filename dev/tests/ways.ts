@@ -93,6 +93,21 @@ for (const [name, bridge, pillar, blocks] of [
     return dirt.length === blocks && left === 0 && !still.length && player.state().health === 20 || [dirt.length, left, still.map((b) => `${b.x} ${b.y} ${b.z}`), player.state().health, player.pos()]
   })
 }
+// Seen from where it stands, but not to be taken from there.
+for (const [name, build, from] of [
+  ['goes round a window to what it sees through it', ['fill 202 101 197 202 103 203 glass', 'setblock 203 101 200 dirt'], '200.5 101 200.5'],
+  ['steps off the block that holds it up at its rim', ['fill 202 101 200 206 110 200 stone', 'setblock 201 110 200 dirt'], '200.85 111 200.5'],
+] as [string, string[], string][]) {
+  await arena({ dirt: 16, diamond_shovel: 1 })
+  command(...build, `tp @s ${from}`)
+  await settled()
+  await tick(10)
+  await check(name, async () => {
+    const dirt = await world.find('dirt', { range: 20, limit: 9 }), left = await clear(dirt), still = await world.find('dirt', { range: 20, limit: 9 })
+    return dirt.length === 1 && left === 0 && !still.length && hp() === 20 || [dirt.length, left, still.length, hp(), player.pos()]
+  })
+}
+
 // Pillars on all sides of a house, no two as high: one after the other, not layer by layer round and round.
 await arena({ dirt: 16, diamond_shovel: 1 })
 command('fill 196 101 196 204 106 204 stone', ...[[198, 195, 10], [205, 198, 3], [202, 205, 8], [195, 202, 4], [202, 195, 3], [205, 202, 9], [198, 205, 5], [195, 198, 7]].map(([x, z, n]) => `fill ${x} 101 ${z} ${x} ${100 + n} ${z} dirt`), 'tp @s 193.5 101 193.5')
