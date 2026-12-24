@@ -1,11 +1,15 @@
 # ux: the first ten minutes of a new player
 
-`bd26b17` repairs the panel, a script's page, the overlay, the settings and questions; its message lists what. Only `ui/`,
+`bf92697` repairs the panel, a script's page, the overlay, the settings and questions; its message lists what. Only `ui/`,
 the language file, `docs/FIRST-STEPS.md` and one check in `dev/tests/panel.ts` changed, no shared file.
 
-## Verified on `bd26b17`
+## Verified on `13dbbf2`
 
-- Build with the Java tests; the live tests `panel`, `takeover` and `bundled` at 1x, in one game, once.
+- Build with the Java tests; the live tests `panel` and `takeover` at 1x, once.
+- `bundled` at 1x, but for one check: "keeps a librarian who has the book" failed in both runs. The test waits 10 ticks
+  after it summons the villager, the server stood still for 1.2 s just then, and the script looked a second before the
+  villager was there. It should wait until the villager is seen. All of `bundled` passed with the same screens on
+  `bd26b17`, before the rebase.
 - Every screen seen in the real jar with only Fabric API, at 1280 x 720 with GUI scale 2, 854 x 480, and 1280 x 960 with
   scale 4. The panel without an engine was seen with a made-up reason.
 - The guide's steps with Gather (run from the panel, taken over, given back, stopped) and the script Hello.
