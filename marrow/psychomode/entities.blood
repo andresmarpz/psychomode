@@ -1,5 +1,5 @@
 // `world.entities` and `world.entity`, from what Marrow tells of one. It tells no uuid (but a player's), custom name,
-// held item or whether it is hostile, so those fields are not there, and asking by `hostile` fails.
+// or held item, so those fields are not there.
 namespace psychomode
 
 /// The most entities looked at in one call.
@@ -91,6 +91,7 @@ fn entity_value(t: TypeNames, players: Vec<u32>, id: u64, e: marrow.EntityInfo, 
     put(mut out, "height", num(e.bb_max.y - e.bb_min.y))
     put(mut out, "distance", num(far(e.pos, me)))
     put(mut out, "motion", xyz(e.vel.x, e.vel.y, e.vel.z))
+    put(mut out, "hostile", flag((e.flags & marrow.ENTITY_FLAG_HOSTILE) != 0u32))
     // 0 is what is not alive: an item, a boat.
     if e.health > 0.0f32 { put(mut out, "health", num(e.health.to_f64())) }
     if is_player {
@@ -103,16 +104,38 @@ fn entity_value(t: TypeNames, players: Vec<u32>, id: u64, e: marrow.EntityInfo, 
     record(move out)
 }
 
+/// Whether nothing is between the eyes and some point of an entity.
+pub fn entity_in_sight(dim: i32, e: marrow.EntityInfo) -> bool needs { marrow.WorldRead } {
+    let .Some(eye) = eyes() else { return false }
+    let ups: [f64; 5] = [0.6, 0.85, 0.35, 0.95, 0.1]
+    let sides: [f64; 3] = [0.0, 0.35, -0.35]
+    // Across the line of sight.
+    let ax: f64 = eye.2 - e.pos.z
+    let az: f64 = e.pos.x - eye.0
+    let length: f64 = std.f64.sqrt(ax * ax + az * az)
+    let wide: f64 = e.bb_max.x - e.bb_min.x
+    for u in 0u64..5u64 {
+        for s in 0u64..3u64 {
+            let off: f64 = if length > 0.0 { sides[s] * wide / length } else { 0.0 }
+            let at: (f64, f64, f64) = (e.pos.x + ax * off, e.bb_min.y + (e.bb_max.y - e.bb_min.y) * ups[u], e.pos.z + az * off)
+            if cast(dim, eye, at, false, false) is .Clear { return true }
+        }
+    }
+    false
+}
+
 /// What `world.entities` was asked for.
-struct Sought {
+struct EntityWish {
     range: f64 = 32.0
     limit: f64 = 64.0
     /// Ids or patterns; none means all.
     types: Vec<str>
+    hostile: bool = false
+    visible: bool = false
 }
 
-fn sought(options: pm_host.Value) -> Result<Sought, pm_host.Answer> {
-    let w = Sought { range: DEFAULT_RANGE, limit: DEFAULT_LIMIT, types: Vec.new<str>() }
+fn entity_wish(options: pm_host.Value) -> Result<EntityWish, pm_host.Answer> {
+    let w = EntityWish { range: DEFAULT_RANGE, limit: DEFAULT_LIMIT, types: Vec.new<str>() }
     match options {
         .Undefined => {}
         .Null => {}
@@ -139,14 +162,8 @@ fn sought(options: pm_host.Value) -> Result<Sought, pm_host.Answer> {
                         _ => return .Err(fails_with("TypeError", "world.entities: type is a name or a list of names")),
                     }
                 } else if f.key == "hostile" || f.key == "visible" {
-                    if f.value is .Bool(b) && b {
-                        let why: str = if f.key == "hostile" {
-                            "world.entities: Marrow does not tell which entities are hostile"
-                        } else {
-                            "world.entities: `visible` is not in the Marrow version of Psychomode yet"
-                        }
-                        return .Err(fails_with("NotThere", why))
-                    }
+                    let yes: bool = f.value is .Bool(b) && b
+                    if f.key == "hostile" { w.hostile = yes } else { w.visible = yes }
                 } else {
                     return .Err(fails_with("TypeError", "world.entities: there is no option \"${f.key}\", only type, range, hostile, visible, limit"))
                 }
@@ -158,7 +175,7 @@ fn sought(options: pm_host.Value) -> Result<Sought, pm_host.Answer> {
 }
 
 pub fn entities(mut c: Calls, options: pm_host.Value) -> pm_host.Answer needs { marrow.Core, marrow.WorldRead } {
-    let asked = match sought(options) {
+    let asked = match entity_wish(options) {
         .Ok(w) => w,
         .Err(no) => return no,
     }
@@ -188,6 +205,7 @@ pub fn entities(mut c: Calls, options: pm_host.Value) -> pm_host.Answer needs { 
         if d > r { continue }
         // The player is no entity of their own list.
         if e.type_hash == own_name && d < 0.001 { continue }
+        if asked.hostile && (e.flags & marrow.ENTITY_FLAG_HOSTILE) == 0u32 { continue }
         if asked.types.len() > 0u64 {
             let any: bool = false
             for pattern in asked.types {
@@ -215,11 +233,20 @@ pub fn entities(mut c: Calls, options: pm_host.Value) -> pm_host.Answer needs { 
         }
         if best == dists.len() { break }
         dists[best] = -1.0
+        if asked.visible && !entity_in_sight(dim, infos[best]) { continue }
         out.push(entity_value(c.types, players, ids[best], infos[best], me))
     }
     done(pm_host.Value.List(move out))
 }
 
+/// The `Entity` the player rides, or null.
+pub fn ridden(mut c: Calls, id: ai.EntityId, me: marrow.Vec3d) -> pm_host.Value needs { marrow.Core, marrow.WorldRead } {
+    if id.bits == ai.ENTITY_NULL.bits { return pm_host.Value.Null }
+    let .Some(e) = marrow.WorldRead.entity_get(id) else { return pm_host.Value.Null }
+    load_types(mut c)
+    let players: Vec<u32> = player_ids()
+    entity_value(c.types, players, id.bits, e, me)
+}
 /// `world.entity`: the one of an `Entity` or its id, or null when it is gone.
 pub fn entity(mut c: Calls, which: pm_host.Value) -> pm_host.Answer needs { marrow.Core, marrow.WorldRead } {
     let given: pm_host.Value = if which is .Map(_) { get(which, "id") } else { which.clone() }

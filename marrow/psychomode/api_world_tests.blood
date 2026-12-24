@@ -95,8 +95,6 @@ test "what Marrow does not tell fails and says why" {
         assert asked("world.biome", only(spot(0.0, 64.0, 0.0))) == "NotThere: world.biome: Marrow gives no names of biomes"
         assert asked("world.players", Vec.new<pm_host.Value>())
             == "NotThere: world.players: Marrow knows only the players that are loaded"
-        assert asked("world.entities", option("hostile", flag(true)))
-            == "NotThere: world.entities: Marrow does not tell which entities are hostile"
         assert asked("world.entities", option("radius", num(3.0)))
             == "TypeError: world.entities: there is no option \"radius\", only type, range, hostile, visible, limit"
     }
@@ -158,7 +156,7 @@ test "a uuid is written as the game writes it" {
 
 /// Logs that lie along x, y and z, and stone, under the numbers a game might give them.
 priv fn some_blocks(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) needs { marrow.WorldWrite } {
-    let _ = marrow.sim_register_block_state(sim, 1u32, "minecraft:stone", true, 0u32, 2.0f32, [0.0f32; 6])
+    let _ = marrow.sim_register_block_state(sim, 1u32, "minecraft:stone", true, 0u32, 2.0f32, [0.0f32, 0.0, 0.0, 1.0, 1.0, 1.0])
     let _ = marrow.sim_register_block_state(sim, 10u32, "minecraft:oak_log[axis=x]", true, 0u32, 2.0f32, [0.0f32; 6])
     let _ = marrow.sim_register_block_state(sim, 11u32, "minecraft:oak_log[axis=y]", true, 0u32, 2.0f32, [0.0f32; 6])
     let _ = marrow.sim_register_block_state(sim, 12u32, "minecraft:oak_log[axis=z]", true, 0u32, 2.0f32, [0.0f32; 6])
@@ -245,6 +243,64 @@ test "a region is the states of a box, with void_air where nothing is loaded" {
         let box: str = asked("world.__region", move args)
         assert has(box, "min:{x:14,y:64,z:0},size:{x:3,y:1,z:1}")
         assert has(box, "palette:[\"air\",\"oak_log[axis=y]\",\"void_air\"]")
+    }
+    marrow.sim_close(move sim)
+}
+
+test "a ray gives the block, its face and the point, and passes cave air" {
+    let sim = small_world()
+    provide { marrow.SimHost(sim) } {
+        some_blocks(sim)
+        let _ = marrow.sim_register_block_state(sim, 0u32, "minecraft:air", false, 0u32, 0.0f32, [0.0f32; 6])
+        let _ = marrow.sim_register_block_state(sim, 20u32, "minecraft:cave_air", false, 0u32, 0.0f32, [0.0f32; 6])
+        put_state(2, 65, 0, 20u32)
+        put_state(5, 65, 0, 1u32)
+        let hit: str = asked("world.ray", pair(spot(0.5, 65.5, 0.5), spot(9.5, 65.5, 0.5)))
+        assert has(hit, "x:5,y:65,z:0,block:\"stone\"")
+        assert has(hit, "face:\"west\",point:{x:5,y:65.5,z:0.5}")
+        assert asked("world.ray", pair(spot(0.5, 65.5, 0.5), spot(4.5, 65.5, 0.5))) == "null"
+        assert asked("world.ray", pair(spot(0.5, 65.5, 0.5), spot(40.5, 65.5, 0.5))) != "null"
+    }
+    marrow.sim_close(move sim)
+}
+
+test "height is just above the highest block that stands in the way" {
+    let sim = small_world()
+    provide { marrow.SimHost(sim) } {
+        some_blocks(sim)
+        let _ = marrow.sim_register_block_state(sim, 0u32, "minecraft:air", false, 0u32, 0.0f32, [0.0f32; 6])
+        put_state(1, 70, 0, 1u32)
+        assert asked("world.height", pair(num(1.5), num(0.5))) == "71"
+        assert asked("world.height", pair(num(900.0), num(900.0))) == "NotLoaded: that column is in no loaded chunk"
+    }
+    marrow.sim_close(move sim)
+}
+
+test "hostile entities can be asked for alone" {
+    let sim = small_world()
+    provide { marrow.SimHost(sim) } {
+        let _ = spawn(sim, 7u32, "pig", 9.5)
+        assert asked("world.entities", option("hostile", flag(true))) == "[]"
+        assert has(asked("world.entities", Vec.new<pm_host.Value>()), "hostile:false")
+    }
+    marrow.sim_close(move sim)
+}
+
+test "the state has a yaw within half a turn and names what it can" {
+    let sim = small_world()
+    let vitals = marrow.player_vitals_empty()
+    vitals.health = 20.0f32
+    vitals.vx = 3.0
+    vitals.vz = 4.0
+    vitals.game_mode = marrow.GAME_MODE_CREATIVE
+    marrow.sim_set_player_vitals(sim, marrow.LOCAL_PLAYER_ID, .Some(vitals))
+    provide { marrow.SimHost(sim) } {
+        let state: str = asked("player.state", Vec.new<pm_host.Value>())
+        assert has(state, "speed:5,motion:{x:3,y:0,z:4}")
+        assert has(state, "mode:\"creative\"")
+        assert has(state, "held:null,offhand:null")
+        assert has(state, "effects:[],riding:null")
+        assert has(state, "at:{x:0,y:64,z:0}")
     }
     marrow.sim_close(move sim)
 }

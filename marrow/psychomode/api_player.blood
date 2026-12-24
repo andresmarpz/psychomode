@@ -10,7 +10,7 @@ pub fn player_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_
 {
     match name {
         "player.pos" => .Some(at_feet(|pos, v| -> pm_host.Answer { done(point(pos.0, pos.1, pos.2)) })),
-        "player.state" => .Some(state(expected_slot(c), c.paused)),
+        "player.state" => .Some(state(mut c)),
         "player.hold" => .Some(hold_call(mut c, arg(args, 0u64))),
         "player.chat" => .Some(say(mut c, arg(args, 0u64), "")),
         "player.command" => .Some(say(mut c, arg(args, 0u64), "/")),
@@ -81,40 +81,136 @@ fn at_feet(then: ((f64, f64, f64), Option<marrow.PlayerVitals>) -> pm_host.Answe
     then((eyes.x, eyes.y - if sneaking { EYES_SNEAKING } else { EYES }, eyes.z), v)
 }
 
-/// What `player_vitals` and the view give; the other fields of `api.d.ts` are not there yet.
-fn state(slot: u64, paused: bool) -> pm_host.Answer needs { marrow.Input, marrow.WorldRead } {
-    let (yaw, pitch): (f32, f32) = marrow.Input.view_angles()
-    at_feet(|pos, vitals| -> pm_host.Answer {
-        let .Some(v) = vitals else { return fails_with("NoWorld", "the game has not told of the player yet") }
-        let out = object()
-        put(mut out, "x", num(pos.0))
-        put(mut out, "y", num(pos.1))
-        put(mut out, "z", num(pos.2))
-        put(mut out, "at", point(std.f64.floor(pos.0), std.f64.floor(pos.1), std.f64.floor(pos.2)))
-        put(mut out, "yaw", num(yaw.to_f64()))
-        put(mut out, "pitch", num(pitch.to_f64()))
-        put(mut out, "health", num(v.health.to_f64()))
-        put(mut out, "maxHealth", num(v.max_health.to_f64()))
-        put(mut out, "food", num(v.food.to_f64()))
-        put(mut out, "air", num(v.air.to_f64()))
-        put(mut out, "armor", num(v.armor.to_f64()))
-        put(mut out, "slot", num(slot.to_f64()))
-        put(mut out, "onGround", flag((v.flags & marrow.PLAYER_FLAG_ON_GROUND) != 0u32))
-        put(mut out, "inWater", flag((v.flags & marrow.PLAYER_FLAG_IN_WATER) != 0u32))
-        put(mut out, "inLava", flag((v.flags & marrow.PLAYER_FLAG_IN_LAVA) != 0u32))
-        put(mut out, "sneaking", flag((v.flags & marrow.PLAYER_FLAG_SNEAKING) != 0u32))
-        put(mut out, "sprinting", flag((v.flags & marrow.PLAYER_FLAG_SPRINTING) != 0u32))
-        put(mut out, "flying", flag((v.flags & marrow.PLAYER_FLAG_FLYING) != 0u32))
-        put(mut out, "sleeping", flag((v.flags & marrow.PLAYER_FLAG_SLEEPING) != 0u32))
-        put(mut out, "dead", flag((v.flags & marrow.PLAYER_FLAG_DEAD) != 0u32))
-        put(mut out, "paused", flag(paused))
-        put(mut out, "dimension", text(here()))
-        let motion = point(v.vx, v.vy, v.vz)
-        put(mut out, "motion", move motion)
-        done(record(move out))
-    })
+/// Degrees from -180 up to 180, as the Java version gives the view; Marrow counts on around the circle.
+fn wrapped(degrees: f64) -> f64 {
+    let turns: f64 = std.f64.floor((degrees + 180.0) / 360.0)
+    degrees - turns * 360.0
 }
 
+/// The effects of the game, for their names: Marrow gives the hash of an id.
+const EFFECTS: str = "speed slowness haste mining_fatigue strength instant_health instant_damage jump_boost nausea regeneration resistance fire_resistance water_breathing invisibility blindness night_vision hunger weakness poison wither health_boost absorption saturation glowing levitation luck unluck slow_falling conduit_power dolphins_grace bad_omen hero_of_the_village darkness trial_omen raid_omen wind_charged weaving oozing infested breath_of_the_nautilus"
+const MOST_EFFECTS: u64 = 64u64
+const OFFHAND_SLOT: u64 = 40u64
+const CHEST_SLOT: u64 = 38u64
+
+fn effects() -> pm_host.Value needs { marrow.WorldRead } {
+    let found: Vec<marrow.ActiveEffect> = Vec.filled<marrow.ActiveEffect>(MOST_EFFECTS, marrow.active_effect_empty())
+    let n: u32 = marrow.WorldRead.player_effects(marrow.LOCAL_PLAYER_ID, mut found.view_of_mut())
+    let names: Vec<str> = std.text.split(EFFECTS, " ")
+    let out: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    for i in 0u64..n.to_u64() {
+        let e: marrow.ActiveEffect = found[i]
+        let id: str = "unknown"
+        for name in names {
+            if id_hash(name) == e.effect_hash { id = name.clone() }
+        }
+        let m = object()
+        put(mut m, "id", text(id))
+        put(mut m, "level", num((e.amplifier + 1u32).to_f64()))
+        put(mut m, "ticks", num(e.duration_ticks.to_f64()))
+        out.push(record(move m))
+    }
+    pm_host.Value.List(move out)
+}
+
+/// The item in a slot, or null.
+fn slot_item(mut c: Calls, slot: u64) -> pm_host.Value needs { Game } fails { Wrong } {
+    let found: pm_host.Value = slots(mut c, slot, slot + 1u64)?
+    if found is .List(items) {
+        if items.len() > 0u64 { return items[0u64].clone() }
+    }
+    pm_host.Value.Null
+}
+
+/// The player among the entities, which tells of what `player_vitals` does not.
+fn own_entity(at: (f64, f64, f64)) -> Option<marrow.EntityInfo> needs { marrow.WorldRead } {
+    let found: Vec<ai.EntityId> = Vec.filled<ai.EntityId>(64u64, ai.EntityId { bits: 0u64 })
+    let n: u64 = marrow.WorldRead.entity_query_box(
+        marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID),
+        marrow.Vec3d { x: at.0 - 0.5, y: at.1 - 0.5, z: at.2 - 0.5 },
+        marrow.Vec3d { x: at.0 + 0.5, y: at.1 + 0.5, z: at.2 + 0.5 },
+        mut found[0u64..64u64],
+    ).to_u64()
+    for i in 0u64..std.num.min(n, 64u64) {
+        let .Some(e) = marrow.WorldRead.entity_get(found[i]) else { continue }
+        let dx: f64 = e.pos.x - at.0
+        let dy: f64 = e.pos.y - at.1
+        let dz: f64 = e.pos.z - at.2
+        if e.type_hash == id_hash("player") && dx * dx + dy * dy + dz * dz < 0.000001 { return .Some(e) }
+    }
+    .None
+}
+
+fn mode_name(mode: u8) -> Option<str> {
+    if mode == marrow.GAME_MODE_SURVIVAL { return .Some("survival".clone()) }
+    if mode == marrow.GAME_MODE_CREATIVE { return .Some("creative".clone()) }
+    if mode == marrow.GAME_MODE_ADVENTURE { return .Some("adventure".clone()) }
+    if mode == marrow.GAME_MODE_SPECTATOR { return .Some("spectator".clone()) }
+    .None
+}
+
+/// `player.state` of `api.d.ts`. What is left out is listed in docs/MARROW-GAPS.md.
+fn state(mut c: Calls) -> pm_host.Answer needs { Game } {
+    let .Some(v) = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) else {
+        return fails_with("NoWorld", "the game has not told of the player yet")
+    }
+    let .Some(feet) = own_feet() else { return fails_with("NoWorld", "there is no world") }
+    let pos: (f64, f64, f64) = (feet.x, feet.y, feet.z)
+    if marrow.WorldRead.player_pose(marrow.LOCAL_PLAYER_ID) is .None && (v.flags & marrow.PLAYER_FLAG_SNEAKING) != 0u32 {
+        pos = (pos.0, pos.1 + EYES - EYES_SNEAKING, pos.2)
+    }
+    let (yaw, pitch): (f32, f32) = marrow.Input.view_angles()
+    let self_seen: Option<marrow.EntityInfo> = own_entity(pos)
+    let out = object()
+    put(mut out, "x", num(pos.0))
+    put(mut out, "y", num(pos.1))
+    put(mut out, "z", num(pos.2))
+    // On a slab or a path the block above, as for the Java version.
+    put(mut out, "at", point(std.f64.floor(pos.0), std.f64.floor(pos.1 + 0.5), std.f64.floor(pos.2)))
+    put(mut out, "yaw", num(wrapped(yaw.to_f64())))
+    put(mut out, "pitch", num(pitch.to_f64()))
+    put(mut out, "speed", num(std.f64.sqrt(v.vx * v.vx + v.vy * v.vy + v.vz * v.vz)))
+    put(mut out, "motion", point(v.vx, v.vy, v.vz))
+    put(mut out, "health", num(v.health.to_f64()))
+    put(mut out, "maxHealth", num(v.max_health.to_f64()))
+    put(mut out, "food", num(v.food.to_f64()))
+    put(mut out, "air", num(v.air.to_f64()))
+    put(mut out, "armor", num(v.armor.to_f64()))
+    let (level, _, _): (i32, f32, i32) = marrow.WorldRead.player_xp(marrow.LOCAL_PLAYER_ID)
+    put(mut out, "level", num(level.to_f64()))
+    put(mut out, "onGround", flag((v.flags & marrow.PLAYER_FLAG_ON_GROUND) != 0u32))
+    put(mut out, "inWater", flag((v.flags & marrow.PLAYER_FLAG_IN_WATER) != 0u32))
+    put(mut out, "inLava", flag((v.flags & marrow.PLAYER_FLAG_IN_LAVA) != 0u32))
+    put(mut out, "sneaking", flag((v.flags & marrow.PLAYER_FLAG_SNEAKING) != 0u32))
+    put(mut out, "sprinting", flag((v.flags & marrow.PLAYER_FLAG_SPRINTING) != 0u32))
+    put(mut out, "flying", flag((v.flags & marrow.PLAYER_FLAG_FLYING) != 0u32))
+    put(mut out, "sleeping", flag((v.flags & marrow.PLAYER_FLAG_SLEEPING) != 0u32))
+    put(mut out, "dead", flag((v.flags & marrow.PLAYER_FLAG_DEAD) != 0u32))
+    put(mut out, "paused", flag(c.paused))
+    put(mut out, "dimension", text(here()))
+    let slot: u64 = expected_slot(c)
+    put(mut out, "slot", num(slot.to_f64()))
+    let in_hand: pm_host.Value = try { slot_item(mut c, slot)? } catch { Wrong { name, message } => return fails_with(name, message), }
+    put(mut out, "held", move in_hand)
+    let in_other: pm_host.Value = try { slot_item(mut c, OFFHAND_SLOT)? } catch { Wrong { name, message } => return fails_with(name, message), }
+    put(mut out, "offhand", move in_other)
+    if mode_name(v.game_mode) is .Some(mode) { put(mut out, "mode", text(mode)) }
+    let name: str = marrow.WorldRead.player_name(marrow.LOCAL_PLAYER_ID)
+    if name != "" { put(mut out, "name", text(name)) }
+    put(mut out, "effects", effects())
+    put(mut out, "riding", ridden(mut c, v.vehicle, feet))
+    if self_seen is .Some(e) {
+        put(mut out, "onFire", flag((e.flags & marrow.ENTITY_FLAG_ON_FIRE) != 0u32))
+        // Marrow has no flag for gliding. A body 0.6 high in the air, which neither swims nor sleeps, under an elytra,
+        // is one that glides.
+        let low: bool = e.bb_max.y - e.bb_min.y < 0.7
+        let other: u32 = marrow.PLAYER_FLAG_ON_GROUND | marrow.PLAYER_FLAG_IN_WATER | marrow.PLAYER_FLAG_SWIMMING
+            | marrow.PLAYER_FLAG_SLEEPING | marrow.PLAYER_FLAG_DEAD
+        let winged: bool = held(CHEST_SLOT).hash == id_hash("elytra")
+        put(mut out, "gliding", flag(low && winged && (v.flags & other) == 0u32))
+    }
+    done(record(move out))
+}
 /// A chat line, or with `lead` "/" a command.
 fn say(mut c: Calls, what: pm_host.Value, lead: str) -> pm_host.Answer needs { marrow.Ui } {
     let .Text(given) = what else { return fails_with("TypeError", "${c.name} takes a text") }

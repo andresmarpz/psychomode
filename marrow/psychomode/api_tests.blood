@@ -213,3 +213,10 @@ test "ui.hud shows the title, its subtitle and the text above the hotbar for as 
     assert hud_at(sim, mut h, 111u64) == "{title:\"next\",subtitle:null,actionbar:null,bosses:[],sidebar:null}"
     marrow.sim_close(move sim)
 }
+
+test "a yaw that counts on around the circle is brought within half a turn" {
+    assert wrapped(-356.0) == 4.0
+    assert wrapped(190.0) == -170.0
+    assert wrapped(180.0) == -180.0
+    assert wrapped(12.5) == 12.5
+}

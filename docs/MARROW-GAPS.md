@@ -5,6 +5,15 @@ Marrow at `ad37ec95`, read from its source, nothing run. It is about a client mo
 Merged since the last version of this file: player vitals and effects (#207), inventory writes (#205), closing a
 vanilla container (#209). Those groups are gone. In review: the key actions (#221) and the entity read (#227).
 
+## Fields of `player.state()` without a source
+
+At the pinned Marrow these fields of `api.d.ts` are not in the object at all, so a script reads `undefined`:
+
+- `using`: nothing tells whether the player is using an item.
+- `fishing`: the float can be found among the entities, but neither whose it is nor whether a fish bites.
+- `attack`: the charge of the weapon is not told.
+- `gliding`, `onFire`: absent while the player is not among the mirrored entities. There is no flag for gliding:
+  it is worked out from a body 0.6 high in the air under an elytra.
 ## Smallest upstream changes still missing
 
 "Tests" is a lower bound: the largest "Tests" number among the rows of the table that the change unblocks, out of 25.

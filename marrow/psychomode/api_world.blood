@@ -9,6 +9,8 @@ pub fn world_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_h
         "world.is" => .Some(is_block(arg(args, 0u64), arg(args, 1u64))),
         "world.find" => .Some(find(mut c, arg(args, 0u64), arg(args, 1u64))),
         "world.__region" => .Some(box_of_blocks(args)),
+        "world.ray" => .Some(ray(arg(args, 0u64), arg(args, 1u64), arg(args, 2u64))),
+        "world.height" => .Some(height(arg(args, 0u64), arg(args, 1u64))),
         "world.loaded" => .Some(loaded(arg(args, 0u64))),
         "world.light" => .Some(light(arg(args, 0u64))),
         "world.entities" => .Some(entities(mut c, arg(args, 0u64))),
@@ -122,6 +124,118 @@ fn is_block(at: pm_host.Value, wanted: pm_host.Value) -> pm_host.Answer needs { 
     let .Some(state) = state_text(state_at(own_dim(), bx, by, bz)) else { return done(flag(false)) }
     done(flag(is_sought(wish, state)))
 }
+// ---------- ray and height ----------
+
+/// The longest line `ray` takes, in blocks.
+const MOST_LINE: f64 = 512.0
+
+fn is_nothing(state: str) -> bool {
+    let id: str = block_id(state)
+    id == "air" || id == "cave_air" || id == "void_air" || id == "structure_void"
+}
+
+/// How far along the line it leaves the cube it is in: 0 at `from`, 1 at `to`.
+fn leaves(from: (f64, f64, f64), way: (f64, f64, f64), x: i32, y: i32, z: i32) -> f64 {
+    let out: f64 = 2.0
+    let o: [f64; 3] = [from.0, from.1, from.2]
+    let d: [f64; 3] = [way.0, way.1, way.2]
+    let low: [f64; 3] = [x.to_f64(), y.to_f64(), z.to_f64()]
+    for i in 0u64..3u64 {
+        if std.f64.abs(d[i]) < 0.000000000001 { continue }
+        let wall: f64 = if d[i] > 0.0 { low[i] + 1.0 } else { low[i] }
+        out = std.f64.min(out, (wall - o[i]) / d[i])
+    }
+    out
+}
+
+fn ray(from: pm_host.Value, to: pm_host.Value, options: pm_host.Value) -> pm_host.Answer needs { marrow.WorldRead } {
+    let .Some(a) = position(from) else { return fails_with("TypeError", "world.ray takes two positions") }
+    let .Some(b) = position(to) else { return fails_with("TypeError", "world.ray takes two positions") }
+    let fluids: bool = false
+    match options {
+        .Undefined | .Null => {}
+        .Map(fields) => {
+            for f in fields {
+                if f.key != "fluids" {
+                    return fails_with("TypeError", "world.ray: there is no option \"${f.key}\", only fluids")
+                }
+                fluids = f.value is .Bool(yes) && yes
+            }
+        }
+        _ => return fails_with("TypeError", "world.ray takes an object of options"),
+    }
+    let dx: f64 = b.0 - a.0
+    let dy: f64 = b.1 - a.1
+    let dz: f64 = b.2 - a.2
+    if !(std.f64.sqrt(dx * dx + dy * dy + dz * dz) <= MOST_LINE) {
+        return fails_with("RangeError", "world.ray: at most 512 blocks")
+    }
+    let dim: i32 = own_dim()
+    let way: (f64, f64, f64) = (dx, dy, dz)
+    let start: (f64, f64, f64) = a
+    // The cast stops at cave air too, so it is taken up again behind such a cell.
+    for _ in 0i32..2048i32 {
+        match cast(dim, start, b, false, fluids) {
+            .Clear => return done(pm_host.Value.Null),
+            .Unloaded => return fails_with("NotLoaded", "world.ray: the line leads into chunks that are not loaded"),
+            .Hit(h) => {
+                let .Some(name) = state_text(h.state) else {
+                    return fails_with("Error", "world.ray: the game has no name for that block")
+                }
+                if is_nothing(name) {
+                    let along: f64 = leaves(a, way, h.x, h.y, h.z) + 0.0000001
+                    if along >= 1.0 { return done(pm_host.Value.Null) }
+                    start = (a.0 + dx * along, a.1 + dy * along, a.2 + dz * along)
+                    continue
+                }
+                let out = object()
+                put_block(mut out, h.x, h.y, h.z, name)
+                put(mut out, "face", text(h.face))
+                let point = object()
+                put(mut point, "x", num(h.px))
+                put(mut point, "y", num(h.py))
+                put(mut point, "z", num(h.pz))
+                put(mut out, "point", record(move point))
+                return done(record(move out))
+            }
+        }
+    }
+    done(pm_host.Value.Null)
+}
+
+/// Every cell a world of any height may have.
+const DEEPEST: i32 = -2032
+const COLUMN: u32 = 4064u32
+
+/// Just above the highest block that stands in the way, or water or lava; the bottom of the world if there is none.
+fn height(at_x: pm_host.Value, at_z: pm_host.Value) -> pm_host.Answer needs { marrow.WorldRead } {
+    let .Number(x) = at_x else { return fails_with("TypeError", "world.height takes x and z") }
+    let .Number(z) = at_z else { return fails_with("TypeError", "world.height takes x and z") }
+    if !(std.f64.abs(x) < WORLD_END && std.f64.abs(z) < WORLD_END) {
+        return fails_with("RangeError", "world.height: that is outside of the world")
+    }
+    let bx: i32 = std.f64.floor(x).to_i32()
+    let bz: i32 = std.f64.floor(z).to_i32()
+    if !is_there(bx, bz) { return fails_with("NotLoaded", "that column is in no loaded chunk") }
+    let cells: Vec<u32> = Vec.filled<u32>(COLUMN.to_u64(), marrow.BLOCK_UNLOADED)
+    let _ = marrow.WorldRead.get_blocks(own_dim(), bx, DEEPEST, bz, 1u32, COLUMN, 1u32, mut cells.view_of_mut())
+    let bottom: i32 = 0i32
+    let i: u64 = COLUMN.to_u64()
+    while i > 0u64 {
+        i -= 1u64
+        let state: u32 = cells[i]
+        if state == marrow.BLOCK_UNLOADED { continue }
+        let y: i32 = DEEPEST + i.to_u32().to_i32()
+        bottom = y
+        if state == 0u32 { continue }
+        let f: marrow.BlockFacts = facts_of(state)
+        if f.box_count > 0u32 || (f.flags & (marrow.BLOCK_FLUID_WATER | marrow.BLOCK_FLUID_LAVA)) != 0u32 {
+            return done(num((y + 1i32).to_f64()))
+        }
+    }
+    done(num(bottom.to_f64()))
+}
+
 // ---------- region ----------
 
 /// The most blocks copied at once by `region`.
