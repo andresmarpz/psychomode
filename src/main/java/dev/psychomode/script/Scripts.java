@@ -314,7 +314,7 @@ public final class Scripts implements Engine.Host {
 			Psychomode.LOG.warn("[{}] {}", run.name, run.error);
 			if (run.agents) Wake.failed(run);
 			// Whoever ran code that is in no file, or called a script, gets the error themselves.
-			if (run.parent == null && find(run.script) != null) Psychomode.toast(run.name, run.error.lines().findFirst().orElse("failed"));
+			if (run.parent == null && find(run.script) != null) Psychomode.toast(run.name, run.failure().getMessage());
 		}
 		ended(run);
 	}
