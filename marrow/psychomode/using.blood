@@ -23,14 +23,20 @@ priv fn on_something_that_opens(me: Stance) -> bool needs { marrow.WorldRead } {
     pm_act.opens(kind_of(state)) || (facts_of(state).flags & marrow.BLOCK_ENTITY) != 0u32
 }
 
+priv fn on_a_field(me: Stance) -> bool needs { marrow.WorldRead } {
+    let v = me.vitals
+    v.target_kind == marrow.TARGET_BLOCK && kind_of(marrow.WorldRead.get_block(me.dim, v.target_bx, v.target_by, v.target_bz)) == "farmland"
+}
+
 priv fn use_step(mut c: Calls, mut r: Reach) -> Option<pm_host.Value> needs { Game } fails { Wrong } {
     let .Some(me) = body_now() else { fail Wrong { name: "NoWorld".clone(), message: "there is no world".clone() } }
     // Once the button is down, a screen that the item opens is its own.
     if !r.clicked && (screen_in_the_way(mut c) || hands_busy(c)) { return .None }
     if r.age == 0u64 {
         r.age = 1u64
-        if r.tool is .Text(item) {
-            take_up(mut c, pm_host.Value.Text(item.clone()))?
+        // A name of `use`, or the slot that `eat` chose.
+        if r.tool is .Text(_) || r.tool is .Number(_) {
+            take_up(mut c, r.tool.clone())?
             if hands_busy(c) { return .None }
         }
     }
@@ -43,8 +49,8 @@ priv fn use_step(mut c: Calls, mut r: Reach) -> Option<pm_host.Value> needs { Ga
                 return .None
             }
         }
-        // A villager or an animal would take a long use for itself.
-        if r.ticks < 0i64 && r.age < 20u64 && me.vitals.target_kind == marrow.TARGET_ENTITY {
+        // A villager or an animal would take a long use for itself, and a field a carrot.
+        if r.ticks < 0i64 && r.age < 20u64 && (me.vitals.target_kind == marrow.TARGET_ENTITY || on_a_field(me)) {
             let turn: f64 = me.yaw * std.f64.PI / 180.0
             aim(mut c, r.call, HANDLES, pm_act.Point { x: me.eye.x - std.f64.sin(turn) * 4.0, y: me.eye.y + 6.9, z: me.eye.z + std.f64.cos(turn) * 4.0 })
             return .None
@@ -80,4 +86,79 @@ pub fn use_call(mut c: Calls, options: pm_host.Value) -> pm_host.Answer needs { 
     }
     c.arms.reaches.push(move r)
     act(mut c, USES_HANDS, pm_host.Value.Null, 0u64)
+}
+
+// ---------- eat ----------
+
+/// Food that hurts or is too good to be eaten without being named.
+const NOT_BY_ITSELF: str = "rotten_flesh spider_eye poisonous_potato pufferfish chicken chorus_fruit suspicious_stew golden_apple enchanted_golden_apple golden_carrot ominous_bottle"
+/// Food that can be eaten when one is not hungry.
+const EVER: str = "golden_apple enchanted_golden_apple chorus_fruit suspicious_stew honey_bottle"
+
+priv fn nutrition(item: str) -> Option<u64> {
+    let .Some(food) = value_of(FOODS, item) else { return .None }
+    let n: u64 = 0u64
+    for i in 0u64..food.len() { n = n * 10u64 + (food.byte(i) - '0').to_u64() }
+    .Some(n)
+}
+
+/// The id of what is in a slot, when it is only its item: what is named or filled is not eaten up.
+priv fn plain_id(c: Calls, slot: u64) -> Option<str> needs { marrow.WorldRead } {
+    let h: Held = held(slot)
+    if h.hash == 0u64 || !h.about.plain { return .None }
+    let .Some(known) = c.catalog.items.get_view(h.hash) else { return .None }
+    .Some(known.id.clone())
+}
+
+/// The food that wastes least.
+priv fn best_food(c: Calls, hunger: u64) -> Option<str> needs { marrow.WorldRead } {
+    let missing: u64 = 20u64 - std.num.min(hunger, 20u64)
+    let best: Option<str> = .None
+    let least: u64 = 0u64
+    for slot in 0u64..CARRIED_SLOTS {
+        let .Some(id) = plain_id(c, slot) else { continue }
+        if in_words(NOT_BY_ITSELF, id) { continue }
+        let .Some(gives) = nutrition(id) else { continue }
+        let waste: u64 = if gives > missing { (gives - missing) * 2u64 } else { missing - gives }
+        if best is .None || waste < least {
+            best = .Some(id)
+            least = waste
+        }
+    }
+    best
+}
+
+/// The first slot with a plain stack of what was named.
+priv fn plain_slot(c: Calls, w: Wanted) -> Option<u64> needs { marrow.Data, marrow.WorldRead } {
+    for slot in 0u64..CARRIED_SLOTS {
+        if plain_id(c, slot) is .Some(_) && matches(c, w, held(slot).hash) { return .Some(slot) }
+    }
+    .None
+}
+
+/// `player.eat`: that, or the food that wastes least; false when there is none or one is not hungry.
+pub fn eat_call(mut c: Calls, what: pm_host.Value) -> pm_host.Answer needs { Game, pm_host.Engine } {
+    let .Some(v) = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) else { return fails_with("NoWorld", "there is no world") }
+    load_catalog(mut c)
+    let name: str = if what is .Text(named) {
+        named.clone()
+    } else {
+        let .Some(found) = best_food(c, v.food.to_u64()) else { return done(flag(false)) }
+        move found
+    }
+    try {
+        let which: Wanted = wanted(c, pm_host.Value.Text(name.clone()))?
+        let .Some(slot) = plain_slot(c, which) else { return done(flag(false)) }
+        let .Some(id) = plain_id(c, slot) else { return done(flag(false)) }
+        // What is no food, a potion or milk, can always be drunk.
+        if nutrition(id) is .Some(_) && !in_words(EVER, id) && v.food >= 20u32 { return done(flag(false)) }
+        let r: Reach = Reach.new(c.call)
+        r.script = c.script
+        r.tool = pm_host.Value.Number(slot.to_f64())
+        r.ticks = -1i64
+        c.arms.reaches.push(move r)
+        act(mut c, USES_HANDS, pm_host.Value.Null, 0u64)
+    } catch {
+        Wrong { name, message } => fails_with(name, message),
+    }
 }

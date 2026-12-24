@@ -18,6 +18,9 @@ priv struct Ground {
     /// The largest turn in one frame, and the blocks that lost progress to attack.
     fastest: f64 = 0.0
     hit: Vec<(i32, i32, i32)>
+    /// The hunger bar, and an entity the crosshair can be on.
+    food: u32 = 0u32
+    foe: Option<(u64, pm_act.Aabb)> = .None
 }
 
 priv fn terrain() -> Ground { Ground { cells: Vec.new<(i32, i32, i32, u32)>(), on: (0i32, 0i32, 0i32), hit: Vec.new<(i32, i32, i32)>() } }
@@ -74,6 +77,7 @@ priv fn see(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, w: Ground) {
     vitals.max_health = 20.0f32
     vitals.flags = marrow.PLAYER_FLAG_ON_GROUND | (if sneaks { marrow.PLAYER_FLAG_SNEAKING } else { 0u32 })
     vitals.game_mode = 0u8
+    vitals.food = w.food
     let best: f64 = 2.0
     for c in w.cells {
         let box = pm_act.Aabb {
@@ -88,6 +92,10 @@ priv fn see(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, w: Ground) {
             vitals.target_bz = c.2
             vitals.target_face = face
         }
+    }
+    if w.foe is .Some((id, box)) && pm_act.ray_box(eye, end, box) is .Some((t, _)) && t < best {
+        vitals.target_kind = marrow.TARGET_ENTITY
+        vitals.target_entity = ai.EntityId { bits: id }
     }
     marrow.sim_set_player_vitals(sim, marrow.LOCAL_PLAYER_ID, .Some(vitals))
 }
@@ -627,3 +635,61 @@ test "a sign is not placed while its editor cannot be closed, and build goes on 
     assert put_down.len() == 1u64 && put_down[0u64].0 == 2i32
     assert built == "{placed:1,left:1,total:2,missing:[],refused:[\"oak_sign at 3 64 -1\"]}"
 }
+
+/// Eats in a game that takes one of the stack in `slot` after 32 ticks of use. Gives the answer and the clicks of use.
+priv fn eating(hunger: u32, aux: u64, move what: Vec<pm_host.Value>) -> (str, u64) {
+    let game = carrying()
+    let said: str = "".clone()
+    let clicks: u64 = 0u64
+    provide { marrow.SimHost(game) } {
+        let w = terrain()
+        w.food = hunger
+        standing(game, mut w)
+        give(game, 0u64, stack("bread", 5i64, aux))
+        give(game, 1u64, stack("cooked_beef", 5i64, aux))
+        tell(game)
+        let h = Host.new("")
+        h.calls.tick = 10u64
+        let state = calling("player.eat", 5u64, move what)
+        drive_scripted(state, mut h)
+        let progress: u32 = 0u32
+        let held_for: u64 = 0u64
+        for _ in 0u32..300u32 {
+            if h.calls.jobs.len() == 0u64 { break }
+            pass(game, mut w, state, mut h, mut progress)
+            if (marrow.sim_action_clicks(game) & (1u32 << marrow.ACTION_USE)) != 0u32 {
+                clicks += 1u64
+                std.sync.Shared.with_mutex<marrow.SimState, ()>(game, |mut st: marrow.SimState| { st.action_clicks = 0u32 })
+            }
+            if (w.held & (1u32 << marrow.ACTION_USE)) != 0u32 {
+                held_for += 1u64
+                if held_for == 32u64 {
+                    let slot: u32 = marrow.WorldRead.player_selected_slot(0u64)
+                    give(game, slot.to_u64(), stack(if slot == 0u32 { "bread" } else { "cooked_beef" }, 4i64, 0u64))
+                    tell(game)
+                }
+            }
+        }
+        assert h.calls.jobs.len() == 0u64
+        let after = std.sync.Mutex.into_inner(move state)
+        said = shown(after.given[after.given.len() - 1u64], 0u64)
+    }
+    marrow.sim_close(move game)
+    (said, clicks)
+}
+
+test "the food that wastes least is eaten" {
+    // Four missing: bread gives five and beef eight. Twenty missing: beef.
+    for hunger in [16u32, 0u32] {
+        let (said, clicks) = eating(hunger, 0u64, Vec.new<pm_host.Value>())
+        assert said == "true" && clicks == 1u64
+    }
+}
+
+test "nothing is eaten without hunger, or when the food has a name" {
+    let (full, none) = eating(20u32, 0u64, Vec.new<pm_host.Value>())
+    assert full == "false" && none == 0u64
+    let (named, not) = eating(5u32, NAMED, one(pm_host.Value.Text("bread".clone())))
+    assert named == "false" && not == 0u64
+}
+

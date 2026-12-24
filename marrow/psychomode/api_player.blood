@@ -24,6 +24,7 @@ pub fn player_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_
         "player.place" => .Some(place_call(mut c, arg(args, 0u64), arg(args, 1u64))),
         "player.build" => .Some(build_call(mut c, arg(args, 0u64), arg(args, 1u64))),
         "player.use" => .Some(use_call(mut c, arg(args, 0u64))),
+        "player.eat" => .Some(eat_call(mut c, arg(args, 0u64))),
         "player.target" => .Some(target_call(mut c)),
         _ => .None,
     }

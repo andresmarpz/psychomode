@@ -673,7 +673,7 @@ pub fn reach_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
         match j.name {
             "player.mine" => mine_step(mut c, mut r)?,
             "player.interact" => interact_step(mut c, mut r)?,
-            "player.use" => use_step(mut c, mut r)?,
+            "player.use" | "player.eat" => use_step(mut c, mut r)?,
             _ => look_step(mut c, mut r)?,
         }
     } catch {
