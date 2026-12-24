@@ -70,6 +70,11 @@ runs.
 
 `marrow/golden/script/*.ts` are programs; `marrow/golden/script.txt` is what the Rust engine says to them, written by
 `pm_oracle rust-golden <psychomode.dll> <folder> <files>`. The tests of this package compare.
+The barrier is under test: with `Limits.gc_stress` the collector takes one step between instructions, and every golden
+program has to say the same. `Limits.gc_planted` leaves out one kind of barrier (property, array item, closure
+variable, or the second look after a `delete`), and the test demands that each shows. Every new write into the heap
+needs the barrier, and everything that moves entries of an array or object down needs `moved_down`.
+
 ## Speed
 
 Measured on the shared Windows computer with `pm_oracle` (release), so give or take 30 %. The scripts are in

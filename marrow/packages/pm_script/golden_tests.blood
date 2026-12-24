@@ -70,8 +70,10 @@ priv fn play_golden(code: str) -> str needs { pm_host.Engine } fails { pm_host.L
     out
 }
 
-priv fn golden_run(code: str) -> str {
-    let state: std.sync.Mutex<State> = std.sync.Mutex.new(State.new())
+priv fn golden_run(code: str, limits: Limits) -> str {
+    let e: State = State.new()
+    e.limits = limits
+    let state: std.sync.Mutex<State> = std.sync.Mutex.new(move e)
     let out: str = golden_with(state, code)
     let _ = std.sync.Mutex.into_inner(move state)
     out
@@ -89,32 +91,70 @@ priv fn golden_with(state: std.sync.Mutex<State>, code: str) -> str {
     }
 }
 
-test "the scripts say what the Rust engine says" {
-    provide { std.sys.Host } {
-    let all: str = golden_file("script.txt")?
-    let names: Vec<str> = Vec.new<str>()
-    let wanted: Vec<str> = Vec.new<str>()
+struct Sections {
+    names: Vec<str>
+    wanted: Vec<str>
+}
+
+priv fn golden_sections(all: str) -> Sections {
+    let s: Sections = Sections { names: Vec.new<str>(), wanted: Vec.new<str>() }
     for line in all.lines() {
         if line.starts_with("=== ") {
-            names.push(line[4u64..line.len()].clone())
-            wanted.push("")
-        } else if wanted.len() > 0u64 {
-            let last: u64 = wanted.len() - 1u64
-            wanted[last].push(line)
-            wanted[last].push("\n")
+            s.names.push(line[4u64..line.len()].clone())
+            s.wanted.push("")
+        } else if s.wanted.len() > 0u64 {
+            let last: u64 = s.wanted.len() - 1u64
+            s.wanted[last].push(line)
+            s.wanted[last].push("\n")
         }
     }
-    assert(names.len() > 0u64)
+    s
+}
+
+/// How many of the scripts say something else than the Rust engine did.
+priv fn differing(limits: Limits, show: bool) -> u64 needs { std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed } {
+    let s: Sections = golden_sections(golden_file("script.txt")?)
+    assert(s.names.len() > 0u64)
     let wrong: u64 = 0u64
-    for i in 0u64..names.len() {
-        let name: str = names[i].clone()
-        let got: str = golden_run(golden_file("script/$name.ts")?)
-        if got != wanted[i] {
-            let report: str = "$name\n--- wanted\n${wanted[i]}--- got\n$got"
-            std.sys.Stdio.write_out(report)?
+    for i in 0u64..s.names.len() {
+        let name: str = s.names[i].clone()
+        let got: str = golden_run(golden_file("script/$name.ts")?, limits)
+        if got != s.wanted[i] {
+            if show {
+                let report: str = "$name\n--- wanted\n${s.wanted[i]}--- got\n$got"
+                std.sys.Stdio.write_out(report)?
+            }
             wrong += 1u64
         }
     }
-    assert(wrong == 0u64)
+    wrong
+}
+
+test "the scripts say what the Rust engine says" {
+    provide { std.sys.Host } {
+        assert(differing(Limits {}, true)? == 0u64)
+    }
+}
+
+test "they say the same while the collector runs between their instructions" {
+    provide { std.sys.Host } {
+        for every in [1u64, 2u64, 7u64] {
+            assert(differing(Limits { gc_stress: every }, true)? == 0u64)
+        }
+    }
+}
+
+test "and a write barrier that is left out shows there" {
+    provide { std.sys.Host } {
+        for kind in [PROPERTY_WRITE, ITEM_WRITE, CELL_WRITE, PROPERTY_REMOVAL] {
+            let caught: u64 = 0u64
+            for every in [1u64, 2u64, 3u64, 5u64, 7u64] {
+                caught += differing(Limits { gc_stress: every, gc_planted: kind }, false)?
+            }
+            let line: str = "left out $kind: $caught runs differ\n"
+            std.sys.Stdio.write_out(line)?
+            assert(caught > 0u64)
+        }
     }
 }

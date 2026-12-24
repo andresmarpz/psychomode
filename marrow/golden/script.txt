@@ -1,3 +1,9 @@
+=== churn
+v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 v16 v17 v18 v19 
+c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 
+t0 t1 t2 t3 t4 t5 t6 t7 t8 t9 t10 t11 t12 t13 t14 t15 t16 t17 t18 t19 t20 t21 t22 t23 
+thing 0/0/1 thing 1/1/2 thing 2/2/3 thing 3/3/4 thing 4/4/5 thing 5/5/6 thing 6/6/7 thing 7/7/8 thing 8/8/9 thing 9/9/10 thing 10/10/11 thing 11/11/12 
+exit true null
 === functions
 120
 1 2 3 2 6

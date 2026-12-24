@@ -87,6 +87,9 @@ pub struct Script {
     caches: Vec<u32>
     /// The next instruction of the call on top.
     pc: u64
+    /// See `Limits.gc_stress`, and the instructions since the last step.
+    stress: u64
+    since_step: u64
     /// The longest one slice of a collection took.
     pub longest_slice_ns: u64
     stack: Vec<Activation>
@@ -178,7 +181,7 @@ priv fn set_up(mut s: Script, functions: Vec<HostFunction>) {
 /// A script that is ready to run, or one with the reason it did not load.
 pub fn new_script(id: u64, source: str, args: pm_host.Value, functions: Vec<HostFunction>) -> Script {
     let s: Script = Script {
-        id, heap: Heap.new(), codes: Vec.new<Code>(), caches: Vec.new<u32>(), pc: 0u64, longest_slice_ns: 0u64, stack: Vec.new<Activation>(), registers: Vec.new<Value>(),
+        id, heap: Heap.new(), codes: Vec.new<Code>(), caches: Vec.new<u32>(), pc: 0u64, longest_slice_ns: 0u64, stress: 0u64, since_step: 0u64, stack: Vec.new<Activation>(), registers: Vec.new<Value>(),
         jobs: Vec.new<Job>(), next_job: 0u64, timers: Vec.new<Timer>(), calls: Vec.new<OpenCall>(), globals: 0u32,
         array_methods: 0u32, length_name: 0u32, main: 0u32, ticks: 0u64, busy_ns: 0u64, waiting_register: 0u64, busy: false,
         paused: false, fault: .None,
@@ -498,7 +501,7 @@ priv fn set_field(mut s: Script, object: Value, name: u32, v: Value, cache: u64)
         let i: u64 = o.to_u64() & 1023u64
         let at: u64 = s.caches[cache].to_u64()
         if at < s.heap.objects.at[b][i].keys.len() && s.heap.objects.at[b][i].keys[at] == name {
-            shade(mut s.heap, v)
+            shade_write(mut s.heap, v, PROPERTY_WRITE)
             s.heap.objects.at[b][i].vals[at] = v
             return
         }
@@ -523,7 +526,7 @@ priv fn set(mut s: Script, object: Value, key: Value, v: Value) fails { Thrown }
             if i == s.heap.objects.at[b][at].items.len() {
                 push_item(mut s.heap, o, v)
             } else {
-                shade(mut s.heap, v)
+                shade_write(mut s.heap, v, ITEM_WRITE)
                 s.heap.objects.at[b][at].items[i] = v
             }
             return
@@ -760,6 +763,27 @@ priv fn collect_slice(mut s: Script, limit: u64) {
     s.longest_slice_ns = std.num.max(s.longest_slice_ns, std.perf.now_ns() - from)
 }
 
+/// Under test the collector goes one object or place at a time between instructions, so that the script changes the
+/// heap at every point of a collection.
+priv fn stress_step(mut s: Script) {
+    s.since_step += 1
+    if s.since_step < s.stress { return }
+    s.since_step = 0u64
+    if s.heap.phase == 0u32 {
+        begin_marking(mut s.heap)
+        reach_roots(mut s)
+        reach_stack(mut s)
+    } else if s.heap.phase == 1u32 {
+        mark_slice(mut s.heap, 1u64)
+        if all_marked(s.heap) {
+            reach_stack(mut s)
+            if all_marked(s.heap) { begin_sweep(mut s.heap) }
+        }
+    } else {
+        let _ = sweep_slice(mut s.heap, 1u64)
+    }
+}
+
 /// Collects at once, when the script is at its limit.
 priv fn collect_all(mut s: Script, limit: u64) {
     while s.heap.phase != 0u32 { collect_slice(mut s, limit) }
@@ -929,6 +953,7 @@ priv fn execute(mut s: Script, functions: Vec<HostFunction>, mut next_call: u64,
         let b: u64 = a.base
         s.pc = a.pc.to_u64()
         loop {
+            if s.stress != 0u64 { stress_step(mut s) }
             let op: Op = s.codes[code].ops[s.pc]
             s.pc += 1
             match op {
@@ -1468,6 +1493,9 @@ priv fn remainder(n: f64, m: f64) -> f64 {
 /// least `FUEL` rounds of loops and calls.
 pub fn run(mut s: Script, functions: Vec<HostFunction>, mut next_call: u64, deadline_ns: u64, limits: Limits) -> Run {
     let budget: Budget = Budget { fuel: FUEL, started: std.perf.now_ns(), deadline_ns, limits }
+    s.stress = limits.gc_stress
+    s.heap.planted = limits.gc_planted
+    if limits.gc_stress != 0u64 { s.heap.at_once = 2u64 }
     loop {
         if s.stack.len() == 0 && !take_job(mut s) {
             s.busy_ns = 0u64

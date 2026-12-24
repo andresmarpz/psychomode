@@ -15,6 +15,14 @@ const MAX_TEXTS: u64 = 4_000_000
 const TABLE_FROM: u64 = 9
 /// Texts up to this long are joined at once; longer ones are kept in two halves until somebody reads them.
 const JOIN_AT_ONCE: u64 = 256
+/// Entries of one large thing that the collector looks into at once.
+const AT_ONCE: u64 = 1024
+/// The kinds of writes a test can leave the barrier out of.
+pub const PROPERTY_WRITE: u32 = 1u32
+pub const ITEM_WRITE: u32 = 2u32
+pub const CELL_WRITE: u32 = 4u32
+/// Not a write: the second look at an object whose properties moved down.
+pub const PROPERTY_REMOVAL: u32 = 8u32
 
 @derive(Copy)
 pub enum Value {
@@ -134,6 +142,10 @@ pub struct Heap {
     /// The collector has a slice of work to do when `bytes` passes this.
     pub step_at: u64
     /// And begin one when so many objects or texts are there, so that garbage alone does not reach their limits.
+    /// Entries of one object that are looked into at once: `AT_ONCE`, or few when the collector is under test.
+    pub at_once: u64
+    /// Kinds of writes whose barrier is left out, so that a test can see that it catches that. 0 outside of tests.
+    pub planted: u32
     pub objects_at: u64
     pub texts_at: u64
     /// 0 at rest, 1 marking, 2 sweeping.
@@ -160,7 +172,7 @@ pub fn Heap.new() -> Heap {
         coroutines: Pool { at: Vec.new<Vec<Coroutine>>(), len: 0u64 }, free_objects: Vec.new<u32>(),
         free_texts: Vec.new<u32>(), free_cells: Vec.new<u32>(), free_coroutines: Vec.new<u32>(),
         names: Map.new<str, u32>(), wide_names: Map.new<str, u32>(), work: Vec.new<Work>(), bytes: 0u64,
-        collect_at: FIRST_COLLECTION, step_at: FIRST_COLLECTION, objects_at: MAX_OBJECTS / 2u64,
+        collect_at: FIRST_COLLECTION, step_at: FIRST_COLLECTION, objects_at: MAX_OBJECTS / 2u64, at_once: AT_ONCE, planted: 0u32,
         texts_at: MAX_TEXTS / 2u64, phase: 0u32, swept: [0u64, 0u64, 0u64, 0u64],
         live_bytes: 0u64, bytes_at_sweep: 0u64, objects_live: 0u64, texts_live: 0u64, collections: 0u64,
     }
@@ -324,7 +336,7 @@ pub fn new_cell(mut h: Heap, v: Value) -> u32 {
 }
 
 pub fn set_cell(mut h: Heap, at: u32, v: Value) {
-    shade(mut h, v)
+    shade_write(mut h, v, CELL_WRITE)
     let i: u64 = at.to_u64()
     h.cells.at[i >> 10u64][i & 1023u64] = v
 }
@@ -373,7 +385,7 @@ pub fn set_property(mut h: Heap, object: u32, key: u32, v: Value) {
     let at: u32 = find(h, object, key)
     let b: u64 = object.to_u64() >> 10u64
     let o: u64 = object.to_u64() & 1023u64
-    shade(mut h, v)
+    shade_write(mut h, v, PROPERTY_WRITE)
     if at != NONE {
         h.objects.at[b][o].vals[at.to_u64()] = v
         return
@@ -416,10 +428,11 @@ pub fn delete_property(mut h: Heap, object: u32, key: u32) {
     }
     h.objects.at[b][o].keys = move keys
     h.objects.at[b][o].vals = move vals
+    moved_down(mut h, object)
 }
 
 pub fn push_item(mut h: Heap, object: u32, v: Value) {
-    shade(mut h, v)
+    shade_write(mut h, v, ITEM_WRITE)
     h.bytes += VALUE_BYTES
     let i: u64 = object.to_u64()
     h.objects.at[i >> 10u64][i & 1023u64].items.push(v)

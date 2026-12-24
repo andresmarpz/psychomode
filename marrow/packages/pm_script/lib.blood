@@ -11,6 +11,10 @@ pub struct Limits {
     /// Computing this long without waiting for anything means the script is stuck.
     pub stuck_ms: u64 = 20_000u64
     pub heap_bytes: u64 = 536_870_912u64
+    /// For tests of the collector: it takes one small step every so many instructions. 0: as usual.
+    pub gc_stress: u64 = 0u64
+    /// For the same tests: kinds of writes whose barrier is left out.
+    pub gc_planted: u32 = 0u32
 }
 /// What the engine waits for a reply to.
 @derive(Copy)

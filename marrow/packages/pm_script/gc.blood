@@ -4,8 +4,6 @@ namespace pm_script
 //! write calls), and what is made then counts as reached; the registers are looked at again at the end. So a script
 //! runs between two slices of a collection.
 
-/// Entries of one large thing that are looked into at once.
-const AT_ONCE: u64 = 1024
 
 /// Marks a value and puts it on the list to be looked into.
 pub fn reach(mut h: Heap, v: Value) {
@@ -47,6 +45,20 @@ pub fn shade(mut h: Heap, v: Value) {
     if h.phase == 1u32 { reach(mut h, v) }
 }
 
+/// The barrier of one of the kinds that a test can leave out.
+pub fn shade_write(mut h: Heap, v: Value, kind: u32) {
+    if h.phase == 1u32 && (h.planted & kind) == 0u32 { reach(mut h, v) }
+}
+
+/// An object whose entries moved down is looked into again from its start, as one that had not been reached yet may
+/// now stand before the place the collector is at.
+pub fn moved_down(mut h: Heap, object: u32) {
+    let i: u64 = object.to_u64()
+    if h.phase == 1u32 && (h.planted & PROPERTY_REMOVAL) == 0u32 && h.objects.at[i >> 10u64][i & 1023u64].mark {
+        h.work.push(Work { value: Value.Obj(object), from: 0u64 })
+    }
+}
+
 /// Follows what was reached, for about `units` entries, with a list of its own: a deep structure must not run out of
 /// stack.
 pub fn mark_slice(mut h: Heap, budget: u64) {
@@ -61,7 +73,7 @@ pub fn mark_slice(mut h: Heap, budget: u64) {
                 let keys: u64 = h.objects.at[b][at].keys.len()
                 let vals: u64 = h.objects.at[b][at].vals.len()
                 let all: u64 = keys + vals + h.objects.at[b][at].items.len()
-                let to: u64 = std.num.min(all, w.from + AT_ONCE)
+                let to: u64 = std.num.min(all, w.from + h.at_once)
                 // Under what it holds, so that the list stays short.
                 if to < all { h.work.push(Work { value: w.value, from: to }) }
                 for i in w.from..to {
