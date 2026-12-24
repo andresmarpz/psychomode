@@ -58,9 +58,29 @@ fn fluid_height(state: u32) -> f64 needs { marrow.WorldRead } {
     8.0 / 9.0
 }
 
+/// The states of the air that is not state 0: that of caves and that of the void.
+@derive(Copy)
+pub struct Airs { pub cave: u32 = 0u32, pub nothing: u32 = 0u32 }
+
+pub fn airs() -> Airs needs { marrow.WorldRead } {
+    Airs {
+        cave: marrow.WorldRead.block_state_id("minecraft:cave_air".clone()) ?? 0u32,
+        nothing: marrow.WorldRead.block_state_id("minecraft:void_air".clone()) ?? 0u32,
+    }
+}
+
 /// What the line from one point to another meets first. `sight` is what the eyes meet: not through plants, but through
 /// glass and leaves. `fluids` stops at water and lava too.
 pub fn cast(dim: i32, from: (f64, f64, f64), to: (f64, f64, f64), sight: bool, fluids: bool) -> Cast
+    needs { marrow.WorldRead }
+{
+    // No air has a shape, so it is never in the eyes' way; only a ray that asks what is there has to tell it apart.
+    let others: Airs = if sight { Airs {} } else { airs() }
+    cast_past(others, dim, from, to, sight, fluids)
+}
+
+/// `cast` for many rays in a row, which look the air up once and hand it in.
+pub fn cast_past(others: Airs, dim: i32, from: (f64, f64, f64), to: (f64, f64, f64), sight: bool, fluids: bool) -> Cast
     needs { marrow.WorldRead }
 {
     let a = pm_act.Point { x: from.0, y: from.1, z: from.2 }
@@ -75,7 +95,7 @@ pub fn cast(dim: i32, from: (f64, f64, f64), to: (f64, f64, f64), sight: bool, f
         if state == marrow.BLOCK_UNLOADED {
             if !marrow.WorldRead.is_loaded(dim, x >> 4i32, z >> 4i32) { return .Unloaded }
             // Above or below the world there is nothing.
-        } else if state != 0u32 {
+        } else if state != 0u32 && state != others.cave && state != others.nothing {
             if meets(state, a, b, x, y, z, sight, fluids) is .Some(e) {
                 return .Hit(Hit {
                     x: x,

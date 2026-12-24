@@ -406,3 +406,31 @@ test "with no other tool a worn one is not used, and nothing is broken" {
     let (said, _, hits) = mined_with(pickaxes(0u64, 249u64, 0u64, 0u64))
     assert said == "NoTool: no tool here gets a drop from stone at 4 65 -3" && hits == 0u64
 }
+
+test "no kind of air is in the way of a ray, and a plant still is for one that asks what is there" {
+    let game = carrying()
+    provide { marrow.SimHost(game) } {
+        let w = terrain()
+        standing(game, mut w)
+        let none: Vec<f32> = Vec.new<f32>()
+        marrow.sim_register_block_state(game, 4u32, "minecraft:cave_air", true, marrow.BLOCK_REPLACEABLE, 0.0f32, none.view_of())
+        marrow.sim_register_block_state(game, 5u32, "minecraft:void_air", true, marrow.BLOCK_REPLACEABLE, 0.0f32, none.view_of())
+        marrow.sim_register_block_state(game, 6u32, "minecraft:short_grass", true, marrow.BLOCK_REPLACEABLE, 0.0f32, none.view_of())
+        for x in 2i32..4i32 {
+            lay(game, mut w, x, 65i32, -3i32, 4u32)
+            lay(game, mut w, x, 66i32, -3i32, 5u32)
+        }
+        lay(game, mut w, 4i32, 65i32, -3i32, STONE)
+        lay(game, mut w, 4i32, 66i32, -3i32, STONE)
+        for y in [65i32, 66i32] {
+            for sight in [false, true] {
+                let met = cast(0i32, (1.5, y.to_f64() + 0.5, -2.5), (4.5, y.to_f64() + 0.5, -2.5), sight, false)
+                assert met is .Hit(h) && h.x == 4i32
+            }
+        }
+        lay(game, mut w, 3i32, 65i32, -3i32, 6u32)
+        let met = cast(0i32, (1.5, 65.5, -2.5), (4.5, 65.5, -2.5), false, false)
+        assert met is .Hit(h) && h.x == 3i32
+    }
+    marrow.sim_close(move game)
+}

@@ -105,7 +105,7 @@ fn entity_value(t: TypeNames, players: Vec<u32>, id: u64, e: marrow.EntityInfo, 
 }
 
 /// Whether nothing is between the eyes and some point of an entity.
-pub fn entity_in_sight(dim: i32, e: marrow.EntityInfo) -> bool needs { marrow.WorldRead } {
+pub fn entity_in_sight(others: Airs, dim: i32, e: marrow.EntityInfo) -> bool needs { marrow.WorldRead } {
     let .Some(eye) = eyes() else { return false }
     let ups: [f64; 5] = [0.6, 0.85, 0.35, 0.95, 0.1]
     let sides: [f64; 3] = [0.0, 0.35, -0.35]
@@ -118,7 +118,7 @@ pub fn entity_in_sight(dim: i32, e: marrow.EntityInfo) -> bool needs { marrow.Wo
         for s in 0u64..3u64 {
             let off: f64 = if length > 0.0 { sides[s] * wide / length } else { 0.0 }
             let at: (f64, f64, f64) = (e.pos.x + ax * off, e.bb_min.y + (e.bb_max.y - e.bb_min.y) * ups[u], e.pos.z + az * off)
-            if cast(dim, eye, at, false, false) is .Clear { return true }
+            if cast_past(others, dim, eye, at, false, false) is .Clear { return true }
         }
     }
     false
@@ -226,6 +226,7 @@ pub fn entities(mut c: Calls, options: pm_host.Value) -> pm_host.Answer needs { 
     }
     // Nearest first.
     let out: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    let others: Airs = if asked.visible { airs() } else { Airs {} }
     while out.len().to_f64() < asked.limit {
         let best: u64 = dists.len()
         for i in 0u64..dists.len() {
@@ -233,7 +234,7 @@ pub fn entities(mut c: Calls, options: pm_host.Value) -> pm_host.Answer needs { 
         }
         if best == dists.len() { break }
         dists[best] = -1.0
-        if asked.visible && !entity_in_sight(dim, infos[best]) { continue }
+        if asked.visible && !entity_in_sight(others, dim, infos[best]) { continue }
         out.push(entity_value(c.types, players, ids[best], infos[best], me))
     }
     done(pm_host.Value.List(move out))
