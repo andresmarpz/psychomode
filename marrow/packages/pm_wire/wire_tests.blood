@@ -1,0 +1,232 @@
+namespace pm_wire
+
+// ---------- helpers ----------
+
+priv fn hex(s: str) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    for i in 0u64..s.len() / 2u64 { out.push(hex_digit(s.byte(2u64 * i)) * 16u8 + hex_digit(s.byte(2u64 * i + 1u64))) }
+    out
+}
+
+priv fn hex_digit(c: u8) -> u8 {
+    if c >= 'a' { c - 'a' + 10u8 } else { c - '0' }
+}
+
+priv fn same(a: [u8], b: [u8]) -> bool { std.bytes.eq(a, b) }
+
+priv fn bytes_of(v: Value) -> Vec<u8> {
+    try { encode(v)? } catch { WireError.Truncated { .. } | WireError.BadTag { .. } | WireError.TooDeep { .. } | WireError.TooLong { .. } => Vec.new<u8>() }
+}
+
+/// The bytes written again after reading them, or nothing when they were refused.
+priv fn again(b: [u8]) -> Vec<u8> {
+    try {
+        let v: Value = decode(b)?
+        encode(v)?
+    } catch { WireError.Truncated { .. } | WireError.BadTag { .. } | WireError.TooDeep { .. } | WireError.TooLong { .. } => Vec.new<u8>() }
+}
+
+priv fn refused(b: [u8]) -> bool { again(b).len() == 0u64 }
+
+/// Written by us and by the other side, and read back to the same bytes.
+priv fn agrees(v: Value, theirs: str) -> bool {
+    let want: Vec<u8> = hex(theirs)
+    same(bytes_of(v), want) && same(again(want), want)
+}
+
+priv fn field(key: str, move value: Value) -> Field { Field { key: key.clone(), value: move value } }
+
+priv fn text(s: str) -> Value { Value.Text(s.clone()) }
+
+// ---------- bytes made by the Java side (Wire.java of this commit's parent) ----------
+
+test "the same bytes as Java" {
+    assert agrees(Value.Null, "01")
+    assert agrees(Value.Bool(false), "02")
+    assert agrees(Value.Bool(true), "03")
+    assert agrees(Value.Number(-1.5), "04000000000000f8bf")
+    assert agrees(Value.Number(std.f64.from_bits(0x7ff8_0000_0000_0000u64)), "04000000000000f87f")
+    assert agrees(Value.Number(std.f64.from_bits(0x8000_0000_0000_0000u64)), "040000000000000080")
+    assert agrees(Value.Number(std.f64.MAX), "04ffffffffffffef7f")
+    assert agrees(text("hallo A\u{df} \u{1f600}"), "050e00000068616c6c6f2041c39f20f09f9880")
+    assert agrees(text(""), "0500000000")
+    assert agrees(Value.List([Value.Bool(true), Value.Null, Value.Number(1.0)]), "0603000000030104000000000000f03f")
+    assert agrees(
+        Value.Map([field("a", Value.List(Vec.new<Value>())), field("b\u{e9}", Value.Map(Vec.new<Field>()))]),
+        "0702000000010000006106000000000300000062c3a90700000000")
+    assert agrees(Value.Bytes([0u8, 1u8, 255u8, 127u8, 128u8]), "08050000000001ff7f80")
+    assert agrees(Value.Ints([0i32, 1i32, -1i32, -2147483648i32, 2147483647i32]), "09050000000000000001000000ffffffff00000080ffffff7f")
+    assert agrees(Value.List([Value.Number(2.0)]), "0601000000040000000000000040")
+    assert agrees(Value.Error { name: "Error".clone(), message: "no text".clone() }, "0a050000004572726f72070000006e6f2074657874")
+}
+
+// ---------- what `native/tests/wire.rs` and `ScriptTest.valuesComeBackAsTheyWent` hold ----------
+
+test "a value comes back as it was" {
+    let long: str = "".clone()
+    for _ in 0u64..10000u64 { long.push("x") }
+    let v: Value = Value.List([
+        Value.Bool(true), Value.Number(1.5), text("\u{f8} \u{1f600}"),
+        Value.Map([field("a", Value.List(Vec.new<Value>()))]), Value.Text(move long),
+    ])
+    let b: Vec<u8> = bytes_of(v)
+    assert b.len() > 10000u64
+    assert same(again(b), b)
+    assert again(hex("00")).len() == 1u64
+}
+
+test "malformed bytes are an error" {
+    assert refused(Vec.new<u8>())
+    assert refused(hex("05ffffffff"))
+    assert refused(hex("060900000001"))
+    assert refused(hex("63"))
+    assert refused(hex("07ffffffff"))
+    assert refused(hex("09ffffffff"))
+    assert refused(hex("04000000"))
+    assert refused(hex("0a0100000041"))
+}
+
+test "text that is not utf-8 is made so" {
+    // As both sides do: U+FFFD in the place of the bad byte.
+    assert same(again(hex("0501000000ff")), hex("0503000000efbfbd"))
+}
+
+priv fn nested(lists: u64) -> Vec<u8> {
+    let b: Vec<u8> = Vec.new<u8>()
+    for _ in 0u64..lists {
+        b.push(6u8)
+        b.push_u32_le(1u32)
+    }
+    b.push(1u8)
+    b
+}
+
+test "nesting over 256 is refused" {
+    assert !refused(nested(200u64))
+    assert !refused(nested(256u64))
+    assert refused(nested(257u64))
+    // Far deeper than any stack holds: an error, and not the end of the game.
+    let deep: Vec<u8> = Vec.new<u8>()
+    for _ in 0u64..1000000u64 {
+        deep.push(6u8)
+        deep.push_u32_le(1u32)
+    }
+    assert refused(deep)
+    let v: Value = Value.Null
+    for _ in 0u64..257u64 { v = Value.List([std.mem.replace(mut v, Value.Null)]) }
+    assert bytes_of(v).len() == 0u64
+}
+
+// ---------- properties ----------
+
+@derive(Copy)
+struct Dice { state: u64 }
+
+@overflow(wrap)
+priv fn roll(mut d: Dice, sides: u64) -> u64 {
+    d.state = d.state ^ (d.state << 13u64)
+    d.state = d.state ^ (d.state >> 7u64)
+    d.state = d.state ^ (d.state << 17u64)
+    d.state % sides
+}
+
+priv fn some_text(mut d: Dice) -> str {
+    match roll(mut d, 5u64) {
+        0u64 => "".clone(),
+        1u64 => "a".clone(),
+        2u64 => "n\u{e6}\u{f8}".clone(),
+        3u64 => "\u{1f600}".clone(),
+        _ => "$$java".clone(),
+    }
+}
+
+priv fn some_value(mut d: Dice, depth: u64) -> Value {
+    let kind: u64 = roll(mut d, if depth == 0u64 { 8u64 } else { 10u64 })
+    let n: u64 = roll(mut d, 4u64)
+    match kind {
+        0u64 => Value.Undefined,
+        1u64 => Value.Null,
+        2u64 => Value.Bool(n > 1u64),
+        // Any eight bytes are a number, NaNs with their own bits included.
+        3u64 => Value.Number(std.f64.from_bits(roll(mut d, 0xFFFF_FFFF_FFFF_FFFFu64))),
+        4u64 => Value.Text(some_text(mut d)),
+        5u64 => {
+            let b: Vec<u8> = Vec.new<u8>()
+            for _ in 0u64..n { b.push(roll(mut d, 256u64).to_u8()) }
+            Value.Bytes(move b)
+        }
+        6u64 => {
+            let ints: Vec<i32> = Vec.new<i32>()
+            for _ in 0u64..n { ints.push(roll(mut d, 0x1_0000_0000u64).to_u32().to_i32()) }
+            Value.Ints(move ints)
+        }
+        7u64 => Value.Error { name: some_text(mut d), message: some_text(mut d) },
+        8u64 => {
+            let items: Vec<Value> = Vec.new<Value>()
+            for _ in 0u64..n { items.push(some_value(mut d, depth - 1u64)) }
+            Value.List(move items)
+        }
+        _ => {
+            let fields: Vec<Field> = Vec.new<Field>()
+            for _ in 0u64..n {
+                let key: str = some_text(mut d)
+                fields.push(Field { key: move key, value: some_value(mut d, depth - 1u64) })
+            }
+            Value.Map(move fields)
+        }
+    }
+}
+
+priv fn kind_of(v: Value) -> u64 {
+    match v {
+        .Undefined => 0u64,
+        .Null => 1u64,
+        .Bool(_) => 2u64,
+        .Number(_) => 3u64,
+        .Text(_) => 4u64,
+        .Bytes(_) => 5u64,
+        .Ints(_) => 6u64,
+        .Error { .. } => 7u64,
+        .List(_) => 8u64,
+        .Map(_) => 9u64,
+    }
+}
+
+test "any value comes back as it was" {
+    let d = Dice { state: 0x9E37_79B9_7F4A_7C15u64 }
+    let seen: u64 = 0u64
+    for _ in 0u64..5000u64 {
+        let v: Value = some_value(mut d, 4u64)
+        seen = seen | (1u64 << kind_of(v))
+        let sent: Vec<u8> = bytes_of(v)
+        assert sent.len() > 0u64
+        let back: Vec<u8> = again(sent)
+        assert same(back, sent)
+        // Cut short anywhere, it is refused.
+        let cut: u64 = roll(mut d, sent.len())
+        assert refused(sent[0u64..cut])
+    }
+    // A property that never made a map proves nothing.
+    assert seen == 1023u64
+}
+
+test "no bytes crash the reader" {
+    let d = Dice { state: 12345u64 }
+    let read: u64 = 0u64
+    for _ in 0u64..50000u64 {
+        // Mostly tags and small lengths, as those lead the furthest in.
+        let b: Vec<u8> = Vec.new<u8>()
+        for _ in 0u64..roll(mut d, 41u64) {
+            let n: u64 = roll(mut d, 13u64)
+            b.push(if n == 12u64 { 255u8 } else { n.to_u8() })
+        }
+        if !refused(b) { read += 1u64 }
+    }
+    assert read > 100u64
+}
+
+test "arguments are a count and the values" {
+    let b: Vec<u8> = hex("020000000103")
+    let n: u64 = try { decode_args(b)?.len() } catch { WireError.Truncated { .. } | WireError.BadTag { .. } | WireError.TooDeep { .. } | WireError.TooLong { .. } => 99u64 }
+    assert n == 2u64
+}
