@@ -17,6 +17,9 @@ public final class Places {
 	private static final int LETTERS = 40;
 	private static final String KEY = "place ";
 
+	/** What an area can be for, beside "keep out". */
+	private static final List<String> USES = List.of("storage", "gather", "farm", "build", "trade");
+
 	private final Memory memory;
 
 	public Places(Memory memory) {
@@ -65,6 +68,23 @@ public final class Places {
 		}
 		memory.set(key(name), null);
 		return true;
+	}
+
+	/** Whether a block is in an area for this use, and in none to keep out of. */
+	public boolean allows(String use, String dimension, int x, int y, int z) {
+		if (!USES.contains(use)) throw new ScriptError("TypeError", "\"" + use + "\" is no use of an area; ask for one of " + String.join(", ", USES));
+		boolean allowed = false;
+		if (memory.get("areas", null) instanceof List<?> l) {
+			for (Object o : l) {
+				if (!(o instanceof Map<?, ?> a) || !dimension.equals(a.get("dimension"))) continue;
+				var from = Args.point(a.get("from"));
+				var to = Args.point(a.get("to"));
+				if (from == null || to == null || x < from.x || x > to.x || y < from.y || y > to.y || z < from.z || z > to.z) continue;
+				if ("keep out".equals(a.get("use"))) return false;
+				allowed |= use.equals(a.get("use"));
+			}
+		}
+		return allowed;
 	}
 
 	/** Scripts can write anything under any key. */

@@ -468,6 +468,9 @@ declare const scripts: {
  * What is set replaces what was there, so give each thing a key of its own. It may be out of date: look again before
  * you rely on it. It holds 250,000 letters; then chests and failures from longest ago go, and when that is
  * not enough, `set` throws `Full`. `get()` copies all of it: in a loop, ask for single keys.
+ *
+ * The mod keeps its own things here too. Never set "areas" or a key that begins with "place ", "chest ", "failed ",
+ * "job ", "furnace ", "helpers ", "replant ", "keeper ", "organise " or "guard ": use `places` and the functions below.
  */
 declare const memory: {
   get(key: string, otherwise?: any): any
@@ -477,7 +480,7 @@ declare const memory: {
   /**
    * What was seen in chests, by scripts and by the player, those seen last first; with `item` only chests
    * that have it. It is a hint, so look again. Knowing what is in a chest is no leave to take it: it may be anybody's.
-   * Take only from areas marked for storage. Chests in an area to keep out of are left out.
+   * Take only where `places.allows(chest, 'storage')`. Chests in an area to keep out of are left out.
    */
   chests(options?: { item?: Names }): SeenChest[]
   /**
@@ -529,6 +532,11 @@ declare const places: {
   list(): Place[]
   /** Whether there was one. */
   forget(name: string): boolean
+  /**
+   * Whether the player has marked an area for this use around a block, with the script Areas. False where there is none,
+   * and in one to keep out of: `if (places.allows(chest, 'storage'))` before taking anything.
+   */
+  allows(at: At | (Pos & { dimension?: string }), use: 'storage' | 'gather' | 'farm' | 'build' | 'trade'): boolean
 }
 
 /** What a script remembers from one run to the next, in any world. */

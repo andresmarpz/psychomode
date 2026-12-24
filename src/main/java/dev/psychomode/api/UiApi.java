@@ -171,6 +171,10 @@ public final class UiApi {
 		now("places.get", a -> places().get(a.text(0)));
 		now("places.list", a -> places().list());
 		now("places.forget", a -> places().forget(a.text(0)));
+		now("places.allows", a -> {
+			BlockPos at = a.block(0);
+			return places().allows(a.text(1), dimension(a, 0), at.getX(), at.getY(), at.getZ());
+		});
 	}
 
 	/** What the server shows on the screen. */

@@ -24,6 +24,11 @@ await check('the player names one in the chat, for scripts', async () => {
 })
 await check('and forgets it', async () => { await say('psycho place forget test spot 2'); return places.get('test spot 2') === null })
 await check('an area is found by its name', () => { const p = places.get('test ores'); return p?.use === 'gather' && p.x === 195 && p.y === 100 && p.z === 192 && p.from!.x === 190 || p })
+await check('and allows what it is for, there only', () => {
+  const ores = places.get('test ores')!, a = ores.from!
+  const got = [places.allows(a, 'gather'), places.allows([a.x, a.y, a.z], 'gather'), places.allows(a, 'storage'), places.allows({ ...a, x: a.x - 1 }, 'gather'), places.allows({ ...a, dimension: 'the_nether' }, 'gather')]
+  return got.join() === 'true,true,false,false,false' || got
+})
 await check('and keeps it', async () => (await error(() => places.set('TEST ORES'))).includes('area') && places.list().filter((p) => p.name.toLowerCase() === 'test ores').length === 1)
 await check('one in another dimension says so', () => { places.set('test hell', { x: 1, y: 2, z: 3, dimension: 'the_nether' }); return places.get('test hell')?.dimension === 'the_nether' })
 await check('a name that is none is null', () => places.get('test nowhere') === null && !places.forget('test nowhere'))

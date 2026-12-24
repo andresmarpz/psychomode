@@ -76,6 +76,20 @@ class PlacesTest {
 	}
 
 	@Test
+	void anAreaAllowsItsUseAndNothingElse() {
+		assertFalse(places.allows("gather", "the_nether", 15, 7, -15), "no areas at all");
+		memory.set("areas", List.of("rubbish", MINE, Map.of("use", "keep out", "dimension", "the_nether", "from", Map.of("x", 12, "y", 5, "z", -20), "to", Map.of("x", 13, "y", 9, "z", -11))));
+		assertTrue(places.allows("gather", "the_nether", 10, 5, -20));
+		assertTrue(places.allows("gather", "the_nether", 20, 9, -11), "its far corner is in it");
+		assertFalse(places.allows("gather", "the_nether", 21, 9, -11));
+		assertFalse(places.allows("storage", "the_nether", 10, 5, -20));
+		assertFalse(places.allows("gather", "overworld", 10, 5, -20));
+		assertFalse(places.allows("gather", "the_nether", 12, 7, -15), "to keep out counts for more");
+		assertThrows(ScriptError.class, () -> places.allows("storrage", "the_nether", 10, 5, -20));
+		assertThrows(ScriptError.class, () -> places.allows("keep out", "the_nether", 12, 7, -15));
+	}
+
+	@Test
 	void namesThatWouldMislead() {
 		for (String bad : List.of("", "  ", "10 64 -20", "a\nresult: done", "a\u2028b", "a\u202eb", "x".repeat(41))) {
 			assertThrows(ScriptError.class, () -> places.set(bad, "overworld", 1, 64, -3, 1700), bad);

@@ -31,8 +31,8 @@ export function areas(use?: Use, name?: string) {
   return known.filter((a) => (!use || a.use === use) && (!name || a.name.toLowerCase() === name.toLowerCase()))
 }
 export const keepOut = () => { const out = areas('keep out'); return (p: Pos) => out.some((a) => inside(a, p)) }
-/** Whether a place is in an area for one of these uses, and in none to keep out of. */
-export const allowed = (p: Pos, ...uses: Use[]) => uses.some((u) => areas(u).some((a) => inside(a, p))) && !keepOut()(p)
+/** Whether a place is in an area for this use, and in none to keep out of. */
+export const allowed = (p: Pos, use: Exclude<Use, 'keep out'>) => places.allows(p, use)
 
 /**
  * What stands only where somebody has built. Torches are left out, as caves are full of them, and so is mossy

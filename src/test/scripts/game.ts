@@ -375,6 +375,12 @@ export class Game {
         entities: () => game.drops.filter((d) => far(d, game.me) < 32).map((d) => ({ ...d, type: 'item', uuid: `${d.id}`, motion: { x: 0, y: 0, z: 0 }, distance: far(d, game.me) })).sort((a, b) => a.distance - b.distance),
         entity: (e: { id: number }) => game.drops.find((d) => d.id === e.id) ?? null,
       },
+      places: {
+        allows: (p: Pos, use: string) => {
+          const c = whole(p), here = (game.memory.areas ?? []).filter((a: any) => c.x >= a.from.x && c.x <= a.to.x && c.y >= a.from.y && c.y <= a.to.y && c.z >= a.from.z && c.z <= a.to.z).map((a: any) => a.use)
+          return here.includes(use) && !here.includes('keep out')
+        },
+      },
       agent: { tell: (text: string) => { game.told.push(text) } },
       schematic: { files: () => [], placements: () => [] },
       scripts: { list: () => [], run: () => '', stop: () => true },
