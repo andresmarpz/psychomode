@@ -46,14 +46,18 @@ A script that never awaits makes about 20000 calls in its first `pump` before th
 the direct build did the same.
 ## Can a Marrow mod carry and call it?
 
-Not on Marrow as it is (`ee1e7279` and its `main`, `ef340ee4`): `marrow fuse` writes `fused_pack` without
-`allow_ffi`, `bmod_entry` provides only `marrow.*` services, and a hook can't provide an `extern service` for itself.
+Not on Marrow as it is: `marrow fuse` writes `fused_pack` without `allow_ffi`, `bmod_entry` provides only `marrow.*`
+services, and a hook can't provide an `extern service` for itself. Marrow will not take native code in mods, gated or
+not (their issue 212, closed).
 
-With the patch in `marrow/patches`, yes. A mod's `marrow.blood` lists `extern_services: ["pm_engine.Native", ...]`, its
-`package.blood` depends on `pm_engine` with `allow_ffi: true`, `pm_wire` and `pm_engine` sit in the mods folder as
-`Library` entries, and `marrow fuse --compile` needs `--allow-host-caps`. `marrow build` needs no flag.
+**The patch in `marrow/patches` is for development only.** It lets test games on this computer run this engine.
+Nothing that is released may need it, and it is removed, with this package, when `pm_script` takes over.
 
-**Tried** (Windows, Blood 0.0.22, both commits with the patch): the real `marrow fuse --compile` packed such a mod,
+With it, a mod's `marrow.blood` lists `extern_services: ["pm_engine.Native", ...]`, its `package.blood` depends on
+`pm_engine` with `allow_ffi: true`, `pm_wire` and `pm_engine` sit in the mods folder as `Library` entries, and
+`marrow fuse --compile` needs `--allow-host-caps`. `marrow build` needs no flag.
+
+**Tried** (Windows, Blood 0.0.22, `ee1e7279` and `ef340ee4` with the patch): the real `marrow fuse --compile` packed such a mod,
 and Marrow's runtime library, driven from Java as its `NativeE2eTest` does, loaded the pack and dispatched
 `ClientTick`. The hook loaded `psychomode.dll`, ran a TypeScript script that called back and returned 42, with no
 trap. No Minecraft ran.
@@ -61,7 +65,7 @@ trap. No Minecraft ran.
 `init` binds the engine to the thread that called it, so all hooks that use it must run on that one.
 ## Carrying the library
 
-It is 20.8 MB. One `Assets.read_asset` gives at most 16 MiB and takes no offset, so it can't be one asset; publishing
+For the test games only. It is 20.8 MB. One `Assets.read_asset` gives at most 16 MiB and takes no offset, so it can't be one asset; publishing
 to the registry also refuses `.dll` files and `allow_ffi`. Smallest: install the file beside the mod, in the game
 folder, and pass its path to `load`. Or split it into two assets and let the mod's C write it out (not tried).
 
