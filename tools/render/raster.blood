@@ -1,12 +1,22 @@
-/// Draws textured quads on the processor: near and side clipping, a depth buffer, perspective-correct textures.
+/// Draws textured quads on the processor: near and side clipping, a depth buffer, perspective-correct textures, and what
+/// one can look through.
 namespace render.raster
 
 /// Screen positions are whole 1/256 pixels, so that two faces that share an edge leave no gap and never overlap.
 const SUB: i64 = 256
 /// Quads are cut at this many times the width and height of the picture, which keeps positions small enough for an i64.
 const GUARD: f32 = 4.0
-/// The alpha above which a pixel is drawn, for each of the four in a square.
-const SIEVE: [u32; 4] = [31, 159, 223, 95]
+/// A pixel of a texture with less alpha than this is a hole, as in the game.
+const HOLE: u32 = 26
+/// Steps of the tables of `Lens` for a block of water, and how many blocks they reach.
+const FINE_WATER: f32 = 16.0
+const DEEPEST: u64 = 64
+/// How fast water takes away what lies in it, and its own light, for each block that one looks through. The game does this
+/// with its light, which falls by a step for each block of depth. Without it, water of one block and of ten look alike.
+const MURK: f32 = 0.16
+const GLOOM: f32 = 0.2
+/// What is left of the light of water without end.
+const DIM: f32 = 0.4
 
 /// Pixels are 0xAABBGGRR, as they lie in a PNG.
 pub struct Texture {
@@ -33,11 +43,37 @@ pub struct Corner {
     pub v: f32
 }
 
+/// How a face treats what is behind it.
+@derive(Copy, Eq)
+pub enum Kind {
+    /// Hides it, but for the holes in its texture.
+    Solid
+    /// Mixes with it by the alpha of its texture, such as coloured glass and ice.
+    Clear
+    /// The skin of a body of water: seen from outside it mixes too, the more the longer the way through the water is.
+    Water
+}
+
 /// Four corners, anticlockwise as seen from its front. `light` is 0 to 256.
+@derive(Copy)
 pub struct Quad {
     pub corners: [Corner; 4]
     pub texture: u64
     pub light: u32
+    pub kind: Kind = Kind.Solid
+}
+
+/// How far things are, from what the depth buffer holds, and what water does over such a way.
+pub struct Lens {
+    priv flat: bool
+    /// Without perspective: blocks from the front to the back of the view.
+    priv span: f32
+    /// With perspective: how far the edge of the picture lies aside for each block ahead.
+    priv wide: f32
+    priv tall: f32
+    /// Of 256, what is left of things in the water, and of the light of the water itself.
+    priv keep: Vec<u32>
+    priv glow: Vec<u32>
 }
 
 /// A corner after the camera, before the division by `w`.
@@ -194,7 +230,64 @@ priv fn light_of(texel: u32, light: u32) -> u32 {
     0xff000000 | rb | g
 }
 
-priv fn triangle(mut c: Canvas, a: Spot, b: Spot, d: Spot, t: Texture, light: u32) {
+pub fn Lens.of(camera: math.Mat4) -> Lens {
+    // The rows of the matrix: right, up and ahead, each stretched by the lens.
+    let right = math.Vec3.new(camera.x_axis.x, camera.y_axis.x, camera.z_axis.x).length()
+    let up = math.Vec3.new(camera.x_axis.y, camera.y_axis.y, camera.z_axis.y).length()
+    let ahead = math.Vec3.new(camera.x_axis.z, camera.y_axis.z, camera.z_axis.z).length()
+    let keep: Vec<u32> = []
+    let glow: Vec<u32> = []
+    for i in 0..DEEPEST * FINE_WATER.to_u64() {
+        let way = i.to_f32() / FINE_WATER
+        keep.push((std.f32.exp(-MURK * way) * 256.0).to_u32())
+        glow.push(((DIM + (1.0 - DIM) * std.f32.exp(-GLOOM * way)) * 256.0).to_u32())
+    }
+    Lens { flat: is_flat(camera), span: 1.0 / ahead, wide: 1.0 / right, tall: 1.0 / up, keep: move keep, glow: move glow }
+}
+
+/// Without perspective every w is 1 and says nothing of the distance.
+priv fn is_flat(camera: math.Mat4) -> bool {
+    camera.x_axis.w == 0.0 && camera.y_axis.w == 0.0 && camera.z_axis.w == 0.0
+}
+
+/// How many blocks ahead something is that the depth buffer has at `front`.
+@inline
+priv fn Lens.ahead(l: Lens, front: f32) -> f32 {
+    if l.flat { (2.0 - front) * l.span } else if front > 0.000_1 { 1.0 / front } else { 10_000.0 }
+}
+
+/// How much longer the way to a pixel is than its distance straight ahead.
+@inline
+priv fn Lens.aslant(l: Lens, w: u64, h: u64, x: i64, y: i64) -> f32 {
+    if l.flat { return 1.0 }
+    let a = ((x.to_f32() + 0.5) * 2.0 / w.to_f32() - 1.0) * l.wide
+    let b = ((y.to_f32() + 0.5) * 2.0 / h.to_f32() - 1.0) * l.tall
+    (1.0 + a * a + b * b).sqrt()
+}
+
+@inline
+priv fn step_of(way: f32) -> u64 {
+    std.f32.clamp(way * FINE_WATER, 0.0, DEEPEST.to_f32() * FINE_WATER - 1.0).to_u64()
+}
+
+/// `keep` of 256 parts of `under`, the rest of `over`. The numbers of the file are mixed, not light, as in the game.
+@inline
+priv fn mix(under: u32, over: u32, keep: u32) -> u32 {
+    let rest = 256 - keep
+    let rb = ((under & 0xff00ff) * keep + (over & 0xff00ff) * rest) >> 8 & 0xff00ff
+    let g = ((under & 0xff00) * keep + (over & 0xff00) * rest) >> 8 & 0xff00
+    0xff000000 | rb | g
+}
+
+/// The eye is in water: all that is seen is seen through it, up to the first face or the water's end.
+pub fn dive(mut c: Canvas, l: Lens, water: u32) {
+    for i in 0..c.colour.len() {
+        let way = step_of(l.ahead(c.depth[i]) * l.aslant(c.w, c.h, (i % c.w).to_i64(), (i / c.w).to_i64()))
+        c.colour[i] = mix(c.colour[i], light_of(water, l.glow[way]), l.keep[way])
+    }
+}
+
+priv fn triangle(mut c: Canvas, l: Lens, a: Spot, b: Spot, d: Spot, t: Texture, light: u32, kind: Kind, back: bool) {
     let twice = edge(a, b, d.x, d.y)
     if twice <= 0 { return }
     let area = twice.to_f32() / (SUB * SUB).to_f32()
@@ -245,20 +338,27 @@ priv fn triangle(mut c: Canvas, a: Spot, b: Spot, d: Spot, t: Texture, light: u3
                 let tx = std.num.clamp(((u0 + us.dx * k) * w * tw).to_i64(), 0, last_x)
                 let ty = std.num.clamp(((v0 + vs.dx * k) * w * th).to_i64(), 0, last_y)
                 let texel = texels[(ty * (last_x + 1) + tx).to_u64()]
-                // Leaves, glass panes and flowers have holes. Water and coloured glass are drawn on some of the pixels
-                // only, and the rest shows what is behind; shrinking the picture mixes the two.
-                if texel >= 0xff000000 || (texel >> 24) > SIEVE[((y & 1) * 2 + ((from + i.to_i64()) & 1)).to_u64()] {
-                    depth[i] = f
+                // Leaves, glass panes and flowers have holes.
+                let alpha = texel >> 24
+                if alpha < HOLE { continue }
+                if kind == .Solid {
                     colour[i] = light_of(texel, light)
-                    written += 1
+                } else if kind == .Clear {
+                    colour[i] = mix(colour[i], light_of(texel, light), 255 - alpha)
+                } else if !back {
+                    // What is behind the water's skin is where the water ends, or the first thing that lies in it.
+                    let way = step_of((l.ahead(depth[i]) - l.ahead(f)) * l.aslant(c.w, c.h, from + i.to_i64(), y))
+                    colour[i] = mix(colour[i], light_of(texel, light * l.glow[way] >> 8), (255 - alpha) * l.keep[way] >> 8)
                 }
+                depth[i] = f
+                written += 1
             }
         }
     }
     c.written += written
 }
 
-/// Draws every quad that faces the camera.
+/// Draws every quad that faces the camera, in the order given: solid ones first, then the others from far to near.
 pub fn draw(mut c: Canvas, quads: [Quad], textures: [Texture], camera: math.Mat4) {
     let poly: Vec<Clip> = Vec.with_capacity(16)
     let spare: Vec<Clip> = Vec.with_capacity(16)
@@ -266,8 +366,8 @@ pub fn draw(mut c: Canvas, quads: [Quad], textures: [Texture], camera: math.Mat4
     let half_w = c.w.to_f32() * 0.5
     let half_h = c.h.to_f32() * 0.5
     let sub = SUB.to_f32()
-    // Without perspective every w is 1 and says nothing of the distance.
-    let flat = camera.x_axis.w == 0.0 && camera.y_axis.w == 0.0 && camera.z_axis.w == 0.0
+    let flat = is_flat(camera)
+    let lens = Lens.of(camera)
     for q in quads {
         poly.clear()
         for i in 0u64..4 {
@@ -292,7 +392,9 @@ pub fn draw(mut c: Canvas, quads: [Quad], textures: [Texture], camera: math.Mat4
             })
         }
         for i in 2..spots.len() {
-            triangle(mut c, spots[0], spots[i - 1], spots[i], textures[q.texture], q.light)
+            triangle(mut c, lens, spots[0], spots[i - 1], spots[i], textures[q.texture], q.light, q.kind, false)
+            // The far side of water is not seen, but it says where the water ends.
+            if q.kind == .Water { triangle(mut c, lens, spots[0], spots[i], spots[i - 1], textures[q.texture], q.light, q.kind, true) }
         }
     }
 }
