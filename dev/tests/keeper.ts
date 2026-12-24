@@ -14,7 +14,12 @@ for (const c of ['gamerule spawn_mobs false', 'gamerule advance_time false', 'ga
 if (!(await until(() => world.loaded({ x: 595, y: 100, z: 595 }) && world.loaded({ x: 630, y: 100, z: 630 }), 200))) throw new Error('the base is not loaded')
 await tick(40)
 await cmd('kill @e[type=!player]')
-await cmd('fill 595 101 595 635 112 635 air'); await cmd('fill 595 96 595 635 99 635 stone'); await cmd('fill 595 100 595 635 100 635 grass_block'); await cmd('fill 600 100 600 612 100 608 oak_planks')
+// The server refuses to fill what it has not loaded yet, and the client can't see that: again until the ground is there.
+for (let i = 0; ; i++) {
+  await cmd('fill 595 101 595 635 112 635 air'); await cmd('fill 595 96 595 635 99 635 stone'); await cmd('fill 595 100 595 635 100 635 grass_block'); await cmd('fill 600 100 600 612 100 608 oak_planks')
+  if (await until(() => [595, 635].every((x) => [595, 635].every((z) => world.is({ x, y: 100, z }, 'grass_block') && world.is({ x, y: 96, z }, 'stone') && world.is({ x, y: 101, z }, 'air'))) && world.is({ x: 606, y: 100, z: 604 }, 'oak_planks'), 40)) break
+  if (i === 30) throw new Error('the base has no ground')
+}
 for (const x of [600, 602, 604, 606, 608]) await cmd(`setblock ${x} 101 600 chest[facing=south]`)
 await cmd('setblock 600 101 608 barrel[facing=up]')
 await fill(600, 101, 600, { oak_log: 40, dirt: 30, wheat_seeds: 10 }); await fill(602, 101, 600, { coal: 40, raw_iron: 24 }); await fill(604, 101, 600, { beef: 20, porkchop: 14, torch: 20 })

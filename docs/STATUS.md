@@ -119,6 +119,8 @@ The jar built from `6d67817` has no classes of the test game in it.
 
 ## Known failures
 
+- `keeper` once lost 1 of 72 farmland in the full suite, on a field with a ditch; in 4 runs of the test by itself none.
+  Which one, and how, is not known. Ways go round a ditch, so that nobody jumps out of the water onto a field.
 - `things`, "enchants it": once at 1x the sword came back without the enchantment. Cause not looked into.
 - `things`: boat, fishing and elytra fail now and then; they wait fixed ticks for the server instead of for the effect.
 - At `test speed=4` the builder may get less far, as the planner's time limits are in real
