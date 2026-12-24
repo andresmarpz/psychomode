@@ -1,0 +1,10 @@
+Package {
+    name: "psprobe"
+    version: "0.1.0"
+    caps: []
+    unloaded: ["psprobe/marrow.blood"]
+    deps: [
+        Dep { name: "marrow", caps: [] },
+        Dep { name: "psychoscript", caps: [] },
+    ]
+}

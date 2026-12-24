@@ -1,0 +1,9 @@
+Package {
+    name: "probec"
+    version: "0.1.0"
+    entry: "probec.main"
+    deps: [
+        Dep { name: "psychoscript", caps: [] },
+    ]
+    caps: [.Clock, .Env, .Stdio]
+}

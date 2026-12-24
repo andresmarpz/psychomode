@@ -1,0 +1,193 @@
+namespace probe
+
+// An embedder in another package, on the public API only: the resumable runtime and the run-to-completion path.
+
+/// Every host function with a callback suspends; no C is involved.
+priv layer Suspends: ps.OsAbi {
+    fn invoke(_fp: u64, _ud: u64, _cid: u64, _p: [u8], _a: [u8], _l: [u8], _lk: u32, mut _out: [u8]) -> i64 { -100i64 }
+    fn ns_keys(_fp: u64, _ud: u64, _p: [u8], mut _out: [u8]) -> i64 { -3i64 }
+    fn label_decide(_fp: u64, _ud: u64, _j: [u8], mut _out: [u8]) -> i64 { 0i64 }
+    fn label_derive(_fp: u64, _ud: u64, _j: [u8], mut _out: [u8]) -> i64 { 0i64 }
+    fn fetch_hook(_fp: u64, _ud: u64, _r: [u8], mut _out: [u8]) -> i64 { -1i64 }
+    fn module_hook(_fp: u64, _ud: u64, _n: [u8], mut _out: [u8]) -> i64 { -3i64 }
+    fn reply_len() -> i64 { 0i64 }
+    fn take_reply(mut _out: [u8]) -> i64 { 0i64 }
+    fn sys_random(mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_env_get(_name: [u8], mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_fs_read_bounded(_path: [u8], _max: u64, mut _out: [u8]) -> i64 { -1013i64 }
+    fn sys_fs_write_atomic(_path: [u8], _data: [u8], _mode: i32) -> i64 { 13i64 }
+    fn sys_fs_stat(_path: [u8], mut _out: [u8]) -> i64 { -1013i64 }
+    fn sys_fs_list(_path: [u8], mut _out: [u8]) -> i64 { -1013i64 }
+    fn sys_fs_remove(_path: [u8], _rec: i32) -> i64 { -1013i64 }
+    fn sys_proc_exec(_ab: [u8], _ac: u32, _eb: [u8], _ec: u32, _c: [u8], _sb: [u8], _hs: i32, _tm: u64, _cb: u64, _lb: u64, mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_dns_resolve(_host: [u8], mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_http_exchange(_ip: [u8], _port: u32, _v6: i32, _req: [u8], _tm: u32, _mr: u64, mut _out: [u8]) -> i64 { -1i64 }
+}
+
+/// An embedder with one module of its own, `lib`, and one function answered at once, `now`.
+priv layer Modules: ps.Host {
+    fn call(_name: str, _args: Vec<ps.Value>) -> ps.Return { ps.Return.Value { value: ps.num(7.0) } }
+    fn decide(_d: ps.Decision) -> ps.Verdict { ps.Verdict.Allow }
+    fn derive(_d: ps.Derivation) -> ps.Derived { ps.Derived.Allow }
+    fn resolve(_ns: str, _path: Vec<str>) -> ps.Resolved {
+        ps.Resolved.Missing { failure: ps.failure("NotFound", "no namespaces") }
+    }
+    fn module(name: str) -> ps.ModuleSource {
+        if name == "lib" {
+            ps.ModuleSource.Code { name: "lib".clone(), code: "export const answer = 42".clone() }
+        } else {
+            ps.ModuleSource.Missing { failure: ps.failure("ModuleNotFound", "no module '${name}'") }
+        }
+    }
+    fn fetch(_req: ps.FetchRequest) -> ps.FetchResponse { ps.FetchResponse.Unhandled }
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("${line}\n")?
+}
+
+priv fn ms(from: u64) -> u64 { (std.perf.now_ns() - from) / 1_000_000u64 }
+
+priv fn us(from: u64) -> u64 { (std.perf.now_ns() - from) / 1_000u64 }
+
+priv fn runtime(lim: ps.VmLimits) -> ps.Runtime needs { std.sys.Clock } {
+    let rt: ps.Runtime = ps.rt_new()
+    let _ = ps.rt_set_limits(mut rt, lim)
+    ps.rt_register_host_fn(mut rt, "ask", 1u32, ps.HOST_FLAG_ASYNC, 5000u64, 0u64)
+    ps.rt_register_host_fn(mut rt, "now", 0u32, ps.HOST_FLAG_BLOOD, 0u64, 0u64)
+    rt
+}
+
+/// The id of the call the run waits for, or 0 when it waits for none.
+priv fn waits_for(rt: ps.Runtime) -> u64 {
+    let pending: str = ps.rt_pending_call_json(rt)
+    if pending.len() == 0u64 { return 0u64 }
+    let bytes: Vec<u8> = std.bytes.of_str(pending)
+    let id: u64 = try { std.json.Cursor.new(bytes).field("call_id")?.as_u64()? } catch {
+        std.json.Bad { .. } => 0u64,
+    }
+    id
+}
+
+priv fn outcome(o: ps.OutcomeData) -> str {
+    if o.ok { "ok value=${o.value_json}" } else { "error kind=${o.error.kind} message=${o.error.message}" }
+}
+
+/// Answers every call with `1` until the run ends, `most` calls were made, or `stop_ms` passed.
+priv fn drive(mut rt: ps.Runtime, source: str, every: u64, stop_ms: u64) needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let begun: u64 = std.perf.now_ns()
+    let mark: u64 = begun
+    let longest: u64 = 0u64
+    let n: u64 = 0u64
+    let out: ps.OutcomeData = ps.rt_eval_resumable_batch(mut rt, source)
+    loop {
+        let id: u64 = waits_for(rt)
+        if id == 0u64 { break }
+        let entered: u64 = std.perf.now_ns()
+        out = ps.rt_resume_call(mut rt, id, false, "", "1")
+        longest = std.num.max(longest, us(entered))
+        n += 1u64
+        if every > 0u64 && n % every == 0u64 {
+            let bytes: u64 = match ps.rt_snapshot_to_bytes(rt) { .Ok(b) => b.len(), .Err(_) => 0u64 }
+            say("  calls=${n} window_ms=${ms(mark)} longest_resume_us=${longest} logs=${out.logs.len()} snapshot_bytes=${bytes} rss=${std.perf.rss_bytes() ?? 0u64}")?
+            mark = std.perf.now_ns()
+            longest = 0u64
+        }
+        if ms(begun) > stop_ms {
+            say("  stopped by the probe after ${ms(begun)} ms")?
+            break
+        }
+    }
+    say("  resumes=${n} total_ms=${ms(begun)} longest_resume_us=${longest} ${outcome(out)}")?
+}
+
+priv fn text_of(t: Option<str>) -> str {
+    match t {
+        .Some(s) => "done ${s}",
+        .None => "done (not text)",
+    }
+}
+
+priv fn run_and_say(what: str, code: str) needs { ps.Host, ps.Secrets, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let spec: ps.RunSpec = ps.run_spec_default()
+    spec.limits.slice_ms = .Some(4u64)
+    let began: u64 = std.perf.now_ns()
+    let o: ps.Outcome = ps.run_pure(spec, ps.Script { name: "main.ts".clone(), code: code.clone() })
+    let said: str = match o.result {
+        .Done { value } => text_of(value.text()),
+        .Failed { error } => "failed kind=${error.kind} message=${error.message}",
+    }
+    say("${what}: ${said} after_ms=${ms(began)}")?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemStdio, Modules, ps.InternalSecrets, Suspends, ps.NoCodeStore } {
+        try {
+            say("== A1: a loop longer than slice_ms=4")?
+            run_and_say("run_pure", "let i = 0; while (i < 100000000) { i++ } String(i)")?
+            let lim: ps.VmLimits = ps.diag_limits_default()
+            lim.has_slice_ms = true
+            lim.slice_ms = 4u64
+            let rt: ps.Runtime = runtime(lim)
+            let o: ps.OutcomeData = ps.rt_eval_resumable_batch(mut rt, "let i = 0; while (i < 100000000) { i++ } i")
+            say("resumable: ${outcome(o)} waits_for=${waits_for(rt)}")?
+            let again: ps.OutcomeData = ps.rt_resume_call(mut rt, 1u64, false, "", "1")
+            say("going on: ${outcome(again)}")?
+
+            say("== A2: slice_ms=50, a script that does a little work between two awaits")?
+            let slow: ps.VmLimits = ps.diag_limits_default()
+            slow.has_slice_ms = true
+            slow.slice_ms = 50u64
+            let rt2: ps.Runtime = runtime(slow)
+            drive(mut rt2, "let n = 0; while (n < 100000) { for (let i = 0; i < 20000; i++) {} await ask(n); n++ } n", 0u64, 30000u64)?
+
+            say("== A3: max_steps=1000000, the same")?
+            let steps: ps.VmLimits = ps.diag_limits_default()
+            steps.has_max_steps = true
+            steps.max_steps = 1000000u64
+            let rt3: ps.Runtime = runtime(steps)
+            drive(mut rt3, "let n = 0; while (n < 100000) { for (let i = 0; i < 1000; i++) {} await ask(n); n++ } n", 0u64, 30000u64)?
+
+            say("== B0: 100000 awaits of no host call")?
+            let rt4: ps.Runtime = runtime(ps.diag_limits_default())
+            let began: u64 = std.perf.now_ns()
+            let c: ps.OutcomeData = ps.rt_eval_resumable_batch(mut rt4, "let n = 0; while (n < 100000) { await 1; n++ } n")
+            say("  total_ms=${ms(began)} ${outcome(c)}")?
+
+            say("== B1: 100000 awaits of a host call")?
+            let rt5: ps.Runtime = runtime(ps.diag_limits_default())
+            drive(mut rt5, "let n = 0; while (n < 100000) { await ask(n); n++ } n", 10000u64, 90000u64)?
+
+            say("== B2: the same, with one console.log each time")?
+            let rt6: ps.Runtime = runtime(ps.diag_limits_default())
+            drive(mut rt6, "let n = 0; while (n < 100000) { console.log('tick'); await ask(n); n++ } n", 2000u64, 40000u64)?
+
+            say("== C: a module that only the embedder has")?
+            run_and_say("run_pure, import()", "const m = await import('lib'); String(m.answer)")?
+            run_and_say("run_pure, import", "import { answer } from 'lib'; String(answer)")?
+            let rt7: ps.Runtime = runtime(ps.diag_limits_default())
+            let i1: ps.OutcomeData = ps.rt_eval_resumable_batch(mut rt7, "const m = await import('lib'); m.answer")
+            say("resumable, import(): ${outcome(i1)}")?
+            let rt8: ps.Runtime = runtime(ps.diag_limits_default())
+            let i2: ps.OutcomeData = ps.rt_eval_resumable_batch(mut rt8, "import { answer } from 'lib'; answer")
+            say("resumable, import: ${outcome(i2)}")?
+
+            say("== V: a function answered at once, in the resumable path")?
+            let rt9: ps.Runtime = runtime(ps.diag_limits_default())
+            let v: ps.OutcomeData = ps.rt_eval_resumable_batch(mut rt9, "now() + 1")
+            say("  ${outcome(v)}")?
+
+            say("== D: rt_eval_resumable (not batch), a host call inside a function, expected 42")?
+            let rt10: ps.Runtime = runtime(ps.diag_limits_default())
+            drive(mut rt10, "function f() { ask(1); return 2 } const a = f(); a + 40", 0u64, 5000u64)?
+            let rt11: ps.Runtime = runtime(ps.diag_limits_default())
+            let d: ps.OutcomeData = ps.rt_eval_resumable(mut rt11, "function f() { ask(1); return 2 } const a = f(); a + 40")
+            say("  first: ${outcome(d)} waits_for=${waits_for(rt11)}")?
+            let e: ps.OutcomeData = ps.rt_resume_call(mut rt11, waits_for(rt11), false, "", "1")
+            say("  after resume: ${outcome(e)}")?
+            0u8
+        } catch {
+            std.sys.IoError { .. } => 1u8,
+        }
+    }
+}

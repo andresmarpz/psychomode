@@ -1,0 +1,9 @@
+Package {
+    name: "probe"
+    version: "0.1.0"
+    entry: "probe.main"
+    deps: [
+        Dep { name: "psychoscript", caps: [] },
+    ]
+    caps: [.Clock, .Env, .Stdio]
+}

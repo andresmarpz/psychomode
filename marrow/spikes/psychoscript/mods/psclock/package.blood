@@ -1,0 +1,10 @@
+Package {
+    name: "psclock"
+    version: "0.1.0"
+    caps: []
+    unloaded: ["psclock/marrow.blood"]
+    deps: [
+        Dep { name: "marrow", caps: [] },
+        Dep { name: "psychoscript", caps: [] },
+    ]
+}

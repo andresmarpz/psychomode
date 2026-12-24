@@ -1,0 +1,3 @@
+Workspace {
+    members: ["psychoscript", "pkg/*", "probe", "probec", "repro_a", "repro_b", "speed", "probeu"]
+}

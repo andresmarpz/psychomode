@@ -1,0 +1,78 @@
+namespace speed
+
+/// Every host function with a callback suspends; no C is involved.
+priv layer Suspends: ps.OsAbi {
+    fn invoke(_fp: u64, _ud: u64, _cid: u64, _p: [u8], _a: [u8], _l: [u8], _lk: u32, mut _out: [u8]) -> i64 { -100i64 }
+    fn ns_keys(_fp: u64, _ud: u64, _p: [u8], mut _out: [u8]) -> i64 { -3i64 }
+    fn label_decide(_fp: u64, _ud: u64, _j: [u8], mut _out: [u8]) -> i64 { 0i64 }
+    fn label_derive(_fp: u64, _ud: u64, _j: [u8], mut _out: [u8]) -> i64 { 0i64 }
+    fn fetch_hook(_fp: u64, _ud: u64, _r: [u8], mut _out: [u8]) -> i64 { -1i64 }
+    fn module_hook(_fp: u64, _ud: u64, _n: [u8], mut _out: [u8]) -> i64 { -3i64 }
+    fn reply_len() -> i64 { 0i64 }
+    fn take_reply(mut _out: [u8]) -> i64 { 0i64 }
+    fn sys_random(mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_env_get(_name: [u8], mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_fs_read_bounded(_path: [u8], _max: u64, mut _out: [u8]) -> i64 { -1013i64 }
+    fn sys_fs_write_atomic(_path: [u8], _data: [u8], _mode: i32) -> i64 { 13i64 }
+    fn sys_fs_stat(_path: [u8], mut _out: [u8]) -> i64 { -1013i64 }
+    fn sys_fs_list(_path: [u8], mut _out: [u8]) -> i64 { -1013i64 }
+    fn sys_fs_remove(_path: [u8], _rec: i32) -> i64 { -1013i64 }
+    fn sys_proc_exec(_ab: [u8], _ac: u32, _eb: [u8], _ec: u32, _c: [u8], _sb: [u8], _hs: i32, _tm: u64, _cb: u64, _lb: u64, mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_dns_resolve(_host: [u8], mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_http_exchange(_ip: [u8], _port: u32, _v6: i32, _req: [u8], _tm: u32, _mr: u64, mut _out: [u8]) -> i64 { -1i64 }
+}
+
+priv fn spec() -> ps.RunSpec {
+    let s: ps.RunSpec = ps.run_spec_default()
+    s.typescript = true
+    s
+}
+
+priv fn said(o: ps.Outcome) -> str {
+    let out: str = ""
+    for line in o.logs {
+        out.push(line)
+        out.push(" ")
+    }
+    match o.result {
+        .Done { .. } => {}
+        .Failed { error } => out.push("failed: ${error.message}"),
+    }
+    out
+}
+
+/// `speed run <file>..` runs each file once; `speed start <file>..` measures how long a script takes to start.
+pub fn main() -> u8 {
+    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemFs, ps.NoHost, ps.InternalSecrets, ps.NoCodeStore, ps.NoOs, Suspends } {
+        let args: Vec<str> = std.os.args()
+        for i in 1u64..args.len() {
+            let file: str = args[i].clone()
+            let code: str = try { std.sys.Fs.read_text(file)? } catch {
+                std.sys.IoError { .. } => "",
+                std.Malformed { .. } => "",
+            }
+            if args[0u64] == "run" {
+                let began: u64 = std.perf.now_ns()
+                let o: ps.Outcome = ps.run_pure(spec(), ps.Script { name: "bench.ts".clone(), code: code.clone() })
+                std.sys.Stdio.eprintln("${file}: ${(std.perf.now_ns() - began) / 1_000_000u64} ms | ${said(o)}")
+                continue
+            }
+            let rounds: u64 = 50u64
+            let began: u64 = std.perf.now_ns()
+            for n in 0u64..rounds {
+                let o: ps.Outcome = ps.run_pure(spec(), ps.Script { name: "bench.ts".clone(), code: code.clone() })
+                if n == 0u64 { std.sys.Stdio.eprintln("  ${said(o)}") }
+            }
+            std.sys.Stdio.eprintln("${file}: run_pure ${(std.perf.now_ns() - began) / rounds / 1000u64} us a start")
+            began = std.perf.now_ns()
+            for n in 0u64..rounds {
+                let rt: ps.Runtime = ps.rt_new()
+                ps.rt_set_typescript(mut rt, true)
+                let o: ps.OutcomeData = ps.rt_eval_resumable_batch(mut rt, code)
+                if n == 0u64 && !o.ok { std.sys.Stdio.eprintln("  ${o.error.message}") }
+            }
+            std.sys.Stdio.eprintln("${file}: rt_new and rt_eval_resumable_batch ${(std.perf.now_ns() - began) / rounds / 1000u64} us a start")
+        }
+        0
+    }
+}

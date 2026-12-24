@@ -1,0 +1,9 @@
+Package {
+    name: "repro_b"
+    version: "0.1.0"
+    entry: "repro_b.main"
+    deps: [
+        Dep { name: "psychoscript", caps: [] },
+    ]
+    caps: [.Clock, .Env, .Stdio]
+}

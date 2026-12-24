@@ -1,0 +1,60 @@
+namespace psclock
+
+/// Every host function with a callback suspends; no C is involved.
+priv layer Suspends: ps.OsAbi {
+    fn invoke(_fp: u64, _ud: u64, _cid: u64, _p: [u8], _a: [u8], _l: [u8], _lk: u32, mut _out: [u8]) -> i64 { -100i64 }
+    fn ns_keys(_fp: u64, _ud: u64, _p: [u8], mut _out: [u8]) -> i64 { -3i64 }
+    fn label_decide(_fp: u64, _ud: u64, _j: [u8], mut _out: [u8]) -> i64 { 0i64 }
+    fn label_derive(_fp: u64, _ud: u64, _j: [u8], mut _out: [u8]) -> i64 { 0i64 }
+    fn fetch_hook(_fp: u64, _ud: u64, _r: [u8], mut _out: [u8]) -> i64 { -1i64 }
+    fn module_hook(_fp: u64, _ud: u64, _n: [u8], mut _out: [u8]) -> i64 { -3i64 }
+    fn reply_len() -> i64 { 0i64 }
+    fn take_reply(mut _out: [u8]) -> i64 { 0i64 }
+    fn sys_random(mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_env_get(_name: [u8], mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_fs_read_bounded(_path: [u8], _max: u64, mut _out: [u8]) -> i64 { -1013i64 }
+    fn sys_fs_write_atomic(_path: [u8], _data: [u8], _mode: i32) -> i64 { 13i64 }
+    fn sys_fs_stat(_path: [u8], mut _out: [u8]) -> i64 { -1013i64 }
+    fn sys_fs_list(_path: [u8], mut _out: [u8]) -> i64 { -1013i64 }
+    fn sys_fs_remove(_path: [u8], _rec: i32) -> i64 { -1013i64 }
+    fn sys_proc_exec(_ab: [u8], _ac: u32, _eb: [u8], _ec: u32, _c: [u8], _sb: [u8], _hs: i32, _tm: u64, _cb: u64, _lb: u64, mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_dns_resolve(_host: [u8], mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_http_exchange(_ip: [u8], _port: u32, _v6: i32, _req: [u8], _tm: u32, _mr: u64, mut _out: [u8]) -> i64 { -1i64 }
+}
+
+/// An embedder with one module of its own, `lib`, and one function answered at once, `now`.
+priv layer Modules: ps.Host {
+    fn call(_name: str, _args: Vec<ps.Value>) -> ps.Return { ps.Return.Value { value: ps.num(7.0) } }
+    fn decide(_d: ps.Decision) -> ps.Verdict { ps.Verdict.Allow }
+    fn derive(_d: ps.Derivation) -> ps.Derived { ps.Derived.Allow }
+    fn resolve(_ns: str, _path: Vec<str>) -> ps.Resolved {
+        ps.Resolved.Missing { failure: ps.failure("NotFound", "no namespaces") }
+    }
+    fn module(name: str) -> ps.ModuleSource {
+        if name == "lib" {
+            ps.ModuleSource.Code { name: "lib".clone(), code: "export const answer = 42".clone() }
+        } else {
+            ps.ModuleSource.Missing { failure: ps.failure("ModuleNotFound", "no module '${name}'") }
+        }
+    }
+    fn fetch(_req: ps.FetchRequest) -> ps.FetchResponse { ps.FetchResponse.Unhandled }
+}
+
+/// The mod's own clock, in case the default one is not a mod's to use.
+priv layer ModClock: std.sys.Clock needs { marrow.Core } {
+    fn now() -> u64 { marrow.Core.monotonic_ns() }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0i64 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0i64 }
+    fn sleep(_d: std.time.Duration) {}
+}
+
+pub fn on_init() needs { marrow.Core } {
+    provide { ModClock, Modules, ps.InternalSecrets, Suspends, ps.NoCodeStore } {
+        let once: ps.Outcome = ps.run_pure(ps.run_spec_default(), ps.Script { name: "p.ts".clone(), code: marrow.Core.cfg_get_str("psprobe.code", "1 + 1") })
+        let rt: ps.Runtime = ps.rt_new()
+        ps.rt_register_host_fn(mut rt, "ask", 1u32, ps.HOST_FLAG_ASYNC, 5000u64, 0u64)
+        let first: ps.OutcomeData = ps.rt_eval_resumable_batch(mut rt, marrow.Core.cfg_get_str("psprobe.code", "await ask(1)"))
+        let last: ps.OutcomeData = ps.rt_resume_call(mut rt, 1u64, false, "", "1")
+        marrow.Core.log(.Info, "${once.logs.len()} ${first.ok} ${last.value_json}")
+    }
+}

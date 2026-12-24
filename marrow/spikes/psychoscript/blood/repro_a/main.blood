@@ -1,0 +1,81 @@
+namespace repro_a
+
+/// Every host function with a callback suspends the run.
+priv layer Suspends: ps.OsAbi {
+    fn invoke(_fp: u64, _ud: u64, _cid: u64, _p: [u8], _a: [u8], _l: [u8], _lk: u32, mut _out: [u8]) -> i64 { -100i64 }
+    fn ns_keys(_fp: u64, _ud: u64, _p: [u8], mut _out: [u8]) -> i64 { -3i64 }
+    fn label_decide(_fp: u64, _ud: u64, _j: [u8], mut _out: [u8]) -> i64 { 0i64 }
+    fn label_derive(_fp: u64, _ud: u64, _j: [u8], mut _out: [u8]) -> i64 { 0i64 }
+    fn fetch_hook(_fp: u64, _ud: u64, _r: [u8], mut _out: [u8]) -> i64 { -1i64 }
+    fn module_hook(_fp: u64, _ud: u64, _n: [u8], mut _out: [u8]) -> i64 { -3i64 }
+    fn reply_len() -> i64 { 0i64 }
+    fn take_reply(mut _out: [u8]) -> i64 { 0i64 }
+    fn sys_random(mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_env_get(_name: [u8], mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_fs_read_bounded(_path: [u8], _max: u64, mut _out: [u8]) -> i64 { -1013i64 }
+    fn sys_fs_write_atomic(_path: [u8], _data: [u8], _mode: i32) -> i64 { 13i64 }
+    fn sys_fs_stat(_path: [u8], mut _out: [u8]) -> i64 { -1013i64 }
+    fn sys_fs_list(_path: [u8], mut _out: [u8]) -> i64 { -1013i64 }
+    fn sys_fs_remove(_path: [u8], _rec: i32) -> i64 { -1013i64 }
+    fn sys_proc_exec(_ab: [u8], _ac: u32, _eb: [u8], _ec: u32, _c: [u8], _sb: [u8], _hs: i32, _tm: u64, _cb: u64, _lb: u64, mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_dns_resolve(_host: [u8], mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_http_exchange(_ip: [u8], _port: u32, _v6: i32, _req: [u8], _tm: u32, _mr: u64, mut _out: [u8]) -> i64 { -1i64 }
+}
+
+priv fn start(lim: ps.VmLimits) -> ps.Runtime needs { std.sys.Clock } {
+    let rt: ps.Runtime = ps.rt_new()
+    let _ = ps.rt_set_limits(mut rt, lim)
+    ps.rt_register_host_fn(mut rt, "ask", 1u32, ps.HOST_FLAG_ASYNC, 5000u64, 0u64)
+    rt
+}
+
+/// The id of the call the run waits for, or 0.
+priv fn waits_for(rt: ps.Runtime) -> u64 {
+    let pending: str = ps.rt_pending_call_json(rt)
+    if pending.len() == 0u64 { return 0u64 }
+    let bytes: Vec<u8> = std.bytes.of_str(pending)
+    let id: u64 = try { std.json.Cursor.new(bytes).field("call_id")?.as_u64()? } catch {
+        std.json.Bad { .. } => 0u64,
+    }
+    id
+}
+
+priv fn outcome(o: ps.OutcomeData) -> str {
+    if o.ok { "ok value=${o.value_json}" } else { o.error.message.clone() }
+}
+
+priv fn ms(from: u64) -> u64 { (std.perf.now_ns() - from) / 1_000_000u64 }
+/// Answers every call until the run ends.
+priv fn drive(what: str, lim: ps.VmLimits, source: str) needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock, std.sys.Stdio } {
+    let rt: ps.Runtime = start(lim)
+    let began: u64 = std.perf.now_ns()
+    let resumes: u64 = 0u64
+    let out: ps.OutcomeData = ps.rt_eval_resumable_batch(mut rt, source)
+    loop {
+        let id: u64 = waits_for(rt)
+        if id == 0u64 { break }
+        out = ps.rt_resume_call(mut rt, id, false, "", "1")
+        resumes += 1u64
+    }
+    std.sys.Stdio.eprintln("${what}: ${resumes} resumes in ${ms(began)} ms, then: ${outcome(out)}")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemStdio, ps.NoHost, ps.InternalSecrets, ps.NoCodeStore, Suspends } {
+        let slice: ps.VmLimits = ps.diag_limits_default()
+        slice.has_slice_ms = true
+        slice.slice_ms = 4u64
+        drive("one long loop, slice_ms=4", slice, "let i = 0; while (i < 100000000) { i++ } i")
+
+        let slow: ps.VmLimits = ps.diag_limits_default()
+        slow.has_slice_ms = true
+        slow.slice_ms = 50u64
+        drive("short stretches, slice_ms=50", slow, "let n = 0; while (n < 100000) { for (let i = 0; i < 20000; i++) {} await ask(n); n++ } n")
+
+        let steps: ps.VmLimits = ps.diag_limits_default()
+        steps.has_max_steps = true
+        steps.max_steps = 1000000u64
+        drive("short stretches, max_steps=1000000", steps, "let n = 0; while (n < 100000) { for (let i = 0; i < 1000; i++) {} await ask(n); n++ } n")
+        0
+    }
+}

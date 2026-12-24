@@ -1,0 +1,9 @@
+Package {
+    name: "psbase"
+    version: "0.1.0"
+    caps: []
+    unloaded: ["psbase/marrow.blood"]
+    deps: [
+        Dep { name: "marrow", caps: [] },
+    ]
+}

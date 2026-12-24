@@ -1,0 +1,9 @@
+Package {
+    name: "speed"
+    version: "0.1.0"
+    entry: "speed.main"
+    deps: [
+        Dep { name: "psychoscript", caps: [] },
+    ]
+    caps: [.Clock, .Env, .Fs, .Stdio]
+}

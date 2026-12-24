@@ -1,0 +1,5 @@
+namespace psbase
+
+pub fn on_init() needs { marrow.Core } {
+    marrow.Core.log(.Info, "psbase")
+}

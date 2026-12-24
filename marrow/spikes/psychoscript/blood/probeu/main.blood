@@ -1,0 +1,68 @@
+namespace probeu
+
+/// Every host function with a callback suspends; no C is involved.
+priv layer Suspends: ps.OsAbi needs { std.sys.Stdio } {
+    fn invoke(_fp: u64, _ud: u64, cid: u64, p: [u8], a: [u8], _l: [u8], _lk: u32, mut _out: [u8]) -> i64 {
+        std.sys.Stdio.eprintln("  the host hears call ${cid}: ${std.text.from_utf8_lossy(p)} ${std.text.from_utf8_lossy(a)}")
+        -100i64
+    }
+    fn ns_keys(_fp: u64, _ud: u64, _p: [u8], mut _out: [u8]) -> i64 { -3i64 }
+    fn label_decide(_fp: u64, _ud: u64, _j: [u8], mut _out: [u8]) -> i64 { 0i64 }
+    fn label_derive(_fp: u64, _ud: u64, _j: [u8], mut _out: [u8]) -> i64 { 0i64 }
+    fn fetch_hook(_fp: u64, _ud: u64, _r: [u8], mut _out: [u8]) -> i64 { -1i64 }
+    fn module_hook(_fp: u64, _ud: u64, _n: [u8], mut _out: [u8]) -> i64 { -3i64 }
+    fn reply_len() -> i64 { 0i64 }
+    fn take_reply(mut _out: [u8]) -> i64 { 0i64 }
+    fn sys_random(mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_env_get(_name: [u8], mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_fs_read_bounded(_path: [u8], _max: u64, mut _out: [u8]) -> i64 { -1013i64 }
+    fn sys_fs_write_atomic(_path: [u8], _data: [u8], _mode: i32) -> i64 { 13i64 }
+    fn sys_fs_stat(_path: [u8], mut _out: [u8]) -> i64 { -1013i64 }
+    fn sys_fs_list(_path: [u8], mut _out: [u8]) -> i64 { -1013i64 }
+    fn sys_fs_remove(_path: [u8], _rec: i32) -> i64 { -1013i64 }
+    fn sys_proc_exec(_ab: [u8], _ac: u32, _eb: [u8], _ec: u32, _c: [u8], _sb: [u8], _hs: i32, _tm: u64, _cb: u64, _lb: u64, mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_dns_resolve(_host: [u8], mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_http_exchange(_ip: [u8], _port: u32, _v6: i32, _req: [u8], _tm: u32, _mr: u64, mut _out: [u8]) -> i64 { -1i64 }
+}
+
+priv fn waits_for(rt: ps.Runtime) -> u64 {
+    let pending: str = ps.rt_pending_call_json(rt)
+    if pending.len() == 0u64 { return 0u64 }
+    let bytes: Vec<u8> = std.bytes.of_str(pending)
+    let id: u64 = try { std.json.Cursor.new(bytes).field("call_id")?.as_u64()? } catch {
+        std.json.Bad { .. } => 0u64,
+    }
+    id
+}
+
+priv fn one(what: str, source: str) needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock, std.sys.Stdio } {
+    std.sys.Stdio.eprintln(what)
+    let rt: ps.Runtime = ps.rt_new()
+    ps.rt_register_host_fn(mut rt, "ask", 1u32, ps.HOST_FLAG_ASYNC, 5000u64, 0u64)
+    let out: ps.OutcomeData = ps.rt_eval_resumable_batch(mut rt, source)
+    let resumes: u64 = 0u64
+    loop {
+        let id: u64 = waits_for(rt)
+        if id == 0u64 { break }
+        std.sys.Stdio.eprintln("  the run waits, the host answers call ${id}")
+        out = ps.rt_resume_call(mut rt, id, false, "", "1")
+        resumes += 1u64
+    }
+    let logs: str = ""
+    for line in out.logs {
+        logs.push(line)
+        logs.push("; ")
+    }
+    std.sys.Stdio.eprintln("  ends ok=${out.ok} value=${out.value_json} after ${resumes} answers, logs: ${logs}")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemStdio, ps.NoHost, ps.InternalSecrets, ps.NoCodeStore, Suspends } {
+        one("fire, then end", "ask(1); return \"end\"")
+        one("fire with then", "ask(2).then(() => console.log(\"then ran\")); return \"end\"")
+        one("async function not awaited", "(async () => { await ask(3); console.log(\"after await\") })(); return \"end\"")
+        one("fire, then await another", "ask(4); await ask(5); return \"end\"")
+        one("two steps not awaited", "(async () => { await ask(6); await ask(7) })(); return \"end\"")
+        0
+    }
+}
