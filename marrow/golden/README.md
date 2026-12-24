@@ -17,7 +17,8 @@ For `pm_act`, which needs nothing but the JDK:
 ```powershell
 javac -d $out src/main/java/dev/psychomode/act/Wrist.java src/main/java/dev/psychomode/act/CraftPlan.java marrow/golden/ActGolden.java
 java -cp $out ActGolden marrow/golden
-```n
+```
+
 
 For the goals of `pm_walk`, which needs the built classes of the mod (`node dev/game.mjs build`) and `$cp`, the
 classpath of the test game in `run/java.args`:
@@ -26,3 +27,7 @@ classpath of the test game in `run/java.args`:
 javac -proc:none -cp "build/classes/java/main;$cp" -d $out marrow/golden/GoalsGolden.java
 java -cp "build/classes/java/main;$cp;$out" GoalsGolden marrow/golden/goals.txt
 ```
+
+For the simulated body of `pm_sim`: `record_moves.ts` holds fixed keys on small courses in a Fabric test game
+(`up`, then `run marrow/golden/record_moves.ts 600`). The run's own output drops lines; take the 15 `name|...` lines
+from `run/logs/latest.log` into `moves.txt`.

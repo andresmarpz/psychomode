@@ -1,0 +1,384 @@
+// A player's body for tests, moved by the game's rules for walking, sprinting, sneaking, jumping, falling, stepping up,
+// climbing and swimming in still water. The order and the constants are those of LocalPlayer.aiStep, LivingEntity.aiStep
+// and travel, and Entity.move in Minecraft 26.4.1; golden_tests.blood holds it to moves recorded in the game. Left out,
+// as walking tests need none of it: running water, slime, ice, honey, soul sand, effects, flying and other entities.
+namespace pm_sim
+
+const DEGREES: f32 = 0.017453292f32
+/// Entries of the game's sine table for one radian.
+const PER_RADIAN: f64 = 10430.378350470453
+const GRAVITY: f64 = 0.08
+const STEP_UP: f64 = 0.6000000238418579
+const HALF_WIDTH: f64 = 0.30000001192092896
+
+pub struct Body {
+    x: f64,
+    y: f64,
+    z: f64,
+    vx: f64 = 0.0,
+    vy: f64 = 0.0,
+    vz: f64 = 0.0,
+    yaw: f64 = 0.0,
+    pitch: f64 = 0.0,
+    on_ground: bool = true,
+    bumped: bool = false,
+    /// It bumped, but almost straight on its way: sprinting goes on.
+    grazed: bool = false,
+    sprinting: bool = false,
+    crouching: bool = false,
+    shift: bool = false,
+    in_water: bool = false,
+    jump_delay: u32 = 0u32,
+    fallen: f64 = 0.0,
+}
+
+/// Standing: a body at rest is still pulled at its floor, which is how the game knows it is on one.
+pub fn Body.new(x: f64, y: f64, z: f64) -> Body { Body { x, y, z, vy: -0.0784000015258789 } }
+
+pub fn Body.height(b: Body) -> f64 { if b.crouching { 1.5 } else { 1.8 } }
+
+pub fn Body.eye(b: Body) -> f64 { if b.crouching { 1.27 } else { 1.62 } }
+
+fn box_at(x: f64, y: f64, z: f64, height: f64) -> pm_walk.Box {
+    pm_walk.Box.new(x - HALF_WIDTH, y, z - HALF_WIDTH, x + HALF_WIDTH, y + height, z + HALF_WIDTH)
+}
+
+fn moved(b: pm_walk.Box, x: f64, y: f64, z: f64) -> pm_walk.Box {
+    pm_walk.Box.new(b.min_x + x, b.min_y + y, b.min_z + z, b.max_x + x, b.max_y + y, b.max_z + z)
+}
+
+fn reaching(b: pm_walk.Box, x: f64, y: f64, z: f64) -> pm_walk.Box {
+    pm_walk.Box.new(b.min_x + std.f64.min(x, 0.0), b.min_y + std.f64.min(y, 0.0), b.min_z + std.f64.min(z, 0.0),
+        b.max_x + std.f64.max(x, 0.0), b.max_y + std.f64.max(y, 0.0), b.max_z + std.f64.max(z, 0.0))
+}
+
+fn overlaps(a: pm_walk.Box, b: pm_walk.Box) -> bool {
+    a.min_x < b.max_x - 1e-7 && a.max_x > b.min_x + 1e-7 && a.min_y < b.max_y - 1e-7 && a.max_y > b.min_y + 1e-7
+        && a.min_z < b.max_z - 1e-7 && a.max_z > b.min_z + 1e-7
+}
+
+/// Whether nothing is in the way of a box.
+pub fn clear(w: World, b: pm_walk.Box) -> bool {
+    for o in w.colliders(b) {
+        if overlaps(b, o) { return false }
+    }
+    true
+}
+
+/// How far a box gets along one axis (0 x, 1 y, 2 z) before it is against one of the others.
+fn clip(axis: i32, box: pm_walk.Box, others: [pm_walk.Box], want: f64) -> f64 {
+    let d = want
+    for o in others {
+        let beside = if axis == 0i32 {
+            box.min_y < o.max_y - 1e-7 && box.max_y > o.min_y + 1e-7 && box.min_z < o.max_z - 1e-7 && box.max_z > o.min_z + 1e-7
+        } else if axis == 1i32 {
+            box.min_x < o.max_x - 1e-7 && box.max_x > o.min_x + 1e-7 && box.min_z < o.max_z - 1e-7 && box.max_z > o.min_z + 1e-7
+        } else {
+            box.min_x < o.max_x - 1e-7 && box.max_x > o.min_x + 1e-7 && box.min_y < o.max_y - 1e-7 && box.max_y > o.min_y + 1e-7
+        }
+        if !beside { continue }
+        let low = if axis == 0i32 { box.min_x } else if axis == 1i32 { box.min_y } else { box.min_z }
+        let high = if axis == 0i32 { box.max_x } else if axis == 1i32 { box.max_y } else { box.max_z }
+        let near = if axis == 0i32 { o.min_x } else if axis == 1i32 { o.min_y } else { o.min_z }
+        let far = if axis == 0i32 { o.max_x } else if axis == 1i32 { o.max_y } else { o.max_z }
+        if d > 0.0 && high <= near + 1e-7 { d = std.f64.min(d, near - high) }
+        if d < 0.0 && low >= far - 1e-7 { d = std.f64.max(d, far - low) }
+    }
+    if std.f64.abs(d) < 1e-7 { 0.0 } else { d }
+}
+
+/// The way a box gets of a movement: down or up first, then the longer side.
+fn slide(box: pm_walk.Box, others: [pm_walk.Box], x: f64, y: f64, z: f64) -> (f64, f64, f64) {
+    let at = box
+    let dy = clip(1i32, at, others, y)
+    at = moved(at, 0.0, dy, 0.0)
+    let dx = 0.0
+    let dz = 0.0
+    if std.f64.abs(x) < std.f64.abs(z) {
+        dz = clip(2i32, at, others, z)
+        at = moved(at, 0.0, 0.0, dz)
+        dx = clip(0i32, at, others, x)
+    } else {
+        dx = clip(0i32, at, others, x)
+        at = moved(at, dx, 0.0, 0.0)
+        dz = clip(2i32, at, others, z)
+    }
+    (dx, dy, dz)
+}
+
+/// Entity.collide: the movement as far as the world allows it, stepping up what is low enough.
+fn collide(mut b: Body, w: World, x: f64, y: f64, z: f64) -> (f64, f64, f64) {
+    let box = box_at(b.x, b.y, b.z, b.height())
+    let others = w.colliders(reaching(box, x, y, z))
+    let (dx, dy, dz): (f64, f64, f64) = slide(box, others, x, y, z)
+    let landing = y != dy && y < 0.0
+    if !(landing || b.on_ground) || (x == dx && z == dz) { return (dx, dy, dz) }
+    let from = if landing { moved(box, 0.0, dy, 0.0) } else { box }
+    let around = reaching(from, x, STEP_UP, z)
+    if !landing { around = reaching(around, 0.0, -0.000009999999747378752, 0.0) }
+    let near = w.colliders(around)
+    // The heights at which a corner of something is, lowest first.
+    let heights: Vec<f64> = []
+    for o in near {
+        for edge in [o.min_y, o.max_y] {
+            let h = edge - from.min_y
+            if h < 0.0 || h > STEP_UP || h == dy { continue }
+            let k: u64 = 0u64
+            while k < heights.len() && heights[k] < h { k = k + 1u64 }
+            if k == heights.len() || heights[k] != h {
+                heights.push(h)
+                // To its place.
+                let n: u64 = heights.len() - 1u64
+                while n > k {
+                    heights[n] = heights[n - 1u64]
+                    n = n - 1u64
+                }
+                heights[k] = h
+            }
+        }
+    }
+    for h in heights {
+        let (sx, sy, sz): (f64, f64, f64) = slide(from, near, x, h, z)
+        if sx * sx + sz * sz > dx * dx + dz * dz {
+            return (sx, sy - (box.min_y - from.min_y), sz)
+        }
+    }
+    (dx, dy, dz)
+}
+
+/// Whether the body could drop by `height` after moving that far sideways.
+fn falls_at(b: Body, w: World, x: f64, z: f64, height: f64) -> bool {
+    let box = box_at(b.x, b.y, b.z, b.height())
+    clear(w, pm_walk.Box.new(box.min_x + 1e-7 + x, box.min_y - height - 1e-7, box.min_z + 1e-7 + z, box.max_x - 1e-7 + x,
+        box.min_y, box.max_z - 1e-7 + z))
+}
+
+fn shorter(v: f64) -> f64 {
+    if std.f64.abs(v) <= 0.05 { 0.0 } else if v > 0.0 { v - 0.05 } else { v + 0.05 }
+}
+
+/// Player.maybeBackOffFromEdge: sneaking, it takes no step that would let it drop.
+fn back_off(b: Body, w: World, x: f64, y: f64, z: f64) -> (f64, f64) {
+    let above = b.on_ground || b.fallen < STEP_UP && !falls_at(b, w, 0.0, 0.0, STEP_UP - b.fallen)
+    if y > 0.0 || !b.shift || !above { return (x, z) }
+    let dx = x
+    let dz = z
+    while dx != 0.0 && falls_at(b, w, dx, 0.0, STEP_UP) { dx = shorter(dx) }
+    while dz != 0.0 && falls_at(b, w, 0.0, dz, STEP_UP) { dz = shorter(dz) }
+    while dx != 0.0 && dz != 0.0 && falls_at(b, w, dx, dz, STEP_UP) {
+        dx = shorter(dx)
+        dz = shorter(dz)
+    }
+    (dx, dz)
+}
+
+/// Entity.move, with what it does to the speed.
+fn advance(mut b: Body, w: World, forward: f64, sideways: f64) {
+    let (x, z): (f64, f64) = back_off(b, w, b.vx, b.vy, b.vz)
+    let y = b.vy
+    let (dx, dy, dz): (f64, f64, f64) = collide(mut b, w, x, y, z)
+    b.x = b.x + dx
+    b.y = b.y + dy
+    b.z = b.z + dz
+    let stopped_x = std.f64.abs(x - dx) > 1e-5
+    let stopped_z = std.f64.abs(z - dz) > 1e-5
+    b.bumped = stopped_x || stopped_z
+    let down = y != dy
+    b.on_ground = down && y < 0.0
+    b.fallen = if b.on_ground { 0.0 } else if dy < 0.0 { b.fallen - dy } else { b.fallen }
+    b.grazed = false
+    if b.bumped {
+        // LocalPlayer.isHorizontalCollisionMinor: within 8 degrees of the way the keys point.
+        let yaw = (b.yaw.to_f32() * DEGREES).to_f64()
+        let wx = sideways * std.f64.cos(yaw) - forward * std.f64.sin(yaw)
+        let wz = forward * std.f64.cos(yaw) + sideways * std.f64.sin(yaw)
+        let wanted = wx * wx + wz * wz
+        let went = dx * dx + dz * dz
+        if wanted >= 0.0000099999997 && went >= 0.0000099999997 {
+            b.grazed = std.f64.acos((wx * dx + wz * dz) / (wanted * went).sqrt()) < 0.13962634
+        }
+    }
+    if stopped_x { b.vx = 0.0 }
+    if stopped_z { b.vz = 0.0 }
+    if down { b.vy = 0.0 }
+}
+
+/// The nearest entry of the game's sine table, as Mth.sin and Mth.cos pick it.
+fn entry(at: f64) -> f64 {
+    let i = (at + 0.5).floor().to_i64() % 65536i64
+    std.f64.sin(i.to_f64() / PER_RADIAN).to_f32().to_f64()
+}
+
+fn sine(radians: f64) -> f64 {
+    if radians < 0.0 { -entry(-radians * PER_RADIAN) } else { entry(radians * PER_RADIAN) }
+}
+
+fn cosine(radians: f64) -> f64 { entry(std.f64.abs(radians) * PER_RADIAN + 16384.0) }
+
+/// Entity.moveRelative: speeds up the way the keys point, as seen from the view.
+fn push(mut b: Body, speed: f32, sideways: f64, forward: f64) {
+    let long = sideways * sideways + forward * forward
+    if long < 1e-7 { return }
+    let k = speed.to_f64() / (if long > 1.0 { long.sqrt() } else { 1.0 })
+    let x = sideways * k
+    let z = forward * k
+    let yaw = (b.yaw.to_f32() * DEGREES).to_f64()
+    b.vx = b.vx + x * cosine(yaw) - z * sine(yaw)
+    b.vz = b.vz + z * cosine(yaw) + x * sine(yaw)
+}
+
+fn climbable(w: World, b: Body) -> bool {
+    match w.at(cell(b.x), cell(b.y), cell(b.z)) {
+        .Ladder(_) => true,
+        _ => false,
+    }
+}
+
+/// How high the water stands around the body, over its feet; 0 when it is dry.
+fn water_height(w: World, b: Body) -> f64 {
+    let box = box_at(b.x, b.y, b.z, b.height())
+    let most = 0.0
+    for x in cell(box.min_x + 0.001)..cell(box.max_x - 0.001) + 1i32 {
+        for y in cell(box.min_y + 0.001)..cell(box.max_y - 0.001) + 1i32 {
+            for z in cell(box.min_z + 0.001)..cell(box.max_z - 0.001) + 1i32 {
+                if w.at(x, y, z) != Thing.Water { continue }
+                let top = y.to_f64() + (if w.at(x, y + 1i32, z) == Thing.Water { 1.0 } else { (8.0f32 / 9.0f32).to_f64() })
+                if top >= box.min_y + 0.001 { most = std.f64.max(most, top - box.min_y) }
+            }
+        }
+    }
+    most
+}
+
+pub fn Body.head_under_water(b: Body, w: World) -> bool { water_height(w, b) > b.eye() }
+
+/// One game tick with these keys held and the view where it is.
+pub fn Body.tick(mut b: Body, w: World, keys: pm_walk.Keys) {
+    let depth = water_height(w, b)
+    b.in_water = depth > 0.0
+    // LocalPlayer.aiStep: crouching follows the keys of the tick before.
+    b.crouching = b.shift
+    b.shift = keys.sneak
+    let ahead: f64 = if keys.forward == keys.back { 0.0 } else if keys.forward { 1.0 } else { -1.0 }
+    let aside: f64 = if keys.left == keys.right { 0.0 } else if keys.left { 1.0 } else { -1.0 }
+    let going = ahead > 0.0
+    if !b.sprinting && going && keys.sprint && (!b.crouching || b.in_water) { b.sprinting = true }
+    if b.sprinting && (!going || b.bumped && !b.grazed) { b.sprinting = false }
+    if b.in_water && keys.sneak { b.vy = b.vy - 0.03999999910593033 }
+
+    // LivingEntity.aiStep.
+    if b.jump_delay > 0u32 { b.jump_delay = b.jump_delay - 1u32 }
+    if b.vx * b.vx + b.vz * b.vz < 0.000009 {
+        b.vx = 0.0
+        b.vz = 0.0
+    }
+    if std.f64.abs(b.vy) < 0.003 { b.vy = 0.0 }
+
+    // LocalPlayer.modifyInput, in floats as the game does.
+    let forward = 0.0
+    let sideways = 0.0
+    if ahead != 0.0 || aside != 0.0 {
+        let long = std.f64.hypot(ahead, aside)
+        let slow: f32 = if b.crouching { 0.3f32 } else { 1.0f32 }
+        let fx = (aside / long).to_f32() * 0.98f32 * slow
+        let fz = (ahead / long).to_f32() * 0.98f32 * slow
+        let length = std.f64.hypot(fx.to_f64(), fz.to_f64())
+        // Diagonally it is as far to the side of a square as it can be.
+        let ux = std.f64.abs(fx.to_f64() / length)
+        let uz = std.f64.abs(fz.to_f64() / length)
+        let across = if uz > ux { ux / uz } else { uz / ux }
+        let square = (1.0 + across * across).sqrt()
+        let k = std.f64.min(length * square, 1.0) / length
+        sideways = fx.to_f64() * k
+        forward = fz.to_f64() * k
+    }
+
+    let speed: f32 = if b.sprinting { 0.13f32 } else { 0.1f32 }
+    if keys.jump {
+        // Standing in less than 0.4 of water it jumps off the ground as on land.
+        if b.in_water && (!b.on_ground || depth > 0.4) {
+            b.vy = b.vy + 0.03999999910593033
+        } else if b.on_ground && b.jump_delay == 0u32 {
+            b.vy = std.f64.max(0.41999998688697815, b.vy)
+            if b.sprinting {
+                let yaw = (b.yaw.to_f32() * DEGREES).to_f64()
+                b.vx = b.vx - sine(yaw) * 0.2
+                b.vz = b.vz + cosine(yaw) * 0.2
+            }
+            b.jump_delay = 10u32
+        }
+    } else {
+        b.jump_delay = 0u32
+    }
+
+    if b.in_water {
+        let falling = b.vy <= 0.0
+        let from = b.y
+        let drag: f32 = if b.sprinting { 0.9f32 } else { 0.8f32 }
+        push(mut b, 0.02f32, sideways, forward)
+        advance(mut b, w, forward, sideways)
+        if b.bumped && climbable(w, b) { b.vy = 0.2 }
+        b.vx = b.vx * drag.to_f64()
+        b.vy = b.vy * 0.8f32.to_f64()
+        b.vz = b.vz * drag.to_f64()
+        if !b.sprinting {
+            let sinks = b.vy - GRAVITY / 16.0
+            b.vy = if falling && std.f64.abs(b.vy - 0.005) >= 0.003 && std.f64.abs(sinks) < 0.003 { -0.003 } else { sinks }
+        }
+        // It climbs out where it runs into a bank that leaves room above.
+        if keys.jump && b.bumped {
+            let free = moved(box_at(b.x, b.y, b.z, b.height()), b.vx, b.vy + 0.6000000238418579 - b.y + from, b.vz)
+            if clear(w, free) && !wet(w, free) { b.vy = 0.30000001192092896 }
+        }
+    } else {
+        let friction: f32 = if b.on_ground { 0.6f32 } else { 1.0f32 }
+        let air: f32 = if b.sprinting { 0.025999999f32 } else { 0.02f32 }
+        let influenced: f32 = if !b.on_ground { air } else { speed }
+        push(mut b, influenced, sideways, forward)
+        if climbable(w, b) {
+            b.vx = std.f64.min(std.f64.max(b.vx, -0.15000000596046448), 0.15000000596046448)
+            b.vz = std.f64.min(std.f64.max(b.vz, -0.15000000596046448), 0.15000000596046448)
+            b.vy = std.f64.max(b.vy, -0.15000000596046448)
+            if b.vy < 0.0 && b.shift { b.vy = 0.0 }
+            b.fallen = 0.0
+        }
+        advance(mut b, w, forward, sideways)
+        if (b.bumped || keys.jump) && climbable(w, b) { b.vy = 0.2 }
+        b.vy = b.vy - GRAVITY
+        let drag = (friction * 0.91f32).to_f64()
+        b.vx = b.vx * drag
+        b.vy = b.vy * 0.98f32.to_f64()
+        b.vz = b.vz * drag
+    }
+}
+
+fn wet(w: World, box: pm_walk.Box) -> bool {
+    for x in cell(box.min_x)..cell(box.max_x) + 1i32 {
+        for y in cell(box.min_y)..cell(box.max_y) + 1i32 {
+            for z in cell(box.min_z)..cell(box.max_z) + 1i32 {
+                if w.at(x, y, z) == Thing.Water { return true }
+            }
+        }
+    }
+    false
+}
+
+/// What the walk would be told of this body.
+pub fn Body.sense(b: Body, w: World) -> pm_walk.Sense {
+    pm_walk.Sense {
+        x: b.x,
+        y: b.y,
+        z: b.z,
+        vx: b.vx,
+        vy: b.vy,
+        vz: b.vz,
+        yaw: b.yaw,
+        pitch: b.pitch,
+        eye: b.eye(),
+        on_ground: b.on_ground,
+        in_water: water_height(w, b) > 0.0,
+        under_water: b.head_under_water(w),
+        climbing: climbable(w, b),
+        bumped: b.bumped,
+    }
+}

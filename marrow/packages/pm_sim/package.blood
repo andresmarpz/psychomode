@@ -1,0 +1,12 @@
+Package {
+    name: "pm_sim"
+    version: "0.1.0"
+    caps: []
+    // Only the tests read files: the recorded moves of the game.
+    test_caps: [.Fs, .Stdio]
+    deps: [
+        Dep { name: "pm_act", caps: [] },
+        Dep { name: "pm_nav", caps: [] },
+        Dep { name: "pm_walk", caps: [] },
+    ]
+}

@@ -1,0 +1,144 @@
+// A world for tests: stone up to a floor, and whatever was put elsewhere.
+namespace pm_sim
+
+/// The side of a cell, or the way something faces: north is towards smaller z, east towards greater x.
+@derive(Copy, Eq)
+pub enum Side { North, South, West, East }
+
+@derive(Copy, Eq)
+pub enum Thing {
+    Air,
+    Stone,
+    /// The lower half of a block.
+    Slab,
+    /// A stair that is climbed going this way.
+    Stairs(Side),
+    /// Still water.
+    Water,
+    /// A ladder on the wall at this side of its cell.
+    Ladder(Side),
+    /// A wooden door whose leaf is at this side of its cell; `true` when it is open, the leaf then swung to the side.
+    Door(Side, bool),
+    Fence,
+    Carpet,
+    Lava,
+}
+
+pub struct World { floor: i32, put: Map<u64, Thing> }
+
+/// Stone up to and including `floor`, air above.
+pub fn World.new(floor: i32) -> World { World { floor, put: Map.new<u64, Thing>() } }
+
+pub fn World.set(mut w: World, x: i32, y: i32, z: i32, what: Thing) {
+    let _ = w.put.insert(pm_nav.block_key(x, y, z), what)
+}
+
+/// Both corners included.
+pub fn World.fill(mut w: World, x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32, what: Thing) {
+    for x in x0..x1 + 1i32 {
+        for y in y0..y1 + 1i32 {
+            for z in z0..z1 + 1i32 { w.set(x, y, z, what) }
+        }
+    }
+}
+
+pub fn World.at(w: World, x: i32, y: i32, z: i32) -> Thing {
+    if w.put.lookup(pm_nav.block_key(x, y, z)) is .Some(t) { return t }
+    if y <= w.floor { .Stone } else { .Air }
+}
+
+/// A leaf 3/16 thick at one side of a cell.
+fn leaf(side: Side) -> pm_walk.Box {
+    match side {
+        .North => pm_walk.Box.new(0.0, 0.0, 0.0, 1.0, 1.0, 0.1875),
+        .South => pm_walk.Box.new(0.0, 0.0, 0.8125, 1.0, 1.0, 1.0),
+        .West => pm_walk.Box.new(0.0, 0.0, 0.0, 0.1875, 1.0, 1.0),
+        .East => pm_walk.Box.new(0.8125, 0.0, 0.0, 1.0, 1.0, 1.0),
+    }
+}
+
+/// The side a door's leaf swings to when it opens.
+fn swung(side: Side) -> Side {
+    match side {
+        .North => .West,
+        .South => .East,
+        .West => .South,
+        .East => .North,
+    }
+}
+
+/// What collides, from the corner of the cell.
+pub fn boxes(t: Thing) -> Vec<pm_walk.Box> {
+    let out: Vec<pm_walk.Box> = []
+    match t {
+        .Stone => out.push(pm_walk.Box.new(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)),
+        .Slab => out.push(pm_walk.Box.new(0.0, 0.0, 0.0, 1.0, 0.5, 1.0)),
+        .Stairs(up) => {
+            out.push(pm_walk.Box.new(0.0, 0.0, 0.0, 1.0, 0.5, 1.0))
+            out.push(match up {
+                .North => pm_walk.Box.new(0.0, 0.5, 0.0, 1.0, 1.0, 0.5),
+                .South => pm_walk.Box.new(0.0, 0.5, 0.5, 1.0, 1.0, 1.0),
+                .West => pm_walk.Box.new(0.0, 0.5, 0.0, 0.5, 1.0, 1.0),
+                .East => pm_walk.Box.new(0.5, 0.5, 0.0, 1.0, 1.0, 1.0),
+            })
+        }
+        .Ladder(side) => out.push(leaf(side)),
+        .Door(side, is_open) => out.push(leaf(if is_open { swung(side) } else { side })),
+        .Fence => out.push(pm_walk.Box.new(0.375, 0.0, 0.375, 0.625, 1.5, 0.625)),
+        .Carpet => out.push(pm_walk.Box.new(0.0, 0.0, 0.0, 1.0, 0.0625, 1.0)),
+        .Air | .Water | .Lava => {}
+    }
+    out
+}
+
+/// The facts that the Marrow side will read from a block state.
+pub fn facts(t: Thing) -> pm_walk.Block {
+    let b = pm_walk.Block.empty()
+    match t {
+        .Air => b.replaceable = true,
+        .Water => {
+            b.fluid = .Water
+            b.source = true
+            b.replaceable = true
+        }
+        .Lava => {
+            b.fluid = .Lava
+            b.source = true
+        }
+        .Ladder(_) => b.climbs = true,
+        .Door(_, is_open) => {
+            b.by_hand = true
+            b.swings = true
+            b.is_open = is_open
+            b.stays = true
+        }
+        .Stone | .Slab | .Stairs(_) | .Fence | .Carpet => {}
+    }
+    let shape = boxes(t)
+    b.shaped(shape)
+    b
+}
+
+impl pm_walk.Blocks for World {
+    fn block(mut w: World, x: i32, y: i32, z: i32) -> Option<pm_walk.Block> { .Some(facts(w.at(x, y, z))) }
+}
+
+/// Every collision box, in the world's coordinates, of the cells that reach into a around.
+pub fn World.colliders(w: World, around: pm_walk.Box) -> Vec<pm_walk.Box> {
+    let out: Vec<pm_walk.Box> = []
+    for x in cell(around.min_x - 1e-7)..cell(around.max_x + 1e-7) + 1i32 {
+        // One below too: a fence reaches over its cell.
+        for y in cell(around.min_y - 1e-7) - 1i32..cell(around.max_y + 1e-7) + 1i32 {
+            for z in cell(around.min_z - 1e-7)..cell(around.max_z + 1e-7) + 1i32 {
+                for o in boxes(w.at(x, y, z)) {
+                    out.push(pm_walk.Box.new(o.min_x + x.to_f64(), o.min_y + y.to_f64(), o.min_z + z.to_f64(),
+                        o.max_x + x.to_f64(), o.max_y + y.to_f64(), o.max_z + z.to_f64()))
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The cell a coordinate lies in.
+pub fn cell(v: f64) -> i32 { v.floor().to_i64().to_i32() }

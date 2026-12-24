@@ -1,0 +1,52 @@
+// What the walk sees of the body each tick, and the keys it holds in answer. Whoever reads the game fills `Sense` and
+// presses `Keys`.
+namespace pm_walk
+
+/// The keys held for one tick: Java's act/Keys.
+@derive(Copy, Eq)
+pub struct Keys {
+    forward: bool = false,
+    back: bool = false,
+    left: bool = false,
+    right: bool = false,
+    jump: bool = false,
+    sneak: bool = false,
+    sprint: bool = false,
+    /// Clicked once, to use what the crosshair is on.
+    use_click: bool = false,
+}
+
+pub fn Keys.none() -> Keys { Keys {} }
+
+/// Whether any key that moves the body is held.
+pub fn Keys.walks(k: Keys) -> bool { k.forward || k.back || k.left || k.right || k.jump }
+
+/// The body at one moment. `x`, `y`, `z` are its feet, which is not where the eye is.
+@derive(Copy)
+pub struct Sense {
+    x: f64,
+    y: f64,
+    z: f64,
+    /// Blocks a tick.
+    vx: f64 = 0.0,
+    vy: f64 = 0.0,
+    vz: f64 = 0.0,
+    yaw: f64 = 0.0,
+    pitch: f64 = 0.0,
+    /// The height of the eye over the feet: 1.62, sneaking 1.27.
+    eye: f64 = 1.62,
+    on_ground: bool = false,
+    in_water: bool = false,
+    under_water: bool = false,
+    climbing: bool = false,
+    flying: bool = false,
+    /// It ran into something sideways this tick.
+    bumped: bool = false,
+    screen: bool = false,
+    dead: bool = false,
+    /// The player holds a movement key: they want the controls.
+    player: bool = false,
+    dim: i32 = 0i32,
+    health: f32 = 20.0f32,
+    air: i32 = 300i32,
+}

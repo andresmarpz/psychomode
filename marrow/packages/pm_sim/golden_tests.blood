@@ -1,0 +1,96 @@
+// The body against the game: marrow/golden/record_moves.ts held fixed keys in a test game and wrote where the player was
+// after each tick. Here the same keys on the same courses must take the same way.
+namespace pm_sim
+
+/// What a course has on the floor of stone, as record_moves.ts builds it.
+fn course(name: str) -> World {
+    let w = World.new(100i32)
+    if name == "ledgeup" || name == "blocked" { w.fill(198i32, 101i32, 203i32, 202i32, 101i32, 215i32, .Stone) }
+    if name == "stairs" {
+        w.set(200i32, 101i32, 202i32, .Slab)
+        w.set(200i32, 101i32, 203i32, .Stairs(.South))
+        w.fill(200i32, 101i32, 204i32, 200i32, 101i32, 215i32, .Stone)
+        w.set(200i32, 102i32, 205i32, .Stairs(.South))
+        w.fill(200i32, 102i32, 206i32, 200i32, 102i32, 215i32, .Stone)
+    }
+    if name == "fall" || name == "sneakedge" { w.fill(199i32, 103i32, 199i32, 201i32, 103i32, 202i32, .Stone) }
+    if name == "slide" { w.fill(202i32, 101i32, 198i32, 202i32, 102i32, 215i32, .Stone) }
+    if name == "water" { w.fill(198i32, 98i32, 203i32, 202i32, 100i32, 209i32, .Water) }
+    if name == "ladder" {
+        w.fill(200i32, 101i32, 203i32, 200i32, 105i32, 203i32, .Stone)
+        w.fill(200i32, 101i32, 202i32, 200i32, 105i32, 202i32, .Ladder(.South))
+    }
+    if name == "gap" { w.fill(198i32, 100i32, 204i32, 202i32, 100i32, 204i32, .Air) }
+    w
+}
+
+fn keys_of(text: str) -> pm_walk.Keys {
+    let k = pm_walk.Keys.none()
+    for name in text.split("+") {
+        if name == "forward" { k.forward = true }
+        if name == "back" { k.back = true }
+        if name == "left" { k.left = true }
+        if name == "jump" { k.jump = true }
+        if name == "sneak" { k.sneak = true }
+        if name == "sprint" { k.sprint = true }
+    }
+    k
+}
+
+struct At { x: f64, y: f64, z: f64 }
+
+/// The worst the body is off a recording, when the keys go down `late` ticks after the recording began.
+fn replay(line: str, late: u64) -> (f64, u64) fails { std.Malformed, std.Overflow } {
+    let part: Vec<str> = line.split("|").map { s => s.clone() }
+    let w = course(part[0u64].clone())
+    let yaw = std.num.parse_f64(part[1u64])?
+    let keys = keys_of(part[2u64].clone())
+    let held = std.num.parse_i64(part[3u64])?.to_u64()
+    let seen: Vec<At> = []
+    for group in part[4u64].split(";") {
+        let v: Vec<str> = group.split(" ").map { s => s.clone() }
+        seen.push(At { x: std.num.parse_f64(v[0u64])?, y: std.num.parse_f64(v[1u64])?, z: std.num.parse_f64(v[2u64])? })
+    }
+    let b = Body.new(seen[0u64].x, seen[0u64].y, seen[0u64].z)
+    b.yaw = yaw
+    let worst = 0.0
+    let first = 0u64
+    for i in 1u64..seen.len() {
+        let down = i > late && i <= late + held
+        b.tick(w, if down { keys } else { pm_walk.Keys.none() })
+        let s = seen[i]
+        let off = std.f64.max(std.f64.abs(b.x - s.x), std.f64.max(std.f64.abs(b.y - s.y), std.f64.abs(b.z - s.z)))
+        if off > 0.000002 && first == 0u64 { first = i }
+        worst = std.f64.max(worst, off)
+    }
+    (worst, first)
+}
+
+test "the body moves as the game's player does, on every course" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("golden/moves.txt") ?? std.sys.Fs.read_text("../../golden/moves.txt")?
+        let courses = 0u64
+        let wrong = 0u64
+        for line in text.lines() {
+            if line.is_empty() { continue }
+            courses = courses + 1
+            // The keys reach the game a tick or two after the script asked.
+            let best = 1000.0
+            let at = 0u64
+            let from = 0u64
+            for late in 0u64..3u64 {
+                let (worst, first): (f64, u64) = replay(line.clone(), late)?
+                if worst < best {
+                    best = worst
+                    at = late
+                    from = first
+                }
+            }
+            let name: Vec<str> = line.split("|").map { s => s.clone() }
+            std.sys.Stdio.eprintln("${name[0u64]}: off by ${best} with the keys ${at} ticks late, first at tick ${from}")
+            if best > 0.000002 { wrong = wrong + 1 }
+        }
+        assert courses == 15
+        assert wrong == 0
+    }
+}
