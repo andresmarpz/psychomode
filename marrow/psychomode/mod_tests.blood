@@ -478,3 +478,17 @@ test "goTo digs only at the places it is given" {
     assert starts(given(state), "NoPath: there is no way there")
     close(move state, move w)
 }
+
+test "goTo with touch gets on with the cells when each look takes the whole tick, and sets off at the first" {
+    let state = script_state()
+    let w = with_chests()
+    put_blocks(w, (0i32, 65i32, 16i32), (0i32, 65i32, 16i32), CHEST)
+    // Every reading of the clock says that three milliseconds have gone.
+    marrow.sim_set_monotonic_step_ns(w.sim, 3000000u64)
+    go(state, mut w, 1u64, walk_to(0.0, 65.0, 16.0), walk_option("touch", flag(true)))
+    let ticks = 0i32
+    while ticks < 60i32 && tick(state, mut w) == 0u32 { ticks += 1i32 }
+    // Five looks make a cell, one a tick: the first cell of the near side is found among the first tried.
+    assert ticks < 30i32 && given(state) == "nothing"
+    close(move state, move w)
+}

@@ -11,6 +11,8 @@ const HIGH: u64 = 12u64
 const AROUND: u64 = ACROSS_SPOTS * ACROSS_SPOTS * HIGH
 /// After so many ticks a walk sets off for what has been found, without looking round the blocks that are left.
 const ENOUGH_TICKS: i32 = 5i32
+/// And after so many for the first cells there are, so that nobody stands before they walk.
+const SOON_TICKS: i32 = 2i32
 
 /// The cells a walk with `touch` may end in, and how far the looking for them is.
 pub struct Spots {
@@ -24,6 +26,15 @@ pub struct Spots {
     /// The next cell to try, counted over all the blocks.
     next: u64 = 0u64
     pub ticks: i32 = 0i32
+    /// Where the body was: the cells on its side and at its height are tried first.
+    from: (f64, f64, f64)
+    /// The point of the cell at hand that is to be looked from next, and the block that the blocks are read for.
+    corner: u64 = 0u64
+    read: u64 = 0u64
+    /// Set once the cells found first led nowhere.
+    widened: bool = false
+    /// The most that one look at the block took, in nanoseconds.
+    one: u64 = 0u64
     /// The most that one tick spent looking, and all of it, in nanoseconds.
     longest: u64 = 0u64
     spent: u64 = 0u64
@@ -58,6 +69,7 @@ pub fn Spots.new(dim: i32, targets: [pm_nav.Pos], s: pm_walk.Sense, move digging
         seen: Map.new<u64, bool>(),
         far: Vec.new<pm_nav.Pos>(),
         order,
+        from: (s.x, s.y, s.z),
     }
 }
 
@@ -68,28 +80,60 @@ pub fn Spots.more(s: Spots) -> bool { s.next < s.order.len() * AROUND }
 pub fn Spots.widen(mut s: Spots) {
     s.done = false
     s.ticks = 0i32
+    s.widened = true
 }
+
+/// What looking from a cell came to; `Later` when the tick's time ran out in the middle of it.
+@derive(Copy, Eq)
+enum Sure { Yes, No, Later }
 
 /// Whether the block can be got at from wherever in this cell the walk comes to rest. `cast` is set when that took
 /// looking, which costs: a cell that is too far off or holds nobody does not.
-fn sure_from(mut s: Spots, dim: i32, t: pm_nav.Pos, x: i32, y: i32, z: i32, creative: bool, mut cast: bool) -> bool
-    needs { marrow.WorldRead }
+fn sure_from(mut s: Spots, dim: i32, t: pm_nav.Pos, x: i32, y: i32, z: i32, creative: bool, until: u64, mut cast: bool) -> Sure
+    needs { marrow.Core, marrow.WorldRead }
 {
-    // Not from on top of it: breaking it would drop the player.
-    if t.x == x && t.z == z && t.y == y - 1i32 { return false }
-    let (dx, dz): (f64, f64) = ((t.x - x).to_f64(), (t.z - z).to_f64())
-    let dy: f64 = t.y.to_f64() + 0.5 - y.to_f64() - 1.62
-    // A cheap look first: the floor of a cell is at most a block off its bottom.
-    if std.f64.hypot(std.f64.hypot(dx, dz), std.f64.max(0.0, std.f64.abs(dy) - 1.0)) > hand_reach(creative) + 0.7 { return false }
-    if !pm_nav.Terrain.stand(mut s.near, x, y, z) { return false }
+    if s.corner == 0u64 {
+        // Not from on top of it: breaking it would drop the player.
+        if t.x == x && t.z == z && t.y == y - 1i32 { return .No }
+        let (dx, dz): (f64, f64) = ((t.x - x).to_f64(), (t.z - z).to_f64())
+        let dy: f64 = t.y.to_f64() + 0.5 - y.to_f64() - 1.62
+        // A cheap look first: the floor of a cell is at most a block off its bottom.
+        if std.f64.hypot(std.f64.hypot(dx, dz), std.f64.max(0.0, std.f64.abs(dy) - 1.0)) > hand_reach(creative) + 0.7 { return .No }
+        if !pm_nav.Terrain.stand(mut s.near, x, y, z) { return .No }
+    }
     cast = true
     let floor: f64 = y.to_f64() + pm_nav.Terrain.floor(mut s.near, x, y, z)
     let off: [(f64, f64); 5] = [(0.0, 0.0), (OFF_MIDDLE, OFF_MIDDLE), (-OFF_MIDDLE, OFF_MIDDLE), (OFF_MIDDLE, -OFF_MIDDLE), (-OFF_MIDDLE, -OFF_MIDDLE)]
-    for o in off {
+    while s.corner < 5u64 {
+        let o = off[s.corner]
         let eye = eye_over(x.to_f64() + 0.5 + o.0, floor, z.to_f64() + 0.5 + o.1)
-        if reach_point(dim, eye, t.x, t.y, t.z, creative) is .None { return false }
+        let begun: u64 = marrow.Core.monotonic_ns()
+        let seen: bool = reach_point(dim, eye, t.x, t.y, t.z, creative) is .Some(_)
+        let now: u64 = marrow.Core.monotonic_ns()
+        s.one = std.num.max(s.one, now - begun)
+        if !seen {
+            s.corner = 0u64
+            return .No
+        }
+        s.corner += 1u64
+        if s.corner < 5u64 && now >= until { return .Later }
     }
-    true
+    s.corner = 0u64
+    .Yes
+}
+
+/// The layer of cells that is tried after `before` others, over or under the block: from `first` outwards.
+fn layer(before: u64, first: i32) -> i32 {
+    let found: u64 = 0u64
+    for out in 0i32..HIGH.to_i64().to_i32() {
+        for y in [first - out, first + out] {
+            if y < -BELOW || y >= HIGH.to_i64().to_i32() - BELOW { continue }
+            if found == before { return y }
+            found += 1u64
+            if out == 0i32 { break }
+        }
+    }
+    first
 }
 
 /// A buried block that may be dug is got at from the cells beside it, once the way there is dug: Java's `digs`.
@@ -129,28 +173,42 @@ pub fn look_for_spots(mut s: Spots, dim: i32, creative: bool, until: u64) needs 
                 if marrow.Core.monotonic_ns() >= until { break }
                 continue
             }
-            s.near.blocks.need(t.x - 6i32, t.y - BELOW - 1i32, t.z - 6i32, t.x + 6i32, t.y + 6i32, t.z + 6i32, false)
-            if pm_walk.Blocks.dig(mut s.near.blocks, t.x, t.y, t.z) >= 0.0f32 { beside(mut s, t) }
+            // Reading the blocks around can take the tick by itself.
+            if s.read != s.next + 1u64 {
+                s.read = s.next + 1u64
+                s.near.blocks.need(t.x - 6i32, t.y - BELOW - 1i32, t.z - 6i32, t.x + 6i32, t.y + 6i32, t.z + 6i32, false)
+                if pm_walk.Blocks.dig(mut s.near.blocks, t.x, t.y, t.z) >= 0.0f32 { beside(mut s, t) }
+                if marrow.Core.monotonic_ns() >= until { break }
+            }
         }
-        s.next += 1u64
-        let x: i32 = t.x - 5i32 + (k % ACROSS_SPOTS).to_i64().to_i32()
-        let z: i32 = t.z - 5i32 + ((k / ACROSS_SPOTS) % ACROSS_SPOTS).to_i64().to_i32()
-        let y: i32 = t.y - BELOW + (k / (ACROSS_SPOTS * ACROSS_SPOTS)).to_i64().to_i32()
+        let side_x: i32 = if s.from.0 < t.x.to_f64() + 0.5 { -1i32 } else { 1i32 }
+        let side_z: i32 = if s.from.2 < t.z.to_f64() + 0.5 { -1i32 } else { 1i32 }
+        let height: i32 = std.num.min(std.num.max(std.f64.floor(s.from.1 + 0.5).to_i32() - t.y, -BELOW), HIGH.to_i64().to_i32() - BELOW - 1i32)
+        let x: i32 = t.x + side_x * (5i32 - (k % ACROSS_SPOTS).to_i64().to_i32())
+        let z: i32 = t.z + side_z * (5i32 - ((k / ACROSS_SPOTS) % ACROSS_SPOTS).to_i64().to_i32())
+        let y: i32 = t.y + layer(k / (ACROSS_SPOTS * ACROSS_SPOTS), height)
         let key: u64 = pm_nav.block_key(x, y, z)
-        if s.seen.lookup(key) is .Some(_) { continue }
+        if s.seen.lookup(key) is .Some(_) {
+            s.next += 1u64
+            continue
+        }
         let cast = false
-        if sure_from(mut s, dim, t, x, y, z, creative, mut cast) {
+        let sure: Sure = sure_from(mut s, dim, t, x, y, z, creative, until, mut cast)
+        if sure == .Later { break }
+        s.next += 1u64
+        if sure == .Yes {
             s.seen.insert(key, true)
             s.cells.push(pm_nav.Pos { x, y, z })
         }
         if cast && marrow.Core.monotonic_ns() >= until { break }
     }
-    s.done = s.next >= all || (s.cells.len() > 0u64 && s.ticks > ENOUGH_TICKS && s.next % AROUND == 0u64)
+    let soon: bool = !s.widened && s.ticks >= SOON_TICKS
+    s.done = s.next >= all || s.cells.len() > 0u64 && (soon || s.ticks > ENOUGH_TICKS && s.next % AROUND == 0u64)
     let took: u64 = marrow.Core.monotonic_ns() - begun
     s.spent += took
     s.longest = std.num.max(s.longest, took)
     if s.done {
-        marrow.Core.log(.Info, "psychomode: ${s.cells.len()} cells to touch from, ${s.next / AROUND} of ${s.order.len()} blocks looked round in ${s.ticks} ticks, ${s.spent / 1000u64} us, at most ${s.longest / 1000u64} us a tick")
+        marrow.Core.log(.Info, "psychomode: ${s.cells.len()} cells to touch from, ${s.next / AROUND} of ${s.order.len()} blocks looked round in ${s.ticks} ticks, ${s.spent / 1000u64} us, at most ${s.longest / 1000u64} us a tick and ${s.one / 1000u64} us a look")
     }
 }
 

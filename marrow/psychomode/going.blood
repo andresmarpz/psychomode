@@ -11,6 +11,8 @@ pub const TRACE_KEY: str = "psychomode.trace"
 
 /// How long a tick may search: the rest waits for the next one. Java plans on a thread of its own; a mod has none.
 const SEARCH_NS: u64 = 3000000u64
+/// Less for the cells of a walk with `touch`: a tick may go over by one look at the block.
+const LOOK_NS: u64 = 2000000u64
 /// A search that lasts longer than so many ticks sets off on the way it has, if that is so much nearer to the goal: a
 /// goal beyond the loaded land is searched for to the last cell, and nobody stands for ten seconds before they walk.
 const SET_OFF_TICKS: i32 = 5i32
@@ -325,7 +327,7 @@ fn think(mut c: Calls, i: u64, age: u64, s: pm_walk.Sense) needs { marrow.Core, 
     if c.legs.trips[i].touch {
         if c.legs.trips[i].spots is .None { c.legs.trips[i].spots = .Some(Spots.new(s.dim, c.legs.trips[i].targets.view_of(), s, digging_of(c.legs.trips[i]))) }
         if c.legs.trips[i].spots.take() is .Some(found) {
-            if !found.done { look_for_spots(mut found, s.dim, in_creative(), begun + SEARCH_NS) }
+            if !found.done { look_for_spots(mut found, s.dim, in_creative(), begun + LOOK_NS) }
             let done: bool = found.done
             let none: bool = done && found.cells.len() == 0u64 && found.far.len() == 0u64
             c.legs.trips[i].spots = .Some(move found)
