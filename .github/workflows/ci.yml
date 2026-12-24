@@ -1,5 +1,5 @@
 # Builds the native parts for each system, then one jar with all of them, then tries that jar on each system.
-# The repository is private, so minutes cost money: a native part is built only when its sources changed. A push builds
+# Native builds take long, and cost money in a private copy: one is built only when its sources changed. A push builds
 # for Linux only, as Windows is built and tested on the computers the mod is written on; Windows follows once a day and in
 # runs started by hand, macOS, which costs the most, only by hand and when asked for. The game never runs here.
 name: CI
