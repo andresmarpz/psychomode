@@ -91,6 +91,10 @@ busy computer; its cost to the picture was lost in the noise (`dev/bench/survey.
 - On Fabric, a sprint-jump over a one-wide gap turns the view about 180 degrees and back: `Walk.java` goes back to the
   block it flew past. Seen in the game on 24 December 2026, while its walks were recorded for the port. `pm_walk` on
   Marrow does not do it; the Java file is unchanged.
+- On Fabric, three things look unlike a player, all seen in a recording of `player.goTo` on 24 December 2026. On a
+  ladder the view drops straight down and swings half round, and comes back only at the top. A gap one wide and one deep
+  is not jumped: the character walks into it and jumps out. After a jump at the top of stairs it brakes in the air,
+  turns round, walks back half a block and turns again. `Walk.java` is unchanged.
 - With a server 2500 ms away no menu opens for a script (0 of 24, `NoMenu`), at 1500 ms 23 of 24 do. Cause not known.
 - A tap of the player's use button within one tick, while a script's click is still being answered, may be missed: the
   menu they opened is then closed as the script's. Read from the code, not tried.
