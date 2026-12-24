@@ -27,6 +27,13 @@ pub struct Region {
     pub palette: Vec<str>
     pub cells: Vec<u32>
     pub tiles: Vec<Tile>
+    pub entities: Vec<Entity>
+}
+
+pub struct Entity {
+    /// Where its feet are, or the middle of what hangs on a wall: in blocks and parts of them, as `Region.at` counts.
+    pub at: [f64; 3]
+    pub data: render.nbt.Tag
 }
 
 /// A block with data of its own that changes its looks.
@@ -84,7 +91,7 @@ priv fn span(t: render.nbt.Tag, axis: str) -> (u64, i64) fails { Error } {
 }
 
 /// `minecraft:chest[facing=north,type=single]`, the properties in the order of the file.
-priv fn state_name(state: render.nbt.Tag) -> str fails { Error } {
+pub fn state_name(state: render.nbt.Tag) -> str fails { Error } {
     let out = ""
     if need(state, "Name")? is .Text(name) { out.push(name) } else { fail Error.Missing { what: "Name" } }
     if state.get("Properties") is .Some(props) {
@@ -127,6 +134,36 @@ priv fn read_tiles(t: render.nbt.Tag, size: [u64; 3]) -> Vec<Tile> {
     out
 }
 
+/// The entities with a place and a name. Their places count from the position of the region, not from its lowest corner,
+/// which is another one if its size is negative.
+priv fn read_entities(t: render.nbt.Tag) -> Vec<Entity> fails { Error } {
+    let out: Vec<Entity> = []
+    let .Some(list) = t.get("Entities") else { return out }
+    let from: [i64; 3] = [number(t, "Position", "x")?, number(t, "Position", "y")?, number(t, "Position", "z")?]
+    if list is .List(items) {
+        for i in 0..items.len() {
+            let .Some(place) = items[i].get("Pos") else { continue }
+            if items[i].get("id") is .None { continue }
+            let at: [f64; 3] = [0.0, 0.0, 0.0]
+            let good = false
+            if place is .List(v) {
+                good = v.len() == 3
+                for k in 0..std.num.min(v.len(), 3) {
+                    if v[k] is .Real(x) {
+                        at[k] = from[k].to_f64() + x
+                        // Not farther than any region reaches, and a number at all.
+                        good = good && x.abs() <= MAX_BLOCKS.to_f64()
+                    } else {
+                        good = false
+                    }
+                }
+            }
+            if good { out.push(Entity { at, data: items[i].clone() }) }
+        }
+    }
+    out
+}
+
 priv fn read_region(name: str, t: render.nbt.Tag) -> Region fails { Error } {
     let (x, left) = span(t, "x")?
     let (y, low) = span(t, "y")?
@@ -149,7 +186,7 @@ priv fn read_region(name: str, t: render.nbt.Tag) -> Region fails { Error } {
     for c in cells {
         if c.to_u64() >= palette.len() { fail .BadState }
     }
-    Region { name: name.clone(), size: [x, y, z], at: [left, low, north], palette: move palette, cells: move cells, tiles: read_tiles(t, [x, y, z]) }
+    Region { name: name.clone(), size: [x, y, z], at: [left, low, north], palette: move palette, cells: move cells, tiles: read_tiles(t, [x, y, z]), entities: read_entities(t)? }
 }
 
 /// Every region of a .litematic, from the bytes of the file.

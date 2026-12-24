@@ -28,6 +28,7 @@ const USAGE: str = """
                          and no light of lamps at all. The output says how many blocks these are and names the first.
                          It knows only the file: not the light of lamps outside of it, nor what stands beyond its
                          edge. Blocks above --cut count, also those that are not drawn
+        --no-entities    without villagers, frames, boats and all else that is no block
         --fov DEGREES    the angle from the top to the bottom of the picture: 40, or 70 with --from
         --size WxH       size of the picture: 1600x900 if left out, at most 4096x4096
 
@@ -46,7 +47,8 @@ const USAGE: str = """
 
     render info FILE.litematic          size, palette and number of blocks of each kind
     render asset GAME.jar MODEL [OUT]   a block model, such as block/furnace, and its textures; OUT.png gets a cube
-    render sample OUT.litematic [drawn] writes a schematic with one of every shape, to try `draw` on; with `drawn` the
+    render sample OUT.litematic [drawn | entities]
+                                        writes a schematic with one of every shape, to try `draw` on; with `drawn` the
                                         blocks that the game draws in code: chests, banners, heads and the like
     render states GAME.jar LIST.tsv     compares what it knows of light with a list that the game made (States.java)
     render bench OUT.png [SCALE]        draws 25,000 invented quads at 1600 x 900 and says how long it took
@@ -205,8 +207,9 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { st
         std.sys.Stdio.write_out(USAGE)?
         return 0
     }
-    if (n == 2 || n == 3 && args[2] == "drawn") && args[0] == "sample" {
-        std.sys.Fs.write(args[1], if n == 3 { render.sample.drawn() } else { render.sample.file() })?
+    if (n == 2 || n == 3 && (args[2] is "drawn" | "entities")) && args[0] == "sample" {
+        let what = if n == 3 { args[2].clone() } else { "" }
+        std.sys.Fs.write(args[1], if what == "drawn" { render.sample.drawn() } else if what == "entities" { render.sample.lived() } else { render.sample.file() })?
         return 0
     }
     if (n == 3 || n == 4) && args[0] == "asset" || n == 3 && args[0] == "states" || n > 0 && args[0] == "draw" {

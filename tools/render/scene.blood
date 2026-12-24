@@ -22,8 +22,9 @@ pub struct Scene {
     pub size: [u64; 3]
     /// Where the file itself says that the lowest corner is.
     pub origin: [i64; 3]
-    /// Blocks above this height are left out.
+    /// Blocks above this height are left out, and entities whose feet are above them.
     pub cut: i64
+    pub beings: Vec<render.beings.Being>
 }
 
 /// A face that one can look through, and the block that it belongs to.
@@ -59,7 +60,12 @@ pub fn build(mut l: render.bake.Library, move regions: Vec<render.litematic.Regi
     counts.push(0)
     let known: Map<str, u32> = Map.new()
     let parts: Vec<Part> = []
+    let beings: Vec<render.beings.Being> = []
     for r in regions {
+        for e in r.entities {
+            let at = math.Vec3.new((e.at[0] - low[0].to_f64()).to_f32(), (e.at[1] - low[1].to_f64()).to_f32(), (e.at[2] - low[2].to_f64()).to_f32())
+            beings.push(render.beings.look(mut l, e.data, at)?)
+        }
         let numbers: Vec<u32> = []
         for name in r.palette {
             let n = match known.lookup(name) {
@@ -106,7 +112,7 @@ pub fn build(mut l: render.bake.Library, move regions: Vec<render.litematic.Regi
         parts.push(Part { at: [r.at[0] - low[0], r.at[1] - low[1], r.at[2] - low[2]], size: r.size, cells: move cells })
     }
     let size: [u64; 3] = [(high[0] - low[0]).to_u64(), (high[1] - low[1]).to_u64(), (high[2] - low[2]).to_u64()]
-    Scene { shapes: move shapes, counts: move counts, parts: move parts, size, origin: low, cut }
+    Scene { shapes: move shapes, counts: move counts, parts: move parts, size, origin: low, cut, beings: move beings }
 }
 
 @inline
@@ -281,10 +287,37 @@ priv fn lighten(s: Scene, mut q: render.raster.Quad, f: render.bake.Face, x: i64
     let wet = s.shapes[s.at(x, y, z).to_u64()].fluid is .Water
     if f.edge != render.bake.INSIDE { wet = s.shapes[s.at(x + d.0, y + d.1, z + d.2).to_u64()].fluid is .Water }
     for i in 0u64..4 { q.tones[i] = hour.tone(on[i], f.light, wet) }
-    if hour.sunny() && !wet {
-        let k = q.corners
-        q.sun = std.f32.max(k[1].at.sub(k[0].at).cross(k[2].at.sub(k[0].at)).normalize_or_zero().dot(hour.sun), 0.0)
+    if !wet { sunlit(mut q, hour) }
+}
+
+/// Whether an entity is drawn. One that stands on a block of the highest layer is not: it stands in the next one.
+pub fn Scene.shows(s: Scene, b: render.beings.Being) -> bool { b.at.y.floor().to_i64() <= s.cut }
+
+/// The faces of the entities, each lit as a whole from where its eyes are, as in the game.
+priv fn settle(s: Scene, clear: Vec<bool>, mut quads: Vec<render.raster.Quad>, mut panes: Vec<Pane>, light: render.light.Field, hour: render.hour.Hour) {
+    for b in s.beings {
+        if !s.shows(b) { continue }
+        let eye = math.Vec3.new(b.at.x, b.at.y + b.eye, b.at.z)
+        let cell: [i64; 3] = [eye.x.floor().to_i64(), eye.y.floor().to_i64(), eye.z.floor().to_i64()]
+        let on = render.light.Sample { shade: 1.0, lamp: 15.0, sky: 15.0 }
+        if !hour.flat { on = light.around(eye) }
+        let wet = s.wet(eye)
+        for f in b.faces {
+            let q = placed(f, math.Vec3.ZERO, if clear[f.texture] { .Clear } else { .Solid })
+            if !hour.flat {
+                let tone = hour.tone(render.light.Sample { shade: 1.0, lamp: std.f32.max(on.lamp, f.glow.to_f32()), sky: on.sky }, f.light, wet)
+                q.tones = [tone, tone, tone, tone]
+                if !wet { sunlit(mut q, hour) }
+            }
+            if clear[f.texture] { panes.push(Pane { quad: q, cell }) } else { quads.push(q) }
+        }
     }
+}
+
+priv fn sunlit(mut q: render.raster.Quad, hour: render.hour.Hour) {
+    if !hour.sunny() { return }
+    let k = q.corners
+    q.sun = std.f32.max(k[1].at.sub(k[0].at).cross(k[2].at.sub(k[0].at)).normalize_or_zero().dot(hour.sun), 0.0)
 }
 
 /// Every face that can be seen from somewhere, without light.
@@ -352,5 +385,6 @@ pub fn Scene.draw_at(s: Scene, mut l: render.bake.Library, light: render.light.F
             }
         }
     }
+    settle(s, l.clear, mut out, mut panes, light, hour)
     Drawing { quads: move out, panes: move panes, water, low, high }
 }
