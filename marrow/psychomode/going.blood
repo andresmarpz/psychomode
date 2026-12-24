@@ -10,7 +10,12 @@ namespace psychomode
 pub const TRACE_KEY: str = "psychomode.trace"
 
 /// How long a tick may search: the rest waits for the next one. Java plans on a thread of its own; a mod has none.
-const SEARCH_NS: u64 = 4000000u64
+const SEARCH_NS: u64 = 3000000u64
+/// A search that lasts longer than so many ticks sets off on the way it has, if that is so much nearer to the goal: a
+/// goal beyond the loaded land is searched for to the last cell, and nobody stands for ten seconds before they walk.
+const SET_OFF_TICKS: i32 = 5i32
+const SET_OFF_GAIN: f64 = 24.0
+
 /// As Java's Walk: how many cells a search may look at.
 const MOST: i32 = 250000i32
 /// A pause in the frames after which the view has no speed left.
@@ -263,11 +268,14 @@ fn think(mut c: Calls, i: u64, age: u64, s: pm_walk.Sense) needs { marrow.Core, 
         search.ticks += 1i32
         let n = 0u32
         while done is .None {
-            // The clock is not free either: asked every few nodes.
-            if n % 8u32 == 7u32 && marrow.Core.monotonic_ns() - begun > SEARCH_NS { break }
+            // One node can cost a lot: the blocks around it may all be new.
+            if n > 0u32 && marrow.Core.monotonic_ns() - begun > SEARCH_NS { break }
             n += 1u32
             if search.planner.ahead() is .Some(at) { search.planner.view.world.blocks.need_around(at.x, at.y, at.z) }
             done = search.planner.step(mut search.goal)
+        }
+        if done is .None && search.ticks >= SET_OFF_TICKS {
+            if search.planner.so_far(SET_OFF_GAIN) is .Some(path) { done = .Some(.Some(move path)) }
         }
         let took = marrow.Core.monotonic_ns() - begun
         search.spent += took
@@ -372,12 +380,15 @@ pub fn walk_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
         }
     }
     if c.legs.active != j.call || interrupted || s.dim != c.legs.dim { set_off(mut c, i, s.dim) }
+    let begun: u64 = if c.legs.trace { marrow.Core.monotonic_ns() } else { 0u64 }
     let keys: u32 = drive_walker(mut c, s)
     press_keys(mut c, keys)
     if c.legs.walker.walking { think(mut c, i, j.age, s) }
     if c.legs.trace {
         let ground: i32 = if s.on_ground { 1i32 } else { 0i32 }
-        marrow.Core.log(.Info, "trace ${c.legs.ticks - 1i32} ${s.x} ${s.y} ${s.z} ${ground} ${s.yaw} ${s.pitch} ${keys}")
+        // The last number is what this tick of the walk cost, in microseconds.
+        let took: u64 = (marrow.Core.monotonic_ns() - begun) / 1000u64
+        marrow.Core.log(.Info, "trace ${c.legs.ticks - 1i32} ${s.x} ${s.y} ${s.z} ${ground} ${s.yaw} ${s.pitch} ${keys} ${took}")
     }
     if c.legs.walker.walking { return .None }
     match c.legs.walker.end {

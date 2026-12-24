@@ -286,6 +286,13 @@ pub fn Planner.step<W: Terrain, G: Goal<W>>(mut p: Planner<W>, mut goal: G) -> O
     }
 }
 
+/// The way to the nearest place seen so far, while the search goes on: for one who cannot wait for its end. None unless
+/// that place is nearer to the goal than the start by more than `gain`. Java has no such thing: it searches on a thread.
+pub fn Planner.so_far<W: Terrain>(p: Planner<W>, gain: f64) -> Option<Path> {
+    if p.nodes.len() == 0u64 || !(p.nodes[p.nearest.to_u64()].left < p.start_left - gain) { return .None }
+    .Some(Path { steps: steps(p, p.nearest), complete: false })
+}
+
 priv fn steps<W: Terrain>(p: Planner<W>, end: u32) -> Vec<Step> {
     let out: Vec<Step> = []
     let i = end

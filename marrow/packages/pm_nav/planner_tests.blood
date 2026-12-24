@@ -216,3 +216,14 @@ test "is quick" {
     assert p.is_none()
     assert std.perf.now_ns() - start < 2_000_000_000
 }
+
+test "a search that is not at its end gives the way so far once it is well on" {
+    let p = Planner.new(flat_world(), false, 0i32, 50_000i32)
+    let goal = At { x: 18i32, y: 1i32, z: 0i32 }
+    p.begin(-18i32, 1i32, 0i32, mut goal)
+    assert p.so_far(10.0) is .None
+    for _ in 0i32..20i32 { let _ = p.step(mut goal) }
+    let .Some(path) = p.so_far(10.0) else { assert false }
+    assert !path.complete && path.steps.len() > 10u64 && path.steps[path.steps.len() - 1u64].x > -8i32
+    assert p.so_far(100.0) is .None
+}
