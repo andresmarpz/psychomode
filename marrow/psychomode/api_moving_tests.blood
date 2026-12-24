@@ -303,7 +303,7 @@ test "a newer move takes the place of the one that runs" {
         let _ = play(sim)
     }
     let after = std.sync.Mutex.into_inner(move state)
-    assert shown(after.given[after.given.len() - 2u64], 0u64) == "Replaced: a newer action took the hands"
+    assert shown(after.given[after.given.len() - 2u64], 0u64) == "Replaced: replaced by a newer action"
     assert shown(after.given[after.given.len() - 1u64], 0u64) == "1"
     assert in_menu(sim, 0u64) == "19" && on_cursor(sim) == 0i64
     marrow.sim_close(move sim)

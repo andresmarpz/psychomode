@@ -1,0 +1,268 @@
+// The player takes the controls while items are on the way: at every step of a swap, a wear and a move by name. No
+// stack stays on the cursor, none is lost, and nothing more is begun.
+namespace psychomode
+
+/// How much of everything there is: in the menu and on the cursor, or in the inventory when no menu is open.
+priv fn total(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, id: str) -> i64 {
+    let hash: u64 = id_hash(id)
+    std.sync.Shared.with_mutex<marrow.SimState, i64>(sim, |mut st: marrow.SimState| -> i64 {
+        let n: i64 = 0i64
+        if st.menu_carried.amount > 0i64 && st.menu_carried.key.bits == hash { n += st.menu_carried.amount }
+        for s in st.menu_slots {
+            if s.amount > 0i64 && s.key.bits == hash { n += s.amount }
+        }
+        n
+    })
+}
+
+priv fn owned(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, id: str) -> i64 {
+    let hash: u64 = id_hash(id)
+    std.sync.Shared.with_mutex<marrow.SimState, i64>(sim, |mut st: marrow.SimState| -> i64 {
+        let n: i64 = 0i64
+        for s in st.players[0u64].inv {
+            if s.amount > 0i64 && s.key.bits == hash { n += s.amount }
+        }
+        n
+    })
+}
+
+priv fn cursor(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> i64 { on_cursor(sim) }
+
+/// The calls as the host makes them when a script asks: the script has the character for what follows.
+priv fn call_scripted(state: std.sync.Mutex<pm_host.Script>, sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host, name: str, call: u64, move args: Vec<pm_host.Value>) -> str {
+    std.sync.Mutex.with(state) { mut s =>
+        s.steps.push(pm_host.Step.Call { script: 1u64, function: id_of(name), call: call, args: args.clone() })
+    }
+    provide { marrow.SimHost(sim) } { drive_scripted(state, mut h) }
+    last_given(state)
+}
+
+priv fn take(state: std.sync.Mutex<pm_host.Script>, sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host) {
+    provide { pm_host.Engine.Scripted(state), marrow.SimHost(sim) } { take_over(mut h.calls) }
+}
+
+priv fn give_back(state: std.sync.Mutex<pm_host.Script>, sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host) {
+    provide { pm_host.Engine.Scripted(state), marrow.SimHost(sim) } { resume(mut h.calls) }
+}
+
+/// One tick of the hands as the host runs it.
+priv fn hands_step(state: std.sync.Mutex<pm_host.Script>, sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host) {
+    h.calls.tick += 1u64
+    provide { pm_host.Engine.Scripted(state), marrow.SimHost(sim) } {
+        hands_tick(mut h.calls)
+        hands_release(mut h.calls)
+    }
+}
+
+/// Makes a hands call, lets `before` ticks pass, takes over and lets the hands come to rest; gives whether the
+/// takeover came while there was still something to do.
+priv fn taken_after(
+    sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host, name: str, move args: Vec<pm_host.Value>, before: u64,
+) -> bool {
+    let state = new_state()
+    h.calls.tick = 1u64
+    let said: str = call_scripted(state, sim, mut h, name, 0u64, move args)
+    assert said == "null"
+    assert h.calls.turns.holder() is .Some(_)
+    for _ in 0u64..before {
+        hands_step(state, sim, mut h)
+        let _ = game_tick(sim)
+    }
+    let under_way: bool = hands_busy(h.calls)
+    take(state, sim, mut h)
+    for _ in 0u64..200u64 {
+        hands_step(state, sim, mut h)
+        let _ = game_tick(sim)
+        if !hands_busy(h.calls) { break }
+    }
+    assert !hands_busy(h.calls) && !h.calls.hands.claimed
+    assert h.calls.turns.holder() is .None
+    let refused: str = call_scripted(state, sim, mut h, "inventory.swap", 0u64, args2(num(0.0), num(1.0)))
+    assert refused == "Refused: the player has the controls"
+    spent(move state)
+    under_way
+}
+
+test "taken over at any step of a swap, the stacks are swapped or not, and none is on the cursor" {
+    let steps: u64 = 0u64
+    for before in 0u64..16u64 {
+        let sim = carrying()
+        give(sim, 12u64, stack("stone", 5i64, 0u64))
+        give(sim, 0u64, stack("oak_log", 2i64, 0u64))
+        let h = Host.new("")
+        if taken_after(sim, mut h, "inventory.swap", args2(num(12.0), num(0.0)), before) {
+            steps += 1u64
+        }
+        assert owned(sim, "stone") == 5i64 && owned(sim, "oak_log") == 2i64 && cursor(sim) == 0i64
+        assert in_slot(sim, 0u64) == id_hash("stone") || in_slot(sim, 0u64) == id_hash("oak_log")
+        assert !screen_open(sim)
+        marrow.sim_close(move sim)
+    }
+    assert steps > 3u64
+}
+
+test "taken over at any step of a wear, nothing is lost and nothing stays on the cursor" {
+    let steps: u64 = 0u64
+    for before in 0u64..20u64 {
+        let sim = carrying()
+        armor_tags(sim)
+        give(sim, 9u64, stack("diamond_helmet", 1i64, 0u64))
+        give(sim, 39u64, stack("iron_helmet", 1i64, 0u64))
+        let h = Host.new("")
+        if taken_after(sim, mut h, "inventory.wear", one(num(9.0)), before) {
+            steps += 1u64
+        }
+        assert owned(sim, "diamond_helmet") == 1i64 && owned(sim, "iron_helmet") == 1i64 && cursor(sim) == 0i64
+        assert !screen_open(sim)
+        marrow.sim_close(move sim)
+    }
+    assert steps > 5u64
+}
+
+/// Whether any menu is open, the player's own inventory included.
+priv fn screen_open(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> bool {
+    provide { marrow.SimHost(sim) } { marrow.Ui.menu_info().is_some() }
+}
+
+/// A take or put by name in a chest, taken over after `before` ticks; then the controls are given back.
+priv fn move_taken(before: u64, name: str, move args: Vec<pm_host.Value>, take_side: bool) -> bool {
+    let chest = of(stack_of("stone", 20i64))
+    chest.push(stack_of("stone", 7i64))
+    let own = of(stack_of("oak_log", 30i64))
+    let sim = at_chest(chest, own)
+    taken_move(move sim, before, name, move args, take_side)
+}
+
+priv fn taken_move(
+    move sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, before: u64, name: str, move args: Vec<pm_host.Value>, take_side: bool,
+) -> bool {
+    let h = Host.new("")
+    let state = new_state()
+    let _ = call_scripted(state, sim, mut h, name, 5u64, move args)
+    assert h.calls.jobs.len() == 1u64
+    for _ in 0u64..before {
+        h.calls.tick += 1u64
+        provide { marrow.SimHost(sim) } {
+            finish_scripted(state, mut h)
+            container_scripted(mut h)
+        }
+        let _ = play(sim)
+    }
+    let under_way: bool = h.calls.jobs.len() == 1u64
+    take(state, sim, mut h)
+    for _ in 0u64..100u64 {
+        h.calls.tick += 1u64
+        provide { marrow.SimHost(sim) } {
+            finish_scripted(state, mut h)
+            container_scripted(mut h)
+        }
+        let _ = play(sim)
+    }
+    // At rest: nothing on the cursor, everything somewhere, the chest still open as the player opened it.
+    assert cursor(sim) == 0i64
+    assert total(sim, "stone") == 27i64 && total(sim, "oak_log") == 30i64
+    let quiet: u64 = std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut st: marrow.SimState| -> u64 { st.menu_actions.len() })
+    assert quiet == 0u64
+    assert asks(sim, mut h, "container.state", none()) != "null"
+    // Given back, the move goes on to its end.
+    give_back(state, sim, mut h)
+    for _ in 0u64..400u64 {
+        if h.calls.jobs.len() == 0u64 { break }
+        h.calls.tick += 1u64
+        provide { marrow.SimHost(sim) } {
+            finish_scripted(state, mut h)
+            container_scripted(mut h)
+        }
+        let _ = play(sim)
+    }
+    assert h.calls.jobs.len() == 0u64 && cursor(sim) == 0i64
+    assert total(sim, "stone") == 27i64 && total(sim, "oak_log") == 30i64
+    if take_side { assert owned(sim, "stone") == 27i64 } else { assert owned(sim, "oak_log") == 0i64 }
+    spent(move state)
+    marrow.sim_close(move sim)
+    under_way
+}
+
+priv fn container_scripted(mut h: Host) needs { Game } { container_tick(mut h.calls) }
+
+test "taken over at any step of a take by name, the cursor is emptied and the take goes on later" {
+    let steps: u64 = 0u64
+    for before in 0u64..12u64 {
+        if move_taken(before, "container.take", one(text("stone")), true) { steps += 1u64 }
+    }
+    assert steps > 3u64
+}
+
+test "taken over while some of a stack are taken one by one, the rest goes back" {
+    let steps: u64 = 0u64
+    for before in 0u64..14u64 {
+        let chest = of(stack_of("stone", 20i64))
+        let sim = at_chest(chest, stacks())
+        let h = Host.new("")
+        let state = new_state()
+        let _ = call_scripted(state, sim, mut h, "container.take", 5u64, args2(text("stone"), num(3.0)))
+        for _ in 0u64..before {
+            h.calls.tick += 1u64
+            provide { marrow.SimHost(sim) } {
+                finish_scripted(state, mut h)
+                container_scripted(mut h)
+            }
+            let _ = play(sim)
+        }
+        if h.calls.jobs.len() == 1u64 { steps += 1u64 }
+        take(state, sim, mut h)
+        for _ in 0u64..100u64 {
+            h.calls.tick += 1u64
+            provide { marrow.SimHost(sim) } { container_scripted(mut h) }
+            let _ = play(sim)
+        }
+        assert cursor(sim) == 0i64 && total(sim, "stone") == 20i64
+        assert owned(sim, "stone") <= 3i64
+        spent(move state)
+        marrow.sim_close(move sim)
+    }
+    assert steps > 4u64
+}
+
+test "what a script picked up by a click is put back when the player takes over" {
+    let sim = at_chest(of(stack_of("stone", 20i64)), stacks())
+    let h = Host.new("")
+    let state = new_state()
+    h.calls.tick = 1u64
+    assert call_scripted(state, sim, mut h, "container.click", 0u64, one(num(0.0))) == "null"
+    let _ = play(sim)
+    assert cursor(sim) == 20i64
+    take(state, sim, mut h)
+    h.calls.tick += 1u64
+    provide { marrow.SimHost(sim) } { container_scripted(mut h) }
+    let _ = play(sim)
+    assert cursor(sim) == 0i64 && in_menu(sim, 0u64) == "20"
+    assert call_scripted(state, sim, mut h, "container.click", 0u64, one(num(0.0))) == "Refused: the player has the controls"
+    spent(move state)
+    marrow.sim_close(move sim)
+}
+
+test "another script that takes the character ends what the hands of the first were at" {
+    let sim = carrying()
+    give(sim, 12u64, stack("stone", 5i64, 0u64))
+    give(sim, 0u64, stack("oak_log", 2i64, 0u64))
+    let h = Host.new("")
+    let state = new_state()
+    h.calls.tick = 1u64
+    assert call_scripted(state, sim, mut h, "inventory.swap", 0u64, args2(num(12.0), num(0.0))) == "null"
+    hands_step(state, sim, mut h)
+    let _ = game_tick(sim)
+    std.sync.Mutex.with(state) { mut s =>
+        s.steps.push(pm_host.Step.Call { script: 2u64, function: id_of("body.take"), call: 9u64, args: priority(5.0) })
+    }
+    provide { marrow.SimHost(sim) } { drive_scripted(state, mut h) }
+    for _ in 0u64..100u64 {
+        hands_step(state, sim, mut h)
+        let _ = game_tick(sim)
+    }
+    assert !hands_busy(h.calls) && cursor(sim) == 0i64
+    assert owned(sim, "stone") == 5i64 && owned(sim, "oak_log") == 2i64
+    assert call_scripted(state, sim, mut h, "inventory.swap", 0u64, args2(num(0.0), num(1.0))) == "Refused: another script has the character"
+    spent(move state)
+    marrow.sim_close(move sim)
+}

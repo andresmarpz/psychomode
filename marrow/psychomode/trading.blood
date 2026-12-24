@@ -28,6 +28,8 @@ pub struct Trading {
     pub target: Option<u64> = .None
     /// Slots that a click did not put it into.
     pub dead: Vec<u64>
+    /// The script has lost the character: put down what is bought, and buy no more.
+    pub halt: bool = false
 }
 
 pub fn Trading.new(call: u64, menu: i32, index: u32, times: u64) -> Trading {
@@ -72,6 +74,7 @@ pub fn trade_step(mut c: Calls, mut t: Trading) -> Option<pm_host.Value> needs {
             t.phase = ASK
             t.target = .None
             t.dead.clear()
+            if t.halt { return .None }
         } else {
             if t.target is .Some(at) {
                 // It swapped with something that only looked the same: swap back. Or the click did nothing.

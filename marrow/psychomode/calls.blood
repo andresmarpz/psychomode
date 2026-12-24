@@ -214,7 +214,7 @@ pub fn name_of(id: u32) -> str {
 
 /// The parts whose calls use the hands, read the inventory or open a menu.
 fn needs_hands(part: str) -> bool {
-    part == "player" || part == "inventory" || part == "container" || part == "ui" || part == "body"
+    part == "player" || part == "inventory" || part == "container" || part == "ui"
 }
 
 /// The answer to `c.name`. While the hands are at something (`hands_busy`), a script must not see it half done:
@@ -233,7 +233,20 @@ pub fn answer(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Gam
         if c.name == "container.state" || c.name == "container.close" { return done(pm_host.Value.Null) }
         return fails_with("NoMenu", "no container is open")
     }
-    answer_now(mut c, args)
+    let acts: bool = acts_at_once(c.name)
+    if acts && !may_move(c, c.script) {
+        let why: str = if c.paused { "the player has the controls".clone() } else { "another script has the character".clone() }
+        return fails_with("Refused", why)
+    }
+    let given: pm_host.Answer = answer_now(mut c, args)
+    if acts && hands_busy(c) { hands_claim(mut c, c.script) }
+    move given
+}
+
+/// The calls that move the character and answer at once. Those that are awaited go through `act`.
+fn acts_at_once(name: str) -> bool {
+    name == "player.hold" || name == "inventory.swap" || name == "inventory.wear" || name == "container.click"
+        || name == "container.button" || name == "container.close"
 }
 
 fn answer_now(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Game, pm_host.Engine } {

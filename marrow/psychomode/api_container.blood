@@ -34,7 +34,9 @@ pub fn opened_by_script(mut c: Calls, container_id: i32) {
     remember(mut c, "container.script", num(container_id.to_f64()))
 }
 
-pub fn container_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } {
+pub fn container_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer>
+    needs { Game, pm_host.Engine }
+{
     let answered: Option<pm_host.Answer> = try {
         match name {
             "container.state" => .Some(menu_state(mut c)),
@@ -75,7 +77,7 @@ fn known_options(v: pm_host.Value, names: str) fails { Wrong } {
 const EVERY: u64 = 1000000u64
 
 /// `take(item | slot, count?)` and `put(item | slot, count?, {slot?})`.
-fn transfer(mut c: Calls, args: [pm_host.Value], take: bool) -> pm_host.Answer needs { Game } fails { Wrong } {
+fn transfer(mut c: Calls, args: [pm_host.Value], take: bool) -> pm_host.Answer needs { Game, pm_host.Engine } fails { Wrong } {
     load_catalog(mut c)
     let now: Option<View> = view()
     let .Some(v) = now else { fail no_menu() }
@@ -119,7 +121,7 @@ fn transfer(mut c: Calls, args: [pm_host.Value], take: bool) -> pm_host.Answer n
     if v.slots.len() != v.size + 36u64 { fail no_menu() }
     end_actions(mut c)
     c.moving = .Some(Move.new(c.call, v, take, which, from, into, count))
-    wait(mut c, pm_host.Value.Undefined, 0u64)
+    act(mut c, USES_HANDS, pm_host.Value.Undefined, 0u64)
 }
 
 /// The hands do one thing in a menu at a time: a newer action ends the older, which answers `Replaced`.
@@ -130,7 +132,7 @@ fn end_actions(mut c: Calls) needs { Game } {
     if trading is .Some(t) { trade_stop(mut c, t) }
 }
 
-fn trade_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Game } fails { Wrong } {
+fn trade_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Game, pm_host.Engine } fails { Wrong } {
     load_catalog(mut c)
     let now: Option<View> = view()
     let .Some(v) = now else { fail no_menu() }
@@ -150,7 +152,7 @@ fn trade_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Gam
     }
     end_actions(mut c)
     c.trading = .Some(Trading.new(c.call, v.id, index.to_u32(), times))
-    wait(mut c, pm_host.Value.Undefined, 0u64)
+    act(mut c, USES_HANDS, pm_host.Value.Undefined, 0u64)
 }
 
 /// `click(slot, {button?, mode?})`: the one click, whatever it does.
@@ -182,6 +184,9 @@ fn click_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Gam
             _ => fail bad("options.mode is pickup, quick_move, swap, throw or pickup_all"),
         }
     }
+    // Whatever this click picks up goes back there if the script loses the character.
+    if v.cursor.count == 0u32 { c.hands.picked = .Some(slot) }
+    c.hands.clicker = c.script
     if !marrow.MenuWrite.menu_click(v.id, slot.to_u32().to_i32(), button.to_u32().to_i32(), kind) {
         fail Wrong { name: "Refused".clone(), message: "the game takes no click there".clone() }
     }
@@ -291,6 +296,7 @@ pub fn container_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game
         move_stop(mut c, m)
         return .Some(num(m.moved.to_f64()))
     }
+    m.halt = false
     let out: Option<pm_host.Value> = move_step(mut c, mut m)
     if out.is_none() { c.moving = .Some(move m) }
     out
@@ -307,6 +313,7 @@ fn trade_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
         trade_stop(mut c, t)
         return .Some(num(t.done.to_f64()))
     }
+    t.halt = false
     let out: Option<pm_host.Value> = trade_step(mut c, mut t)
     if out.is_none() { c.trading = .Some(move t) }
     out
@@ -336,4 +343,68 @@ pub fn container_drop(mut c: Calls, j: Job) needs { Game } {
     move_stop(mut c, m)
 }
 
-pub fn container_tick(mut c: Calls) needs { Game } { close_tick(mut c) }
+pub fn container_tick(mut c: Calls) needs { Game } {
+    halt_tick(mut c)
+    picked_tick(mut c)
+    close_tick(mut c)
+}
+
+/// A move or a trade whose script has lost the character: the one move under way is finished or undone, a menu that
+/// the script opened is closed, and no more is done until it has the character again.
+fn halt_tick(mut c: Calls) needs { Game } {
+    let idle: bool = false
+    let moving: Option<Move> = std.mem.replace<Option<Move>>(mut c.moving, .None)
+    if moving is .Some(m) {
+        if m.clicked && !may_act(c, m.call) {
+            m.halt = true
+            let _ = move_step(mut c, mut m)
+            idle = m.phase == IDLE || m.phase == SETTLE
+        }
+        c.moving = .Some(move m)
+    }
+    let trading: Option<Trading> = std.mem.replace<Option<Trading>>(mut c.trading, .None)
+    if trading is .Some(t) {
+        if !may_act(c, t.call) {
+            t.halt = true
+            if t.phase == PICKED_UP {
+                let _ = trade_step(mut c, mut t)
+            } else {
+                t.phase = ASK
+                idle = true
+            }
+        }
+        c.trading = .Some(move t)
+    }
+    if idle && c.tick > c.hands.clicked_at { close_own(mut c) }
+}
+
+/// Closes the open menu if a script opened it and nothing is on the cursor.
+fn close_own(mut c: Calls) needs { Game } {
+    let .Some(info) = open_menu() else { return }
+    let ours: bool = recall(c, "container.script") is .Number(n) && n == info.container_id.to_f64()
+    if ours && marrow.Ui.menu_carried().amount <= 0i64 {
+        let _ = marrow.Ui.close_local_screen()
+        c.hands.closed_at = c.tick
+    }
+}
+
+/// What a script's `container.click` picked up does not stay on the cursor when the script loses the character.
+fn picked_tick(mut c: Calls) needs { Game } {
+    let .Some(from) = c.hands.picked else { return }
+    if c.tick <= c.hands.clicked_at { return }
+    let now: Option<View> = view()
+    let .Some(v) = now else {
+        c.hands.picked = .None
+        return
+    }
+    if v.cursor.count == 0u32 {
+        c.hands.picked = .None
+    } else if !may_move(c, c.hands.clicker) {
+        let back: Option<u64> = if from < v.slots.len() && v.slots[from].hash == 0u64 { .Some(from) } else { anywhere(c, v, Vec.new<u64>()) }
+        if back is .Some(to) {
+            let _ = click(v, to, 0i32, marrow.MENU_CLICK_PICKUP)
+            c.hands.clicked_at = c.tick
+        }
+        c.hands.picked = .None
+    }
+}

@@ -88,6 +88,8 @@ pub struct Move {
     /// The slot that the stack on the cursor is being put into, one by one.
     pub filling: Option<u64> = .None
     pub clicked: bool = false
+    /// The script has lost the character: finish or undo the move under way, and start no other.
+    pub halt: bool = false
     /// Slots and items that a click did nothing with.
     pub dead_sources: Vec<u64>
     pub dead_targets: Vec<u64>
@@ -262,7 +264,7 @@ fn step(mut c: Calls, mut m: Move, v: View) -> Step needs { Game } {
         if cursor == 0u64 {
             m.phase = IDLE
         } else {
-            let target: Option<u64> = if m.left == 0u64 {
+            let target: Option<u64> = if m.left == 0u64 || m.halt {
                 .None
             } else {
                 match m.into {
@@ -286,7 +288,7 @@ fn step(mut c: Calls, mut m: Move, v: View) -> Step needs { Game } {
                 if !click(v, m.source, LEFT, marrow.MENU_CLICK_PICKUP) { return .End }
                 m.target = m.source
                 m.phase = PUT_BACK
-                if m.left > 0u64 { m.dead_items.push(m.hash) }
+                if m.left > 0u64 && !m.halt { m.dead_items.push(m.hash) }
                 return .Go
             }
             m.target = t
@@ -307,6 +309,7 @@ fn step(mut c: Calls, mut m: Move, v: View) -> Step needs { Game } {
         m.phase = PUT_BACK
         return .Go
     }
+    if m.halt { return .Wait }
     if m.left == 0u64 { return .End }
     let .Some(source) = choose(mut c, mut m, v) else { return .End }
     if source >= v.slots.len() { return .Wait }
@@ -338,6 +341,7 @@ pub fn move_step(mut c: Calls, mut m: Move) -> Option<pm_host.Value> needs { Gam
     if v.id != m.menu { return .Some(num(m.moved.to_f64())) }
     if c.tick < m.due { return .None }
     if m.phase == SETTLE {
+        if m.halt { return .None }
         // The server may have taken something back: the inventory has the last word.
         let has: u64 = carried_count(c, m, v)
         let got: u64 = if m.take {

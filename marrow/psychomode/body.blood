@@ -191,11 +191,63 @@ pub fn apply_keys(mut c: Calls) needs { marrow.InputWrite } {
     c.held = c.keys
 }
 
+// ---------- the hands ----------
+
+/// The number under which the clicks of hands.blood hold the character; no call of the engine has it.
+const HANDS_CALL: u64 = 0xFFFFFFFFFFFF0001u64
+
+fn root_of(c: Calls, script: u64) -> u64 {
+    let at: u64 = script
+    while run_at(c, at) is .Some(i) && c.runs[i].parent != 0u64 { at = c.runs[i].parent }
+    at
+}
+
+/// Whether what a script asked for may still move the character: the player has not taken the controls, the script
+/// was not stopped, and no other has the character.
+pub fn may_move(c: Calls, script: u64) -> bool {
+    if c.paused { return false }
+    if run_at(c, script) is .Some(i) && c.runs[i].state == RunState.Stopped { return false }
+    match c.turns.holder() {
+        .Some(root) => root == root_of(c, script),
+        .None => true,
+    }
+}
+
+/// The hands work for this script: it has the character while they do, so that a movement key takes it over.
+pub fn hands_claim(mut c: Calls, script: u64) needs { Game, pm_host.Engine } {
+    if c.hands.owner == script && c.hands.claimed { return }
+    if c.hands.claimed { body_cancel(mut c, HANDS_CALL) }
+    c.hands.owner = script
+    c.hands.claimed = true
+    let told: Fx = fx(c)
+    // It uses no part, so that it takes the place of no action.
+    c.turns.start(mut told, pm_act.Action { run: script, call: HANDS_CALL, uses: 0u32 })
+    follow(mut c, move told)
+}
+
+/// Gives the character back once the hands are done.
+pub fn hands_release(mut c: Calls) needs { Game, pm_host.Engine } {
+    if !c.hands.claimed || hands_busy(c) { return }
+    c.hands.claimed = false
+    body_cancel(mut c, HANDS_CALL)
+    body_settle(mut c)
+}
+
 // ---------- the player ----------
+
+/// Whether the player is at a key that means the character is theirs.
+pub fn player_wants_it() -> bool needs { marrow.Input } {
+    if marrow.Input.key_just_pressed(HAND_KEY) { return true }
+    for action in 0u32..PLAYER_KEYS {
+        if marrow.Input.action_raw_down(action) { return true }
+    }
+    false
+}
 
 /// The controls go to the player when they move while a script has the character, and with H they go back and forth.
 pub fn body_player(mut c: Calls) needs { Game, pm_host.Engine } {
-    if marrow.Ui.gui_screen_open() { return }
+    // In a menu that a script works in, the keys still take over.
+    if marrow.Ui.gui_screen_open() && !inventory_is_open(c) && c.moving.is_none() && c.trading.is_none() { return }
     if marrow.Input.key_just_pressed(HAND_KEY) {
         if c.paused { resume(mut c) } else { take_over(mut c) }
         return

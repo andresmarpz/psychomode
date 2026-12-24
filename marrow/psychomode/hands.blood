@@ -47,6 +47,14 @@ pub struct Hands {
     pub pressed: Option<u64> = .None
     /// The inventory as it will be when the tasks are done; empty when there are none.
     pub view: Vec<Held>
+    /// The script that the hands work for, and whether it holds the character for that.
+    pub owner: u64 = 0u64
+    pub claimed: bool = false
+    /// The slot that the task at hand takes from: what is left on the cursor goes back there.
+    pub source: u64 = 0u64
+    /// The slot that a script's `container.click` picked from, and which script that was.
+    pub picked: Option<u64> = .None
+    pub clicker: u64 = 0u64
 }
 
 pub fn Hands.new() -> Hands { Hands { tasks: Vec.new<Task>(), clicks: Vec.new<Press>(), view: Vec.new<Held>() } }
@@ -120,6 +128,17 @@ fn take_in_hand(mut c: Calls, slot: u64) needs { marrow.Core, marrow.InputWrite,
     }
 }
 
+/// The script may not go on: nothing more is begun. A click sequence under way ends at the cursor, which is emptied
+/// before the inventory is closed.
+pub fn hands_abort(mut c: Calls) {
+    c.hands.tasks.clear()
+    c.hands.clicks.clear()
+    c.hands.select = .None
+    c.hands.pressed = .None
+    c.hands.view.clear()
+    c.hands.closing = false
+}
+
 /// One step of what the hands are at, at most one click.
 pub fn hands_tick(mut c: Calls) needs { Game } {
     if !hands_busy(c) {
@@ -130,6 +149,8 @@ pub fn hands_tick(mut c: Calls) needs { Game } {
         give_up(mut c, "the world is gone")
         return
     }
+    let wanted_more: bool = c.hands.tasks.len() > 0u64 || c.hands.clicks.len() > 0u64 || c.hands.select.is_some() || c.hands.closing
+    if wanted_more && c.hands.owner != 0u64 && !may_move(c, c.hands.owner) { hands_abort(mut c) }
     if c.hands.phase == REST {
         if c.hands.closing || c.tick < c.hands.closed_at + AFTER_CLOSE_TICKS { return }
         if c.hands.tasks.len() == 0u64 {
@@ -156,8 +177,22 @@ pub fn hands_tick(mut c: Calls) needs { Game } {
             return
         }
         if c.tick < c.hands.due { return }
+        if c.hands.clicks.len() == 0u64 && marrow.Ui.menu_carried().amount > 0i64 {
+            // Left over from a task that was cut off, or from a click that the game did not take: back where it came
+            // from, else into an empty slot.
+            let to: Option<u64> = if held(c.hands.source).hash == 0u64 { .Some(c.hands.source) } else { empty_carried() }
+            if to is .Some(slot) {
+                let _ = marrow.MenuWrite.menu_click(info.container_id, own_menu_slot(slot).to_u32().to_i32(), 0i32, marrow.MENU_CLICK_PICKUP)
+                c.hands.clicked_at = c.tick
+                c.hands.due = c.tick + HAND_TICKS
+                return
+            }
+        }
         while c.hands.clicks.len() == 0u64 && c.hands.tasks.len() > 0u64 {
-            if c.hands.tasks.try_remove(0u64) is .Some(task) { c.hands.clicks = clicks_of(task) }
+            if c.hands.tasks.try_remove(0u64) is .Some(task) {
+                c.hands.source = task.slot
+                c.hands.clicks = clicks_of(task)
+            }
         }
         if c.hands.clicks.try_remove(0u64) is .Some(p) {
             let _ = marrow.MenuWrite.menu_click(info.container_id, p.slot.to_u32().to_i32(), p.button, p.kind)
@@ -165,21 +200,17 @@ pub fn hands_tick(mut c: Calls) needs { Game } {
             c.hands.due = c.tick + HAND_TICKS
             return
         }
-        if marrow.Ui.menu_carried().amount > 0i64 {
-            // A click that the game did not take left something on the cursor: it goes to an empty slot.
-            for slot in 0u64..CARRIED_SLOTS {
-                if held(slot).hash == 0u64 {
-                    let _ = marrow.MenuWrite.menu_click(info.container_id, own_menu_slot(slot).to_u32().to_i32(), 0i32, marrow.MENU_CLICK_PICKUP)
-                    c.hands.clicked_at = c.tick
-                    c.hands.due = c.tick + HAND_TICKS
-                    return
-                }
-            }
-        }
         let _ = marrow.Ui.close_local_screen()
         c.hands.closed_at = c.tick
         c.hands.phase = REST
     }
+}
+
+fn empty_carried() -> Option<u64> needs { marrow.WorldRead } {
+    for slot in 0u64..CARRIED_SLOTS {
+        if held(slot).hash == 0u64 { return .Some(slot) }
+    }
+    .None
 }
 
 // ---------- the calls ----------

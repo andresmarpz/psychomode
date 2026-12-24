@@ -37,10 +37,17 @@ uses its hands: walking, looking, mining, placing, using, eating, pressing keys,
 (`hands.blood`): Marrow clicks only in an open screen, so the inventory is opened, clicked and closed. A script must
 not see that half done, and `answer` (`calls.blood`) sees to it in one place; no call has to:
 
-- an awaited call of `player`, `inventory`, `container`, `ui` or `body` is answered only when `hands_busy` is false;
+- an awaited call of `player`, `inventory`, `container` or `ui` is answered only when `hands_busy` is false;
 - a `container.*` call that answers at once finds no menu while the inventory is open;
 - what reads the inventory takes `expected(c, slot)` and `expected_slot(c)`, not the game: they tell how it will be.
 
 A new call that uses the hands, reads the inventory or opens a menu goes into one of those parts and needs nothing
 else. One in another part has to be added to `needs_hands`. A job that goes on by itself (a walk that places blocks)
 asks `hands_busy` before it acts. Who reads the inventory reads it with `expected`.
+
+The hands also give way. What moves the character and answers at once is refused while the player has the controls or
+another script has the character (`acts_at_once` in `calls.blood`; add a new one there). While clicks are still to be
+made, the script that asked holds the character (`hands_claim`), so that a movement key takes it over. The click
+sequence under way then ends at once: what is on the cursor goes back, the inventory is closed and no more is done.
+`take`, `put` and `trade` are actions (`act`): they finish or undo the one move under way and go on when it is the
+script's turn again.
