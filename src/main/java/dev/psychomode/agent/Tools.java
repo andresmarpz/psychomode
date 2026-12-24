@@ -7,6 +7,7 @@ import com.google.gson.JsonParser;
 import com.mojang.blaze3d.platform.NativeImage;
 import dev.psychomode.Bundled;
 import dev.psychomode.Psychomode;
+import dev.psychomode.Soon;
 import dev.psychomode.api.AgentApi;
 import dev.psychomode.engine.ScriptError;
 import dev.psychomode.script.Run;
@@ -116,7 +117,7 @@ final class Tools {
 	/** Runs something on the client thread and waits for it. */
 	private static <T> T game(Callable<T> job) throws Exception {
 		CompletableFuture<T> out = new CompletableFuture<>();
-		Minecraft.getInstance().execute(() -> {
+		Soon.run(() -> {
 			try {
 				out.complete(job.call());
 			} catch (Throwable t) {
@@ -257,6 +258,7 @@ final class Tools {
 		return await(Math.max(seconds, TURN), () -> {
 			Run run = first.call();
 			long turns = Psychomode.turns();
+			Soon.turn();
 			return WAITS.begin(false, () -> !run.alive() || (seconds <= 0 ? Psychomode.turns() > turns : news(run, told)), () -> {
 				JsonObject r = report(run, told);
 				return both(Report.text(r), r);

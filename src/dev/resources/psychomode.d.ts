@@ -30,6 +30,10 @@ declare const psychomodeDev: {
   /** Notes the time of something between trace(true) and trace(false), which writes all marks to trace.txt in the game's folder. */
   mark(what: string): void
   trace(on: boolean): void
+  /** Whether work for agents is done between frames. */
+  between(on: boolean): boolean
+  /** From where in the game that was done since the last call, and how often. */
+  visits(): Record<string, number>
   /** The most frames a second, as when the game is minimised (10); 0 for what the game wants. */
   frames(most: number): void
   /** Whether the last call of never was given up. */

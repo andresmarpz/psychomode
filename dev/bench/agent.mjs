@@ -1,5 +1,6 @@
-// How fast an agent controls the game, and where the time goes: node dev/bench/agent.mjs [first] [calls] [background] [size] [reads] [events] [codemode]
+// How fast an agent controls the game, and where the time goes: node dev/bench/agent.mjs [first] [calls] [background] [size] [reads] [events] [codemode] [frames] [world]
 // In a test game started with `up fps=0`, at 1x. All of them without a name.
+// `frames` compares frames with and without work for agents between them, `world` calls while the world is left and joined.
 //
 // Milliseconds, as median / worst. The parts of a run, one after another:
 //   way      from the agent into the game and back: the proxy, its connection, reading and writing JSON
@@ -55,6 +56,7 @@ async function script(code, wait = 60, name = 'bench') {
 
 // ---------- measuring ----------
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const sorted = (all) => [...all].sort((a, b) => a - b)
 const median = (all) => sorted(all)[Math.floor(all.length / 2)]
 const both = (all) => (all.length ? `${median(all).toFixed(1)} / ${Math.max(...all).toFixed(1)}` : '')
@@ -254,6 +256,81 @@ for (let i = 0; i < 30; i++) {
       rows.push([`\`${name}\``, whole.length, both(whole.map((e) => e.heard - e[packet])), both(whole.map((e) => e.key - e.heard)), both(whole.map((e) => e.key - e[packet]))])
     }
     print(['Event', 'n of 30', 'from the packet to the script', 'from the script to the key', 'together'], rows)
+  }
+
+  if (wants('frames')) {
+    const between = (on) => script(`// @background\npsychomodeDev.between(${on})`)
+    const busy = "// @background\nwhile (true) { for (let i = 0; i < 200; i++) world.block({ x: 200, y: 100, z: 200 }); await frame() }"
+    const cases = {
+      'nothing runs': async () => {
+        await on()
+        await sleep(4000)
+      },
+      'a script reads the world in each frame': async () => {
+        await tool('run', { name: 'busy', code: busy, wait: 0 })
+        await on()
+        await sleep(4000)
+      },
+      'the same, and an agent calls without a break': async () => {
+        await tool('run', { name: 'busy', code: busy, wait: 0 })
+        await on()
+        const until = performance.now() + 4000
+        while (performance.now() < until) await tool('run', { name: 'bench', code: '1' })
+      },
+    }
+    const rows = []
+    for (const most of [60, 120]) {
+      await script(`// @background\npsychomodeDev.frames(${most})`)
+      for (const [name, doing] of Object.entries(cases)) {
+        const got = { true: [], false: [] }
+        // In turns, so that both have the same of what else the computer does.
+        for (let i = 0; i < 6; i++) {
+          const does = (i + (i >> 1)) % 2 === 0
+          await between(does)
+          await doing()
+          const all = (await off()).filter(([, what]) => what === 'frame').map(([at]) => at)
+          got[does].push(all.slice(1).map((at, k) => at - all[k]).slice(2, -2))
+          await tool('stop').catch(() => {})
+        }
+        for (const does of [false, true]) {
+          const all = got[does].flat(), at = (p) => sorted(all)[Math.floor(all.length * p)].toFixed(1)
+          rows.push([`${most}`, name, does ? 'with' : 'without', all.length, (1000 * all.length / all.reduce((a, b) => a + b, 0)).toFixed(1), at(0.5), at(0.95), at(0.99), Math.max(...all).toFixed(1)])
+        }
+      }
+    }
+    await script('// @background\npsychomodeDev.frames(0)')
+    await between(true)
+    print(['Most frames a second', 'Meanwhile', 'Work between frames', 'n', 'frames a second', 'ms between two', '95 %', '99 %', 'worst'], rows)
+  }
+
+  if (wants('world')) {
+    const visits = () => script('// @background\npsychomodeDev.visits()')
+    await script("// @background\nplayer.command('dev save bench')", 60).catch(() => {})
+    let calls = 0, refused = {}, stop = false
+    const hammer = async (call) => { while (!stop) await call().then(() => calls++, (e) => { const why = e.message.split('\n')[0].slice(0, 90); refused[why] = (refused[why] ?? 0) + 1; return sleep(5) }) }
+    const there = async () => { for (let i = 0; i < 240; i++) { await sleep(250); if (await script('// @background\nworld.loaded(player.pos())', 5, 'there').catch(() => false)) return } throw new Error('no world after a minute') }
+    await sleep(1000)
+    await there()
+    await visits()
+    const all = [hammer(() => tool('run', { name: 'a', code: '// @background\nawait frame()\nworld.block(player.pos())' })), hammer(() => tool('run', { name: 'b', code: '// @background\n1', wait: 0 })), hammer(() => tool('status'))]
+    try {
+      for (const most of [60, 10, 60, 10]) {
+        await script(`// @background\npsychomodeDev.frames(${most})`, 10, 'most')
+        await sleep(500)
+        await tool('run', { name: 'load', wait: 0, code: "// @background\nplayer.command('dev load bench')" })
+        await sleep(1500)
+        await there()
+        await sleep(1000)
+      }
+    } finally {
+      stop = true
+      await Promise.all(all)
+      await script('// @background\npsychomodeDev.frames(0)')
+    }
+    const from = await visits(), right = /^FramerateLimiter\.limitDisplayFPS < Minecraft\.renderFrame < Minecraft\.runTick < Minecraft\.run < Main\.main(, no world)?$/
+    console.log(`\n${calls} calls while the world was left and joined 4 times; refused: ${JSON.stringify(refused)}\nwork between frames, from:`)
+    for (const [path, n] of Object.entries(from)) console.log(`  ${right.test(path) ? 'ok  ' : 'FAIL'} ${n} ${path}`)
+    if (!Object.keys(from).length || Object.keys(from).some((p) => !right.test(p))) bad = 1
   }
 
   if (wants('codemode')) {
