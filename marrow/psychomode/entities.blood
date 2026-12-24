@@ -1,5 +1,4 @@
-// `world.entities` and `world.entity`, from what Marrow tells of one. It tells no uuid (but a player's), custom name,
-// or held item, so those fields are not there.
+// `world.entities` and `world.entity`, from what Marrow tells of one.
 namespace psychomode
 
 /// The most entities looked at in one call.
@@ -77,12 +76,12 @@ fn player_at(players: Vec<u32>, pos: marrow.Vec3d) -> Option<u32> needs { marrow
 }
 
 /// An `Entity` of `api.d.ts`.
-fn entity_value(t: TypeNames, players: Vec<u32>, id: u64, e: marrow.EntityInfo, me: marrow.Vec3d) -> pm_host.Value
-    needs { marrow.WorldRead }
+fn entity_value(c: Calls, players: Vec<u32>, id: u64, e: marrow.EntityInfo, me: marrow.Vec3d) -> pm_host.Value
+    needs { marrow.WorldRead } fails { Wrong }
 {
     let out = object()
     put(mut out, "id", num(id.to_f64()))
-    let kind: str = if type_name(t, e.type_hash) is .Some(name) { name } else { "unknown".clone() }
+    let kind: str = if type_name(c.types, e.type_hash) is .Some(name) { name } else { "unknown".clone() }
     let is_player: bool = e.type_hash == id_hash("player")
     put(mut out, "type", text(kind))
     put(mut out, "x", num(e.pos.x))
@@ -94,14 +93,46 @@ fn entity_value(t: TypeNames, players: Vec<u32>, id: u64, e: marrow.EntityInfo, 
     put(mut out, "hostile", flag((e.flags & marrow.ENTITY_FLAG_HOSTILE) != 0u32))
     // 0 is what is not alive: an item, a boat.
     if e.health > 0.0f32 { put(mut out, "health", num(e.health.to_f64())) }
+    let entity = ai.EntityId { bits: id }
+    let uuid: Option<(u64, u64)> = marrow.WorldRead.entity_uuid(entity)
+    let name: str = "".clone()
+    if custom_name(entity) is .Some(given) { name = given }
     if is_player {
         if player_at(players, e.pos) is .Some(pid) {
-            let name: str = marrow.WorldRead.player_name(pid)
-            if name != "" { put(mut out, "name", text(name)) }
-            if marrow.WorldRead.player_uuid(pid) is .Some(u) { put(mut out, "uuid", text(uuid_text(u.0, u.1))) }
+            name = marrow.WorldRead.player_name(pid)
+            if uuid is .None { uuid = marrow.WorldRead.player_uuid(pid) }
         }
     }
+    if name != "" { put(mut out, "name", text(name)) }
+    if uuid is .Some(u) { put(mut out, "uuid", text(uuid_text(u.0, u.1))) }
+    // The stack of a dropped item or a frame is its `item`; what a living thing has in its hand is `held`.
+    let shows: bool = e.type_hash == id_hash("item") || e.type_hash == id_hash("item_frame") || e.type_hash == id_hash("glow_item_frame")
+    if entity_stack(c, entity)? is .Some(stack) {
+        put(mut out, if shows { "item" } else { "held" }, move stack)
+    }
     record(move out)
+}
+
+fn custom_name(entity: ai.EntityId) -> Option<str> needs { marrow.WorldRead } {
+    let bytes: Vec<u8> = Vec.filled<u8>(NAME_BYTES, 0u8)
+    let n: i64 = marrow.WorldRead.entity_custom_name(entity, mut bytes.view_of_mut())
+    if n < 0i64 { return .None }
+    let long: u64 = std.num.min(n.to_u64(), NAME_BYTES)
+    .Some(std.text.from_utf8_lossy(bytes.view_of()[0u64..long]))
+}
+
+/// The `Item` an entity is, shows or holds. Of its stack Marrow tells the damage and the potion, not its name or
+/// enchantments.
+fn entity_stack(c: Calls, entity: ai.EntityId) -> Option<pm_host.Value> needs { marrow.WorldRead } fails { Wrong } {
+    let s: marrow.StackHandle = marrow.WorldRead.entity_item(entity, marrow.ENTITY_HAND_MAIN)
+    if s.amount <= 0i64 { return .None }
+    let about: About = About.unknown()
+    if marrow.WorldRead.entity_item_details(entity, marrow.ENTITY_HAND_MAIN) is .Some(d) {
+        about.damage = .Some(d.damage)
+        about.max = d.max_damage
+        about.potion = d.potion_hash
+    }
+    .Some(item_value(c, s.key.bits, s.amount.to_u32(), about, .None)?)
 }
 
 /// Whether nothing is between the eyes and some point of an entity.
@@ -181,6 +212,7 @@ pub fn entities(mut c: Calls, options: pm_host.Value) -> pm_host.Answer needs { 
     }
     let .Some(me) = own_feet() else { return fails_with("NoWorld", "not in a world") }
     load_types(mut c)
+    load_catalog(mut c)
     let dim: i32 = marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID)
     let r: f64 = asked.range
     let found: Vec<ai.EntityId> = Vec.filled<ai.EntityId>(MOST_ENTITIES, ai.EntityId { bits: 0u64 })
@@ -235,7 +267,8 @@ pub fn entities(mut c: Calls, options: pm_host.Value) -> pm_host.Answer needs { 
         if best == dists.len() { break }
         dists[best] = -1.0
         if asked.visible && !entity_in_sight(others, dim, infos[best]) { continue }
-        out.push(entity_value(c.types, players, ids[best], infos[best], me))
+        let value: pm_host.Value = try { entity_value(c, players, ids[best], infos[best], me)? } catch { Wrong { name, message } => return fails_with(name, message), }
+        out.push(move value)
     }
     done(pm_host.Value.List(move out))
 }
@@ -245,8 +278,9 @@ pub fn ridden(mut c: Calls, id: ai.EntityId, me: marrow.Vec3d) -> pm_host.Value 
     if id.bits == ai.ENTITY_NULL.bits { return pm_host.Value.Null }
     let .Some(e) = marrow.WorldRead.entity_get(id) else { return pm_host.Value.Null }
     load_types(mut c)
+    load_catalog(mut c)
     let players: Vec<u32> = player_ids()
-    entity_value(c.types, players, id.bits, e, me)
+    try { entity_value(c, players, id.bits, e, me)? } catch { Wrong { .. } => pm_host.Value.Null, }
 }
 /// `world.entity`: the one of an `Entity` or its id, or null when it is gone.
 pub fn entity(mut c: Calls, which: pm_host.Value) -> pm_host.Answer needs { marrow.Core, marrow.WorldRead } {
@@ -261,5 +295,6 @@ pub fn entity(mut c: Calls, which: pm_host.Value) -> pm_host.Answer needs { marr
     }
     load_types(mut c)
     let players: Vec<u32> = player_ids()
-    done(entity_value(c.types, players, id, e, me))
+    load_catalog(mut c)
+    try { done(entity_value(c, players, id, e, me)?) } catch { Wrong { name, message } => fails_with(name, message), }
 }

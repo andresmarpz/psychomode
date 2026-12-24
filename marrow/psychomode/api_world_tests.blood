@@ -57,6 +57,7 @@ priv fn small_world() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
     let items = Vec.new<Made>()
     items.push(made("pig_spawn_egg", 64u32, 0u32))
     items.push(made("cow_spawn_egg", 64u32, 0u32))
+    items.push(made("cobblestone", 64u32, 0u32))
     let hex: str = catalog_hex(items)
     std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
         st.config.insert(CATALOG_KEY.clone(), hex.clone())
@@ -301,6 +302,24 @@ test "the state has a yaw within half a turn and names what it can" {
         assert has(state, "held:null,offhand:null")
         assert has(state, "effects:[],riding:null")
         assert has(state, "at:{x:0,y:64,z:0}")
+    }
+    marrow.sim_close(move sim)
+}
+
+test "a dropped item tells what it is, and a named thing its name and uuid" {
+    let sim = small_world()
+    provide { marrow.SimHost(sim) } {
+        let dropped = spawn(sim, 9u32, "item", 3.5)
+        let pig = spawn(sim, 7u32, "pig", 5.5)
+        let stack = marrow.stack_handle_empty()
+        stack.key = resource.key_from_bits(id_hash("cobblestone"))
+        stack.amount = 5i64
+        marrow.sim_set_entity_item(sim, ai.EntityId { bits: dropped }, marrow.ENTITY_HAND_MAIN, stack)
+        marrow.sim_set_entity_custom_name(sim, ai.EntityId { bits: pig }, .Some("Rosa".clone()))
+        marrow.sim_set_entity_uuid(sim, ai.EntityId { bits: pig }, .Some((1u64, 2u64)))
+        let all: str = asked("world.entities", Vec.new<pm_host.Value>())
+        assert has(all, "item:{id:\"cobblestone\",count:5}")
+        assert has(all, "name:\"Rosa\",uuid:\"00000000-0000-0001-0000-000000000002\"")
     }
     marrow.sim_close(move sim)
 }
