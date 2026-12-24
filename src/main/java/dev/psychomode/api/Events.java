@@ -58,6 +58,7 @@ public final class Events {
 
 	public static void block(BlockPos pos, BlockState before, BlockState now) {
 		if (before == now) return;
+		if (before.getBlock() != now.getBlock()) ByHand.gone(pos);
 		emit("block", () -> {
 			Map<String, Object> out = Blocks.put(Args.at(pos), now);
 			out.put("before", Blocks.put(map(), before));

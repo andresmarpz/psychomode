@@ -52,7 +52,7 @@ public final class Chests {
 	 * @param items the stacks, as scripts get them
 	 */
 	public static void note(Memory memory, String dimension, Map<String, Object> at, Map<String, Object> other, String block, int size, List<Map<String, Object>> items, ToIntFunction<String> stack, long time) {
-		for (Map<?, ?> a : keepOut(memory)) if (isIn(a, dimension, at) || other != null && isIn(a, dimension, other)) return;
+		if (keptOut(memory, dimension, at) || other != null && keptOut(memory, dimension, other)) return;
 		Map<String, Object> counts = new LinkedHashMap<>(), odd = new LinkedHashMap<>();
 		Map<String, Integer> slots = new LinkedHashMap<>();
 		for (Map<String, Object> i : items) {
@@ -88,6 +88,11 @@ public final class Chests {
 
 	private static double time(Map<?, ?> chest) {
 		return chest.get("seen") instanceof Number n ? n.doubleValue() : 0;
+	}
+
+	/** Whether a place is in an area to keep out of. */
+	static boolean keptOut(Memory memory, String dimension, Map<String, Object> at) {
+		return keepOut(memory).stream().anyMatch(a -> isIn(a, dimension, at));
 	}
 
 	private static List<Map<?, ?>> keepOut(Memory memory) {

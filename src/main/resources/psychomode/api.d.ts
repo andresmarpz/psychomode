@@ -7,7 +7,8 @@
 // when they use different things (legs, hands), so it can walk and build. A newer action that needs the same thing
 // replaces the older, which fails with "Replaced".
 // Errors have a name to tell them apart: Unreachable, NoPath, NoItem, NoTool, NoTable, NoRecipe, NoMenu, NoScript,
-// NoFile, NoClass, NoWorld, Full, Gone, Stuck, Unsafe, Refused, Replaced, Stopped, Died, Timeout, TooMany, NotAllowed.
+// NoFile, NoClass, NoWorld, NotLoaded, Full, Gone, Stuck, Unsafe, Refused, Replaced, Stopped, Died, Timeout, TooMany,
+// NotAllowed.
 // A call that does one thing fails with such an error when it can't: goTo, look, mine, place, interact, hold, craft. One
 // that does as much as it can says how much that was, and doesn't fail: build, take, put, drop, trade, and attack and eat.
 //
@@ -366,12 +367,12 @@ interface Region {
 /**
  * What an area looks like from above. Every column is looked at from the sky down to the ground and no further, so
  * it doesn't tell of caves, cellars dug into rock, ores, or what stands below an overhang. `from` and `to` are its
- * corners and the heights that were looked at. A height is that of the space above a block, as in world.height: who stands
- * on the ground has the feet there.
+ * corners and the heights that were looked at. A height is that of the space above a block, as in world.height: who
+ * stands on the ground has the feet there.
  *
- * Natural or built goes by the id of the block and the dimension. So what players made of blocks that nature has too, such
- * as a hut of dirt, a wall of stone or logs, counts as land or as a tree, and hides what is under it; and what the game
- * built, such as a village, counts as built. Trees and plants are neither ground nor built, and are left out.
+ * Natural or built goes by the id of the block and the dimension. So what players made of blocks that nature has too,
+ * such as a hut of dirt, a wall of stone or logs, counts as land or as a tree, and hides what is under it; and what the
+ * game built, such as a village, counts as built. Trees and plants are neither ground nor built, and are left out.
  */
 interface Survey {
   from: Pos
@@ -379,7 +380,8 @@ interface Survey {
   /**
    * The area as text, a character for each column, with coordinates at the edges and a legend above:
    * `console.log(survey.map)`. It has 15,000 characters at most, enough for 100 x 130 columns. Of a larger area each
-   * character stands for 2 x 2 columns, 3 x 3 and so on, and the legend says so; survey a part of it to see that closely.
+   * character stands for 2 x 2 columns, 3 x 3 and so on, and the legend says so; survey a part of it to see that
+   * closely.
    */
   map: string
   /** Where no chunk is loaded: nothing is known of these columns, and nothing else here tells of them. */
@@ -436,8 +438,8 @@ declare const world: {
   info(): { server: string | null; difficulty: 'peaceful' | 'easy' | 'normal' | 'hard'; minY: number; maxY: number }
   /**
    * Looks over an area, as before a build: land, water, what is built, villagers. Without `y` it sees all from the sky
-   * down; in the Nether give both corners one below its roof. It works beside the game and holds nothing up. A million columns at
-   * most. For the exact blocks of a small box there is region().
+   * down; in the Nether give both corners one below its roof. It works beside the game and holds nothing up. A million
+   * columns at most. For the exact blocks of a small box there is region().
    */
   survey(from: At | { x: number; z: number }, to: At | { x: number; z: number }, options?: { columns?: boolean }): Promise<Survey>
   /** The height just above the highest block or water at a place. */
@@ -487,8 +489,34 @@ declare const schematic: {
   files(): string[]
   /** What is placed in the world with Litematica, if it is installed. */
   placements(): Placement[]
-  /** Reads one where it goes in the world: one of placements(), or a file with a place. */
-  open(source: { file: string; at: At; rotation?: 0 | 90 | 180 | 270; mirror?: 'none' | 'left_right' | 'front_back' }): Promise<Schematic>
+  /**
+   * Reads one where it goes in the world: one of placements(), or a file with a place. Without `at` it is where it
+   * stood when `save` wrote it, and fails when the file doesn't say that, or that was in another dimension.
+   */
+  open(source: { file: string; at?: At; rotation?: 0 | 90 | 180 | 270; mirror?: 'none' | 'left_right' | 'front_back' }): Promise<Schematic>
+  /**
+   * Writes the blocks between two corners, with signs, banners and the like, to a .litematic in the schematics folder,
+   * which Litematica opens too: `await schematic.save('town/house', { x: 1, y: 60, z: 1 }, { x: 20, y: 80, z: 20 })`.
+   * 4,000,000 blocks at most. It fails with NotLoaded when a part of the area is not loaded, as that would be air in
+   * the file, and with Refused when there is such a file, unless `overwrite` is set.
+   *
+   * What chests, barrels and shulker boxes hold is in it only with `contents`, and only of those that were opened since
+   * the world was joined, as it was then; `unseen` has the others. `entities: false` leaves out villagers, animals,
+   * frames and all others; players are never in it. The file says where it stood: think of that before the player
+   * shares it.
+   */
+  save(file: string, from: At, to: At, options?: { overwrite?: boolean; contents?: boolean; entities?: boolean }): Promise<{
+    /** For `open`. */
+    file: string
+    /** The corners as they were saved, from the lowest one: heights that the world doesn't have are left out. */
+    from: Pos
+    to: Pos
+    /** Without air. */
+    blocks: number
+    /** Those that the game knows of: a server tells only of the ones near the player. */
+    entities: number
+    unseen?: Pos[]
+  }>
   /**
    * The block it has at a place in the world, with the properties that placing it decides; null outside of it or where
    * it says nothing.
