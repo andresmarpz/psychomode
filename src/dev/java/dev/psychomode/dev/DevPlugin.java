@@ -90,6 +90,24 @@ public final class DevPlugin implements ScriptPlugin {
 			}
 			return rows;
 		});
+		registry.now("now", c -> System.nanoTime() / 1e6);
+		registry.now("frames", c -> {
+			Trace.frames = ((Number) c.get(0)).intValue();
+			return null;
+		});
+		registry.now("mark", c -> {
+			Trace.mark(c.text(0));
+			return null;
+		});
+		registry.now("trace", c -> {
+			if (Boolean.TRUE.equals(c.get(0))) Trace.start();
+			else try {
+				Trace.stop(Minecraft.getInstance().gameDirectory.toPath().resolve("trace.txt"));
+			} catch (IOException e) {
+				throw new ScriptError("the marks could not be written: " + e.getMessage());
+			}
+			return null;
+		});
 		registry.now("cancelled", c -> waiting != null && waiting.isCancelled());
 	}
 }
