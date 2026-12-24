@@ -349,10 +349,14 @@ async function marrowStop() {
 
 /**
  * Live tests of dev/tests in the game with Marrow that is up, printed and written as `test` does for Fabric: what each
- * says, or a line each when none is named, and the logs in run/suite/logs.
+ * says, or a line each when none is named, and the logs in run/suite/logs. `limit=1800` gives each so many seconds
+ * instead of 600: beside other programs a sound test can take three times as long.
  */
-async function marrowTest(names) {
+async function marrowTest(words) {
   marrowRuns()
+  const given = words.find((w) => w.startsWith('limit=')), names = words.filter((w) => w !== given)
+  const limit = given ? Number(given.slice(6)) : 600
+  if (!(limit > 0)) throw new Error(`${given} is no number of seconds`)
   const tests = join(root, 'dev', 'tests'), logs = join(root, 'run', 'suite', 'logs')
   const files = names.length ? names.map((n) => `${n}.ts`) : readdirSync(tests).filter((f) => f.endsWith('.ts')).sort()
   mkdirSync(logs, { recursive: true })
@@ -361,7 +365,7 @@ async function marrowTest(names) {
     const lines = [], begun = Date.now()
     // A script's own lines, as they are; how it ended when that was not by itself.
     // Under its own name, as `test` does: many a test is named like the script that it calls.
-    const ended = await marrowScript(join(tests, file), 600, (line) => {
+    const ended = await marrowScript(join(tests, file), limit, (line) => {
       if (line !== 'started') lines.push(line.replace(/^log \d /, '').replace(/^done (undefined|null)$/, '').replace(/^done /, ''))
     }, `test ${file.slice(0, -3)}`)
     // Or it would go on beside the next one.
