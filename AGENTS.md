@@ -35,6 +35,8 @@ Somebody may be playing Minecraft on this computer while you work, also with oth
 - The full suite is for the coordinating thread. Five threads with a suite of 25 minutes each kept every test game busy
   for hours.
 - `git add` files by name. Commit what works at once. Say a push is out only after it is.
+- **All worktrees share one stash list.** A `git stash pop` took another thread's work. Commit as `WIP:` on your own
+  branch instead; if you must stash, take it back by its hash with `git stash apply <hash>`.
 - **Threads are disposable.** One that got a new goal every hour carried the old ones along; what it knows belongs in
   commits, tests and docs, not in its memory.
 
