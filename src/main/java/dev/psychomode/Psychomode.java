@@ -62,6 +62,11 @@ public final class Psychomode implements ClientModInitializer {
 		return FabricLoader.getInstance().getGameDir().resolve("psychomode");
 	}
 
+	/** Such as 0.1.0-alpha.1+26.4.1: its own version, and that of the game it was built for. */
+	public static String version() {
+		return FabricLoader.getInstance().getModContainer("psychomode").map(m -> m.getMetadata().getVersion().getFriendlyString()).orElse("");
+	}
+
 	public static KeyMapping menuKey() {
 		return menuKey;
 	}

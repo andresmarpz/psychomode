@@ -32,7 +32,7 @@ final class SettingsScreen extends Screen {
 	private final Map<KeyMapping, Button> keys = new LinkedHashMap<>();
 
 	SettingsScreen(Screen parent) {
-		super(Component.translatable("psychomode.settings.title"));
+		super(Component.translatable("psychomode.settings.title").append(" " + Psychomode.version()));
 		this.parent = parent;
 	}
 
