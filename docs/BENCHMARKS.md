@@ -44,3 +44,32 @@ What a watcher sees, measured in each frame by `dev/bench/motion.ts`, at 1x in a
 | 2026-12-23 | `aea811c` | Organise 6 chests | 3 | 18.0 to 18.5 | 1344 | 39 to 44 | 17, 17, 17 | 0, 0, 0 | 0 % | 7, 8, 6 of 37 | 0, 0, 0 |
 | 2026-12-23 | `aea811c` | Guard, two zombies, 9 health | 6 | 5.5 to 5.8 | 857 | 20 to 26 | 3, 2, 2, 1, 7, 3 | 9, 8, 9, 12, 7, 11 | 0 to 8 % | all of 2 to 4 | 1, 1, 1, 2, 1, 3 |
 | 2026-12-23 | `aea811c` | Guard, a skeleton, 9 health | 3 | 3.6 to 5.8 | 134 | 4 | 0, 0, 0 | 5, 3, 5 | 0 to 2 % | 1 of 5, 2 of 9, none | 1, 2, 1 |
+
+## How fast an agent controls the game
+
+Measured by `dev/bench/agent.mjs` through `psychomode-mcp.exe`, at 1x in a game started with `up fps=0`. Milliseconds from
+the call to its answer, median / worst of 50 calls, or of 30 at 10 frames a second, which is what the game draws when it is
+minimised. Other games and builds ran beside it, so the worst are partly theirs; "busy" is the processor's median. The
+commits are those that were measured, on `e27007c`; `docs/handoff/agent-speed.md` has their names after the rebase.
+
+| Date | Commit | Frames | Busy | `run` of `1` | of it the type check | `run` that waits a tick | `status` | `send` | `answer` |
+|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-23 | `1cb5531`, before | 60 | 100 % | 92 / 485 | 40 | 163 / 557 | 38 / 504 | 48 / 141 | 34 / 70 |
+| 2026-12-23 | `1cb5531`, again | 60 | 89 % | 63 / 200 | 17 | 128 / 508 | 17 / 204 | 44 / 55 | 29 / 58 |
+| 2026-12-23 | `db2ac05`, without work between frames | 60 | 98 % | 45 / 465 | 26 | 66 / 268 | 15 / 65 | 16 / 47 | 14 / 31 |
+| 2026-12-23 | `9f952e5`, with it | 60 | 91 % | 51 / 446 | 34 | 47 / 205 | 8 / 27 | 4 / 16 | 3 / 40 |
+| 2026-12-23 | `1cb5531`, before | 10 | 99 % | 336 / 804 | 74 | 261 / 570 | 65 / 102 | 265 / 298 | 172 / 267 |
+| 2026-12-23 | `1cb5531`, again | 10 | 65 % | 266 / 302 | 12 | 263 / 310 | 69 / 118 | 262 / 300 | 165 / 200 |
+| 2026-12-23 | `db2ac05`, without work between frames | 10 | 98 % | 70 / 152 | 22 | 71 / 201 | 70 / 148 | 60 / 119 | 64 / 101 |
+| 2026-12-23 | `9f952e5`, with it | 10 | 98 % | 22 / 73 | 10 | 71 / 459 | 6 / 19 | 13 / 163 | 11 / 83 |
+
+What work between frames costs the picture, on `9f952e5`: three times 4 seconds each with and without it, in turns.
+
+| Most frames a second | Meanwhile | Frames a second without / with | 99 % of frames came within, ms |
+|---|---|---|---|
+| 60 | nothing runs | 58.1 / 57.9 | 32.5 / 32.3 |
+| 60 | a script reads the world in each frame | 57.6 / 57.1 | 37.0 / 40.3 |
+| 60 | the same, and an agent calls without a break | 57.2 / 57.5 | 38.9 / 39.4 |
+| 120 | nothing runs | 112.6 / 113.3 | 24.4 / 19.1 |
+| 120 | a script reads the world in each frame | 109.9 / 110.9 | 26.9 / 26.8 |
+| 120 | the same, and an agent calls without a break | 114.4 / 116.8 | 19.1 / 12.9 |
