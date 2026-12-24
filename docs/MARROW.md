@@ -69,16 +69,14 @@ Each needs the one before it. What is not proven here is not begun by many at on
   the folders of Blood and LLVM from `BLOOD_HOME` and `LLVM_HOME`, and does nothing while the sources are the same.
 - `node dev/game.mjs marrow mod` tests `marrow/psychomode` against Marrow's simulated host and builds
   `run/marrow/out/psychomode.bmod.dll`. Marrow loads it from the `mods` folder of the game; `marrow up` puts it there.
-- The mod only walks in a straight line so far. In a game started with `marrow up`, `POST /config` of Marrow's agent
-  with `{"key": "psychomode.goto", "value": "x z"}` starts a walk and `"stop"` ends it. A movement key, a menu, death
-  and leaving the world end it too. It reads the camera for the position, so it needs first person.
-- The real walk is `marrow/packages/pm_walk` (Java's `Walk`, `Goals.near` and `column`, `LevelTerrain` without digging).
-  The mod does not use it yet. To wire it in: implement `pm_walk.Blocks` (the facts of a block; `Block.shaped` works
-  out the rest from its collision boxes), fill `Sense` each tick (feet, not the eye), hold the `Keys`, turn the view by
-  `Walker.turn` each frame, and when `Walker.wants` a way, plan it (`pm_walk.plan`) and hand it to `planned`. It plans
-  where it is called; how long that stalls the game is not measured. It differs from Java's `Walk` on purpose in that it
-  does not go back to a step it passed in the air or while bobbing in water, and does not let go of the keys over the
-  middle of a step. In Java a sprint-jump over a one-wide gap turns the view right round (seen in the game).
+- The mod walks with `marrow/packages/pm_walk` (Java's `Walk`, `Goals.near` and `column`, `LevelTerrain` without digging).
+  In a game started with `marrow up`, `POST /config` of Marrow's agent with `{"key": "psychomode.goto", "value": "x z"}`
+  or `"x y z"` starts a walk and `"stop"` ends it. A movement key, a menu, death and leaving the world end it too, and
+  `psychomode.trace` set to `1` logs each tick. `going.blood` fills `Sense`, holds the keys, turns the view and spreads
+  the search over ticks; `blocks.blood` reads blocks ahead, 8x8x8 at a time. It differs from Java's `Walk` on purpose in
+  that it does not go back to a step it passed in the air or while bobbing in water, and does not let go of the keys over
+  the middle of a step. In Java a sprint-jump over a one-wide gap turns the view right round (seen in the game). In
+  single player it needs `marrow/patches/0002`: without it the position comes late and the walk overshoots.
 - `marrow/packages/pm_sim` is a player's body for tests, held to 15 courses recorded in the game. Whole walks are tested
   in it, so a fault in walking is first made to show there.
 - `marrow/probe` is our live check of Marrow: asked through a config, it logs what the host tells a client mod, to hold

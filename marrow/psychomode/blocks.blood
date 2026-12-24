@@ -1,0 +1,201 @@
+// The blocks as walking reads them on Marrow. `pm_walk.Blocks` may not call a service, so blocks are fetched ahead, a
+// brick of 8x8x8 at a time, and the trait answers from what was fetched; what was not is like a chunk that is not there.
+// What a block is follows Java's nav/LevelTerrain, and is worked out once for each state that turns up.
+namespace psychomode
+
+/// In a brick: no block there.
+const NONE_THERE: u16 = 0xFFFFu16
+
+/// The blocks that were fetched.
+pub struct Cache {
+    /// What the states that turned up are, and which of those each state is.
+    kinds: Vec<pm_walk.Block>,
+    known: Map<u32, u16>,
+    /// Which brick starts where in `ids`.
+    at: Map<u64, u32>,
+    ids: Vec<u16>,
+    dim: i32 = 0i32,
+    /// Blocks read from the game, ever.
+    reads: u64 = 0u64,
+}
+
+pub fn Cache.new() -> Cache { Cache { kinds: [], known: Map.new<u32, u16>(), at: Map.new<u64, u32>(), ids: [] } }
+
+/// Forgets every block, and reads `dim` from now on.
+pub fn Cache.clear(mut c: Cache, dim: i32) {
+    c.at.clear()
+    c.ids.clear()
+    c.dim = dim
+}
+
+impl pm_walk.Blocks for Cache {
+    fn block(mut c: Cache, x: i32, y: i32, z: i32) -> Option<pm_walk.Block> {
+        let .Some(start) = c.at.lookup(pm_nav.block_key(x >> 3i32, y >> 3i32, z >> 3i32)) else { return .None }
+        let kind = c.ids[start.to_u64() + (((y & 7i32) * 64i32 + (z & 7i32) * 8i32 + (x & 7i32)).to_u64())]
+        if kind == NONE_THERE { .None } else { .Some(c.kinds[kind.to_u64()]) }
+    }
+}
+
+fn ends_with(text: str, end: str) -> bool {
+    let a: [u8] = text
+    let b: [u8] = end
+    if b.len() > a.len() { return false }
+    for i in 0u64..b.len() {
+        if a[a.len() - b.len() + i] != b[i] { return false }
+    }
+    true
+}
+
+/// Whether a name is one of those in a list with spaces around each.
+fn one_of(name: str, list: str) -> bool {
+    let a: [u8] = list
+    let b: [u8] = name
+    let from = 0u64
+    for i in 0u64..a.len() {
+        if a[i] != ' ' { continue }
+        if i - from == b.len() && ends_with(list[from..i].clone(), name) { return true }
+        from = i + 1u64
+    }
+    false
+}
+
+/// A state as walking sees it, or none for one the game does not have.
+///
+/// The block tags of Java's LevelTerrain are read off the names here, which covers the game's own blocks: Marrow's
+/// `Data.tag_has` wants a resource key, and there is no way from a state to one.
+fn block_of(state: u32) -> Option<pm_walk.Block> needs { marrow.WorldRead } {
+    let states = [state]
+    let facts: [marrow.BlockFacts; 1] = [marrow.block_facts_empty()]
+    let _one = marrow.WorldRead.block_facts(states, mut facts)
+    let f = facts[0u64]
+    if (f.flags & marrow.BLOCK_KNOWN) == 0u32 { return .None }
+    let text = [0u8; 256]
+    let long = marrow.WorldRead.block_state_name(state, mut text)
+    if long < 10i64 || long > 256i64 { return .None }
+    // `ns:path` or `ns:path[k=v,...]`.
+    let from = 0u64
+    let to = long.to_u64()
+    let colon = false
+    for i in 0u64..long.to_u64() {
+        if text[i] == ':' && !colon {
+            colon = true
+            from = i + 1u64
+        }
+        if text[i] == '[' {
+            to = i
+            break
+        }
+    }
+    let name: str = std.text.from_utf8_lossy(text[from..to])
+    let properties: str = std.text.from_utf8_lossy(text[to..long.to_u64()])
+    let open = has_property(properties, "open=true")
+    let shut = has_property(properties, "open=false")
+
+    let b = pm_walk.Block.empty()
+    let water = (f.flags & marrow.BLOCK_FLUID_WATER) != 0u32
+    let lava = (f.flags & marrow.BLOCK_FLUID_LAVA) != 0u32
+    b.fluid = if lava { .Lava } else if water { .Water } else { .None }
+    b.source = (f.flags & marrow.BLOCK_FLUID_SOURCE) != 0u32
+    b.hurts = one_of(name, "fire soul_fire magma_block cactus sweet_berry_bush powder_snow cobweb wither_rose pointed_dripstone end_portal nether_portal campfire soul_campfire ")
+    b.climbs = one_of(name, "ladder vine twisting_vines twisting_vines_plant weeping_vines weeping_vines_plant cave_vines cave_vines_plant ")
+    // Doors of copper and iron are not wooden ones.
+    let wooden = ends_with(name, "_door") && name != "iron_door" && !ends_with(name, "copper_door")
+    b.by_hand = wooden || ends_with(name, "_fence_gate")
+    b.swings = open || shut
+    b.is_open = open
+    b.stays = ends_with(name, "_door") || (f.flags & marrow.BLOCK_ENTITY) != 0u32 || water || lava || name == "ice"
+    b.upright = open && ends_with(name, "trapdoor")
+    b.replaceable = (f.flags & marrow.BLOCK_REPLACEABLE) != 0u32
+    b.falls = (f.flags & marrow.BLOCK_FALLS) != 0u32
+    b.farmland = name == "farmland"
+    let boxes: Vec<pm_walk.Box> = []
+    let six = [0.0f32; 96]
+    let written = marrow.WorldRead.block_boxes(f.first_box, mut six)
+    for i in 0u64..std.num.min(f.box_count.to_u64(), written.to_u64()) {
+        let o = i * 6u64
+        boxes.push(pm_walk.Box.new(six[o].to_f64(), six[o + 1u64].to_f64(), six[o + 2u64].to_f64(),
+            six[o + 3u64].to_f64(), six[o + 4u64].to_f64(), six[o + 5u64].to_f64()))
+    }
+    pm_walk.Block.shaped(mut b, boxes)
+    .Some(b)
+}
+
+/// Whether `[k=v,...]` has this pair.
+fn has_property(properties: str, pair: str) -> bool {
+    let a: [u8] = properties
+    let b: [u8] = pair
+    if a.len() < b.len() + 2u64 { return false }
+    for i in 1u64..a.len() - b.len() {
+        if a[i - 1u64] != '[' && a[i - 1u64] != ',' { continue }
+        let same = true
+        for k in 0u64..b.len() {
+            if a[i + k] != b[k] { same = false }
+        }
+        if same && (a[i + b.len()] == ',' || a[i + b.len()] == ']') { return true }
+    }
+    false
+}
+/// Reads one brick from the game, over what was there.
+fn Cache.load(mut c: Cache, bx: i32, by: i32, bz: i32) needs { marrow.WorldRead } {
+    let key = pm_nav.block_key(bx, by, bz)
+    let start: u64 = if c.at.lookup(key) is .Some(s) {
+        s.to_u64()
+    } else {
+        let s = c.ids.len()
+        c.at.insert(key, s.to_u32())
+        for _ in 0i32..512i32 { c.ids.push(NONE_THERE) }
+        s
+    }
+    let states = [0u32; 512]
+    let _n = marrow.WorldRead.get_blocks(c.dim, bx * 8i32, by * 8i32, bz * 8i32, 8u32, 8u32, 8u32, mut states)
+    c.reads += 512u64
+    // Most of a brick is one state, so the last is kept at hand.
+    let last = marrow.BLOCK_UNLOADED
+    let kind = NONE_THERE
+    // A brick is stored x fastest, then z, then y, as `get_blocks` writes it.
+    for i in 0u64..512u64 {
+        let state = states[i]
+        if state != last {
+            last = state
+            kind = NONE_THERE
+            if state != marrow.BLOCK_UNLOADED {
+                if c.known.lookup(state) is .Some(k) {
+                    kind = k
+                } else if block_of(state) is .Some(b) {
+                    kind = c.kinds.len().to_u16()
+                    c.kinds.push(b)
+                    c.known.insert(state, kind)
+                }
+            }
+        }
+        c.ids[start + i] = kind
+    }
+}
+
+/// Has every block of a box, both ends in it; `fresh` reads again what is there already.
+pub fn Cache.need(mut c: Cache, x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32, fresh: bool)
+needs { marrow.WorldRead } {
+    for by in (y0 >> 3i32)..(y1 >> 3i32) + 1i32 {
+        for bz in (z0 >> 3i32)..(z1 >> 3i32) + 1i32 {
+            for bx in (x0 >> 3i32)..(x1 >> 3i32) + 1i32 {
+                if fresh || !c.at.contains(pm_nav.block_key(bx, by, bz)) { c.load(bx, by, bz) }
+            }
+        }
+    }
+}
+
+/// Has what the planner reads when it looks from a cell: around it, and down every side where a fall could go.
+pub fn Cache.need_around(mut c: Cache, x: i32, y: i32, z: i32) needs { marrow.WorldRead } {
+    c.need(x - 2i32, y - 6i32, z - 2i32, x + 2i32, y + 3i32, z + 2i32, false)
+    for side in 0i32..4i32 {
+        let sx = x + (if side == 0i32 { 1i32 } else if side == 1i32 { -1i32 } else { 0i32 })
+        let sz = z + (if side == 2i32 { 1i32 } else if side == 3i32 { -1i32 } else { 0i32 })
+        let low = y - 6i32
+        while low > y - 24i32 {
+            let .Some(b) = pm_walk.Blocks.block(mut c, sx, low, sz) else { break }
+            if b.top > 0.0f32 || b.fluid != .None { break }
+            low -= 6i32
+            c.need(sx, low, sz, sx, low + 6i32, sz, false)
+        }
+    }
+}

@@ -13,7 +13,7 @@ pub fn on_init() needs { marrow.Core } {
     }
 }
 
-pub fn on_config_reload() needs { marrow.Core, marrow.InputWrite } { walk_config() }
+pub fn on_config_reload() needs { marrow.Core, marrow.InputWrite, marrow.WorldRead } { walk_config() }
 
 pub fn on_client_tick() -> u64
     needs { marrow.Assets, marrow.Core, marrow.Data, marrow.Input, marrow.InputWrite, marrow.MenuWrite, marrow.Save, marrow.Ui, marrow.WorldRead, pm_engine.Native }

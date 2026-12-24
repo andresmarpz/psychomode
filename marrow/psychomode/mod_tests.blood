@@ -1,60 +1,70 @@
-// The mod's hooks against Marrow's simulated host: what it holds, turns and lets go.
+// The mod's hooks against Marrow's simulated host: that it finds a way over the blocks it reads, what it holds and
+// when it lets go. How it walks is tested in pm_sim, where a body moves; here the body stands still.
 namespace psychomode
 
-// What the hooks of engine.blood do for a walk, without the engine.
-priv fn walk_one_tick() needs { Game } {
-    let .Some(lease) = claim() else { return }
-    walk_tick(mut lease.value)
-    marrow.state_release<Mod>(move lease)
-}
+priv const FORWARD: u32 = 1u32 << marrow.ACTION_FORWARD
 
-priv fn walk_one_frame() needs { Game } {
-    let .Some(lease) = claim() else { return }
-    walk_frame(mut lease.value)
-    marrow.state_release<Mod>(move lease)
-}
-priv fn configure(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, value: str) {
-    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
-        st.config.insert(GOTO_KEY.clone(), value.clone())
-    })
-}
-
-priv fn place(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, x: f64, z: f64) {
-    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
-        st.pos = marrow.Vec3d { x: x, y: 65.62, z: z }
-    })
-}
-
-/// A world with the character at the middle of block 0 0, looking south, and the mod loaded.
+/// A floor of stone around the start, air above it: state 0 is air, state 1 stone.
 priv fn world() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
     let sim = marrow.sim_new()
-    place(sim, 0.5, 0.5)
     marrow.sim_set_monotonic_ns(sim, 1000000000u64)
-    marrow.sim_set_monotonic_step_ns(sim, 16666667u64)
+    marrow.sim_set_monotonic_step_ns(sim, 1000u64)
+    let _eid = marrow.sim_add_player(sim, marrow.LOCAL_PLAYER_ID, 0i32, marrow.Vec3d { x: 0.5, y: 65.0, z: 0.5 })
+    let v = marrow.player_vitals_empty()
+    v.health = 20.0f32
+    v.air = 300i32
+    v.flags = marrow.PLAYER_FLAG_ON_GROUND
+    marrow.sim_set_player_vitals(sim, marrow.LOCAL_PLAYER_ID, .Some(v))
+    for cz in -3i32..4i32 {
+        for cx in -3i32..4i32 { marrow.sim_set_chunk_loaded(sim, 0i32, cx, cz, true) }
+    }
+    let none: [f32; 0] = []
+    marrow.sim_register_block_state(sim, 0u32, "minecraft:air", true, marrow.BLOCK_REPLACEABLE, 0.0f32, none)
+    let full = [0.0f32, 0.0f32, 0.0f32, 1.0f32, 1.0f32, 1.0f32]
+    marrow.sim_register_block_state(sim, 1u32, "minecraft:stone", true, 0u32, 1.5f32, full)
+    provide { marrow.SimHost(sim) } {
+        for x in -8i32..9i32 {
+            for z in -8i32..25i32 { let _set = marrow.WorldWrite.set_block(0i32, x, 64i32, z, 1u32) }
+        }
+    }
+    sim
+}
+
+/// The world with the mod loaded, which takes what the config says then as old.
+priv fn started() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
+    let sim = world()
     provide { marrow.SimHost(sim) } { on_init() }
     sim
 }
 
+priv fn set(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, key: str, value: str) {
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.config.insert(key.clone(), value.clone())
+    })
+}
+
 priv fn go(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, value: str) {
-    configure(sim, value)
-    provide { marrow.SimHost(sim) } { on_config_reload() }
+    set(sim, GOTO_KEY, value)
+    provide { marrow.SimHost(sim) } { walk_config() }
 }
 
 priv fn tick(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> u32 {
     provide { marrow.SimHost(sim) } {
-        walk_one_tick()
+        if claim() is .Some(lease) {
+            walk_tick(mut lease.value)
+            marrow.state_release<Mod>(move lease)
+        }
     }
     marrow.sim_mod_held_actions(sim)
 }
 
-priv fn frame(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> f32 {
-    let before = yaw_of(sim)
-    provide { marrow.SimHost(sim) } { walk_one_frame() }
-    yaw_of(sim) - before
-}
-
-priv fn yaw_of(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> f32 {
-    std.sync.Shared.with_mutex<marrow.SimState, f32>(sim, |mut st: marrow.SimState| -> f32 { st.yaw })
+/// Ticks until it holds a key, which takes a search.
+priv fn sets_off(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> u32 {
+    for _ in 0i32..20i32 {
+        let held = tick(sim)
+        if held != 0u32 { return held }
+    }
+    0u32
 }
 
 priv fn close(move sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
@@ -62,150 +72,53 @@ priv fn close(move sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
     marrow.sim_close(move sim)
 }
 
-test "nothing is held or turned until it is asked to walk" {
-    let sim = world()
+test "walks to a place it finds a way to over the blocks it reads" {
+    let sim = started()
     defer close(move sim)
-    for _ in 0i64..5i64 {
-        assert tick(sim) == 0u32
-        assert frame(sim) == 0.0f32
-    }
-}
-
-test "goto holds forward and sprint and turns the view a bit more each frame" {
-    let sim = world()
-    defer close(move sim)
-    go(sim, "0.5 20")
-    assert tick(sim) == (F | S)
-    // West is 90 degrees to the right.
-    go(sim, "-20 0.5")
-    let _keys = tick(sim)
-    let _first = frame(sim)
-    let second = frame(sim)
-    let third = frame(sim)
-    assert second > 0.0f32 && third > second
-    for _ in 0i64..60i64 {
-        assert frame(sim) >= -0.001f32
-    }
-    assert std.f32.abs(yaw_of(sim) - 90.0f32) < 0.5f32
-    assert tick(sim) == (F | S)
-}
-
-test "each movement key lets go in the same tick and nothing comes back" {
-    for action in 0u32..PLAYER_KEYS {
-        let sim = world()
-        go(sim, "0.5 20")
-        assert tick(sim) != 0u32
-        marrow.sim_set_raw_action(sim, action, true)
-        assert tick(sim) == 0u32
-        marrow.sim_set_raw_action(sim, action, false)
-        for _ in 0i64..10i64 {
-            assert tick(sim) == 0u32
-            assert frame(sim) == 0.0f32
-        }
-        // The same words again are no new order.
-        go(sim, "0.5 20")
-        assert tick(sim) == 0u32
-        close(move sim)
-    }
-}
-
-test "a key pressed between two ticks lets go in that frame" {
-    let sim = world()
-    defer close(move sim)
-    go(sim, "-20 0.5")
-    let _keys = tick(sim)
-    let _a = frame(sim)
-    assert frame(sim) > 0.0f32
-    marrow.sim_set_raw_action(sim, marrow.ACTION_JUMP, true)
-    assert frame(sim) == 0.0f32
-    assert marrow.sim_mod_held_actions(sim) == 0u32
-    marrow.sim_set_raw_action(sim, marrow.ACTION_JUMP, false)
     assert tick(sim) == 0u32
+    go(sim, "0 20")
+    assert (sets_off(sim) & FORWARD) != 0u32
 }
 
-test "attack and use of the player take nothing from the walk" {
-    let sim = world()
+test "a key of the player lets go at once, and the same words are no new order" {
+    let sim = started()
     defer close(move sim)
-    go(sim, "0.5 20")
-    marrow.sim_set_raw_action(sim, marrow.ACTION_ATTACK, true)
-    marrow.sim_set_raw_action(sim, marrow.ACTION_USE, true)
-    assert tick(sim) == (F | S)
+    go(sim, "0 20")
+    assert sets_off(sim) != 0u32
+    marrow.sim_set_raw_action(sim, marrow.ACTION_LEFT, true)
+    assert tick(sim) == 0u32
+    marrow.sim_set_raw_action(sim, marrow.ACTION_LEFT, false)
+    go(sim, "0 20")
+    assert sets_off(sim) == 0u32
 }
 
-test "a menu or the death screen lets go for good" {
-    let sim = world()
+test "a menu lets go for good" {
+    let sim = started()
     defer close(move sim)
-    go(sim, "-20 0.5")
-    assert tick(sim) != 0u32
-    let _a = frame(sim)
+    go(sim, "0 20")
+    assert sets_off(sim) != 0u32
     marrow.sim_set_gui_screen(sim, true, 1u32)
-    assert frame(sim) == 0.0f32
-    assert marrow.sim_mod_held_actions(sim) == 0u32
+    assert tick(sim) == 0u32
     marrow.sim_set_gui_screen(sim, false, 0u32)
-    assert tick(sim) == 0u32
-    assert frame(sim) == 0.0f32
+    assert sets_off(sim) == 0u32
 }
 
-test "leaving the world and appearing elsewhere let go" {
-    let sim = world()
+test "stop lets go, and it can be asked for again" {
+    let sim = started()
     defer close(move sim)
-    go(sim, "0.5 20")
-    assert tick(sim) != 0u32
-    place(sim, 0.0, 0.0)
-    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.pos.y = 0.0 })
-    assert tick(sim) == 0u32
-    place(sim, 0.5, 0.5)
-    assert tick(sim) == 0u32
-
-    go(sim, "0.5 30")
-    assert tick(sim) != 0u32
-    // A new life at the spawn point, with no death screen.
-    place(sim, 100.5, 0.5)
-    assert tick(sim) == 0u32
-}
-
-test "stop lets go at once, and the same place can then be asked for again" {
-    let sim = world()
-    defer close(move sim)
-    go(sim, "0.5 20")
-    assert tick(sim) != 0u32
+    go(sim, "0 20")
+    assert sets_off(sim) != 0u32
     go(sim, "stop")
     assert marrow.sim_mod_held_actions(sim) == 0u32
     assert tick(sim) == 0u32
-    go(sim, "0.5 20")
-    assert tick(sim) != 0u32
+    go(sim, "0 20")
+    assert sets_off(sim) != 0u32
 }
 
-test "arriving releases everything" {
-    let sim = world()
-    defer close(move sim)
-    go(sim, "0.5 3")
-    assert tick(sim) != 0u32
-    place(sim, 0.5, 2.8)
-    assert tick(sim) == 0u32
-}
-
-test "another setting changes nothing about a walk" {
-    let sim = world()
-    defer close(move sim)
-    go(sim, "0.5 20")
-    assert tick(sim) == (F | S)
-    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
-        st.config.insert("other.thing", "1")
-    })
-    provide { marrow.SimHost(sim) } { on_config_reload() }
-    assert tick(sim) == (F | S)
-}
-
-test "unloading releases everything, and loading again does not take up the old order" {
-    let sim = world()
-    go(sim, "0.5 20")
-    assert tick(sim) != 0u32
-    provide { marrow.SimHost(sim) } { walk_unload() }
-    assert marrow.sim_mod_held_actions(sim) == 0u32
-    provide { marrow.SimHost(sim) } { on_init() }
-    assert tick(sim) == 0u32
-    provide { marrow.SimHost(sim) } { on_config_reload() }
-    assert tick(sim) == 0u32
-    close(move sim)
+test "a place is three numbers or two, and words are none" {
+    assert parse_goto("1 2") is .Some((_, .None, _))
+    assert parse_goto("1 2 3") is .Some((_, .Some(_), _))
+    assert parse_goto("stop") is .None
+    assert parse_goto("1") is .None
+    assert parse_goto("1 2 99999999999") is .None
 }

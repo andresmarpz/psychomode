@@ -166,6 +166,13 @@ pub struct Planner<W> {
     open: Vec<Entry>,
     edge: bool,
     seen: i32,
+    /// The search under way: the node nearest to the goal, the best that will do and its price, until when it looks
+    /// for a better one, and how far the start was.
+    nearest: u32 = 0u32,
+    best: u32 = NONE,
+    price: f64 = 0.0,
+    until: u64 = 0u64,
+    start_left: f64 = 0.0,
 }
 
 /// `blocks` is how many it may place on the way, `most` how many nodes it may look at.
@@ -203,6 +210,15 @@ pub fn Planner.expanded<W: Terrain>(p: Planner<W>) -> i32 { p.seen }
 
 /// The way, or none when there is none.
 pub fn Planner.find<W: Terrain, G: Goal<W>>(mut p: Planner<W>, x: i32, y: i32, z: i32, mut goal: G) -> Option<Path> {
+    p.begin(x, y, z, mut goal)
+    loop {
+        if p.step(mut goal) is .Some(found) { return found }
+    }
+}
+
+/// Begins a search that is done node by node: for who has to fetch the world as it goes, or may not stall. `find` is
+/// the same all at once.
+pub fn Planner.begin<W: Terrain, G: Goal<W>>(mut p: Planner<W>, x: i32, y: i32, z: i32, mut goal: G) {
     p.nodes.clear()
     p.index.clear()
     p.open.clear()
@@ -215,39 +231,58 @@ pub fn Planner.find<W: Terrain, G: Goal<W>>(mut p: Planner<W>, x: i32, y: i32, z
     p.nodes.push(move start)
     p.index.insert(block_key(x, y, z), 0u32)
     offer(mut p.open, Entry { node: 0u32, cost: 0.0, total: start_left })
-    let nearest: u32 = 0u32
-    let best: u32 = NONE
-    let price: f64 = std.f64.MAX
-    let until: u64 = 0
+    p.nearest = 0u32
+    p.best = NONE
+    p.price = std.f64.MAX
+    p.until = 0u64
+    p.start_left = start_left
+}
+
+/// The cell that the next `step` looks from, or none when the search is at its end.
+pub fn Planner.ahead<W: Terrain>(mut p: Planner<W>) -> Option<Pos> {
+    while p.open.len() > 0u64 {
+        let e = p.open[0]
+        let at = e.node.to_u64()
+        if !p.nodes[at].done && e.cost <= p.nodes[at].cost {
+            return .Some(Pos { x: p.nodes[at].x, y: p.nodes[at].y, z: p.nodes[at].z })
+        }
+        let _stale = poll(mut p.open)
+    }
+    .None
+}
+
+/// Looks from one more node. Nothing while the search goes on; then what `find` would give.
+pub fn Planner.step<W: Terrain, G: Goal<W>>(mut p: Planner<W>, mut goal: G) -> Option<Option<Path>> {
     while p.open.len() > 0 && p.seen < p.most {
         let e = poll(mut p.open)
         let n = e.node
         let at = n.to_u64()
         if p.nodes[at].done || e.cost > p.nodes[at].cost { continue }
-        if best != NONE && ((p.nodes[at].cost + STOP) / goal.most().to_f64() >= price || std.perf.now_ns() > until) { break }
+        if p.best != NONE && ((p.nodes[at].cost + STOP) / goal.most().to_f64() >= p.price || std.perf.now_ns() > p.until) { break }
         p.nodes[at].done = true
         p.seen = p.seen + 1i32
         let nx = p.nodes[at].x
         let ny = p.nodes[at].y
         let nz = p.nodes[at].z
         let worth = goal.worth(mut p.view.world, nx, ny, nz)
-        if worth > 0i32 && (p.nodes[at].cost + STOP) / worth.to_f64() < price && goal.reached(mut p.view.world, nx, ny, nz) {
-            if goal.most() <= 1i32 { return .Some(Path { steps: steps(p, n), complete: true }) }
-            if best == NONE { until = std.perf.now_ns() + p.look_on }
-            best = n
-            price = (p.nodes[at].cost + STOP) / worth.to_f64()
+        if worth > 0i32 && (p.nodes[at].cost + STOP) / worth.to_f64() < p.price && goal.reached(mut p.view.world, nx, ny, nz) {
+            if goal.most() <= 1i32 { return .Some(.Some(Path { steps: steps(p, n), complete: true })) }
+            if p.best == NONE { p.until = std.perf.now_ns() + p.look_on }
+            p.best = n
+            p.price = (p.nodes[at].cost + STOP) / worth.to_f64()
         }
         // Part of a way must not be work for nothing.
-        if p.nodes[at].left < p.nodes[nearest.to_u64()].left && p.nodes[at].worked == NONE { nearest = n }
+        if p.nodes[at].left < p.nodes[p.nearest.to_u64()].left && p.nodes[at].worked == NONE { p.nearest = n }
         see_from(mut p, n)
         expand(mut p, mut goal, n)
+        return .None
     }
-    if best != NONE { return .Some(Path { steps: steps(p, best), complete: true }) }
+    if p.best != NONE { return .Some(.Some(Path { steps: steps(p, p.best), complete: true })) }
     let more = p.open.len() > 0 || p.edge
-    if more && p.nodes[nearest.to_u64()].left < start_left - 3.0 {
-        .Some(Path { steps: steps(p, nearest), complete: false })
+    if more && p.nodes[p.nearest.to_u64()].left < p.start_left - 3.0 {
+        .Some(.Some(Path { steps: steps(p, p.nearest), complete: false }))
     } else {
-        .None
+        .Some(.None)
     }
 }
 

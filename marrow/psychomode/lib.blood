@@ -1,105 +1,16 @@
-// Psychomode on Marrow: gives one walk at a time the character, by holding the game's own keys and turning the view.
-//
-// Start one by setting the config `psychomode.goto` to `x z` or `x y z`, and stop it with `stop`. A movement key of the
-// player, a menu, death, leaving the world and unloading let go of everything. walk.blood decides; this file only asks
-// Marrow and obeys.
+// Psychomode on Marrow: gives one walk at a time the character. Start one by setting the config `psychomode.goto` to
+// `x z` or `x y z`, and stop it with `stop`. A movement key of the player, a menu, death, leaving the world and unloading
+// let go of everything. going.blood does the walking; engine.blood calls the functions below from its hooks.
 namespace psychomode
-
-/// The config that says where to walk. Only a change of it does something.
-pub const GOTO_KEY: str = "psychomode.goto"
-
-/// A pause in the frames after which the view has no speed left.
-const PAUSE_NS: u64 = 250000000u64
-
-/// The keys a walk can hold.
-const OURS: u32 = 0x4Fu32
 
 /// What the mod keeps from hook to hook.
 pub struct Mod {
-    walker: Walker
-    /// The keys held now.
-    held: u32 = 0u32
-    /// The last value of `GOTO_KEY` that was seen.
-    asked: str
-    last_frame: u64 = 0u64
+    going: Going
     scripts: Host
 }
 
-pub fn Mod.new(asked: str, run: str) -> Mod {
-    Mod { walker: Walker.new(), asked: asked.clone(), scripts: Host.new(run) }
-}
-
-/// What the game shows now.
-fn sight() -> Sight needs { marrow.Core, marrow.Input, marrow.Ui, marrow.WorldRead } {
-    let pos = marrow.WorldRead.player_pos(marrow.LOCAL_PLAYER_ID)
-    let (yaw, pitch): (f32, f32) = marrow.Input.view_angles()
-    let player: bool = false
-    for action in 0u32..PLAYER_KEYS {
-        if marrow.Input.action_raw_down(action) { player = true }
-    }
-    // Without a world the camera is at the origin.
-    let nowhere = pos.x == 0.0 && pos.y == 0.0 && pos.z == 0.0
-    Sight {
-        x: pos.x,
-        z: pos.z,
-        yaw: yaw.to_f64(),
-        pitch: pitch.to_f64(),
-        dim: marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID),
-        player: player,
-        screen: marrow.Ui.gui_screen_open() || nowhere,
-    }
-}
-
-/// Holds exactly these keys.
-fn hold(mut m: Mod, keys: u32) needs { marrow.InputWrite } {
-    for action in 0u32..marrow.ACTION_COUNT {
-        let bit: u32 = 1u32 << action
-        if (keys & bit) != (m.held & bit) {
-            marrow.InputWrite.action_set_held(action, (keys & bit) != 0u32)
-        }
-    }
-    m.held = keys
-}
-
-/// Lets go of every key a walk can hold, whether or not one is thought to be held.
-fn let_go() needs { marrow.InputWrite } {
-    for action in 0u32..marrow.ACTION_COUNT {
-        if (OURS & (1u32 << action)) != 0u32 {
-            marrow.InputWrite.action_set_held(action, false)
-        }
-    }
-}
-
-/// Takes up a new value of `GOTO_KEY`.
-fn ask(mut m: Mod, value: str) needs { marrow.Core, marrow.InputWrite } {
-    if value == m.asked { return }
-    m.asked = value.clone()
-    match parse_goto(value) {
-        .Some((x, z)) => {
-            m.walker.start(x, z)
-            marrow.Core.log(.Info, "psychomode: walking to ${x} ${z}")
-        }
-        .None => {
-            let walked = m.walker.walking
-            m.walker.finish(.Stopped)
-            hold(mut m, 0u32)
-            if walked { marrow.Core.log(.Info, "psychomode: stopped") }
-        }
-    }
-}
-
-fn say_end(before: bool, m: Mod) needs { marrow.Core } {
-    if !before || m.walker.walking { return }
-    let why: str = match m.walker.end {
-        .Arrived => "arrived",
-        .Player => "the player took the controls",
-        .Screen => "a menu opened or the world is gone",
-        .Moved => "the character was moved",
-        .Stuck => "stuck",
-        .Stopped => "stopped",
-        .None => "ended",
-    }
-    marrow.Core.log(.Info, "psychomode: ${why}")
+pub fn Mod.new(asked: str, run: str) -> Mod needs { marrow.Core } {
+    Mod { going: Going.new(asked), scripts: Host.new(run) }
 }
 
 /// The state is made on the first hook. What the config says then is taken as old: a reload never starts anything.
@@ -109,17 +20,14 @@ fn claim() -> Option<marrow.StateLease<Mod>> needs { marrow.Core } {
 
 // ---------- the walk, called by the hooks in engine.blood ----------
 
-pub fn walk_config() needs { marrow.Core, marrow.InputWrite } {
+pub fn walk_config() needs { marrow.Core, marrow.InputWrite, marrow.WorldRead } {
     let .Some(lease) = claim() else { return }
-    ask(mut lease.value, marrow.Core.cfg_get_str(GOTO_KEY, ""))
+    lease.value.going.ask(marrow.Core.cfg_get_str(GOTO_KEY, ""))
     marrow.state_release<Mod>(move lease)
 }
 
 pub fn walk_tick(mut m: Mod) needs { marrow.Core, marrow.Input, marrow.InputWrite, marrow.Ui, marrow.WorldRead } {
-    let before = m.walker.walking
-    let keys = m.walker.tick(sight())
-    hold(mut m, keys)
-    say_end(before, m)
+    m.going.tick()
 }
 
 /// Lets go of all and forgets the walk, as the mod is unloaded.
@@ -130,20 +38,5 @@ pub fn walk_unload() needs { marrow.Core, marrow.InputWrite } {
 
 /// Turns the view each frame, and lets go at once without waiting for the tick.
 pub fn walk_frame(mut m: Mod) needs { marrow.Core, marrow.Input, marrow.InputWrite, marrow.Ui, marrow.WorldRead } {
-    let now = marrow.Core.monotonic_ns()
-    let since = now - m.last_frame
-    let paused = m.last_frame == 0u64 || since > PAUSE_NS
-    m.last_frame = now
-    if paused { pm_act.Wrist.stop(mut m.walker.wrist) }
-    let before = m.walker.walking
-    let s = sight()
-    if m.walker.yields(s) {
-        hold(mut m, 0u32)
-    } else if !paused {
-        let (dyaw, dpitch): (f64, f64) = m.walker.turn(s.yaw, s.pitch, since.to_f64() / 1000000000.0)
-        if dyaw != 0.0 || dpitch != 0.0 {
-            marrow.InputWrite.turn_view(dyaw.to_f32(), dpitch.to_f32())
-        }
-    }
-    say_end(before, m)
+    m.going.frame()
 }
