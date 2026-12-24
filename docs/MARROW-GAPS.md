@@ -14,13 +14,13 @@ At the pinned Marrow these fields of `api.d.ts` are not in the object at all, so
 - `attack`: the charge of the weapon is not told.
 - `gliding`, `onFire`: absent while the player is not among the mirrored entities. There is no flag for gliding:
   it is worked out from a body 0.6 high in the air under an elytra.
-## `world.settled` is a guess
+## `world.settled` is partly a guess
 
-Marrow passes on nothing that says the server has processed what a mod did. `settled` is true when nothing is under
-way and 40 ticks have gone since the hands, the arm or a menu were at something, or a line was sent. A server that
-lags longer than 2 seconds has not answered then, and the script is told it has. Asked of Marrow:
-`WorldRead.block_acks() -> (sent, confirmed)`.
-
+The server confirms what is done to blocks by number (`WorldRead.block_acks`), so a mined or placed block is settled
+within a tick or two. For all else Marrow passes nothing on: menus, attacks, a use (which may be on an entity), lines of
+chat and commands are taken to be answered 40 ticks after the last of them. A server that lags longer than 2 seconds has
+not answered then, and the script is told it has. Unlike the Java version, a block mined while the server stood still,
+which it confirms and breaks later, is not waited for.
 ## Smallest upstream changes still missing
 
 "Tests" is a lower bound: the largest "Tests" number among the rows of the table that the change unblocks, out of 25.

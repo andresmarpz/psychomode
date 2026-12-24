@@ -260,6 +260,8 @@ pub fn answer(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Gam
         return fails_with("Refused", why)
     }
     let given: pm_host.Answer = answer_now(mut c, args)
+    // A click in an open menu goes to the server at once, and only the time tells when it was answered.
+    if acts && part == "container" { remember(mut c, "world.acted", num(c.tick.to_f64())) }
     if acts && hands_busy(c) { hands_claim(mut c, c.script) }
     move given
 }

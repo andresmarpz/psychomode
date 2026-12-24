@@ -50,12 +50,13 @@ fn find(mut c: Calls, what: pm_host.Value, options: pm_host.Value) -> pm_host.An
     wait(mut c, pm_host.Value.Null, c.tick)
 }
 pub fn world_tick(mut c: Calls) needs { Game } {
-    if acting(c) { remember(mut c, "world.acted", num(c.tick.to_f64())) }
+    if done_unnumbered(c) { remember(mut c, "world.acted", num(c.tick.to_f64())) }
+    if acting(c) { remember(mut c, "world.busy", num(c.tick.to_f64())) }
 }
 
 // ---------- settled ----------
 
-/// How long after the last thing done the server is taken to have answered.
+/// How long after a thing that the server gives no number to it is taken to have answered.
 const ANSWER_TICKS: f64 = 40.0
 const SETTLED_TICKS: f64 = 200.0
 
@@ -68,21 +69,41 @@ fn acting(c: Calls) -> bool {
     false
 }
 
-/// Whether the server has answered all that was done. Marrow passes on nothing that says so, so this is a guess from
-/// the time: nothing under way, and 40 ticks (2 s) since something was, or since a line was sent. A server that lags
-/// longer than that has not answered, and this says it has. With the numbers that the server confirms (asked of
-/// Marrow as `WorldRead.block_acks`) this is the one place to change.
-fn answered(c: Calls) -> bool {
+/// Whether what is under way is, in part, something the server confirms by no number: all but blocks that are mined or
+/// placed, so clicks in menus, attacks, and a use, which may be on an entity.
+fn done_unnumbered(c: Calls) -> bool {
+    if c.moving.is_some() || c.trading.is_some() || inventory_is_open(c) { return true }
+    for job in c.jobs {
+        if !job.action { continue }
+        if job.name == "player.press" {
+            // Only the keys that attack and use.
+            if job.data is .Number(mask) && (mask.to_i32().to_u32() & 0x180u32) != 0u32 { return true }
+        } else if job.name != "player.goTo" && job.name != "player.look" && job.name != "player.mine"
+            && job.name != "player.place" && job.name != "player.build" {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether the server has answered all that was done. It confirms what was done to blocks by number, within a tick or
+/// two. For all else Marrow passes nothing on, so that is taken to be answered 40 ticks (2 s) later: a server that
+/// lags longer has not, and this says it has.
+fn answered(c: Calls) -> bool needs { marrow.WorldRead } {
     if acting(c) { return false }
     for key in ["world.acted", "player.talked"] {
         if recall(c, key) is .Number(at) {
             if c.tick.to_f64() - at < ANSWER_TICKS { return false }
         }
     }
-    true
+    // What was just done is sent with the next tick, and has no number before that.
+    if recall(c, "world.busy") is .Number(at) {
+        if c.tick.to_f64() - at < 1.0 { return false }
+    }
+    let (sent, confirmed): (u32, u32) = marrow.WorldRead.block_acks()
+    confirmed >= sent
 }
-
-fn settled(mut c: Calls, ticks: pm_host.Value) -> pm_host.Answer {
+fn settled(mut c: Calls, ticks: pm_host.Value) -> pm_host.Answer needs { marrow.WorldRead } {
     let wait_for: f64 = match ticks {
         .Number(n) => n,
         .Undefined | .Null => SETTLED_TICKS,
@@ -94,7 +115,7 @@ fn settled(mut c: Calls, ticks: pm_host.Value) -> pm_host.Answer {
     wait(mut c, pm_host.Value.Null, until)
 }
 
-fn settled_job(c: Calls, until: u64) -> Option<pm_host.Value> {
+fn settled_job(c: Calls, until: u64) -> Option<pm_host.Value> needs { marrow.WorldRead } {
     if answered(c) { return .Some(pm_host.Value.Bool(true)) }
     if c.tick >= until { return .Some(pm_host.Value.Bool(false)) }
     .None

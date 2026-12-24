@@ -370,3 +370,14 @@ test "time, info and signs come from what the game tells of the world" {
     }
     marrow.sim_close(move sim)
 }
+
+test "settled waits for the number of a block action, not for a time" {
+    let sim = small_world()
+    provide { marrow.SimHost(sim) } {
+        marrow.sim_set_block_acks(sim, 5u32, 4u32)
+        assert asked("world.settled", only(num(0.0))) == "false"
+        marrow.sim_set_block_acks(sim, 5u32, 5u32)
+        assert asked("world.settled", only(num(0.0))) == "true"
+    }
+    marrow.sim_close(move sim)
+}
