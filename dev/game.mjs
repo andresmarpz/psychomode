@@ -301,9 +301,9 @@ function marrowScripts(dir) {
 }
 
 /** Runs a file as a script in the game with Marrow and shows what it says; gives how it ended. */
-async function marrowScript(file, seconds, show = console.log) {
+async function marrowScript(file, seconds, show = console.log, name = basename(file, '.ts')) {
   const tag = `r${Date.now().toString(36)}`, { next_seq } = await marrow.ask(marrowGame, '/logs')
-  await marrow.sendScript(marrowGame, tag, basename(file, '.ts'), readFileSync(file, 'utf8'))
+  await marrow.sendScript(marrowGame, tag, name, readFileSync(file, 'utf8'))
   return marrow.followScript(marrowGame, tag, next_seq, seconds, show)
 }
 
@@ -333,9 +333,10 @@ async function marrowTest(names) {
   for (const file of files) {
     const lines = [], begun = Date.now()
     // A script's own lines, as they are; how it ended when that was not by itself.
+    // Under its own name, as `test` does: many a test is named like the script that it calls.
     const ended = await marrowScript(join(tests, file), 600, (line) => {
       if (line !== 'started') lines.push(line.replace(/^log \d /, '').replace(/^done (undefined|null)$/, '').replace(/^done /, ''))
-    })
+    }, `test ${file.slice(0, -3)}`)
     // Or it would go on beside the next one.
     if (ended === 'going') {
       await marrowStop()
