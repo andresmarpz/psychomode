@@ -12,6 +12,7 @@ const OPEN_TICKS: u64 = 20u64
 
 const SWAP_TASK: u32 = 0u32
 const WEAR_TASK: u32 = 1u32
+const DROP_TASK: u32 = 2u32
 
 const REST: u32 = 0u32
 const OPENING: u32 = 1u32
@@ -20,13 +21,23 @@ const CLICKING: u32 = 2u32
 pub struct Task {
     pub kind: u32
     pub slot: u64
+    /// The other slot, or for a drop how many.
     pub to: u64
+    /// Of a drop: what is to be thrown, and whether it was meant by its name.
+    pub hash: u64
+    pub named: bool
 }
 
 pub struct Press {
     pub slot: u64
     pub button: i32
     pub kind: u32
+}
+
+/// Whether what is in a slot is still what may be thrown.
+fn may_throw(task: Task) -> bool needs { marrow.WorldRead } {
+    let h = held(task.slot)
+    h.hash == task.hash && (!task.named || h.about.plain)
 }
 
 pub struct Hands {
@@ -52,6 +63,8 @@ pub struct Hands {
     pub claimed: bool = false
     /// The slot that the task at hand takes from: what is left on the cursor goes back there.
     pub source: u64 = 0u64
+    /// The task at hand when it throws.
+    pub throwing: Option<Task> = .None
     /// The slot that a script's `container.click` picked from, and which script that was.
     pub picked: Option<u64> = .None
     pub clicker: u64 = 0u64
@@ -91,7 +104,16 @@ fn press_on(mut clicks: Vec<Press>, slot: u64, button: i32, kind: u32) {
 /// The clicks of a task, from how things are now.
 fn clicks_of(task: Task) -> Vec<Press> needs { marrow.WorldRead } {
     let out: Vec<Press> = Vec.new<Press>()
-    if task.kind == SWAP_TASK {
+    if task.kind == DROP_TASK {
+        if may_throw(task) {
+            let has: u64 = held(task.slot).count.to_u64()
+            if task.to >= has {
+                press_on(mut out, task.slot, 1i32, marrow.MENU_CLICK_THROW)
+            } else {
+                for _ in 0u64..task.to { press_on(mut out, task.slot, 0i32, marrow.MENU_CLICK_THROW) }
+            }
+        }
+    } else if task.kind == SWAP_TASK {
         if task.slot != task.to { press_on(mut out, task.slot, task.to.to_u32().to_i32(), marrow.MENU_CLICK_SWAP) }
     } else if held(task.slot).hash != 0u64 && task.slot != task.to {
         press_on(mut out, task.slot, 0i32, marrow.MENU_CLICK_PICKUP)
@@ -191,9 +213,12 @@ pub fn hands_tick(mut c: Calls) needs { Game } {
         while c.hands.clicks.len() == 0u64 && c.hands.tasks.len() > 0u64 {
             if c.hands.tasks.try_remove(0u64) is .Some(task) {
                 c.hands.source = task.slot
+                c.hands.throwing = if task.kind == DROP_TASK { .Some(Task { kind: task.kind, slot: task.slot, to: task.to, hash: task.hash, named: task.named }) } else { .None }
                 c.hands.clicks = clicks_of(task)
             }
         }
+        // Looked at again before each throw: what is thrown is gone.
+        if c.hands.throwing is .Some(task) && c.hands.clicks.len() > 0u64 && !may_throw(task) { c.hands.clicks.clear() }
         if c.hands.clicks.try_remove(0u64) is .Some(p) {
             let _ = marrow.MenuWrite.menu_click(info.container_id, p.slot.to_u32().to_i32(), p.button, p.kind)
             c.hands.clicked_at = c.tick
@@ -221,7 +246,7 @@ fn creative() -> bool needs { marrow.WorldRead } {
 }
 
 /// Adds a click task; the inventory can only be opened when no other screen is.
-fn plan_task(mut c: Calls, kind: u32, slot: u64, to: u64) needs { marrow.Ui, marrow.WorldRead } fails { Wrong } {
+fn plan_task(mut c: Calls, kind: u32, slot: u64, to: u64, named: bool) needs { marrow.Ui, marrow.WorldRead } fails { Wrong } {
     if c.hands.phase == REST && !c.hands.closing && marrow.Ui.gui_screen_open() {
         fail Wrong { name: "Refused".clone(), message: "a menu is open; call container.close() first".clone() }
     }
@@ -232,20 +257,30 @@ fn plan_task(mut c: Calls, kind: u32, slot: u64, to: u64) needs { marrow.Ui, mar
         c.hands.view.clear()
         for i in 0u64..ALL_SLOTS { c.hands.view.push(held(i)) }
     }
-    // Both kinds of task end with what was in the two slots changed over.
-    let a = expected(c, slot)
-    let b = expected(c, to)
-    // With no task yet, `expected` reads the game, which is what the view was just filled from.
-    c.hands.view[slot] = move b
-    c.hands.view[to] = move a
-    c.hands.tasks.push(Task { kind: kind, slot: slot, to: to })
+    let hash: u64 = expected(c, slot).hash
+    if kind == DROP_TASK {
+        let left = expected(c, slot)
+        if to >= left.count.to_u64() {
+            left = Held { hash: 0u64, count: 0u32, about: About.unknown() }
+        } else {
+            left.count -= to.to_u32()
+        }
+        c.hands.view[slot] = move left
+    } else {
+        // Both of these end with what was in the two slots changed over.
+        let a = expected(c, slot)
+        let b = expected(c, to)
+        // With no task yet, `expected` reads the game, which is what the view was just filled from.
+        c.hands.view[slot] = move b
+        c.hands.view[to] = move a
+    }
+    c.hands.tasks.push(Task { kind: kind, slot: slot, to: to, hash: hash, named: named })
 }
+/// Whether the stack in a slot is as its item is made (`is_plain`).
+fn plain(c: Calls, slot: u64) -> bool needs { marrow.WorldRead } { expected(c, slot).about.plain }
 
-/// Whether the stack in a slot is as it was made. Damage, a name and enchantments all make it not so.
-fn plain(c: Calls, slot: u64) -> bool needs { marrow.WorldRead } { expected(c, slot).meta == 0u64 }
-
-/// The slot to hold one of them from: the hand's if it is plain, else a plain one, else one of a kind that does not
-/// stack, as a tool that has been used. A stack that has something else about it is not taken by its name.
+/// The slot to hold one of them from: the hand's if it is plain, else a plain one, else a tool that was used or
+/// enchanted. Anything else that is not plain is not taken by its name.
 fn to_hold(c: Calls, which: Wanted) -> Option<u64> needs { marrow.Data, marrow.WorldRead } fails { Wrong } {
     let selected: u64 = expected_slot(c)
     if matches(c, which, expected(c, selected).hash) && plain(c, selected) { return .Some(selected) }
@@ -254,19 +289,18 @@ fn to_hold(c: Calls, which: Wanted) -> Option<u64> needs { marrow.Data, marrow.W
     for slot in 0u64..CARRIED_SLOTS {
         let h = expected(c, slot)
         if !matches(c, which, h.hash) { continue }
-        if h.meta == 0u64 { return .Some(slot) }
-        if c.catalog.items.get_view(h.hash) is .Some(known) && known.stack == 1u32 {
+        if h.about.plain { return .Some(slot) }
+        if h.about.tool {
             if used.is_none() || slot == selected { used = .Some(slot) }
         } else {
             other = true
         }
     }
     if used.is_none() && other {
-        fail Wrong { name: "Refused".clone(), message: "the stack has a name or something else about it, and Marrow does not say what; hold it by its slot".clone() }
+        fail Wrong { name: "Refused".clone(), message: "the stack has a name, something in it or something else about it; hold it by its slot".clone() }
     }
     used
 }
-
 /// The hotbar slot that a stack from further back goes into: the hand's or the next empty one, else the hand's.
 fn free_hotbar(c: Calls) -> u64 needs { marrow.WorldRead } {
     let selected: u64 = expected_slot(c)
@@ -307,7 +341,7 @@ pub fn hold_call(mut c: Calls, what: pm_host.Value) -> pm_host.Answer needs { Ga
             c.hands.select = .Some(slot)
         } else {
             let to: u64 = free_hotbar(c)
-            plan_task(mut c, SWAP_TASK, slot, to)?
+            plan_task(mut c, SWAP_TASK, slot, to, false)?
             c.hands.select = .Some(to)
         }
         done(flag(true))
@@ -339,7 +373,7 @@ pub fn swap_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { 
         .None => fail bad("expected a hotbar slot from 0 to 8, or 40 for the other hand"),
     }
     if hotbar > 8u64 && hotbar != 40u64 { fail bad("expected a hotbar slot from 0 to 8, or 40 for the other hand") }
-    plan_task(mut c, SWAP_TASK, slot, hotbar)?
+    plan_task(mut c, SWAP_TASK, slot, hotbar, false)?
     done(pm_host.Value.Null)
 }
 
@@ -358,7 +392,7 @@ pub fn wear_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { 
         for slot in 0u64..CARRIED_SLOTS {
             let h = expected(c, slot)
             if !matches(c, which, h.hash) { continue }
-            if h.meta == 0u64 {
+            if h.about.plain {
                 found = .Some(slot)
                 break
             }
@@ -377,8 +411,49 @@ pub fn wear_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { 
     let h = expected(c, from)
     if h.hash == 0u64 { fail Wrong { name: "NoItem".clone(), message: "slot ${from} is empty" } }
     let .Some(to) = worn_slot(c, h.hash) else { fail bad("that can't be worn") }
-    if from != to { plan_task(mut c, WEAR_TASK, from, to)? }
+    if from != to { plan_task(mut c, WEAR_TASK, from, to, false)? }
     done(pm_host.Value.Null)
+}
+
+/// `inventory.drop(item | slot, count?)`: throws away, and says how many. By its name only what is plain; by its slot
+/// whatever is there.
+pub fn drop_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Game } fails { Wrong } {
+    need_player()?
+    load_catalog(mut c)
+    let what = arg(args, 0u64)
+    let given = arg(args, 1u64)
+    let left: u64 = if given is .Number(n) {
+        if n >= 1000000.0 { 1000000u64 } else if n >= 1.0 { std.f64.floor(n).to_i32().to_u32().to_u64() } else { 0u64 }
+    } else {
+        1000000u64
+    }
+    let named: bool = !(what is .Number(_))
+    let from: Vec<u64> = Vec.new<u64>()
+    let other: bool = false
+    if named {
+        let which = wanted(c, what)?
+        for slot in 0u64..CARRIED_SLOTS {
+            let h = expected(c, slot)
+            if !matches(c, which, h.hash) { continue }
+            if h.about.plain { from.push(slot) } else { other = true }
+        }
+    } else {
+        let .Some(n) = whole(what, ALL_SLOTS) else { fail bad("expected an item, or a slot from 0 to 40") }
+        if expected(c, n).hash != 0u64 { from.push(n) }
+    }
+    let thrown: u64 = 0u64
+    for slot in from {
+        if left == 0u64 { break }
+        let has: u64 = expected(c, slot).count.to_u64()
+        let n: u64 = if left < has { left } else { has }
+        plan_task(mut c, DROP_TASK, slot, n, named)?
+        left -= n
+        thrown += n
+    }
+    if thrown == 0u64 && other && left > 0u64 {
+        fail Wrong { name: "Refused".clone(), message: "it has damage, a name, enchantments or something in it; drop it by its slot".clone() }
+    }
+    done(num(thrown.to_f64()))
 }
 
 // ---------- container.close ----------

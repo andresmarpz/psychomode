@@ -12,7 +12,11 @@ priv fn game_tick(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> u64 
         let n: u64 = st.menu_actions.len()
         for k in 0u64..n {
             let at: u64 = st.menu_actions[k].slot.to_u32().to_u64()
-            if st.menu_actions[k].kind == marrow.MENU_CLICK_SWAP {
+            if st.menu_actions[k].kind == marrow.MENU_CLICK_THROW {
+                let left = st.menu_slots[at]
+                left.amount -= if st.menu_actions[k].button == 1i32 { left.amount } else { 1i64 }
+                st.menu_slots[at] = if left.amount > 0i64 { left } else { marrow.stack_handle_empty() }
+            } else if st.menu_actions[k].kind == marrow.MENU_CLICK_SWAP {
                 let button: u64 = st.menu_actions[k].button.to_u32().to_u64()
                 let other: u64 = if button == 40u64 { 45u64 } else { 36u64 + button }
                 let a = st.menu_slots[at]
@@ -42,6 +46,7 @@ priv fn game_tick(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> u64 
         })
         marrow.sim_set_menu(sim, 0u64, 0i32, 1i32, 36u32, slots.view_of(), marrow.stack_handle_empty(), Vec.new<i32>().view_of())
     }
+    tell(sim)
     n
 }
 
@@ -114,7 +119,7 @@ test "a tool that was used is held by name, and a stack that is not plain only b
     let (pick, _) = with_hands(sim, mut h, "player.hold", one(text("iron_pickaxe")))
     assert pick == "true"
     let (named, keys) = with_hands(sim, mut h, "player.hold", one(text("stone")))
-    assert named == "Refused: the stack has a name or something else about it, and Marrow does not say what; hold it by its slot"
+    assert named == "Refused: the stack has a name, something in it or something else about it; hold it by its slot"
     assert keys == 0u32
     let (by_slot, pressed) = with_hands(sim, mut h, "player.hold", one(num(4.0)))
     assert by_slot == "true" && pressed == hotbar(4u32)
@@ -165,10 +170,55 @@ priv fn helmets() -> Vec<Made> {
     out
 }
 
-test "nothing is thrown away" {
+priv fn amount_in(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, slot: u64) -> i64 {
+    std.sync.Shared.with_mutex<marrow.SimState, i64>(sim, |mut st: marrow.SimState| -> i64 { st.players[0u64].inv[slot].amount })
+}
+
+/// An enchanted, a renamed, a damaged and a filled one, in slots 10 to 13.
+priv fn treasures(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
+    give(sim, 10u64, stack("stone", 1i64, ENCHANTED))
+    give(sim, 11u64, stack("stone", 1i64, NAMED))
+    give(sim, 12u64, stack("stone", 1i64, 5u64))
+    give(sim, 13u64, stack("stone", 1i64, FILLED))
+}
+
+priv fn untouched(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> bool {
+    amount_in(sim, 10u64) == 1i64 && amount_in(sim, 11u64) == 1i64 && amount_in(sim, 12u64) == 1i64 && amount_in(sim, 13u64) == 1i64
+}
+
+test "by name only what is plain is thrown away" {
     let sim = carrying()
+    treasures(sim)
+    give(sim, 14u64, stack("stone", 7i64, 0u64))
     let h = Host.new("")
-    assert std.text.starts_with(asks(sim, mut h, "inventory.drop", one(text("stone"))), "NotThere: inventory.drop")
+    let (some, _) = with_hands(sim, mut h, "inventory.drop", args2(text("stone"), num(3.0)))
+    assert some == "3" && amount_in(sim, 14u64) == 4i64 && untouched(sim)
+    let (rest, _) = with_hands(sim, mut h, "inventory.drop", one(text("stone")))
+    assert rest == "4" && amount_in(sim, 14u64) == 0i64 && untouched(sim)
+    let (none_left, keys) = with_hands(sim, mut h, "inventory.drop", one(text("stone")))
+    assert none_left == "Refused: it has damage, a name, enchantments or something in it; drop it by its slot"
+    assert keys == 0u32 && untouched(sim)
+    marrow.sim_close(move sim)
+}
+
+test "by its slot whatever is there is thrown away" {
+    let sim = carrying()
+    treasures(sim)
+    let h = Host.new("")
+    let (said, _) = with_hands(sim, mut h, "inventory.drop", one(num(11.0)))
+    assert said == "1" && amount_in(sim, 11u64) == 0i64
+    assert amount_in(sim, 10u64) == 1i64 && amount_in(sim, 12u64) == 1i64 && amount_in(sim, 13u64) == 1i64
+    let (empty, keys) = with_hands(sim, mut h, "inventory.drop", one(num(11.0)))
+    assert empty == "0" && keys == 0u32
+    marrow.sim_close(move sim)
+}
+
+test "by name none of them is taken to the hand" {
+    let sim = carrying()
+    treasures(sim)
+    let h = Host.new("")
+    let (said, keys) = with_hands(sim, mut h, "player.hold", one(text("stone")))
+    assert std.text.starts_with(said, "Refused: ") && keys == 0u32 && untouched(sim)
     marrow.sim_close(move sim)
 }
 

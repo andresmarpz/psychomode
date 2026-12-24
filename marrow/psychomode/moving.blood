@@ -6,8 +6,6 @@ namespace psychomode
 const CLICK_TICKS: u64 = 2u64
 /// After the last click the server has this long to take something back before the call ends.
 const SETTLE_TICKS: u64 = 10u64
-/// How long a slot may look otherwise in the menu than in the inventory before it is left alone.
-const AGREE_TICKS: u64 = 40u64
 
 const LEFT: i32 = 0i32
 const RIGHT: i32 = 1i32
@@ -96,8 +94,6 @@ pub struct Move {
     pub dead_items: Vec<u64>
     /// Stacks left where they were as something was changed on them.
     pub kept: u64 = 0u64
-    /// Since when the menu and the inventory disagree about a slot, or 0.
-    pub waits: u64 = 0u64
     /// How many there were in the inventory at first.
     pub first: u64 = 0u64
 }
@@ -170,8 +166,8 @@ enum Step {
     End,
 }
 
-/// The source to pick next, or none. A stack by name that has something changed on it stays: Marrow does not say what,
-/// and it may be enchantments or a name, which a script that knows only the id would treat as nothing.
+/// The source to pick next, or none. A stack by name that is not plain stays: a name, enchantments or what is in it
+/// would move by the id alone.
 fn choose(mut c: Calls, mut m: Move, v: View) -> Option<u64> needs { Game } {
     let from: u64 = if m.take { 0u64 } else { v.size }
     let to: u64 = if m.take { v.size } else { v.slots.len() }
@@ -184,21 +180,11 @@ fn choose(mut c: Calls, mut m: Move, v: View) -> Option<u64> needs { Game } {
             .Some(f) => if f != i { continue },
             .None => if !matches(c, m.which, s_hash) { continue },
         }
-        if !m.take && m.from.is_none() {
-            let h = held(own_slot(v, i))
-            if h.hash != s_hash {
-                // The server has yet to tell of the last clicks.
-                if m.waits == 0u64 { m.waits = c.tick }
-                if c.tick < m.waits + AGREE_TICKS { return .Some(v.slots.len()) }
-                m.kept += 1u64
-                continue
-            }
-            if h.meta != 0u64 {
-                m.kept += 1u64
-                continue
-            }
+        // By its name only a stack goes that is as its item is made.
+        if m.from.is_none() && !menu_about(i).plain {
+            m.kept += 1u64
+            continue
         }
-        m.waits = 0u64
         return .Some(i)
     }
     .None
@@ -312,7 +298,6 @@ fn step(mut c: Calls, mut m: Move, v: View) -> Step needs { Game } {
     if m.halt { return .Wait }
     if m.left == 0u64 { return .End }
     let .Some(source) = choose(mut c, mut m, v) else { return .End }
-    if source >= v.slots.len() { return .Wait }
     m.source = source
     m.filling = .None
     m.hash = v.slots[source].hash
@@ -373,7 +358,7 @@ fn outcome(m: Move, moved: u64) -> pm_host.Value {
     if moved == 0u64 && m.kept > 0u64 {
         return pm_host.Value.Error {
             name: "Refused".clone(),
-            message: "something is changed on it, such as damage, a name or enchantments, and Marrow does not say what; put it by its slot".clone(),
+            message: "it has damage, a name, enchantments or something in it; take or put it by its slot".clone(),
         }
     }
     num(moved.to_f64())

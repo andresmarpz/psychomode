@@ -48,6 +48,67 @@ priv fn stack(id: str, count: i64, aux: u64) -> marrow.StackHandle {
     marrow.StackHandle { key: resource.key_from_bits(id_hash(id)), amount: count, aux_val: aux }
 }
 
+/// What the tests say is changed on a stack, in the number beside it: below these it is damage.
+const ENCHANTED: u64 = 1000u64
+const NAMED: u64 = 2000u64
+const FILLED: u64 = 3000u64
+const BREWED: u64 = 4000u64
+
+priv fn details_of(s: marrow.StackHandle) -> marrow.SimItemDetails {
+    let max: u32 = if s.key.bits == id_hash("iron_pickaxe") {
+        250u32
+    } else if s.key.bits == id_hash("iron_helmet") {
+        165u32
+    } else if s.key.bits == id_hash("diamond_helmet") {
+        363u32
+    } else {
+        0u32
+    }
+    let enchants: Vec<marrow.ItemEnchantment> = Vec.new<marrow.ItemEnchantment>()
+    let damage: u32 = 0u32
+    let flags: u32 = 0u32
+    let name: str = "".clone()
+    let potion: u64 = 0u64
+    if s.aux_val == BREWED {
+        potion = id_hash("long_swiftness")
+    } else if s.aux_val == ENCHANTED {
+        enchants.push(marrow.ItemEnchantment { hash: id_hash("sharpness"), level: 5u32 })
+    } else if s.aux_val == NAMED {
+        flags = marrow.ITEM_FLAG_CUSTOM_NAME
+        name = "Excalibur".clone()
+    } else if s.aux_val == FILLED {
+        flags = marrow.ITEM_FLAG_HAS_OTHER
+    } else {
+        damage = s.aux_val.to_u32()
+    }
+    let none: Vec<str> = Vec.new<str>()
+    marrow.sim_item_details_new(64u32, damage, max, potion, flags, "".clone(), name, enchants.view_of(), none.view_of(), "".clone(), "".clone(), none.view_of())
+}
+
+/// Tells of every stack in the inventory and in the open menu what the game would.
+priv fn tell(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
+    let own: Vec<marrow.StackHandle> = Vec.new<marrow.StackHandle>()
+    let menu: Vec<marrow.StackHandle> = Vec.new<marrow.StackHandle>()
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        for s in st.players[0u64].inv { own.push(s) }
+        for s in st.menu_slots { menu.push(s) }
+    })
+    for i in 0u64..own.len() {
+        if own[i].amount > 0i64 {
+            marrow.sim_set_player_item_details(sim, marrow.LOCAL_PLAYER_ID, i.to_u16(), details_of(own[i]))
+        } else {
+            marrow.sim_clear_player_item_details(sim, marrow.LOCAL_PLAYER_ID, i.to_u16())
+        }
+    }
+    for i in 0u64..menu.len() {
+        if menu[i].amount > 0i64 {
+            marrow.sim_set_menu_item_details(sim, i.to_u32(), details_of(menu[i]))
+        } else {
+            marrow.sim_clear_menu_item_details(sim, i.to_u32())
+        }
+    }
+}
+
 /// A world with a player, the game's items told, and nothing carried.
 priv fn carrying() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
     let sim = player_world()
@@ -76,6 +137,7 @@ priv fn give(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, slot: u64, s
     std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
         st.players[0u64].inv[slot] = s
     })
+    tell(sim)
 }
 
 /// What a script gets from `name(args)`, as it would be shown.
@@ -101,8 +163,17 @@ test "items are listed with their names, slots and what is left of them" {
     give(sim, 39u64, stack("iron_pickaxe", 1i64, 7u64))
     let h = Host.new("")
     assert asks(sim, mut h, "inventory.items", none()) == "[{id:\"oak_log\",count:5,slot:0},{id:\"iron_pickaxe\",count:1,durability:250,slot:9}]"
-    // Something was changed on the worn one, and Marrow does not say what: no durability is made up.
-    assert asks(sim, mut h, "inventory.worn", none()) == "[{id:\"iron_pickaxe\",count:1,slot:39}]"
+    assert asks(sim, mut h, "inventory.worn", none()) == "[{id:\"iron_pickaxe\",count:1,durability:243,slot:39}]"
+    marrow.sim_close(move sim)
+}
+
+test "a name, enchantments and a potion are told" {
+    let sim = carrying()
+    give(sim, 0u64, stack("stone", 1i64, NAMED))
+    give(sim, 1u64, stack("iron_pickaxe", 1i64, ENCHANTED))
+    give(sim, 2u64, stack("stone", 1i64, BREWED))
+    let h = Host.new("")
+    assert asks(sim, mut h, "inventory.items", none()) == "[{id:\"stone\",count:1,name:\"Excalibur\",slot:0},{id:\"iron_pickaxe\",count:1,durability:250,enchantments:{sharpness:5},slot:1},{id:\"stone\",count:1,potion:\"long_swiftness\",slot:2}]"
     marrow.sim_close(move sim)
 }
 
@@ -171,6 +242,7 @@ test "a star fits any run of letters" {
 
 priv fn show_menu(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, type_name: str, own_slots: u32, slots: Vec<marrow.StackHandle>, data: Vec<i32>) {
     marrow.sim_set_menu(sim, id_hash(type_name), 3i32, 1i32, own_slots, slots.view_of(), marrow.stack_handle_empty(), data.view_of())
+    tell(sim)
 }
 
 /// A menu of `size` slots of its own, with the player's 36 after them, all empty.

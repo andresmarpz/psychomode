@@ -251,7 +251,7 @@ pub fn answer(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Gam
 
 /// The calls that move the character and answer at once. Those that are awaited go through `act`.
 fn acts_at_once(name: str) -> bool {
-    name == "player.hold" || name == "inventory.swap" || name == "inventory.wear" || name == "container.click"
+    name == "player.hold" || name == "inventory.swap" || name == "inventory.wear" || name == "inventory.drop" || name == "container.click"
         || name == "container.button" || name == "container.close"
 }
 

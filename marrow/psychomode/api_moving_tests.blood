@@ -59,7 +59,7 @@ priv fn pickup(mut slots: Vec<marrow.StackHandle>, mut cursor: marrow.StackHandl
 
 /// Does what was clicked, and tells the inventory, as a server in the same computer does.
 priv fn play(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> u64 {
-    std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut st: marrow.SimState| -> u64 {
+    let done: u64 = std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut st: marrow.SimState| -> u64 {
         let n: u64 = st.menu_actions.len()
         for k in 0u64..n {
             let at: u64 = st.menu_actions[k].slot.to_u32().to_u64()
@@ -84,6 +84,8 @@ priv fn play(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> u64 {
         }
         n
     })
+    tell(sim)
+    done
 }
 
 /// A world with a chest open, holding these.
@@ -212,12 +214,33 @@ test "two stacks of one item that differ are not swapped" {
 test "by name a stack that is not plain stays, and by its slot it goes" {
     let own = of(stack("iron_pickaxe", 1i64, 4u64))
     let sim = at_chest(stacks(), own)
-    assert moves(sim, "container.put", one(text("iron_pickaxe"))) == "Refused: something is changed on it, such as damage, a name or enchantments, and Marrow does not say what; put it by its slot"
+    assert moves(sim, "container.put", one(text("iron_pickaxe"))) == "Refused: it has damage, a name, enchantments or something in it; take or put it by its slot"
     assert in_menu(sim, 27u64) == "1" && in_menu(sim, 0u64) == "-"
     // Slot 9 of the inventory is the first of the player's in the menu.
     assert moves(sim, "container.put", one(num(9.0))) == "1"
     assert in_menu(sim, 27u64) == "-" && in_menu(sim, 0u64) == "1"
     marrow.sim_close(move sim)
+}
+
+test "an enchanted, a renamed, a damaged and a filled one are not taken or put by name" {
+    let odd = of(stack("stone", 1i64, ENCHANTED))
+    odd.push(stack("stone", 1i64, NAMED))
+    odd.push(stack("stone", 1i64, 5u64))
+    odd.push(stack("stone", 1i64, FILLED))
+    let sim = at_chest(odd, stacks())
+    assert std.text.starts_with(moves(sim, "container.take", one(text("stone"))), "Refused: ")
+    for i in 0u64..4u64 { assert in_menu(sim, i) == "1" }
+    assert on_cursor(sim) == 0i64
+    marrow.sim_close(move sim)
+    let own = of(stack("stone", 1i64, ENCHANTED))
+    own.push(stack("stone", 1i64, NAMED))
+    own.push(stack("stone", 1i64, 5u64))
+    own.push(stack("stone", 1i64, FILLED))
+    let other = at_chest(stacks(), own)
+    assert std.text.starts_with(moves(other, "container.put", one(text("stone"))), "Refused: ")
+    for i in 0u64..4u64 { assert in_menu(other, 27u64 + i) == "1" }
+    assert in_menu(other, 0u64) == "-" && on_cursor(other) == 0i64
+    marrow.sim_close(move other)
 }
 
 test "the plain ones go and the others stay" {

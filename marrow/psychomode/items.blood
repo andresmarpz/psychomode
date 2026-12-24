@@ -278,11 +278,114 @@ fn hint(c: Calls, wrong: str) -> str {
     "; did you mean ${std.text.join(quoted, " or ")}?"
 }
 
-// ---------- what a script sees of a stack ----------
+// ---------- what is known of a stack ----------
 
-/// An `Item` of `api.d.ts`. `damage` is how worn it is where Marrow tells that; its name, enchantments, potion and
-/// contents it never tells.
-pub fn item_value(c: Calls, hash: u64, count: u32, damage: Option<u32>, slot: Option<u64>) -> pm_host.Value
+/// The game's enchantments and potions. Marrow gives the hash of an id and nowhere the list; one of a mod or a datapack
+/// is "other".
+const ENCHANTMENTS: str = "aqua_affinity bane_of_arthropods binding_curse blast_protection breach channeling density depth_strider efficiency feather_falling fire_aspect fire_protection flame fortune frost_walker impaling infinity knockback looting loyalty luck_of_the_sea lunge lure mending multishot piercing power projectile_protection protection punch quick_charge respiration riptide sharpness silk_touch smite soul_speed sweeping_edge swift_sneak thorns unbreaking vanishing_curse wind_burst"
+const POTIONS: str = "water mundane thick awkward night_vision long_night_vision invisibility long_invisibility leaping long_leaping strong_leaping fire_resistance long_fire_resistance swiftness long_swiftness strong_swiftness slowness long_slowness strong_slowness turtle_master long_turtle_master strong_turtle_master water_breathing long_water_breathing healing strong_healing harming strong_harming poison long_poison strong_poison regeneration long_regeneration strong_regeneration strength long_strength strong_strength weakness long_weakness luck slow_falling long_slow_falling wind_charged weaving oozing infested freezing long_freezing"
+
+fn named_by(list: str, hash: u64) -> str {
+    for name in std.text.split(list, " ") {
+        if id_hash(name) == hash { return name.clone() }
+    }
+    "other".clone()
+}
+
+/// Whether a stack is as its item is made: nothing on it that a script which knows only the id would lose or hide.
+/// What moves or throws a stack by its name asks this.
+pub fn is_plain(d: marrow.ItemDetails) -> bool {
+    d.flags == 0u32 && d.damage == 0u32 && d.enchant_count == 0u32 && d.potion_hash == 0u64 && d.lore_lines == 0u32
+        && d.book_pages == 0u32
+}
+
+/// A tool or armor that was used or enchanted, and nothing else: holding it by its name does it no harm.
+pub fn is_used_tool(d: marrow.ItemDetails) -> bool {
+    d.max_damage > 0u32 && (d.flags & ~marrow.ITEM_FLAG_STORED_ENCHANTS) == 0u32 && d.potion_hash == 0u64
+        && d.lore_lines == 0u32 && d.book_pages == 0u32
+}
+
+pub struct About {
+    /// False when Marrow has not told of the stack.
+    pub plain: bool
+    pub tool: bool
+    pub damage: Option<u32>
+    /// 0: as the item is made.
+    pub max: u32
+    /// Given in an anvil; empty when none.
+    pub name: str
+    pub enchants: Vec<marrow.ItemEnchantment>
+    pub potion: u64
+}
+
+/// Nothing is known.
+pub fn About.unknown() -> About {
+    About { plain: false, tool: false, damage: .None, max: 0u32, name: "".clone(), enchants: Vec.new<marrow.ItemEnchantment>(), potion: 0u64 }
+}
+
+pub fn copy_about(a: About) -> About {
+    let enchants: Vec<marrow.ItemEnchantment> = Vec.new<marrow.ItemEnchantment>()
+    for e in a.enchants { enchants.push(e) }
+    About { plain: a.plain, tool: a.tool, damage: a.damage, max: a.max, name: a.name.clone(), enchants: move enchants, potion: a.potion }
+}
+
+fn about_of(d: marrow.ItemDetails, move name: str, move enchants: Vec<marrow.ItemEnchantment>) -> About {
+    About {
+        plain: is_plain(d), tool: is_used_tool(d), damage: .Some(d.damage), max: d.max_damage, name: move name,
+        enchants: move enchants, potion: d.potion_hash,
+    }
+}
+
+fn utf8(bytes: Vec<u8>, len: u64) -> str {
+    let kept: Vec<u8> = Vec.with_capacity<u8>(len)
+    for i in 0u64..len { kept.push(bytes[i]) }
+    try { std.text.from_utf8(kept)? } catch { std.Malformed { .. } => "".clone() }
+}
+
+/// An anvil takes 50 letters.
+const NAME_BYTES: u64 = 256u64
+
+/// Of a slot of the player's own, 0 to 40.
+pub fn own_about(slot: u64) -> About needs { marrow.WorldRead } {
+    let at: u16 = slot.to_u16()
+    let .Some(d) = marrow.WorldRead.player_item_details(marrow.LOCAL_PLAYER_ID, at) else { return About.unknown() }
+    let name: str = "".clone()
+    if (d.flags & marrow.ITEM_FLAG_CUSTOM_NAME) != 0u32 {
+        let bytes: Vec<u8> = Vec.filled<u8>(NAME_BYTES, 0u8)
+        let n: u64 = marrow.WorldRead.player_item_text(marrow.LOCAL_PLAYER_ID, at, marrow.ITEM_TEXT_CUSTOM_NAME, 0u32, mut bytes.view_of_mut()).to_u64()
+        name = utf8(bytes, if n < NAME_BYTES { n } else { NAME_BYTES })
+    }
+    let enchants: Vec<marrow.ItemEnchantment> = Vec.new<marrow.ItemEnchantment>()
+    if d.enchant_count > 0u32 {
+        let out: Vec<marrow.ItemEnchantment> = Vec.filled<marrow.ItemEnchantment>(marrow.ITEM_MAX_ENCHANTMENTS.to_u64(), marrow.item_enchantment_empty())
+        let n: u64 = marrow.WorldRead.player_item_enchantments(marrow.LOCAL_PLAYER_ID, at, mut out.view_of_mut()).to_u64()
+        for i in 0u64..n { enchants.push(out[i]) }
+    }
+    about_of(d, move name, move enchants)
+}
+
+/// Of a slot of the open menu, the player's part included.
+pub fn menu_about(slot: u64) -> About needs { marrow.Ui } {
+    let at: u32 = slot.to_u32()
+    let .Some(d) = marrow.Ui.menu_item_details(at) else { return About.unknown() }
+    let name: str = "".clone()
+    if (d.flags & marrow.ITEM_FLAG_CUSTOM_NAME) != 0u32 {
+        let bytes: Vec<u8> = Vec.filled<u8>(NAME_BYTES, 0u8)
+        let n: u64 = marrow.Ui.menu_item_text(at, marrow.ITEM_TEXT_CUSTOM_NAME, 0u32, mut bytes.view_of_mut()).to_u64()
+        name = utf8(bytes, if n < NAME_BYTES { n } else { NAME_BYTES })
+    }
+    let enchants: Vec<marrow.ItemEnchantment> = Vec.new<marrow.ItemEnchantment>()
+    if d.enchant_count > 0u32 {
+        let out: Vec<marrow.ItemEnchantment> = Vec.filled<marrow.ItemEnchantment>(marrow.ITEM_MAX_ENCHANTMENTS.to_u64(), marrow.item_enchantment_empty())
+        let n: u64 = marrow.Ui.menu_item_enchantments(at, mut out.view_of_mut()).to_u64()
+        for i in 0u64..n { enchants.push(out[i]) }
+    }
+    about_of(d, move name, move enchants)
+}
+
+// ---------- what a script sees of a stack ----------
+/// An `Item` of `api.d.ts`. What is in a shulker box or a bundle Marrow does not tell.
+pub fn item_value(c: Calls, hash: u64, count: u32, about: About, slot: Option<u64>) -> pm_host.Value
     fails { Wrong }
 {
     let .Some(known) = c.catalog.items.get_view(hash) else {
@@ -291,10 +394,21 @@ pub fn item_value(c: Calls, hash: u64, count: u32, damage: Option<u32>, slot: Op
     let out = object()
     put(mut out, "id", text(known.id))
     put(mut out, "count", num(count.to_f64()))
-    if known.durability > 0u32 && damage is .Some(d) {
-        let left: u32 = if d < known.durability { known.durability - d } else { 0u32 }
+    let max: u32 = if about.max > 0u32 { about.max } else { known.durability }
+    if max > 0u32 && about.damage is .Some(d) {
+        let left: u32 = if d < max { max - d } else { 0u32 }
         put(mut out, "durability", num(left.to_f64()))
     }
+    if about.name != "" { put(mut out, "name", text(about.name)) }
+    if about.enchants.len() > 0u64 {
+        let levels = object()
+        for e in about.enchants {
+            let id: str = named_by(ENCHANTMENTS, e.hash)
+            put(mut levels, id, num(e.level.to_f64()))
+        }
+        put(mut out, "enchantments", record(move levels))
+    }
+    if about.potion != 0u64 { put(mut out, "potion", text(named_by(POTIONS, about.potion))) }
     if slot is .Some(n) { put(mut out, "slot", num(n.to_f64())) }
     record(move out)
 }

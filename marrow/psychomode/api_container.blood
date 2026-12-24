@@ -179,7 +179,7 @@ fn click_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Gam
             "pickup" => marrow.MENU_CLICK_PICKUP,
             "quick_move" => marrow.MENU_CLICK_QUICK_MOVE,
             "swap" => marrow.MENU_CLICK_SWAP,
-            "throw" => fail Wrong { name: "NotThere".clone(), message: "nothing is thrown away while Marrow can't tell a plain item from a named or enchanted one".clone() },
+            "throw" => marrow.MENU_CLICK_THROW,
             "pickup_all" => marrow.MENU_CLICK_PICKUP_ALL,
             _ => fail bad("options.mode is pickup, quick_move, swap, throw or pickup_all"),
         }
@@ -204,12 +204,18 @@ fn button_call(args: [pm_host.Value]) -> pm_host.Answer needs { Game } fails { W
     done(pm_host.Value.Null)
 }
 
-fn stack_value(c: Calls, s: marrow.StackHandle, slot: Option<u64>) -> pm_host.Value fails { Wrong } {
+fn stack_value(c: Calls, s: marrow.StackHandle, slot: u64) -> pm_host.Value needs { marrow.Ui } fails { Wrong } {
     if s.amount <= 0i64 { return pm_host.Value.Null }
-    // In a menu the number beside the stack is its damage.
-    item_value(c, s.key.bits, s.amount.to_u32(), .Some(s.aux_val.to_u32()), slot)?
+    item_value(c, s.key.bits, s.amount.to_u32(), menu_about(slot), .Some(slot))?
 }
 
+/// A stack of a trade, which is in no slot: the number beside it is its damage, and more Marrow does not tell.
+fn offered(c: Calls, s: marrow.StackHandle) -> pm_host.Value fails { Wrong } {
+    if s.amount <= 0i64 { return pm_host.Value.Null }
+    let about = About.unknown()
+    about.damage = .Some(s.aux_val.to_u32())
+    item_value(c, s.key.bits, s.amount.to_u32(), about, .None)?
+}
 fn menu_state(mut c: Calls) -> pm_host.Answer needs { Game } {
     let .Some(info) = open_menu() else { return done(pm_host.Value.Null) }
     load_catalog(mut c)
@@ -225,7 +231,7 @@ fn menu_state(mut c: Calls) -> pm_host.Answer needs { Game } {
         let items: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
         for i in 0u64..size {
             if i >= got || stacks[i].amount <= 0i64 { continue }
-            items.push(stack_value(c, stacks[i], .Some(i))?)
+            items.push(stack_value(c, stacks[i], i)?)
         }
         put(mut out, "items", pm_host.Value.List(move items))
         numbers(mut out, type_name)
@@ -273,9 +279,9 @@ fn trades(c: Calls) -> pm_host.Value needs { marrow.Ui } fails { Wrong } {
     for i in 0u64..got {
         let one = object()
         put(mut one, "index", num(i.to_f64()))
-        put(mut one, "cost", stack_value(c, offers[i].cost_a, .None)?)
-        put(mut one, "cost2", stack_value(c, offers[i].cost_b, .None)?)
-        put(mut one, "result", stack_value(c, offers[i].result, .None)?)
+        put(mut one, "cost", offered(c, offers[i].cost_a)?)
+        put(mut one, "cost2", offered(c, offers[i].cost_b)?)
+        put(mut one, "result", offered(c, offers[i].result)?)
         put(mut one, "uses", num(offers[i].uses.to_f64()))
         put(mut one, "maxUses", num(offers[i].max_uses.to_f64()))
         put(mut one, "soldOut", flag(offers[i].out_of_stock))
