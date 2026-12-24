@@ -57,6 +57,8 @@ priv fn named(t: render.nbt.Tag) -> str {
 
 /// What the data of a block says about its looks, as lines: first of what, then what there is. Empty for most blocks.
 pub fn detail(t: render.nbt.Tag) -> str {
+    let written = render.signs.detail(t)
+    if written.len() > 0 { return written }
     let out: Vec<str> = []
     if t.get("patterns") is .Some(list) {
         if list is .List(items) {
@@ -340,6 +342,17 @@ pub fn special(mut l: render.bake.Library, s: render.state.State, detail: str, m
         let r = render.rig.Rig.new(render.bake.texture(mut l, "entity/conduit/base", WHITE)?, 32.0, 16.0)
         r.cube(render.rig.stand(0.5, 0.5, 0.5, 0.0), [-3.0, -3.0, -3.0], [6.0, 6.0, 6.0], [0.0, 0.0])
         return .Some(r.faces)
+    }
+    if id.ends_with("_sign") {
+        let text = lines(detail, "sign")
+        if text.len() == 0 { return .None }
+        let turn: f32 = 0.0
+        if id.ends_with("_wall_sign") || id.ends_with("_wall_hanging_sign") {
+            turn = yaw(want(s, "facing", "north", mut assumed))
+        } else {
+            turn = ((std.num.parse_u64(want(s, "rotation", "0", mut assumed)) ?? 0) % 16).to_f32() * 22.5
+        }
+        return .Some(render.signs.faces(mut l, id, turn, text)?)
     }
     if id == "bell" {
         let r = render.rig.Rig.new(render.bake.texture(mut l, "entity/bell/bell_body", WHITE)?, 32.0, 32.0)
