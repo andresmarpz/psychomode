@@ -1,8 +1,8 @@
 /// Reads NBT, Minecraft's own tagged binary format: big-endian, one named compound at the root.
 namespace render.nbt
 
-/// How deep compounds and lists may nest: the game's own limit is 512.
-pub const MAX_DEPTH: u64 = 128
+/// How deep compounds and lists may nest, the same as in the game.
+pub const MAX_DEPTH: u64 = 512
 
 pub enum Error {
     /// The file ends inside a value.

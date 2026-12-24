@@ -46,7 +46,7 @@ Somebody may be playing Minecraft on this computer while you work, also with oth
   case, no full stop, at most 72 characters, saying what changes for the player or the next developer.
 - Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build`, `chore`. Scopes: `act`, `nav`, `api`, `engine`,
   `check`, `agent`, `internals`, `plugin`, `ui`, `scripts` (bundled scripts), `builder`, `autopilot`, `hall`, `dev`
-  (test game and live tests), `readme`, `roadmap`; none when it is everywhere.
+  (test game and live tests), `render`, `readme`, `roadmap`; none when it is everywhere.
 - A body, wrapped at 120, when the why is not obvious, when a commit changes shared code or the native ABI, or for what
   was not verified. Unfinished work keeps its type and starts its body with `WIP:` and what is missing; it never goes to
   `main`.
@@ -67,6 +67,7 @@ Somebody may be playing Minecraft on this computer while you work, also with oth
 | `src/test/scripts` | Node tests of the scripts that know nothing of the game, and `game.ts`, a stand-in game for whole jobs |
 | `dev/tests` | Live tests, `<name>.ts`, each ending in `ALL OK`; their helpers in `dev/tests/scripts` |
 | `dev/tear` | Tear properties of the planner and `Turns` |
+| `tools/render` | A command-line renderer for .litematic files, never in the jar. In Blood by the user's choice: "new native parts are Rust" is about the mod |
 
 ## Code
 

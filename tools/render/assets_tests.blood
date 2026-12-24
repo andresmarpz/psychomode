@@ -1,0 +1,33 @@
+/// The jar reader, on a small jar that these tests make themselves.
+namespace render.assets
+
+priv fn small_jar() -> Vec<u8> fails { zip.Error, image.Error } {
+    let jar = zip.Archive.new()
+    let json = "{\"parent\":\"minecraft:block/cube\",\"textures\":{\"side\":\"minecraft:block/checker\",\"top\":\"#side\",\"end\":{\"sprite\":\"block/checker\",\"force_translucent\":true}}}"
+    jar.put("assets/minecraft/models/block/box.json", std.bytes.of_str(json), .Deflated)?
+    let picture = image.Image { w: 2, h: 1, pixels: [255, 0, 0, 255, 0, 0, 255, 0] }
+    jar.put("assets/minecraft/textures/block/checker.png", image.png_encode(picture)?, .Stored)?
+    jar.put("assets/minecraft/models/block/bad.json", std.bytes.of_str("{\"parent\":"), .Stored)?
+    jar.to_bytes()
+}
+
+test "a model and its texture come out of a jar" {
+    let jar = open(small_jar()?)?
+    let m = model(jar, "minecraft:block/box")?
+    assert m.parent == .Some("minecraft:block/cube")
+    assert m.textures.len() == 3
+    assert m.textures[0].0 == "side" && m.textures[0].1 == "minecraft:block/checker"
+    assert m.textures[1].1 == "#side"
+    assert m.textures[2].1 == "block/checker"
+    let t = texture(jar, m.textures[0].1)?
+    assert t.w == 2 && t.h == 1
+    assert t.texels[0] == 0xff0000ff
+    assert t.texels[1] == 0x00ff0000
+}
+
+test "what is missing, damaged or no jar is refused" {
+    let jar = open(small_jar()?)?
+    assert (try model(jar, "block/nothing")).is_err()
+    assert (try model(jar, "block/bad")).is_err()
+    assert (try open(b"not a jar")).is_err()
+}
