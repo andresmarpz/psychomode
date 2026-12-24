@@ -8,5 +8,6 @@ Workspace {
         "packages/pm_text",
         "packages/pm_walk",
         "packages/pm_sim",
+        "packages/pm_script",
     ]
 }

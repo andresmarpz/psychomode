@@ -1,0 +1,985 @@
+namespace pm_script
+
+//! Runs one script. All its state is data, so that it can stop between any two instructions: for a call of the game,
+//! when the time is up, or for good. Nothing here recurses on behalf of a script.
+
+/// As deep as calls of a script may be in one another.
+const MAX_DEPTH: u64 = 2000
+/// Instructions between two looks at the clock.
+const FUEL: u64 = 1000
+
+// The functions of the engine.
+const NATIVE_LOG: u32 = 0u32
+const NATIVE_WARN: u32 = 1u32
+const NATIVE_ERROR: u32 = 2u32
+const NATIVE_TICK: u32 = 3u32
+const NATIVE_TICKS: u32 = 4u32
+const NATIVE_PUSH: u32 = 5u32
+
+// What a promise does for one that waits for it.
+const RESUME: u32 = 0u32
+const PASS_ON: u32 = 1u32
+/// A promise resolved with a promise takes its state a turn later, as the language says.
+const FOLLOW: u32 = 2u32
+
+/// Something a script threw.
+@derive(Copy)
+pub struct Thrown {
+    pub value: Value
+}
+
+/// One call that runs.
+@derive(Copy)
+struct Activation {
+    code: u32
+    pc: u32
+    func: u32
+    base: u64
+    /// Where the result goes, among all registers; `NO_REGISTER` when nothing waits for it.
+    into: u64
+    /// The promise of an async function, or `NONE`.
+    promise: u32
+}
+
+const NO_REGISTER: u64 = 0xFFFF_FFFFu64
+
+/// Work that waits for its turn, in order.
+@derive(Copy)
+struct Job {
+    kind: u32
+    target: Value
+    value: Value
+    rejected: bool
+}
+
+@derive(Copy)
+struct Timer {
+    due: u64
+    promise: u32
+}
+
+/// An asynchronous call of the game that has not ended.
+@derive(Copy)
+pub struct OpenCall {
+    pub id: u64
+    pub promise: u32
+}
+
+/// What a host function is, from the table the engine got.
+pub struct HostFunction {
+    pub path: str
+    pub is_async: bool
+}
+
+pub struct Script {
+    pub id: u64
+    pub heap: Heap
+    codes: Vec<Code>
+    stack: Vec<Activation>
+    registers: Vec<Value>
+    jobs: Vec<Job>
+    next_job: u64
+    timers: Vec<Timer>
+    pub calls: Vec<OpenCall>
+    globals: u32
+    array_methods: u32
+    main: u32
+    pub ticks: u64
+    /// Computing without coming to rest, in nanoseconds.
+    busy_ns: u64
+    /// Where the answer to a synchronous call goes.
+    waiting_register: u64
+    /// Set while the engine waits for the mod to answer for this script.
+    pub busy: bool
+    pub paused: bool
+    /// Why it did not load.
+    pub fault: Option<LoadFault>
+}
+
+/// Why `run` came back.
+pub enum Run {
+    /// Nothing left to do until something outside happens.
+    Idle
+    OutOfTime
+    /// `call` is 0 for a synchronous function.
+    Host { function: u32, call: u64, args: Vec<pm_host.Value> }
+    Log { level: u32, text: str }
+    /// It can't go on.
+    Failed { message: str }
+}
+
+priv fn text_value(mut s: Script, t: str) -> Value {
+    Value.Str(new_text(mut s.heap, t))
+}
+
+priv fn define(mut s: Script, object: u32, name: str, v: Value) {
+    let key: u32 = intern(mut s.heap, name)
+    set_property(mut s.heap, object, key, v)
+}
+
+priv fn native(mut s: Script, object: u32, name: str, which: u32) {
+    let f: u32 = new_object(mut s.heap, .Native, which)
+    define(mut s, object, name, Value.Obj(f))
+}
+
+/// The globals: the console, time, and the game's functions as a tree by their dotted paths.
+priv fn set_up(mut s: Script, functions: Vec<HostFunction>) {
+    s.globals = new_object(mut s.heap, .Plain, 0u32)
+    s.array_methods = new_object(mut s.heap, .Plain, 0u32)
+    native(mut s, s.array_methods, "push", NATIVE_PUSH)
+    let console: u32 = new_object(mut s.heap, .Plain, 0u32)
+    define(mut s, s.globals, "console", Value.Obj(console))
+    native(mut s, console, "log", NATIVE_LOG)
+    native(mut s, console, "info", NATIVE_LOG)
+    native(mut s, console, "debug", NATIVE_LOG)
+    native(mut s, console, "warn", NATIVE_WARN)
+    native(mut s, console, "error", NATIVE_ERROR)
+    native(mut s, s.globals, "tick", NATIVE_TICK)
+    native(mut s, s.globals, "ticks", NATIVE_TICKS)
+    for i in 0u64..functions.len() {
+        let at: u32 = s.globals
+        let parts: Vec<str> = functions[i].path.split(".")
+        for p in 0u64..parts.len() {
+            if p + 1 == parts.len() {
+                let f: u32 = new_object(mut s.heap, .Host, i.to_u32())
+                define(mut s, at, parts[p], Value.Obj(f))
+                break
+            }
+            let key: u32 = intern(mut s.heap, parts[p])
+            let found: u32 = find(s.heap, at, key)
+            if found != NONE && s.heap.objects[at.to_u64()].vals[found.to_u64()] is .Obj(inner) {
+                at = inner
+            } else {
+                let inner: u32 = new_object(mut s.heap, .Plain, 0u32)
+                set_property(mut s.heap, at, key, Value.Obj(inner))
+                at = inner
+            }
+        }
+    }
+}
+
+/// A script that is ready to run, or one with the reason it did not load.
+pub fn new_script(id: u64, source: str, args: pm_host.Value, functions: Vec<HostFunction>) -> Script {
+    let s: Script = Script {
+        id, heap: Heap.new(), codes: Vec.new<Code>(), stack: Vec.new<Activation>(), registers: Vec.new<Value>(),
+        jobs: Vec.new<Job>(), next_job: 0u64, timers: Vec.new<Timer>(), calls: Vec.new<OpenCall>(), globals: 0u32,
+        array_methods: 0u32, main: 0u32, ticks: 0u64, busy_ns: 0u64, waiting_register: 0u64, busy: false,
+        paused: false, fault: .None,
+    }
+    set_up(mut s, functions)
+    let given: Value = from_wire(mut s.heap, args, 0u64)
+    define(mut s, s.globals, "args", given)
+    try {
+        s.codes = compile(source, mut s.heap)?
+    } catch {
+        LoadFault { message, line } => {
+            s.fault = .Some(LoadFault { message: message.clone(), line: line })
+        }
+    }
+    if s.codes.len() == 0 { return s }
+    s.main = new_object(mut s.heap, .Promise, 0u32)
+    let code: u32 = (s.codes.len() - 1).to_u32()
+    let func: u32 = new_object(mut s.heap, .Function, code)
+    grow(mut s.registers, s.codes[code.to_u64()].registers.to_u64())
+    s.stack.push(Activation { code, pc: 0u32, func, base: 0u64, into: NO_REGISTER, promise: s.main })
+    s
+}
+
+priv fn grow(mut registers: Vec<Value>, to: u64) {
+    if registers.len() >= to { return }
+    registers.reserve(to - registers.len())
+    while registers.len() < to { registers.push(Value.Undefined) }
+}
+
+// ---------- errors ----------
+
+/// A new error object, with the line that runs.
+pub fn make_error(mut s: Script, name: str, message: str) -> Value {
+    let e: u32 = new_object(mut s.heap, .Error, 0u32)
+    let n: Value = text_value(mut s, name)
+    define(mut s, e, "name", n)
+    let m: Value = text_value(mut s, message)
+    define(mut s, e, "message", m)
+    if s.stack.len() > 0 {
+        let a: Activation = s.stack[s.stack.len() - 1]
+        let pc: u64 = if a.pc > 0u32 { a.pc.to_u64() - 1 } else { 0u64 }
+        let line: u32 = s.codes[a.code.to_u64()].lines[pc]
+        define(mut s, e, "line", Value.Num(line.to_f64()))
+    }
+    Value.Obj(e)
+}
+
+priv fn error(mut s: Script, name: str, message: str) -> Thrown {
+    Thrown { value: make_error(mut s, name, message) }
+}
+
+priv fn type_error(mut s: Script, message: str) -> Thrown {
+    error(mut s, "TypeError", message)
+}
+
+// ---------- values ----------
+
+/// A property of an object by its name, `undefined` when it has none.
+pub fn property(mut s: Script, object: u32, name: str) -> Value {
+    let key: u32 = intern(mut s.heap, name)
+    let at: u32 = find(s.heap, object, key)
+    if at == NONE { Value.Undefined } else { s.heap.objects[object.to_u64()].vals[at.to_u64()] }
+}
+
+priv fn truthy(s: Script, v: Value) -> bool {
+    match v {
+        .Undefined | .Null | .Hole => false,
+        .Bool(b) => b,
+        .Num(n) => n == n && n != 0.0,
+        .Str(t) => s.heap.texts[t.to_u64()].text.len() > 0,
+        .Obj(_) | .Cell(_) | .Co(_) => true,
+    }
+}
+
+priv fn nullish(v: Value) -> bool {
+    v is .Undefined | .Null
+}
+
+/// As JavaScript's `String(v)`.
+pub fn to_text(mut s: Script, v: Value, depth: u64) -> str fails { Thrown } {
+    match v {
+        .Undefined => "undefined",
+        .Null => "null",
+        .Bool(b) => if b { "true" } else { "false" },
+        .Num(n) => number_to_text(n),
+        .Str(t) => s.heap.texts[t.to_u64()].text.clone(),
+        .Obj(o) => {
+            let kind: ObjKind = s.heap.objects[o.to_u64()].kind
+            if kind == ObjKind.Array {
+                if depth > 64 { fail error(mut s, "RangeError", "an array is nested too deeply") }
+                let out: str = ""
+                for i in 0u64..s.heap.objects[o.to_u64()].items.len() {
+                    if i > 0 { out.push(",") }
+                    let item: Value = s.heap.objects[o.to_u64()].items[i]
+                    if !nullish(item) {
+                        let part: str = to_text(mut s, item, depth + 1u64)?
+                        out.push(part)
+                    }
+                    if out.len() > MAX_TEXT { fail error(mut s, "RangeError", "a text is too long") }
+                }
+                out
+            } else if kind == ObjKind.Error {
+                let name: Value = property(mut s, o, "name")
+                let message: Value = property(mut s, o, "message")
+                let a: str = to_text(mut s, name, depth + 1u64)?
+                let b: str = to_text(mut s, message, depth + 1u64)?
+                if b.len() == 0 { a } else { "$a: $b" }
+            } else if kind == ObjKind.Plain {
+                "[object Object]"
+            } else if kind == ObjKind.Promise {
+                "[object Promise]"
+            } else {
+                fail type_error(mut s, "not supported: a function as text")
+            }
+        }
+        .Cell(_) | .Co(_) | .Hole => "",
+    }
+}
+
+priv fn to_number(mut s: Script, v: Value) -> f64 fails { Thrown } {
+    match v {
+        .Undefined | .Cell(_) | .Co(_) | .Hole => std.f64.from_bits(0x7FF8_0000_0000_0000u64),
+        .Null => 0.0,
+        .Bool(b) => if b { 1.0 } else { 0.0 },
+        .Num(n) => n,
+        .Str(_) | .Obj(_) => {
+            let t: str = to_text(mut s, v, 0u64)?
+            let trimmed: str = t.trim().clone()
+            if trimmed.len() == 0 { 0.0 }
+            else { number_from_text(trimmed) ?? std.f64.from_bits(0x7FF8_0000_0000_0000u64) }
+        }
+    }
+}
+
+priv fn same(s: Script, a: Value, b: Value) -> bool {
+    match a {
+        .Undefined => b is .Undefined,
+        .Null => b is .Null,
+        .Bool(x) => if b is .Bool(y) { x == y } else { false },
+        .Num(x) => if b is .Num(y) { x == y } else { false },
+        .Str(x) => if b is .Str(y) { x == y || s.heap.texts[x.to_u64()].text == s.heap.texts[y.to_u64()].text }
+            else { false },
+        .Obj(x) => if b is .Obj(y) { x == y } else { false },
+        .Cell(_) | .Co(_) | .Hole => false,
+    }
+}
+
+priv fn loosely_same(mut s: Script, a: Value, b: Value) -> bool fails { Thrown } {
+    if nullish(a) || nullish(b) { return nullish(a) && nullish(b) }
+    if a is .Obj(_) && b is .Obj(_) { return same(s, a, b) }
+    if a is .Str(_) && b is .Str(_) { return same(s, a, b) }
+    to_number(mut s, a)? == to_number(mut s, b)?
+}
+
+/// `<` and the like: by text when both are texts, else by number. `op` 0 `<`, 1 `<=`, 2 `>`, 3 `>=`.
+priv fn compare(mut s: Script, a: Value, b: Value, op: u32) -> bool fails { Thrown } {
+    if a is .Num(x) && b is .Num(y) {
+        return if op == 0u32 { x < y } else if op == 1u32 { x <= y } else if op == 2u32 { x > y } else { x >= y }
+    }
+    if a is .Str(i) && b is .Str(j) {
+        // By UTF-8 bytes, which differs from UTF-16 units only between surrogate pairs and U+E000 to U+FFFF.
+        let x: [u8] = s.heap.texts[i.to_u64()].text
+        let y: [u8] = s.heap.texts[j.to_u64()].text
+        let n: u64 = std.num.min(x.len(), y.len())
+        let order: i64 = 0i64
+        for k in 0u64..n {
+            if x[k] != y[k] {
+                order = if x[k] < y[k] { 0i64 - 1i64 } else { 1i64 }
+                break
+            }
+        }
+        if order == 0i64 && x.len() != y.len() { order = if x.len() < y.len() { 0i64 - 1i64 } else { 1i64 } }
+        return if op == 0u32 { order < 0i64 } else if op == 1u32 { order <= 0i64 } else if op == 2u32 { order > 0i64 }
+            else { order >= 0i64 }
+    }
+    let x: f64 = to_number(mut s, a)?
+    let y: f64 = to_number(mut s, b)?
+    if op == 0u32 { x < y } else if op == 1u32 { x <= y } else if op == 2u32 { x > y } else { x >= y }
+}
+
+priv fn add(mut s: Script, a: Value, b: Value) -> Value fails { Thrown } {
+    if a is .Num(x) && b is .Num(y) { return Value.Num(x + y) }
+    if a is .Str(_) || b is .Str(_) || a is .Obj(_) || b is .Obj(_) {
+        let x: str = to_text(mut s, a, 0u64)?
+        let y: str = to_text(mut s, b, 0u64)?
+        if x.len() + y.len() > MAX_TEXT { fail error(mut s, "RangeError", "a text is too long") }
+        x.push(y)
+        return text_value(mut s, x)
+    }
+    Value.Num(to_number(mut s, a)? + to_number(mut s, b)?)
+}
+
+/// The position a key names in an array, when it is one.
+priv fn index_of(s: Script, key: Value) -> Option<u64> {
+    if key is .Num(n) && n >= 0.0 && n < MAX_ITEMS.to_f64() && n == n.to_u64().to_f64() { return .Some(n.to_u64()) }
+    if key is .Str(t) {
+        let text: str = s.heap.texts[t.to_u64()].text.clone()
+        let parsed: Option<u64> = try {
+            .Some(std.num.parse_u64(text)?)
+        } catch {
+            std.Malformed { .. } => .None,
+            std.Overflow { .. } => .None,
+        }
+        if parsed is .Some(n) && n < MAX_ITEMS && number_to_text(n.to_f64()) == text { return .Some(n) }
+    }
+    .None
+}
+
+priv fn name_of(mut s: Script, key: Value) -> u32 fails { Thrown } {
+    if key is .Str(t) && s.heap.texts[t.to_u64()].interned { return t }
+    let text: str = to_text(mut s, key, 0u64)?
+    intern(mut s.heap, text)
+}
+
+priv fn get(mut s: Script, object: Value, key: Value) -> Value fails { Thrown } {
+    match object {
+        .Obj(o) => {
+            let at: u64 = o.to_u64()
+            if s.heap.objects[at].kind == ObjKind.Array {
+                if index_of(s, key) is .Some(i) {
+                    return if i < s.heap.objects[at].items.len() { s.heap.objects[at].items[i] }
+                        else { Value.Undefined }
+                }
+                let name: u32 = name_of(mut s, key)?
+                if s.heap.texts[name.to_u64()].text == "length" {
+                    return Value.Num(s.heap.objects[at].items.len().to_f64())
+                }
+                let method: u32 = find(s.heap, s.array_methods, name)
+                if method != NONE { return s.heap.objects[s.array_methods.to_u64()].vals[method.to_u64()] }
+                let own: u32 = find(s.heap, o, name)
+                return if own != NONE { s.heap.objects[at].vals[own.to_u64()] } else { Value.Undefined }
+            }
+            let name: u32 = name_of(mut s, key)?
+            let found: u32 = find(s.heap, o, name)
+            if found == NONE { Value.Undefined } else { s.heap.objects[at].vals[found.to_u64()] }
+        }
+        .Str(t) => {
+            let name: u32 = name_of(mut s, key)?
+            if s.heap.texts[name.to_u64()].text == "length" {
+                Value.Num(s.heap.texts[t.to_u64()].units.to_f64())
+            } else {
+                Value.Undefined
+            }
+        }
+        .Undefined | .Null => {
+            let what: str = to_text(mut s, key, 0u64)?
+            let of_what: str = to_text(mut s, object, 0u64)?
+            fail type_error(mut s, "cannot read property '$what' of $of_what")
+        }
+        _ => Value.Undefined,
+    }
+}
+
+priv fn set(mut s: Script, object: Value, key: Value, v: Value) fails { Thrown } {
+    let .Obj(o) = object else {
+        let what: str = to_text(mut s, key, 0u64)?
+        let of_what: str = to_text(mut s, object, 0u64)?
+        fail type_error(mut s, "cannot set property '$what' of $of_what")
+    }
+    let at: u64 = o.to_u64()
+    if s.heap.objects[at].kind == ObjKind.Array {
+        if index_of(s, key) is .Some(i) {
+            while s.heap.objects[at].items.len() <= i {
+                s.heap.objects[at].items.push(Value.Undefined)
+                s.heap.bytes += 16u64
+            }
+            s.heap.objects[at].items[i] = v
+            return
+        }
+        let name: u32 = name_of(mut s, key)?
+        if s.heap.texts[name.to_u64()].text == "length" {
+            let n: f64 = to_number(mut s, v)?
+            if !(n >= 0.0 && n <= s.heap.objects[at].items.len().to_f64()) {
+                fail error(mut s, "RangeError", "not supported: making an array longer by its length")
+            }
+            s.heap.objects[at].items.truncate(n.to_u64())
+            return
+        }
+        set_property(mut s.heap, o, name, v)
+        return
+    }
+    let name: u32 = name_of(mut s, key)?
+    set_property(mut s.heap, o, name, v)
+}
+
+// ---------- promises ----------
+
+priv fn enqueue(mut s: Script, kind: u32, target: Value, value: Value, rejected: bool) {
+    s.jobs.push(Job { kind, target, value, rejected })
+}
+
+/// Has `kind` done to `target` when the promise settles.
+priv fn then(mut s: Script, promise: u32, kind: u32, target: Value) {
+    let at: u64 = promise.to_u64()
+    if s.heap.objects[at].code == 0u32 {
+        s.heap.objects[at].items.push(Value.Num(kind.to_f64()))
+        s.heap.objects[at].items.push(target)
+        return
+    }
+    let value: Value = s.heap.objects[at].vals[0]
+    enqueue(mut s, kind, target, value, s.heap.objects[at].code == 2u32)
+}
+
+priv fn settle(mut s: Script, promise: u32, value: Value, rejected: bool) {
+    let at: u64 = promise.to_u64()
+    if s.heap.objects[at].code != 0u32 { return }
+    s.heap.objects[at].code = if rejected { 2u32 } else { 1u32 }
+    s.heap.objects[at].vals.clear()
+    s.heap.objects[at].vals.push(value)
+    let waiting: u64 = s.heap.objects[at].items.len()
+    for i in 0u64..waiting / 2 {
+        let .Num(kind) = s.heap.objects[at].items[i * 2] else { continue }
+        let target: Value = s.heap.objects[at].items[i * 2 + 1]
+        enqueue(mut s, kind.to_u64().to_u32(), target, value, rejected)
+    }
+    s.heap.objects[at].items.clear()
+}
+
+priv fn is_promise(s: Script, v: Value) -> bool {
+    if v is .Obj(o) { s.heap.objects[o.to_u64()].kind == ObjKind.Promise } else { false }
+}
+
+/// Resolves a promise: with a promise, it follows that one.
+pub fn fulfil(mut s: Script, promise: u32, value: Value) {
+    if is_promise(s, value) {
+        enqueue(mut s, FOLLOW, value, Value.Obj(promise), false)
+    } else {
+        settle(mut s, promise, value, false)
+    }
+}
+
+pub fn refuse(mut s: Script, promise: u32, value: Value) {
+    settle(mut s, promise, value, true)
+}
+
+// ---------- unwinding ----------
+
+/// Leaves calls until an async one takes the error as its rejection.
+priv fn throw_value(mut s: Script, value: Value) {
+    while (try s.stack.pop()).ok() is .Some(a) {
+        if a.promise == NONE { continue }
+        refuse(mut s, a.promise, value)
+        if a.into != NO_REGISTER {
+            s.registers[a.into] = Value.Obj(a.promise)
+        }
+        // An async function further out goes on; a resumed one had nothing under it.
+        return
+    }
+}
+
+// ---------- jobs ----------
+
+priv fn resume_coroutine(mut s: Script, at: u32, value: Value, rejected: bool) {
+    let c: u64 = at.to_u64()
+    let code: u32 = s.heap.coroutines[c].code
+    let pc: u32 = s.heap.coroutines[c].pc
+    let func: u32 = s.heap.coroutines[c].func
+    let promise: u32 = s.heap.coroutines[c].promise
+    let into: u32 = s.heap.coroutines[c].into
+    let count: u64 = s.heap.coroutines[c].regs.len()
+    grow(mut s.registers, count)
+    for i in 0u64..count {
+        let v: Value = s.heap.coroutines[c].regs[i]
+        s.registers[i] = v
+    }
+    free_coroutine(mut s.heap, at)
+    s.stack.push(Activation { code, pc, func, base: 0u64, into: NO_REGISTER, promise })
+    if rejected {
+        throw_value(mut s, value)
+    } else {
+        s.registers[into.to_u64()] = value
+    }
+}
+
+priv fn run_job(mut s: Script, job: Job) {
+    if job.kind == RESUME {
+        if job.target is .Co(c) { resume_coroutine(mut s, c, job.value, job.rejected) }
+    } else if job.kind == PASS_ON {
+        if job.target is .Obj(p) { settle(mut s, p, job.value, job.rejected) }
+    } else if job.target is .Obj(from) && job.value is .Obj(to) {
+        // Here `value` is the promise that follows.
+        then(mut s, from, PASS_ON, Value.Obj(to))
+    }
+}
+
+priv fn take_job(mut s: Script) -> bool {
+    if s.next_job >= s.jobs.len() {
+        s.jobs.clear()
+        s.next_job = 0u64
+        return false
+    }
+    let job: Job = s.jobs[s.next_job]
+    s.next_job += 1
+    if job.kind == FOLLOW {
+        // `target` is the promise to follow, `value` the one that follows it.
+        if job.target is .Obj(from) { then(mut s, from, PASS_ON, job.value) }
+    } else {
+        run_job(mut s, job)
+    }
+    true
+}
+
+/// One tick of the game has passed.
+pub fn pass_tick(mut s: Script) {
+    s.ticks += 1
+    let kept: u64 = 0u64
+    for i in 0u64..s.timers.len() {
+        let t: Timer = s.timers[i]
+        if t.due <= s.ticks {
+            fulfil(mut s, t.promise, Value.Num(s.ticks.to_f64()))
+        } else {
+            s.timers[kept] = t
+            kept += 1
+        }
+    }
+    s.timers.truncate(kept)
+}
+
+/// How the script's body ended, once it has: the value, and whether it was thrown.
+pub fn outcome(s: Script) -> Option<(Value, bool)> {
+    let o: u64 = s.main.to_u64()
+    let state: u32 = s.heap.objects[o].code
+    if state == 0u32 { return .None }
+    .Some((s.heap.objects[o].vals[0], state == 2u32))
+}
+
+// ---------- memory ----------
+
+priv fn collect(mut s: Script) {
+    reach(mut s.heap, Value.Obj(s.globals))
+    reach(mut s.heap, Value.Obj(s.array_methods))
+    reach(mut s.heap, Value.Obj(s.main))
+    for i in 0u64..s.codes.len() {
+        for k in 0u64..s.codes[i].constants.len() { reach(mut s.heap, s.codes[i].constants[k]) }
+    }
+    let used: u64 = 0u64
+    for i in 0u64..s.stack.len() {
+        let a: Activation = s.stack[i]
+        reach(mut s.heap, Value.Obj(a.func))
+        if a.promise != NONE { reach(mut s.heap, Value.Obj(a.promise)) }
+        used = std.num.max(used, a.base + s.codes[a.code.to_u64()].registers.to_u64())
+    }
+    // What lies above the deepest call is left over and must not be looked at again.
+    for i in used..s.registers.len() { s.registers[i] = Value.Undefined }
+    for i in 0u64..used { reach(mut s.heap, s.registers[i]) }
+    for i in s.next_job..s.jobs.len() {
+        reach(mut s.heap, s.jobs[i].target)
+        reach(mut s.heap, s.jobs[i].value)
+    }
+    for t in s.timers { reach(mut s.heap, Value.Obj(t.promise)) }
+    for c in s.calls { reach(mut s.heap, Value.Obj(c.promise)) }
+    trace(mut s.heap)
+    sweep(mut s.heap)
+}
+
+// ---------- calling ----------
+
+/// Runs a function of the engine. `Run.Log` when the mod has to hear of it.
+priv fn call_native(mut s: Script, which: u32, this: Value, first: u64, n: u64, into: u64) -> Option<Run> fails { Thrown } {
+    if which == NATIVE_LOG || which == NATIVE_WARN || which == NATIVE_ERROR {
+        let out: str = ""
+        for i in 0u64..n {
+            if i > 0 { out.push(" ") }
+            let part: str = shown(mut s, s.registers[first + i])?
+            out.push(part)
+        }
+        s.registers[into] = Value.Undefined
+        return .Some(Run.Log { level: which, text: move out })
+    }
+    if which == NATIVE_TICK {
+        let wait: f64 = if n > 0 { to_number(mut s, s.registers[first])? } else { 1.0 }
+        let ticks: u64 = if wait >= 1.0 { wait.to_u64() } else { 1u64 }
+        let p: u32 = new_object(mut s.heap, .Promise, 0u32)
+        s.timers.push(Timer { due: s.ticks.saturating_add(ticks), promise: p })
+        s.registers[into] = Value.Obj(p)
+    } else if which == NATIVE_TICKS {
+        s.registers[into] = Value.Num(s.ticks.to_f64())
+    } else if which == NATIVE_PUSH {
+        let .Obj(o) = this else { fail type_error(mut s, "push of something that is no array") }
+        let at: u64 = o.to_u64()
+        if s.heap.objects[at].kind != ObjKind.Array { fail type_error(mut s, "push of something that is no array") }
+        if s.heap.objects[at].items.len() + n > MAX_ITEMS { fail error(mut s, "RangeError", "an array is too long") }
+        for i in 0u64..n {
+            let v: Value = s.registers[first + i]
+            s.heap.objects[at].items.push(v)
+        }
+        s.heap.bytes += n * 16u64
+        s.registers[into] = Value.Num(s.heap.objects[at].items.len().to_f64())
+    }
+    .None
+}
+
+priv fn call_host(mut s: Script, which: u32, first: u64, n: u64, into: u64, functions: Vec<HostFunction>,
+    mut next_call: u64) -> Run fails { Thrown } {
+    let args: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    for i in 0u64..n { args.push(to_wire(mut s, s.registers[first + i], 0u64)?) }
+    let call: u64 = 0u64
+    if functions[which.to_u64()].is_async {
+        next_call += 1
+        call = next_call
+        let p: u32 = new_object(mut s.heap, .Promise, 0u32)
+        s.calls.push(OpenCall { id: call, promise: p })
+        s.registers[into] = Value.Obj(p)
+    }
+    s.waiting_register = into
+    Run.Host { function: which, call, args: move args }
+}
+
+priv fn call(mut s: Script, d: u32, base_register: u32, n: u32, functions: Vec<HostFunction>, mut next_call: u64)
+    -> Option<Run> fails { Thrown } {
+    let a: Activation = s.stack[s.stack.len() - 1]
+    let base: u64 = a.base + base_register.to_u64()
+    let into: u64 = a.base + d.to_u64()
+    let callee: Value = s.registers[base]
+    let count: u64 = n.to_u64()
+    let kind: ObjKind = if callee is .Obj(o) { s.heap.objects[o.to_u64()].kind } else { ObjKind.Free }
+    let .Obj(o) = callee else { fail type_error(mut s, "this is not a function") }
+    let which: u32 = s.heap.objects[o.to_u64()].code
+    if kind == ObjKind.Native { return call_native(mut s, which, s.registers[base + 1], base + 2, count, into)? }
+    if kind == ObjKind.Host { return .Some(call_host(mut s, which, base + 2, count, into, functions, mut next_call)?) }
+    if kind != ObjKind.Function { fail type_error(mut s, "this is not a function") }
+    if s.stack.len() >= MAX_DEPTH { fail error(mut s, "RangeError", "too much recursion") }
+    let code: u64 = which.to_u64()
+    let registers: u64 = s.codes[code].registers.to_u64()
+    let parameters: u64 = s.codes[code].parameters.to_u64()
+    let first: u64 = base + 2
+    grow(mut s.registers, first + registers)
+    for i in std.num.min(count, parameters)..registers { s.registers[first + i] = Value.Undefined }
+    let promise: u32 = if s.codes[code].is_async { new_object(mut s.heap, .Promise, 0u32) } else { NONE }
+    s.stack.push(Activation { code: which, pc: 0u32, func: o, base: first, into, promise })
+    .None
+}
+
+/// Takes the running async function off the stack until what it awaits settles.
+priv fn suspend(mut s: Script, into: u32, awaited: Value) {
+    let .Some(a) = (try s.stack.pop()).ok() else { return }
+    let count: u64 = s.codes[a.code.to_u64()].registers.to_u64()
+    let regs: Vec<Value> = Vec.with_capacity<Value>(count)
+    for i in 0u64..count { regs.push(s.registers[a.base + i]) }
+    let c: u32 = new_coroutine(mut s.heap, Coroutine {
+        code: a.code, pc: a.pc, func: a.func, promise: a.promise, into, regs: move regs, live: true, mark: false,
+    })
+    if a.into != NO_REGISTER { s.registers[a.into] = Value.Obj(a.promise) }
+    if awaited is .Obj(p) && s.heap.objects[p.to_u64()].kind == ObjKind.Promise {
+        then(mut s, p, RESUME, Value.Co(c))
+    } else {
+        enqueue(mut s, RESUME, Value.Co(c), awaited, false)
+    }
+}
+
+// ---------- the loop ----------
+
+priv fn step(mut s: Script, functions: Vec<HostFunction>, mut next_call: u64) -> Option<Run> fails { Thrown } {
+    let top: u64 = s.stack.len() - 1
+    let a: Activation = s.stack[top]
+    let code: u64 = a.code.to_u64()
+    let op: Op = s.codes[code].ops[a.pc.to_u64()]
+    s.stack[top].pc = a.pc + 1u32
+    let b: u64 = a.base
+    match op {
+        .Constant { d, k } => s.registers[b + d.to_u64()] = s.codes[code].constants[k.to_u64()],
+        .Move { d, s: from } => s.registers[b + d.to_u64()] = s.registers[b + from.to_u64()],
+        .NewCell { r } => s.registers[b + r.to_u64()] = Value.Cell(new_cell(mut s.heap, Value.Hole)),
+        .Box { r } => {
+            let v: Value = s.registers[b + r.to_u64()]
+            s.registers[b + r.to_u64()] = Value.Cell(new_cell(mut s.heap, v))
+        }
+        .Copy { r } => {
+            if s.registers[b + r.to_u64()] is .Cell(c) {
+                let v: Value = s.heap.cells[c.to_u64()]
+                s.registers[b + r.to_u64()] = Value.Cell(new_cell(mut s.heap, v))
+            }
+        }
+        .GetCell { d, r } => {
+            if s.registers[b + r.to_u64()] is .Cell(c) {
+                let v: Value = s.heap.cells[c.to_u64()]
+                if v is .Hole { fail error(mut s, "ReferenceError", "a variable is used before its declaration") }
+                s.registers[b + d.to_u64()] = v
+            }
+        }
+        .SetCell { r, s: from } => {
+            if s.registers[b + r.to_u64()] is .Cell(c) { s.heap.cells[c.to_u64()] = s.registers[b + from.to_u64()] }
+        }
+        .GetUp { d, i } => {
+            if s.heap.objects[a.func.to_u64()].items[i.to_u64()] is .Cell(c) {
+                let v: Value = s.heap.cells[c.to_u64()]
+                if v is .Hole { fail error(mut s, "ReferenceError", "a variable is used before its declaration") }
+                s.registers[b + d.to_u64()] = v
+            }
+        }
+        .SetUp { i, s: from } => {
+            if s.heap.objects[a.func.to_u64()].items[i.to_u64()] is .Cell(c) {
+                s.heap.cells[c.to_u64()] = s.registers[b + from.to_u64()]
+            }
+        }
+        .Check { r } => {
+            if s.registers[b + r.to_u64()] is .Hole {
+                fail error(mut s, "ReferenceError", "a variable is used before its declaration")
+            }
+        }
+        .Global { d, k } => {
+            let .Str(name) = s.codes[code].constants[k.to_u64()] else { fail type_error(mut s, "no name") }
+            let at: u32 = find(s.heap, s.globals, name)
+            if at == NONE {
+                let text: str = s.heap.texts[name.to_u64()].text.clone()
+                fail error(mut s, "ReferenceError", "$text is not defined")
+            }
+            s.registers[b + d.to_u64()] = s.heap.objects[s.globals.to_u64()].vals[at.to_u64()]
+        }
+        .NewObject { d } => s.registers[b + d.to_u64()] = Value.Obj(new_object(mut s.heap, .Plain, 0u32)),
+        .NewArray { d, base, n } => {
+            let array: u32 = new_object(mut s.heap, .Array, 0u32)
+            for i in 0u64..n.to_u64() {
+                let v: Value = s.registers[b + base.to_u64() + i]
+                s.heap.objects[array.to_u64()].items.push(v)
+            }
+            s.heap.bytes += n.to_u64() * 16u64
+            s.registers[b + d.to_u64()] = Value.Obj(array)
+        }
+        .Get { d, o, key } => {
+            let v: Value = get(mut s, s.registers[b + o.to_u64()], s.registers[b + key.to_u64()])?
+            s.registers[b + d.to_u64()] = v
+        }
+        .Set { o, key, s: from } =>
+            set(mut s, s.registers[b + o.to_u64()], s.registers[b + key.to_u64()], s.registers[b + from.to_u64()])?,
+        .Add { d, a: x, b: y } => {
+            let v: Value = add(mut s, s.registers[b + x.to_u64()], s.registers[b + y.to_u64()])?
+            s.registers[b + d.to_u64()] = v
+        }
+        .Sub { d, a: x, b: y } => {
+            let n: f64 = to_number(mut s, s.registers[b + x.to_u64()])?
+            let m: f64 = to_number(mut s, s.registers[b + y.to_u64()])?
+            s.registers[b + d.to_u64()] = Value.Num(n - m)
+        }
+        .Mul { d, a: x, b: y } => {
+            let n: f64 = to_number(mut s, s.registers[b + x.to_u64()])?
+            let m: f64 = to_number(mut s, s.registers[b + y.to_u64()])?
+            s.registers[b + d.to_u64()] = Value.Num(n * m)
+        }
+        .Div { d, a: x, b: y } => {
+            let n: f64 = to_number(mut s, s.registers[b + x.to_u64()])?
+            let m: f64 = to_number(mut s, s.registers[b + y.to_u64()])?
+            s.registers[b + d.to_u64()] = Value.Num(n / m)
+        }
+        .Mod { d, a: x, b: y } => {
+            let n: f64 = to_number(mut s, s.registers[b + x.to_u64()])?
+            let m: f64 = to_number(mut s, s.registers[b + y.to_u64()])?
+            s.registers[b + d.to_u64()] = Value.Num(n % m)
+        }
+        .Pow { d, a: x, b: y } => {
+            let n: f64 = to_number(mut s, s.registers[b + x.to_u64()])?
+            let m: f64 = to_number(mut s, s.registers[b + y.to_u64()])?
+            s.registers[b + d.to_u64()] = Value.Num(std.f64.pow(n, m))
+        }
+        .Same { d, a: x, b: y, not } => {
+            let r: bool = same(s, s.registers[b + x.to_u64()], s.registers[b + y.to_u64()])
+            s.registers[b + d.to_u64()] = Value.Bool(r != not)
+        }
+        .Equal { d, a: x, b: y, not } => {
+            let r: bool = loosely_same(mut s, s.registers[b + x.to_u64()], s.registers[b + y.to_u64()])?
+            s.registers[b + d.to_u64()] = Value.Bool(r != not)
+        }
+        .Less { d, a: x, b: y } => {
+            let r: bool = compare(mut s, s.registers[b + x.to_u64()], s.registers[b + y.to_u64()], 0u32)?
+            s.registers[b + d.to_u64()] = Value.Bool(r)
+        }
+        .LessEqual { d, a: x, b: y } => {
+            let r: bool = compare(mut s, s.registers[b + x.to_u64()], s.registers[b + y.to_u64()], 1u32)?
+            s.registers[b + d.to_u64()] = Value.Bool(r)
+        }
+        .Greater { d, a: x, b: y } => {
+            let r: bool = compare(mut s, s.registers[b + x.to_u64()], s.registers[b + y.to_u64()], 2u32)?
+            s.registers[b + d.to_u64()] = Value.Bool(r)
+        }
+        .GreaterEqual { d, a: x, b: y } => {
+            let r: bool = compare(mut s, s.registers[b + x.to_u64()], s.registers[b + y.to_u64()], 3u32)?
+            s.registers[b + d.to_u64()] = Value.Bool(r)
+        }
+        .Not { d, s: from } => s.registers[b + d.to_u64()] = Value.Bool(!truthy(s, s.registers[b + from.to_u64()])),
+        .Negate { d, s: from } => {
+            let n: f64 = to_number(mut s, s.registers[b + from.to_u64()])?
+            s.registers[b + d.to_u64()] = Value.Num(0.0 - n)
+        }
+        .ToNumber { d, s: from } => {
+            let n: f64 = to_number(mut s, s.registers[b + from.to_u64()])?
+            s.registers[b + d.to_u64()] = Value.Num(n)
+        }
+        .ToText { d, s: from } => {
+            let v: Value = s.registers[b + from.to_u64()]
+            if !(v is .Str(_)) {
+                let t: str = to_text(mut s, v, 0u64)?
+                s.registers[b + d.to_u64()] = text_value(mut s, t)
+            } else {
+                s.registers[b + d.to_u64()] = v
+            }
+        }
+        .TypeOf { d, s: from } => {
+            let v: Value = s.registers[b + from.to_u64()]
+            let name: str = match v {
+                .Undefined | .Hole | .Cell(_) | .Co(_) => "undefined",
+                .Null => "object",
+                .Bool(_) => "boolean",
+                .Num(_) => "number",
+                .Str(_) => "string",
+                .Obj(o) => {
+                    let kind: ObjKind = s.heap.objects[o.to_u64()].kind
+                    if kind == ObjKind.Function || kind == ObjKind.Native || kind == ObjKind.Host { "function" }
+                    else { "object" }
+                }
+            }
+            s.registers[b + d.to_u64()] = text_value(mut s, name)
+        }
+        .Jump { to } => s.stack[top].pc = to,
+        .JumpIf { r, to, when } => {
+            if truthy(s, s.registers[b + r.to_u64()]) == when { s.stack[top].pc = to }
+        }
+        .JumpIfSome { r, to } => {
+            if !nullish(s.registers[b + r.to_u64()]) { s.stack[top].pc = to }
+        }
+        .Closure { d, code: of_code } => {
+            let f: u32 = new_object(mut s.heap, .Function, of_code)
+            for i in 0u64..s.codes[of_code.to_u64()].captures.len() {
+                let capture: Capture = s.codes[of_code.to_u64()].captures[i]
+                let cell: Value = if capture.local { s.registers[b + capture.index.to_u64()] }
+                    else { s.heap.objects[a.func.to_u64()].items[capture.index.to_u64()] }
+                s.heap.objects[f.to_u64()].items.push(cell)
+            }
+            s.registers[b + d.to_u64()] = Value.Obj(f)
+        }
+        .Call { d, base, n } => return call(mut s, d, base, n, functions, mut next_call)?,
+        .Return { s: from } => {
+            let v: Value = s.registers[b + from.to_u64()]
+            s.stack.truncate(top)
+            if a.promise != NONE {
+                fulfil(mut s, a.promise, v)
+                if a.into != NO_REGISTER { s.registers[a.into] = Value.Obj(a.promise) }
+            } else if a.into != NO_REGISTER {
+                s.registers[a.into] = v
+            }
+        }
+        .Await { d, s: from } => suspend(mut s, d, s.registers[b + from.to_u64()]),
+    }
+    .None
+}
+
+/// Runs the script until it needs the mod, has nothing left to do, or the clock passes `deadline_ns`. It runs at
+/// least `FUEL` instructions.
+pub fn run(mut s: Script, functions: Vec<HostFunction>, mut next_call: u64, deadline_ns: u64, limits: Limits) -> Run {
+    let fuel: u64 = FUEL
+    let started: u64 = std.perf.now_ns()
+    loop {
+        if s.stack.len() == 0 && !take_job(mut s) {
+            s.busy_ns = 0u64
+            break Run.Idle
+        }
+        if fuel == 0 {
+            fuel = FUEL
+            let now: u64 = std.perf.now_ns()
+            if s.busy_ns + (now - started) > limits.stuck_ms * 1_000_000u64 {
+                break Run.Failed { message: "the script computed too long without waiting" }
+            }
+            if now >= deadline_ns {
+                s.busy_ns += now - started
+                break Run.OutOfTime
+            }
+        }
+        fuel -= 1
+        if s.heap.bytes > s.heap.collect_at || s.heap.bytes > limits.heap_bytes {
+            collect(mut s)
+            if s.heap.bytes > limits.heap_bytes { break Run.Failed { message: "out of memory" } }
+        }
+        if s.stack.len() == 0 { continue }
+        let asked: Option<Run> = try {
+            step(mut s, functions, mut next_call)?
+        } catch {
+            Thrown { value } => {
+                throw_value(mut s, value)
+                .None
+            }
+        }
+        if asked is .Some(_) {
+            s.busy_ns += std.perf.now_ns() - started
+            break asked.unwrap_or(Run.Idle)
+        }
+    }
+}
+
+/// The answer to a synchronous call. `thrown` makes the call throw it.
+pub fn answer_sync(mut s: Script, value: pm_host.Value) {
+    let thrown: bool = value is .Error { .. }
+    let v: Value = from_wire(mut s.heap, value, 0u64)
+    if thrown {
+        add_line(mut s, v)
+        throw_value(mut s, v)
+    } else {
+        s.registers[s.waiting_register] = v
+    }
+}
+
+priv fn add_line(mut s: Script, error_value: Value) {
+    if s.stack.len() == 0 { return }
+    if error_value is .Obj(o) {
+        let a: Activation = s.stack[s.stack.len() - 1]
+        let pc: u64 = if a.pc > 0u32 { a.pc.to_u64() - 1 } else { 0u64 }
+        define(mut s, o, "line", Value.Num(s.codes[a.code.to_u64()].lines[pc].to_f64()))
+    }
+}
+
+/// Ends an asynchronous call. False when this script has no such call.
+pub fn end_call(mut s: Script, call: u64, value: pm_host.Value) -> bool {
+    for i in 0u64..s.calls.len() {
+        if s.calls[i].id != call { continue }
+        let p: u32 = s.calls[i].promise
+        let _ = (try s.calls.swap_remove(i)).ok()
+        let thrown: bool = value is .Error { .. }
+        let v: Value = from_wire(mut s.heap, value, 0u64)
+        if thrown { refuse(mut s, p, v) } else { fulfil(mut s, p, v) }
+        return true
+    }
+    false
+}

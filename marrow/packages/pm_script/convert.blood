@@ -1,0 +1,168 @@
+namespace pm_script
+
+//! Values between a script's heap and the mod, and how `console.log` shows them.
+
+/// A value from the mod, as a value of the script. Deeper than `pm_host.DEEPEST` becomes `null`.
+pub fn from_wire(mut h: Heap, v: pm_host.Value, depth: u64) -> Value {
+    if depth > pm_host.DEEPEST { return Value.Null }
+    match v {
+        .Undefined => Value.Undefined,
+        .Null => Value.Null,
+        .Bool(b) => Value.Bool(b),
+        .Number(n) => Value.Num(n),
+        .Text(s) => Value.Str(new_text(mut h, s)),
+        .List(items) => {
+            let array: u32 = new_object(mut h, .Array, 0u32)
+            for item in items {
+                let x: Value = from_wire(mut h, item, depth + 1u64)
+                h.objects[array.to_u64()].items.push(x)
+            }
+            h.bytes += items.len() * 16u64
+            Value.Obj(array)
+        }
+        .Map(fields) => {
+            let o: u32 = new_object(mut h, .Plain, 0u32)
+            for f in fields {
+                let key: u32 = intern(mut h, f.key)
+                let x: Value = from_wire(mut h, f.value, depth + 1u64)
+                set_property(mut h, o, key, x)
+            }
+            Value.Obj(o)
+        }
+        // Scripts have no typed arrays: both come as arrays of numbers.
+        .Bytes(b) => {
+            let array: u32 = new_object(mut h, .Array, 0u32)
+            for x in b { h.objects[array.to_u64()].items.push(Value.Num(x.to_f64())) }
+            h.bytes += b.len() * 16u64
+            Value.Obj(array)
+        }
+        .Ints(ints) => {
+            let array: u32 = new_object(mut h, .Array, 0u32)
+            for x in ints { h.objects[array.to_u64()].items.push(Value.Num(x.to_i64().to_f64())) }
+            h.bytes += ints.len() * 16u64
+            Value.Obj(array)
+        }
+        .Error { name, message } => {
+            let o: u32 = new_object(mut h, .Error, 0u32)
+            let n: u32 = new_text(mut h, name)
+            let name_key: u32 = intern(mut h, "name")
+            set_property(mut h, o, name_key, Value.Str(n))
+            let m: u32 = new_text(mut h, message)
+            let message_key: u32 = intern(mut h, "message")
+            set_property(mut h, o, message_key, Value.Str(m))
+            Value.Obj(o)
+        }
+    }
+}
+
+/// Whether a value from the mod is nested too deeply to be taken.
+pub fn too_deep(v: pm_host.Value, depth: u64) -> bool {
+    if depth > pm_host.DEEPEST { return true }
+    match v {
+        .List(items) => {
+            for item in items {
+                if too_deep(item, depth + 1u64) { return true }
+            }
+            false
+        }
+        .Map(fields) => {
+            for f in fields {
+                if too_deep(f.value, depth + 1u64) { return true }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// A script's value for the mod. A function, `undefined` in an object's property, is left out.
+pub fn to_wire(mut s: Script, v: Value, depth: u64) -> pm_host.Value fails { Thrown } {
+    if depth > 200 {
+        fail Thrown { value: make_error(mut s, "TypeError", "the value is nested too deeply, or holds itself") }
+    }
+    match v {
+        .Undefined | .Cell(_) | .Co(_) | .Hole => pm_host.Value.Undefined,
+        .Null => pm_host.Value.Null,
+        .Bool(b) => pm_host.Value.Bool(b),
+        .Num(n) => pm_host.Value.Number(n),
+        .Str(t) => pm_host.Value.Text(s.heap.texts[t.to_u64()].text.clone()),
+        .Obj(o) => {
+            let at: u64 = o.to_u64()
+            let kind: ObjKind = s.heap.objects[at].kind
+            if kind == ObjKind.Array {
+                let items: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+                for i in 0u64..s.heap.objects[at].items.len() {
+                    let x: Value = s.heap.objects[at].items[i]
+                    items.push(to_wire(mut s, x, depth + 1u64)?)
+                }
+                pm_host.Value.List(move items)
+            } else if kind == ObjKind.Plain {
+                let fields: Vec<pm_host.Field> = Vec.new<pm_host.Field>()
+                for i in 0u64..s.heap.objects[at].keys.len() {
+                    let x: Value = s.heap.objects[at].vals[i]
+                    if x is .Undefined { continue }
+                    let key: str = s.heap.texts[s.heap.objects[at].keys[i].to_u64()].text.clone()
+                    let value: pm_host.Value = to_wire(mut s, x, depth + 1u64)?
+                    fields.push(pm_host.Field { key: move key, value: move value })
+                }
+                pm_host.Value.Map(move fields)
+            } else if kind == ObjKind.Error {
+                let name: Value = property(mut s, o, "name")
+                let message: Value = property(mut s, o, "message")
+                let a: str = to_text(mut s, name, 0u64)?
+                let b: str = to_text(mut s, message, 0u64)?
+                pm_host.Value.Error { name: move a, message: move b }
+            } else {
+                pm_host.Value.Undefined
+            }
+        }
+    }
+}
+
+priv fn push_json(mut s: Script, v: Value, mut out: str, depth: u64) fails { Thrown } {
+    if depth > 100 {
+        fail Thrown { value: make_error(mut s, "TypeError", "the value is nested too deeply, or holds itself") }
+    }
+    if out.len() > MAX_TEXT { fail Thrown { value: make_error(mut s, "RangeError", "a text is too long") } }
+    match v {
+        .Bool(b) => out.push(if b { "true" } else { "false" }),
+        .Num(n) => out.push(if n - n == 0.0 { number_to_text(n) } else { "null" }),
+        .Str(t) => push_json_text(mut out, s.heap.texts[t.to_u64()].text),
+        .Obj(o) => {
+            let at: u64 = o.to_u64()
+            let kind: ObjKind = s.heap.objects[at].kind
+            if kind == ObjKind.Array {
+                out.push("[")
+                for i in 0u64..s.heap.objects[at].items.len() {
+                    if i > 0 { out.push(",") }
+                    push_json(mut s, s.heap.objects[at].items[i], mut out, depth + 1u64)?
+                }
+                out.push("]")
+            } else {
+                out.push("{")
+                let first: bool = true
+                for i in 0u64..s.heap.objects[at].keys.len() {
+                    let x: Value = s.heap.objects[at].vals[i]
+                    if x is .Undefined { continue }
+                    if !first { out.push(",") }
+                    first = false
+                    push_json_text(mut out, s.heap.texts[s.heap.objects[at].keys[i].to_u64()].text)
+                    out.push(":")
+                    push_json(mut s, x, mut out, depth + 1u64)?
+                }
+                out.push("}")
+            }
+        }
+        _ => out.push("null"),
+    }
+}
+
+/// Text as it is, errors as `name: message`, the rest as JSON.
+pub fn shown(mut s: Script, v: Value) -> str fails { Thrown } {
+    if v is .Undefined { return "undefined" }
+    if v is .Str(_) { return to_text(mut s, v, 0u64)? }
+    if v is .Obj(o) && s.heap.objects[o.to_u64()].kind == ObjKind.Error { return to_text(mut s, v, 0u64)? }
+    let out: str = ""
+    push_json(mut s, v, mut out, 0u64)?
+    out
+}

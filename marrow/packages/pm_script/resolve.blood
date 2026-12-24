@@ -1,0 +1,138 @@
+namespace pm_script
+
+//! Which declaration each name means, and which variables are used by a function inside theirs. Those live in a cell
+//! on the heap; all others are registers.
+
+pub struct Decl {
+    pub name: str
+    /// The function node that declares it.
+    pub func: u32
+    pub captured: bool
+    pub constant: bool
+    /// Where the declaration stands in the list of nodes: a use before it has to be checked when it runs.
+    pub node: u32
+    pub register: u32
+}
+
+pub struct Names {
+    pub decls: Vec<Decl>
+    /// For each node: its declaration and one, or 0 when it has none (a global, or no name).
+    pub of_node: Vec<u32>
+    /// A use that may run before its declaration did.
+    pub early: Vec<bool>
+    priv visible: Vec<u32>
+    priv done: Vec<bool>
+}
+
+priv fn declare(mut n: Names, t: Tree, node: u32, name: str, func: u32, constant: bool, from: u64) fails { LoadFault } {
+    for i in from..n.visible.len() {
+        if n.decls[n.visible[i].to_u64()].name == name {
+            fail LoadFault { message: "`$name` is declared twice", line: t.nodes[node.to_u64()].line }
+        }
+    }
+    n.decls.push(Decl { name: name.clone(), func, captured: false, constant, node, register: 0u32 })
+    n.done.push(false)
+    let d: u32 = (n.decls.len() - 1).to_u32()
+    n.visible.push(d)
+    n.of_node[node.to_u64()] = d + 1u32
+}
+
+priv fn use_name(mut n: Names, t: Tree, node: u32, func: u32) {
+    let i: u64 = n.visible.len()
+    while i > 0 {
+        i -= 1
+        let d: u64 = n.visible[i].to_u64()
+        if n.decls[d].name != t.nodes[node.to_u64()].text { continue }
+        if n.decls[d].func != func { n.decls[d].captured = true }
+        n.of_node[node.to_u64()] = d.to_u32() + 1u32
+        if !n.done[d] { n.early[node.to_u64()] = true }
+        return
+    }
+}
+
+/// The names a list of statements declares, so that all of it can see them.
+priv fn hoist(mut n: Names, t: Tree, statements: u32, func: u32) fails { LoadFault } {
+    let from: u64 = n.visible.len()
+    for i in 0u64..t.nodes[statements.to_u64()].list.len() {
+        let s: u32 = t.nodes[statements.to_u64()].list[i]
+        if t.nodes[s.to_u64()].kind == Kind.FunctionStatement {
+            let name: str = t.nodes[s.to_u64()].text.clone()
+            declare(mut n, t, s, name, func, false, from)?
+            // It is there before any line of the block runs.
+            n.done[n.decls.len() - 1] = true
+        } else if t.nodes[s.to_u64()].kind == Kind.Declare {
+            declare_list(mut n, t, s, func, from)?
+        }
+    }
+}
+
+priv fn declare_list(mut n: Names, t: Tree, statement: u32, func: u32, from: u64) fails { LoadFault } {
+    let constant: bool = t.nodes[statement.to_u64()].op == "const"
+    for i in 0u64..t.nodes[statement.to_u64()].list.len() {
+        let d: u32 = t.nodes[statement.to_u64()].list[i]
+        let name: str = t.nodes[d.to_u64()].text.clone()
+        declare(mut n, t, d, name, func, constant, from)?
+    }
+}
+
+priv fn walk(mut n: Names, t: Tree, node: u32, func: u32) fails { LoadFault } {
+    if node == 0u32 { return }
+    let at: u64 = node.to_u64()
+    let kind: Kind = t.nodes[at].kind
+    let mark: u64 = n.visible.len()
+    match kind {
+        .Name => use_name(mut n, t, node, func),
+        .Function => {
+            for i in 0u64..t.nodes[at].list.len() {
+                let p: u32 = t.nodes[at].list[i]
+                let name: str = t.nodes[p.to_u64()].text.clone()
+                declare(mut n, t, p, name, node, false, mark)?
+                n.done[n.decls.len() - 1] = true
+            }
+            walk(mut n, t, t.nodes[at].a, node)?
+            n.visible.truncate(mark)
+        }
+        .Block => {
+            hoist(mut n, t, node, func)?
+            for i in 0u64..t.nodes[at].list.len() { walk(mut n, t, t.nodes[at].list[i], func)? }
+            n.visible.truncate(mark)
+        }
+        .For => {
+            let init: u32 = t.nodes[at].a
+            if init != 0u32 && t.nodes[init.to_u64()].kind == Kind.Declare {
+                declare_list(mut n, t, init, func, mark)?
+            }
+            walk(mut n, t, init, func)?
+            walk(mut n, t, t.nodes[at].b, func)?
+            walk(mut n, t, t.nodes[at].c, func)?
+            walk(mut n, t, t.nodes[at].d, func)?
+            n.visible.truncate(mark)
+        }
+        .Declare => {
+            for i in 0u64..t.nodes[at].list.len() {
+                let d: u32 = t.nodes[at].list[i]
+                walk(mut n, t, t.nodes[d.to_u64()].a, func)?
+                let decl: u32 = n.of_node[d.to_u64()]
+                if decl != 0u32 { n.done[decl.to_u64() - 1] = true }
+            }
+        }
+        // Its own name is already declared by the block around it.
+        .FunctionStatement => walk(mut n, t, t.nodes[at].a, func)?,
+        _ => {
+            walk(mut n, t, t.nodes[at].a, func)?
+            walk(mut n, t, t.nodes[at].b, func)?
+            walk(mut n, t, t.nodes[at].c, func)?
+            walk(mut n, t, t.nodes[at].d, func)?
+            for i in 0u64..t.nodes[at].list.len() { walk(mut n, t, t.nodes[at].list[i], func)? }
+        }
+    }
+}
+
+pub fn resolve_names(t: Tree) -> Names fails { LoadFault } {
+    let n: Names = Names {
+        decls: Vec.new<Decl>(), of_node: Vec.filled(t.nodes.len(), 0u32), early: Vec.filled(t.nodes.len(), false),
+        visible: Vec.new<u32>(), done: Vec.new<bool>(),
+    }
+    walk(mut n, t, t.root, 0u32)?
+    n
+}

@@ -1,0 +1,334 @@
+namespace pm_script
+
+/// What a run of an engine said, as lines; calls of the game are answered by a stand-in with `add` (id 0), `fail`
+/// (id 1) and `later` (id 2), which stays pending.
+struct Heard {
+    lines: Vec<str>
+    open: Vec<u64>
+}
+
+const FUNCTIONS: str = "s math2.add\ns fail\na later"
+
+priv fn heard() -> Heard {
+    Heard { lines: Vec.new<str>(), open: Vec.new<u64>() }
+}
+
+/// The state of a mod whose engine has these limits.
+priv fn engine_with(limits: Limits) -> std.sync.Mutex<State> {
+    let e: State = State.new()
+    e.limits = limits
+    std.sync.Mutex.new(move e)
+}
+priv fn number_of(v: pm_host.Value) -> f64 {
+    if v is .Number(n) { n } else { 0.0 }
+}
+
+priv fn wire_text(v: pm_host.Value) -> str {
+    match v {
+        .Undefined => "undefined",
+        .Null => "null",
+        .Bool(b) => if b { "true" } else { "false" },
+        .Number(n) => number_to_text(n),
+        .Text(s) => s.clone(),
+        .List(items) => {
+            let out: str = "["
+            for item in items {
+                out.push(wire_text(item))
+                out.push(" ")
+            }
+            out.push("]")
+            out
+        }
+        .Map(fields) => {
+            let out: str = "{"
+            for f in fields {
+                out.push(f.key)
+                out.push("=")
+                out.push(wire_text(f.value))
+                out.push(" ")
+            }
+            out.push("}")
+            out
+        }
+        .Error { name, message } => "$name: $message",
+        .Bytes(_) | .Ints(_) => "bytes",
+    }
+}
+
+/// Takes the steps of one command to its end.
+priv fn drive(mut h: Heard, move first: pm_host.Step) -> u64 needs { pm_host.Engine } {
+    let step: pm_host.Step = move first
+    loop {
+        match move step {
+            .Done { value } => break value,
+            .Call { script, function, call, args } => {
+                if function == 0u32 {
+                    let sum: f64 = number_of(args[0]) + number_of(args[1])
+                    step = pm_host.Engine.answer(pm_host.Answer.Done(pm_host.Value.Number(sum)))
+                } else if function == 1u32 {
+                    step = pm_host.Engine.answer(pm_host.Answer.Done(pm_host.Value.Error {
+                        name: "NoBlock", message: "no such block",
+                    }))
+                } else {
+                    h.open.push(call)
+                    step = pm_host.Engine.answer(pm_host.Answer.Pending)
+                }
+            }
+            .Text { .. } => step = pm_host.Engine.resume(),
+            .Cancel { call } => {
+                h.lines.push("cancel $call")
+                step = pm_host.Engine.resume()
+            }
+            .Log { script, level, text } => {
+                h.lines.push(if level == 0u32 { text.clone() } else { "$level $text" })
+                step = pm_host.Engine.resume()
+            }
+            .Exit { script, ok, value } => {
+                let shown_value: str = wire_text(value)
+                h.lines.push("exit $script $ok $shown_value")
+                step = pm_host.Engine.resume()
+            }
+        }
+    }
+}
+
+priv fn tick_once(mut h: Heard) -> u64 needs { pm_host.Engine } {
+    let first: pm_host.Step = pm_host.Engine.pump(false, 4000u64)
+    drive(mut h, move first)
+}
+
+priv fn begin(source: str) -> u64 needs { pm_host.Engine } fails { pm_host.LoadError, pm_host.ValueError } {
+    pm_host.Engine.load(FUNCTIONS, "scripts")?
+    pm_host.Engine.start("a.ts", source, pm_host.Value.Null)?
+}
+
+priv fn said(h: Heard) -> str {
+    std.text.join(h.lines, "\n")
+}
+
+/// Runs a script for up to `ticks` ticks and gives all it said.
+priv fn run_for(state: std.sync.Mutex<State>, source: str, ticks: u64) -> str {
+    provide { Engine.Blood(state) } {
+        let h: Heard = heard()
+        try {
+            let _ = begin(source)?
+        } catch {
+            pm_host.LoadError.Unavailable { why } => return why.clone(),
+            pm_host.LoadError.Twice => return "loaded twice",
+            pm_host.ValueError.TooDeep => return "args too deep",
+            pm_host.ValueError.TooLong => return "args too long",
+        }
+        for _ in 0u64..ticks {
+            if tick_once(mut h) == 0u64 { break }
+        }
+        said(h)
+    }
+}
+
+priv fn script_says(source: str, ticks: u64) -> str {
+    let state: std.sync.Mutex<State> = engine_with(Limits {})
+    let out: str = run_for(state, source, ticks)
+    drop_state(move state)
+    out
+}
+
+priv fn drop_state(move state: std.sync.Mutex<State>) {
+    let _ = std.sync.Mutex.into_inner(move state)
+}
+
+priv fn awaits_a_call(state: std.sync.Mutex<State>, source: str) fails { pm_host.LoadError, pm_host.ValueError } {
+    provide { Engine.Blood(state) } {
+        let h: Heard = heard()
+        let _ = begin(source)?
+        assert tick_once(mut h) == 1u64
+        assert h.lines.len() == 0
+        assert h.open.len() == 1
+        pm_host.Engine.resolve(h.open[0], pm_host.Value.Number(2.5))
+        assert tick_once(mut h) == 0u64
+        assert said(h) == "10 planks, got 2.5\nexit 1 true {name=planks n=10 }"
+    }
+}
+
+test "a script with a function, a loop, an object and a template string awaits a call of the game" {
+    let source: str = """
+        interface Count { name: string; n: number }
+        function total(list: number[]): number {
+          let sum = 0
+          for (let i = 0; i < list.length; i++) sum += list[i]
+          return sum
+        }
+        const count: Count = { name: 'planks', n: total([1, 2, math2.add(3, 4) as number]) }
+        const got = await later(count.name, count)
+        console.log(`$${count.n} $${count.name}, got $${got}`)
+        return count
+        """
+    let state: std.sync.Mutex<State> = engine_with(Limits {})
+    try {
+        awaits_a_call(state, source)?
+    } catch {
+        _ => assert false,
+    }
+    drop_state(move state)
+}
+
+test "tick waits for ticks, and async functions take their turns in order" {
+    let source: str = """
+        const wait = async (name: string, n: number) => { await tick(n); console.log(name, ticks()); return name }
+        const b = wait('b', 2), a = wait('a', 1)
+        console.log('asked')
+        console.log(await b, await a)
+        """
+    assert script_says(source, 5u64) == "asked\na 2\nb 3\nb a\nexit 1 true undefined"
+}
+
+test "await runs in the order of microtasks" {
+    let source: str = """
+        const log = []
+        async function inner() { return 1 }
+        async function outer() { return inner() }
+        const one = async () => { await 0; log.push('one'); await 0; log.push('two'); await 0; log.push('three') }
+        const two = async () => { await outer(); log.push('outer') }
+        const x = one(), y = two()
+        await x
+        await y
+        console.log(log)
+        """
+    assert script_says(source, 2u64) == "[\"one\",\"two\",\"three\",\"outer\"]\nexit 1 true undefined"
+}
+
+test "closures share variables, and each round of a loop has its own" {
+    let source: str = """
+        const fs = []
+        for (let i = 0; i < 3; i++) fs.push(() => i)
+        let n = 0
+        const up = () => ++n
+        up(); up()
+        function later_() { return twice(n) }
+        function twice(x) { return x * 2 }
+        console.log(fs[0](), fs[1](), fs[2](), n, later_(), n++, n, typeof up)
+        """
+    assert script_says(source, 1u64) == "0 1 2 2 4 2 3 function\nexit 1 true undefined"
+}
+
+test "an error of the game is thrown into the script, and one not caught ends it with its line" {
+    assert script_says("const a = 1\n\nfail()", 2u64)
+        == "exit 1 false {kind=NoBlock message=no such block line=3 column=0 suggestions=[] }"
+    assert script_says("const x = null\nx.y", 1u64)
+        == "exit 1 false {kind=TypeError message=cannot read property 'y' of null line=2 column=0 suggestions=[] }"
+}
+
+test "what is not supported fails at load with its name and line" {
+    assert script_says("const a = 1\nclass A {}", 1u64)
+        == "exit 1 false {kind=SyntaxError message=not supported: `class` line=2 column=0 suggestions=[] }"
+    assert script_says("const [a] = [1]", 1u64).contains("not supported: destructuring")
+    assert script_says("const a = /x/", 1u64).contains("not supported: regular expressions")
+}
+
+priv fn loops_for_ever(state: std.sync.Mutex<State>) fails { pm_host.LoadError, pm_host.ValueError } {
+    provide { Engine.Blood(state) } {
+        let h: Heard = heard()
+        let _ = begin("while (true) {}")?
+        let before: u64 = std.perf.now_ns()
+        assert tick_once(mut h) == 1u64
+        assert std.perf.now_ns() - before < 25_000_000u64
+        for _ in 0u64..100u64 {
+            if tick_once(mut h) == 0u64 { break }
+        }
+        assert said(h).contains("computed too long")
+    }
+}
+
+test "an endless loop stops at the budget each pump, and in the end for good" {
+    let state: std.sync.Mutex<State> = engine_with(Limits { stuck_ms: 30u64 })
+    try {
+        loops_for_ever(state)?
+    } catch {
+        _ => assert false,
+    }
+    drop_state(move state)
+}
+
+test "too deep a recursion and too much memory end the script, not the mod" {
+    assert script_says("function f() { f() }\nf()", 2u64).contains("too much recursion")
+    let state: std.sync.Mutex<State> = engine_with(Limits { heap_bytes: 2_000_000u64 })
+    let out: str = run_for(state, "const all = []\nfor (;;) all.push({ a: 'x' + all.length })", 1000u64)
+    assert out.contains("out of memory")
+    drop_state(move state)
+}
+
+test "what nothing reaches is freed while the script runs" {
+    let source: str = """
+        const keep = { list: [] as string[] }
+        let last
+        for (let i = 0; i < 100000; i++) {
+          last = { i, text: `number $${i}`, get: () => i }
+          if (i % 10000 === 0) keep.list.push(last.text)
+          if (i % 25000 === 0) await 0
+        }
+        console.log(keep.list.length, keep.list[9], last.get())
+        """
+    let state: std.sync.Mutex<State> = engine_with(Limits { heap_bytes: 8_000_000u64 })
+    assert run_for(state, source, 1000u64) == "10 number 90000 99999\nexit 1 true undefined"
+    drop_state(move state)
+}
+
+priv fn stops_and_pauses(state: std.sync.Mutex<State>) fails { pm_host.LoadError, pm_host.ValueError } {
+    provide { Engine.Blood(state) } {
+        let h: Heard = heard()
+        let id: u64 = begin("await later()")?
+        pm_host.Engine.pause(id, true)
+        let _ = tick_once(mut h)
+        assert h.open.len() == 0
+        pm_host.Engine.pause(id, false)
+        let _ = tick_once(mut h)
+        assert h.open.len() == 1
+        let first: pm_host.Step = pm_host.Engine.stop(id)
+        let _ = drive(mut h, move first)
+        assert said(h) == "cancel 1"
+        assert tick_once(mut h) == 0u64
+    }
+}
+
+test "stop cancels open calls, and pause holds a script" {
+    let state: std.sync.Mutex<State> = engine_with(Limits {})
+    try {
+        stops_and_pauses(state)?
+    } catch {
+        _ => assert false,
+    }
+    drop_state(move state)
+}
+
+priv fn stops_inside_a_call(state: std.sync.Mutex<State>) fails { pm_host.LoadError, pm_host.ValueError } {
+    provide { Engine.Blood(state) } {
+        let h: Heard = heard()
+        let id: u64 = begin("const n = math2.add(1, 1)\nconsole.log(n)")?
+        let step: pm_host.Step = pm_host.Engine.pump(false, 4000u64)
+        assert step is .Call { .. }
+        // A pump from inside the call leaves this script alone.
+        assert tick_once(mut h) == 1u64
+        let stopped: pm_host.Step = pm_host.Engine.stop(id)
+        let _ = drive(mut h, move stopped)
+        let rest: pm_host.Step = pm_host.Engine.answer(pm_host.Answer.Done(pm_host.Value.Number(2.0)))
+        assert drive(mut h, move rest) == 0u64
+        assert said(h) == ""
+        let again: u64 = pm_host.Engine.start("b.ts", "math2.add(1, 1)\nconsole.log('on')", pm_host.Value.Null)?
+        let call: pm_host.Step = pm_host.Engine.pump(false, 4000u64)
+        assert call is .Call { .. }
+        pm_host.Engine.pause(again, true)
+        let after: pm_host.Step = pm_host.Engine.answer(pm_host.Answer.Done(pm_host.Value.Null))
+        assert drive(mut h, move after) == 1u64
+        assert said(h) == ""
+        pm_host.Engine.abandon()
+    }
+}
+
+test "stop and pause work while the engine waits for an answer" {
+    let state: std.sync.Mutex<State> = engine_with(Limits {})
+    try {
+        stops_inside_a_call(state)?
+    } catch {
+        _ => assert false,
+    }
+    drop_state(move state)
+}

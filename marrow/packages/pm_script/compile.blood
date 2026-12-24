@@ -1,0 +1,713 @@
+namespace pm_script
+
+//! The tree to register bytecode. A function's variables are its first registers; temporaries come after them and are
+//! given back in the reverse order.
+
+/// As many registers as a function may need.
+const MAX_REGISTERS: u32 = 4000u32
+
+/// `d` is where the result goes; other names are registers, unless said.
+@derive(Copy)
+pub enum Op {
+    Constant { d: u32, k: u32 }
+    Move { d: u32, s: u32 }
+    /// A variable that others capture begins: a new cell, empty.
+    NewCell { r: u32 }
+    /// The same, with what the register holds: a parameter.
+    Box { r: u32 }
+    /// The next round of a loop gets a copy, so that closures keep the old one.
+    Copy { r: u32 }
+    GetCell { d: u32, r: u32 }
+    SetCell { r: u32, s: u32 }
+    GetUp { d: u32, i: u32 }
+    SetUp { i: u32, s: u32 }
+    Check { r: u32 }
+    /// `k`: the constant with the name.
+    Global { d: u32, k: u32 }
+    NewObject { d: u32 }
+    NewArray { d: u32, base: u32, n: u32 }
+    Get { d: u32, o: u32, key: u32 }
+    Set { o: u32, key: u32, s: u32 }
+    Add { d: u32, a: u32, b: u32 }
+    Sub { d: u32, a: u32, b: u32 }
+    Mul { d: u32, a: u32, b: u32 }
+    Div { d: u32, a: u32, b: u32 }
+    Mod { d: u32, a: u32, b: u32 }
+    Pow { d: u32, a: u32, b: u32 }
+    Same { d: u32, a: u32, b: u32, not: bool }
+    Equal { d: u32, a: u32, b: u32, not: bool }
+    Less { d: u32, a: u32, b: u32 }
+    LessEqual { d: u32, a: u32, b: u32 }
+    Greater { d: u32, a: u32, b: u32 }
+    GreaterEqual { d: u32, a: u32, b: u32 }
+    Not { d: u32, s: u32 }
+    Negate { d: u32, s: u32 }
+    ToNumber { d: u32, s: u32 }
+    ToText { d: u32, s: u32 }
+    TypeOf { d: u32, s: u32 }
+    Jump { to: u32 }
+    JumpIf { r: u32, to: u32, when: bool }
+    /// Jumps when the register is neither `null` nor `undefined`.
+    JumpIfSome { r: u32, to: u32 }
+    Closure { d: u32, code: u32 }
+    /// `base`: the function, then `this`, then `n` arguments.
+    Call { d: u32, base: u32, n: u32 }
+    Return { s: u32 }
+    Await { d: u32, s: u32 }
+}
+
+/// Where a new function takes a cell from: a register of the function that makes it, or one that one captured itself.
+@derive(Copy)
+pub struct Capture {
+    pub local: bool
+    pub index: u32
+}
+
+/// One compiled function.
+pub struct Code {
+    pub ops: Vec<Op>
+    pub lines: Vec<u32>
+    pub constants: Vec<Value>
+    pub captures: Vec<Capture>
+    pub registers: u32
+    pub parameters: u32
+    pub is_async: bool
+}
+
+struct Loop {
+    breaks: Vec<u64>
+    continues: Vec<u64>
+}
+
+/// The function that is being compiled.
+struct Frame {
+    func: u32
+    code: Code
+    next: u32
+    /// The declaration behind each captured cell.
+    captured: Vec<u32>
+    loops: Vec<Loop>
+}
+
+struct Compiler {
+    names: Names
+    codes: Vec<Code>
+    frames: Vec<Frame>
+    line: u32
+}
+
+priv fn top(c: Compiler) -> u64 { c.frames.len() - 1 }
+
+priv fn emit(mut c: Compiler, op: Op) -> u64 {
+    let f: u64 = top(c)
+    c.frames[f].code.ops.push(op)
+    c.frames[f].code.lines.push(c.line)
+    c.frames[f].code.ops.len() - 1
+}
+
+priv fn here(c: Compiler) -> u32 {
+    c.frames[top(c)].code.ops.len().to_u32()
+}
+
+/// Points the jump at `from` to `to`.
+priv fn patch(mut c: Compiler, from: u64, to: u32) {
+    let f: u64 = top(c)
+    let op: Op = c.frames[f].code.ops[from]
+    let fixed: Op = match op {
+        .Jump { to: _ } => Op.Jump { to },
+        .JumpIf { r, to: _, when } => Op.JumpIf { r, to, when },
+        .JumpIfSome { r, to: _ } => Op.JumpIfSome { r, to },
+        _ => op,
+    }
+    c.frames[f].code.ops[from] = fixed
+}
+
+priv fn take_register(mut c: Compiler) -> u32 fails { LoadFault } {
+    let f: u64 = top(c)
+    let r: u32 = c.frames[f].next
+    if r >= MAX_REGISTERS { fail LoadFault { message: "a function is too large", line: c.line } }
+    c.frames[f].next = r + 1u32
+    if r + 1u32 > c.frames[f].code.registers { c.frames[f].code.registers = r + 1u32 }
+    r
+}
+
+priv fn mark(c: Compiler) -> u32 { c.frames[top(c)].next }
+
+priv fn release(mut c: Compiler, to: u32) {
+    let f: u64 = top(c)
+    c.frames[f].next = to
+}
+
+priv fn constant(mut c: Compiler, v: Value) -> u32 {
+    let f: u64 = top(c)
+    c.frames[f].code.constants.push(v)
+    (c.frames[f].code.constants.len() - 1).to_u32()
+}
+
+priv fn load_constant(mut c: Compiler, d: u32, v: Value) {
+    let k: u32 = constant(mut c, v)
+    let _ = emit(mut c, Op.Constant { d, k })
+}
+
+priv fn name_constant(mut c: Compiler, mut h: Heap, s: str) -> Value {
+    Value.Str(intern(mut h, s))
+}
+
+/// Which captured cell of the function at `level` holds a declaration from further out.
+priv fn upvalue(mut c: Compiler, level: u64, decl: u32) -> u32 {
+    for i in 0u64..c.frames[level].captured.len() {
+        if c.frames[level].captured[i] == decl { return i.to_u32() }
+    }
+    let outer: u64 = level - 1
+    let capture: Capture = if c.names.decls[decl.to_u64()].func == c.frames[outer].func {
+        Capture { local: true, index: c.names.decls[decl.to_u64()].register }
+    } else {
+        Capture { local: false, index: upvalue(mut c, outer, decl) }
+    }
+    c.frames[level].captured.push(decl)
+    c.frames[level].code.captures.push(capture)
+    (c.frames[level].captured.len() - 1).to_u32()
+}
+
+priv fn is_local(c: Compiler, decl: u32) -> bool {
+    c.names.decls[decl.to_u64()].func == c.frames[top(c)].func
+}
+
+/// Reads the name at `node` into `d`.
+priv fn load_name(mut c: Compiler, t: Tree, mut h: Heap, node: u32, d: u32) {
+    let found: u32 = c.names.of_node[node.to_u64()]
+    if found == 0u32 {
+        let name: Value = Value.Str(intern(mut h, t.nodes[node.to_u64()].text.clone()))
+        let k: u32 = constant(mut c, name)
+        let _ = emit(mut c, Op.Global { d, k })
+        return
+    }
+    let decl: u32 = found - 1u32
+    let r: u32 = c.names.decls[decl.to_u64()].register
+    if !is_local(c, decl) {
+        let level: u64 = top(c)
+        let i: u32 = upvalue(mut c, level, decl)
+        let _ = emit(mut c, Op.GetUp { d, i })
+    } else if c.names.decls[decl.to_u64()].captured {
+        let _ = emit(mut c, Op.GetCell { d, r })
+    } else {
+        if c.names.early[node.to_u64()] { let _ = emit(mut c, Op.Check { r }) }
+        if r != d { let _ = emit(mut c, Op.Move { d, s: r }) }
+    }
+}
+
+/// Gives a declared variable its value.
+priv fn initialize(mut c: Compiler, decl: u32, s: u32) {
+    let r: u32 = c.names.decls[decl.to_u64()].register
+    if c.names.decls[decl.to_u64()].captured {
+        let _ = emit(mut c, Op.SetCell { r, s })
+    } else if r != s {
+        let _ = emit(mut c, Op.Move { d: r, s })
+    }
+}
+
+priv fn store_name(mut c: Compiler, t: Tree, node: u32, s: u32) fails { LoadFault } {
+    let found: u32 = c.names.of_node[node.to_u64()]
+    let name: str = t.nodes[node.to_u64()].text.clone()
+    if found == 0u32 { fail LoadFault { message: "`$name` is not declared", line: c.line } }
+    let decl: u32 = found - 1u32
+    if c.names.decls[decl.to_u64()].constant {
+        fail LoadFault { message: "`$name` is a constant and can't be assigned to", line: c.line }
+    }
+    if !is_local(c, decl) {
+        let level: u64 = top(c)
+        let i: u32 = upvalue(mut c, level, decl)
+        let _ = emit(mut c, Op.SetUp { i, s })
+    } else {
+        initialize(mut c, decl, s)
+    }
+}
+
+/// Whether evaluating this can change no variable.
+priv fn harmless(t: Tree, node: u32) -> bool {
+    let kind: Kind = t.nodes[node.to_u64()].kind
+    kind == Kind.Number || kind == Kind.Text || kind == Kind.Name || kind == Kind.True || kind == Kind.False
+        || kind == Kind.Null || kind == Kind.Undefined
+}
+
+/// A register that holds the value of `node`: the variable's own when that is safe, else a temporary.
+priv fn operand(mut c: Compiler, t: Tree, mut h: Heap, node: u32, may_borrow: bool) -> u32 fails { LoadFault } {
+    if may_borrow && t.nodes[node.to_u64()].kind == Kind.Name {
+        let found: u32 = c.names.of_node[node.to_u64()]
+        if found != 0u32 && is_local(c, found - 1u32) && !c.names.decls[(found - 1u32).to_u64()].captured
+            && !c.names.early[node.to_u64()] {
+            return c.names.decls[(found - 1u32).to_u64()].register
+        }
+    }
+    let r: u32 = take_register(mut c)?
+    expression(mut c, t, mut h, node, r)?
+    r
+}
+
+priv fn binary_op(op: str, d: u32, a: u32, b: u32) -> Op {
+    match op {
+        "+" => Op.Add { d, a, b },
+        "-" => Op.Sub { d, a, b },
+        "*" => Op.Mul { d, a, b },
+        "/" => Op.Div { d, a, b },
+        "%" => Op.Mod { d, a, b },
+        "**" => Op.Pow { d, a, b },
+        "===" => Op.Same { d, a, b, not: false },
+        "!==" => Op.Same { d, a, b, not: true },
+        "==" => Op.Equal { d, a, b, not: false },
+        "!=" => Op.Equal { d, a, b, not: true },
+        "<" => Op.Less { d, a, b },
+        "<=" => Op.LessEqual { d, a, b },
+        ">" => Op.Greater { d, a, b },
+        _ => Op.GreaterEqual { d, a, b },
+    }
+}
+
+/// The object and the key of a member or index, in registers.
+priv fn target(mut c: Compiler, t: Tree, mut h: Heap, node: u32) -> (u32, u32) fails { LoadFault } {
+    let at: u64 = node.to_u64()
+    let dotted: bool = t.nodes[at].kind == Kind.Member
+    let o: u32 = operand(mut c, t, mut h, t.nodes[at].a, dotted || harmless(t, t.nodes[at].b))?
+    let key: u32 = if dotted {
+        let r: u32 = take_register(mut c)?
+        let name: Value = Value.Str(intern(mut h, t.nodes[at].text.clone()))
+        load_constant(mut c, r, name)
+        r
+    } else {
+        operand(mut c, t, mut h, t.nodes[at].b, true)?
+    }
+    (o, key)
+}
+
+priv fn expression(mut c: Compiler, t: Tree, mut h: Heap, node: u32, d: u32) fails { LoadFault } {
+    let at: u64 = node.to_u64()
+    c.line = t.nodes[at].line
+    let back: u32 = mark(c)
+    match t.nodes[at].kind {
+        .Number => load_constant(mut c, d, Value.Num(t.nodes[at].number)),
+        .Text => {
+            let s: Value = Value.Str(intern(mut h, t.nodes[at].text.clone()))
+            load_constant(mut c, d, s)
+        }
+        .True => load_constant(mut c, d, Value.Bool(true)),
+        .False => load_constant(mut c, d, Value.Bool(false)),
+        .Null => load_constant(mut c, d, Value.Null),
+        .Undefined => load_constant(mut c, d, Value.Undefined),
+        .Name => load_name(mut c, t, mut h, node, d),
+        .Template => {
+            // `d` may be a variable that an expression in here still reads, so the text is built beside it.
+            let out: u32 = take_register(mut c)?
+            let first: Value = Value.Str(intern(mut h, t.nodes[t.nodes[at].list[0].to_u64()].text.clone()))
+            load_constant(mut c, out, first)
+            let part: u32 = take_register(mut c)?
+            for i in 1u64..t.nodes[at].list.len() {
+                let item: u32 = t.nodes[at].list[i]
+                if i % 2 == 1 {
+                    expression(mut c, t, mut h, item, part)?
+                    let _ = emit(mut c, Op.ToText { d: part, s: part })
+                } else {
+                    if t.nodes[item.to_u64()].text.len() == 0 { continue }
+                    expression(mut c, t, mut h, item, part)?
+                }
+                let _ = emit(mut c, Op.Add { d: out, a: out, b: part })
+            }
+            let _ = emit(mut c, Op.Move { d, s: out })
+        }
+        .ArrayLiteral => {
+            let base: u32 = mark(c)
+            for i in 0u64..t.nodes[at].list.len() {
+                let r: u32 = take_register(mut c)?
+                expression(mut c, t, mut h, t.nodes[at].list[i], r)?
+            }
+            let _ = emit(mut c, Op.NewArray { d, base, n: t.nodes[at].list.len().to_u32() })
+        }
+        .ObjectLiteral => {
+            let o: u32 = take_register(mut c)?
+            let _ = emit(mut c, Op.NewObject { d: o })
+            for i in 0u64..t.nodes[at].list.len() {
+                let p: u64 = t.nodes[at].list[i].to_u64()
+                let here_mark: u32 = mark(c)
+                let key: u32 = take_register(mut c)?
+                expression(mut c, t, mut h, t.nodes[p].a, key)?
+                let value: u32 = take_register(mut c)?
+                expression(mut c, t, mut h, t.nodes[p].b, value)?
+                let _ = emit(mut c, Op.Set { o, key, s: value })
+                release(mut c, here_mark)
+            }
+            let _ = emit(mut c, Op.Move { d, s: o })
+        }
+        .Function => {
+            let code: u32 = function(mut c, t, mut h, node)?
+            let _ = emit(mut c, Op.Closure { d, code })
+        }
+        .Member | .Index => {
+            let (o, key) = target(mut c, t, mut h, node)?
+            let _ = emit(mut c, Op.Get { d, o, key })
+        }
+        .Call => {
+            let callee: u32 = t.nodes[at].a
+            let kind: Kind = t.nodes[callee.to_u64()].kind
+            let base: u32 = take_register(mut c)?
+            let this_register: u32 = take_register(mut c)?
+            if kind == Kind.Member || kind == Kind.Index {
+                expression(mut c, t, mut h, t.nodes[callee.to_u64()].a, this_register)?
+                let back_here: u32 = mark(c)
+                let key: u32 = take_register(mut c)?
+                if kind == Kind.Member {
+                    let name: Value = Value.Str(intern(mut h, t.nodes[callee.to_u64()].text.clone()))
+                    load_constant(mut c, key, name)
+                } else {
+                    expression(mut c, t, mut h, t.nodes[callee.to_u64()].b, key)?
+                }
+                let _ = emit(mut c, Op.Get { d: base, o: this_register, key })
+                release(mut c, back_here)
+            } else {
+                expression(mut c, t, mut h, callee, base)?
+                load_constant(mut c, this_register, Value.Undefined)
+            }
+            for i in 0u64..t.nodes[at].list.len() {
+                let r: u32 = take_register(mut c)?
+                expression(mut c, t, mut h, t.nodes[at].list[i], r)?
+            }
+            c.line = t.nodes[at].line
+            let _ = emit(mut c, Op.Call { d, base, n: t.nodes[at].list.len().to_u32() })
+        }
+        .Binary => {
+            let a: u32 = operand(mut c, t, mut h, t.nodes[at].a, harmless(t, t.nodes[at].b))?
+            let b: u32 = operand(mut c, t, mut h, t.nodes[at].b, true)?
+            c.line = t.nodes[at].line
+            let _ = emit(mut c, binary_op(t.nodes[at].op, d, a, b))
+        }
+        .And | .Or | .Coalesce => {
+            let out: u32 = take_register(mut c)?
+            expression(mut c, t, mut h, t.nodes[at].a, out)?
+            let kind: Kind = t.nodes[at].kind
+            let skip: u64 = if kind == Kind.Coalesce {
+                emit(mut c, Op.JumpIfSome { r: out, to: 0u32 })
+            } else {
+                emit(mut c, Op.JumpIf { r: out, to: 0u32, when: kind == Kind.Or })
+            }
+            expression(mut c, t, mut h, t.nodes[at].b, out)?
+            let end: u32 = here(c)
+            patch(mut c, skip, end)
+            let _ = emit(mut c, Op.Move { d, s: out })
+        }
+        .Conditional => {
+            let test_register: u32 = operand(mut c, t, mut h, t.nodes[at].a, true)?
+            let to_no: u64 = emit(mut c, Op.JumpIf { r: test_register, to: 0u32, when: false })
+            release(mut c, back)
+            expression(mut c, t, mut h, t.nodes[at].b, d)?
+            let to_end: u64 = emit(mut c, Op.Jump { to: 0u32 })
+            let no: u32 = here(c)
+            patch(mut c, to_no, no)
+            expression(mut c, t, mut h, t.nodes[at].c, d)?
+            let end: u32 = here(c)
+            patch(mut c, to_end, end)
+        }
+        .Unary => {
+            let s: u32 = operand(mut c, t, mut h, t.nodes[at].a, true)?
+            let op: Op = match t.nodes[at].op {
+                "!" => Op.Not { d, s },
+                "-" => Op.Negate { d, s },
+                "+" => Op.ToNumber { d, s },
+                _ => Op.TypeOf { d, s },
+            }
+            let _ = emit(mut c, op)
+        }
+        .Await => {
+            if !c.frames[top(c)].code.is_async {
+                fail LoadFault { message: "`await` outside an async function", line: c.line }
+            }
+            let s: u32 = operand(mut c, t, mut h, t.nodes[at].a, true)?
+            let _ = emit(mut c, Op.Await { d, s })
+        }
+        .Assign => assign(mut c, t, mut h, node, d)?,
+        .Update => update(mut c, t, mut h, node, d)?,
+        .Sequence => {
+            for i in 0u64..t.nodes[at].list.len() { expression(mut c, t, mut h, t.nodes[at].list[i], d)? }
+        }
+        _ => fail LoadFault { message: "not supported here", line: c.line },
+    }
+    release(mut c, back)
+}
+
+priv fn assign(mut c: Compiler, t: Tree, mut h: Heap, node: u32, d: u32) fails { LoadFault } {
+    let at: u64 = node.to_u64()
+    let to: u32 = t.nodes[at].a
+    let compound: bool = t.nodes[at].op != "="
+    let value: u32 = take_register(mut c)?
+    if t.nodes[to.to_u64()].kind == Kind.Name {
+        if compound {
+            load_name(mut c, t, mut h, to, value)
+            let b: u32 = operand(mut c, t, mut h, t.nodes[at].b, true)?
+            let _ = emit(mut c, binary_op(t.nodes[at].op, value, value, b))
+        } else {
+            expression(mut c, t, mut h, t.nodes[at].b, value)?
+        }
+        c.line = t.nodes[at].line
+        store_name(mut c, t, to, value)?
+    } else {
+        let (o, key) = target(mut c, t, mut h, to)?
+        if compound {
+            let _ = emit(mut c, Op.Get { d: value, o, key })
+            let b: u32 = operand(mut c, t, mut h, t.nodes[at].b, true)?
+            let _ = emit(mut c, binary_op(t.nodes[at].op, value, value, b))
+        } else {
+            expression(mut c, t, mut h, t.nodes[at].b, value)?
+        }
+        c.line = t.nodes[at].line
+        let _ = emit(mut c, Op.Set { o, key, s: value })
+    }
+    let _ = emit(mut c, Op.Move { d, s: value })
+}
+
+priv fn update(mut c: Compiler, t: Tree, mut h: Heap, node: u32, d: u32) fails { LoadFault } {
+    let at: u64 = node.to_u64()
+    let to: u32 = t.nodes[at].a
+    let up: bool = t.nodes[at].op == "++"
+    let before: bool = t.nodes[at].number != 0.0
+    let old: u32 = take_register(mut c)?
+    let new: u32 = take_register(mut c)?
+    let one: u32 = take_register(mut c)?
+    load_constant(mut c, one, Value.Num(1.0))
+    let named: bool = t.nodes[to.to_u64()].kind == Kind.Name
+    let o: u32 = 0u32
+    let key: u32 = 0u32
+    if named {
+        load_name(mut c, t, mut h, to, old)
+    } else {
+        let (a, b) = target(mut c, t, mut h, to)?
+        o = a
+        key = b
+        let _ = emit(mut c, Op.Get { d: old, o, key })
+    }
+    let _ = emit(mut c, Op.ToNumber { d: old, s: old })
+    let _ = emit(mut c, if up { Op.Add { d: new, a: old, b: one } } else { Op.Sub { d: new, a: old, b: one } })
+    if named {
+        store_name(mut c, t, to, new)?
+    } else {
+        let _ = emit(mut c, Op.Set { o, key, s: new })
+    }
+    let _ = emit(mut c, Op.Move { d, s: if before { new } else { old } })
+}
+
+// ---------- statements ----------
+
+/// Gives the variables of a declaration their registers, empty, or their cells.
+priv fn reserve(mut c: Compiler, found: u32) fails { LoadFault } {
+    let decl: u64 = found.to_u64() - 1
+    let r: u32 = take_register(mut c)?
+    c.names.decls[decl].register = r
+    if c.names.decls[decl].captured {
+        let _ = emit(mut c, Op.NewCell { r })
+    } else {
+        load_constant(mut c, r, Value.Hole)
+    }
+}
+
+priv fn block(mut c: Compiler, t: Tree, mut h: Heap, node: u32) fails { LoadFault } {
+    let at: u64 = node.to_u64()
+    let back: u32 = mark(c)
+    for i in 0u64..t.nodes[at].list.len() {
+        let s: u64 = t.nodes[at].list[i].to_u64()
+        c.line = t.nodes[s].line
+        if t.nodes[s].kind == Kind.FunctionStatement {
+            reserve(mut c, c.names.of_node[s])?
+        } else if t.nodes[s].kind == Kind.Declare {
+            for j in 0u64..t.nodes[s].list.len() { reserve(mut c, c.names.of_node[t.nodes[s].list[j].to_u64()])? }
+        }
+    }
+    for i in 0u64..t.nodes[at].list.len() {
+        let s: u64 = t.nodes[at].list[i].to_u64()
+        if t.nodes[s].kind != Kind.FunctionStatement { continue }
+        c.line = t.nodes[s].line
+        let code: u32 = function(mut c, t, mut h, t.nodes[s].a)?
+        let temporary: u32 = take_register(mut c)?
+        let _ = emit(mut c, Op.Closure { d: temporary, code })
+        let found: u32 = c.names.of_node[s]
+        initialize(mut c, found - 1u32, temporary)
+        release(mut c, temporary)
+    }
+    for i in 0u64..t.nodes[at].list.len() { statement(mut c, t, mut h, t.nodes[at].list[i])? }
+    release(mut c, back)
+}
+
+priv fn declare_values(mut c: Compiler, t: Tree, mut h: Heap, node: u32) fails { LoadFault } {
+    let at: u64 = node.to_u64()
+    for i in 0u64..t.nodes[at].list.len() {
+        let d: u64 = t.nodes[at].list[i].to_u64()
+        c.line = t.nodes[d].line
+        let temporary: u32 = take_register(mut c)?
+        if t.nodes[d].a == 0u32 {
+            load_constant(mut c, temporary, Value.Undefined)
+        } else {
+            expression(mut c, t, mut h, t.nodes[d].a, temporary)?
+        }
+        let found: u32 = c.names.of_node[d]
+        initialize(mut c, found - 1u32, temporary)
+        release(mut c, temporary)
+    }
+}
+
+priv fn condition(mut c: Compiler, t: Tree, mut h: Heap, node: u32) -> u64 fails { LoadFault } {
+    let back: u32 = mark(c)
+    let r: u32 = operand(mut c, t, mut h, node, true)?
+    let jump: u64 = emit(mut c, Op.JumpIf { r, to: 0u32, when: false })
+    release(mut c, back)
+    jump
+}
+
+priv fn close_loop(mut c: Compiler, continue_at: u32) {
+    let f: u64 = top(c)
+    let .Some(done) = (try c.frames[f].loops.pop()).ok() else { return }
+    let end: u32 = here(c)
+    for at in done.breaks { patch(mut c, at, end) }
+    for at in done.continues { patch(mut c, at, continue_at) }
+}
+
+priv fn statement(mut c: Compiler, t: Tree, mut h: Heap, node: u32) fails { LoadFault } {
+    let at: u64 = node.to_u64()
+    c.line = t.nodes[at].line
+    let back: u32 = mark(c)
+    match t.nodes[at].kind {
+        .Block => block(mut c, t, mut h, node)?,
+        .Empty | .FunctionStatement => {}
+        .Declare => declare_values(mut c, t, mut h, node)?,
+        .ExpressionStatement => {
+            let r: u32 = take_register(mut c)?
+            expression(mut c, t, mut h, t.nodes[at].a, r)?
+        }
+        .Return => {
+            let r: u32 = take_register(mut c)?
+            if t.nodes[at].a == 0u32 {
+                load_constant(mut c, r, Value.Undefined)
+            } else {
+                expression(mut c, t, mut h, t.nodes[at].a, r)?
+            }
+            c.line = t.nodes[at].line
+            let _ = emit(mut c, Op.Return { s: r })
+        }
+        .If => {
+            let to_else: u64 = condition(mut c, t, mut h, t.nodes[at].a)?
+            statement(mut c, t, mut h, t.nodes[at].b)?
+            if t.nodes[at].c == 0u32 {
+                let end: u32 = here(c)
+                patch(mut c, to_else, end)
+            } else {
+                let to_end: u64 = emit(mut c, Op.Jump { to: 0u32 })
+                let other: u32 = here(c)
+                patch(mut c, to_else, other)
+                statement(mut c, t, mut h, t.nodes[at].c)?
+                let end: u32 = here(c)
+                patch(mut c, to_end, end)
+            }
+        }
+        .While => {
+            let start: u32 = here(c)
+            let out: u64 = condition(mut c, t, mut h, t.nodes[at].a)?
+            let f: u64 = top(c)
+            c.frames[f].loops.push(Loop { breaks: Vec.new<u64>(), continues: Vec.new<u64>() })
+            statement(mut c, t, mut h, t.nodes[at].b)?
+            let _ = emit(mut c, Op.Jump { to: start })
+            close_loop(mut c, start)
+            let end: u32 = here(c)
+            patch(mut c, out, end)
+        }
+        .For => for_statement(mut c, t, mut h, node)?,
+        .Break | .Continue => {
+            let f: u64 = top(c)
+            if c.frames[f].loops.len() == 0 { fail LoadFault { message: "no loop to leave", line: c.line } }
+            let jump: u64 = emit(mut c, Op.Jump { to: 0u32 })
+            let last: u64 = c.frames[f].loops.len() - 1
+            if t.nodes[at].kind == Kind.Break {
+                c.frames[f].loops[last].breaks.push(jump)
+            } else {
+                c.frames[f].loops[last].continues.push(jump)
+            }
+        }
+        _ => fail LoadFault { message: "not supported here", line: c.line },
+    }
+    release(mut c, back)
+}
+
+priv fn for_statement(mut c: Compiler, t: Tree, mut h: Heap, node: u32) fails { LoadFault } {
+    let at: u64 = node.to_u64()
+    let init: u32 = t.nodes[at].a
+    let declares: bool = init != 0u32 && t.nodes[init.to_u64()].kind == Kind.Declare
+    if declares {
+        for i in 0u64..t.nodes[init.to_u64()].list.len() {
+            let d: u64 = t.nodes[init.to_u64()].list[i].to_u64()
+            reserve(mut c, c.names.of_node[d])?
+        }
+        declare_values(mut c, t, mut h, init)?
+    } else if init != 0u32 {
+        statement(mut c, t, mut h, init)?
+    }
+    let start: u32 = here(c)
+    let out: u64 = 0u64
+    if t.nodes[at].b != 0u32 { out = condition(mut c, t, mut h, t.nodes[at].b)? }
+    let f: u64 = top(c)
+    c.frames[f].loops.push(Loop { breaks: Vec.new<u64>(), continues: Vec.new<u64>() })
+    statement(mut c, t, mut h, t.nodes[at].d)?
+    let next: u32 = here(c)
+    if declares {
+        for i in 0u64..t.nodes[init.to_u64()].list.len() {
+            let d: u64 = t.nodes[init.to_u64()].list[i].to_u64()
+            let decl: u64 = c.names.of_node[d].to_u64() - 1
+            if c.names.decls[decl].captured {
+                let r: u32 = c.names.decls[decl].register
+                let _ = emit(mut c, Op.Copy { r })
+            }
+        }
+    }
+    if t.nodes[at].c != 0u32 {
+        let r: u32 = take_register(mut c)?
+        expression(mut c, t, mut h, t.nodes[at].c, r)?
+        release(mut c, r)
+    }
+    let _ = emit(mut c, Op.Jump { to: start })
+    close_loop(mut c, next)
+    if t.nodes[at].b != 0u32 {
+        let end: u32 = here(c)
+        patch(mut c, out, end)
+    }
+}
+
+/// Compiles one function and gives its place among the codes.
+priv fn function(mut c: Compiler, t: Tree, mut h: Heap, node: u32) -> u32 fails { LoadFault } {
+    let at: u64 = node.to_u64()
+    let line: u32 = c.line
+    c.frames.push(Frame {
+        func: node,
+        code: Code {
+            ops: Vec.new<Op>(), lines: Vec.new<u32>(), constants: Vec.new<Value>(), captures: Vec.new<Capture>(),
+            registers: 0u32, parameters: t.nodes[at].list.len().to_u32(), is_async: t.nodes[at].op.starts_with("async"),
+        },
+        next: 0u32, captured: Vec.new<u32>(), loops: Vec.new<Loop>(),
+    })
+    c.line = t.nodes[at].line
+    for i in 0u64..t.nodes[at].list.len() {
+        let found: u32 = c.names.of_node[t.nodes[at].list[i].to_u64()]
+        let r: u32 = take_register(mut c)?
+        c.names.decls[found.to_u64() - 1].register = r
+        if c.names.decls[found.to_u64() - 1].captured { let _ = emit(mut c, Op.Box { r }) }
+    }
+    statement(mut c, t, mut h, t.nodes[at].a)?
+    // For the functions that end without saying what they return.
+    let r: u32 = take_register(mut c)?
+    load_constant(mut c, r, Value.Undefined)
+    let _ = emit(mut c, Op.Return { s: r })
+    let .Some(done) = (try c.frames.pop()).ok() else { fail LoadFault { message: "no function", line } }
+    c.line = line
+    c.codes.push(move done.code)
+    (c.codes.len() - 1).to_u32()
+}
+
+/// The functions of a script; the last one is its body. Texts go into the script's heap.
+pub fn compile(source: str, mut h: Heap) -> Vec<Code> fails { LoadFault } {
+    let t: Tree = parse(source)?
+    let names: Names = resolve_names(t)?
+    let c: Compiler = Compiler { names: move names, codes: Vec.new<Code>(), frames: Vec.new<Frame>(), line: 1u32 }
+    let _ = function(mut c, t, mut h, t.root)?
+    std.mem.take(mut c.codes)
+}

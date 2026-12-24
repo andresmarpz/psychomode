@@ -1,0 +1,296 @@
+namespace pm_script
+
+//! Source text to tokens. Template strings become `head`, the tokens of each expression, `middle`, and `tail`.
+
+/// As long as a script may be.
+const MAX_SOURCE: u64 = 4_194_304
+
+@derive(Copy, Eq)
+pub enum Tk {
+    Name
+    Number
+    Text
+    Punct
+    /// A template string without expressions.
+    Template
+    TemplateHead
+    TemplateMiddle
+    TemplateTail
+    End
+}
+
+pub struct Token {
+    pub kind: Tk
+    /// The name, the punctuator, or the text of a string without its quotes and escapes.
+    pub text: str
+    pub number: f64
+    pub line: u32
+    /// A line break stands before it.
+    pub newline: bool
+}
+
+/// Why a script could not be loaded.
+pub struct LoadFault {
+    pub message: str
+    pub line: u32
+}
+
+priv fn is_name_start(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$' || c >= 128u8
+}
+
+priv fn is_name_part(c: u8) -> bool {
+    is_name_start(c) || is_digit(c)
+}
+
+priv fn is_digit(c: u8) -> bool {
+    c >= '0' && c <= '9'
+}
+
+/// Longest first, so that the first that fits is the right one.
+const PUNCTUATORS: [str; 57] = [
+    ">>>=", "...", "===", "!==", ">>>", "**=", "<<=", ">>=", "&&=", "||=", "??=", "=>", "==", "!=", "<=", ">=", "&&",
+    "||", "??", "?.", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "**", "<<", ">>", "{", "}", "(",
+    ")", "[", "]", ";", ",", "<", ">", "+", "-", "*", "/", "%", "&", "|", "^", "!", "~", "?", ":", "=", ".",
+]
+
+priv fn starts_at(src: [u8], at: u64, want: str) -> bool {
+    let w: [u8] = want
+    if at + w.len() > src.len() { return false }
+    for i in 0u64..w.len() {
+        if src[at + i] != w[i] { return false }
+    }
+    true
+}
+
+priv fn hex_value(c: u8) -> u32 {
+    if c >= '0' && c <= '9' { return (c - '0').to_u32() }
+    if c >= 'a' && c <= 'f' { return (c - 'a').to_u32() + 10u32 }
+    if c >= 'A' && c <= 'F' { return (c - 'A').to_u32() + 10u32 }
+    255u32
+}
+
+priv fn push_code(mut out: Vec<u8>, code: u32) {
+    // A lone half of a pair can't be kept in UTF-8.
+    let c: u32 = if (code >= 0xD800u32 && code <= 0xDFFFu32) || code > 0x10FFFFu32 { 0xFFFDu32 } else { code }
+    if c < 0x80u32 {
+        out.push(c.to_u8())
+    } else if c < 0x800u32 {
+        out.push((0xC0u32 | (c >> 6u32)).to_u8())
+        out.push((0x80u32 | (c & 63u32)).to_u8())
+    } else if c < 0x10000u32 {
+        out.push((0xE0u32 | (c >> 12u32)).to_u8())
+        out.push((0x80u32 | ((c >> 6u32) & 63u32)).to_u8())
+        out.push((0x80u32 | (c & 63u32)).to_u8())
+    } else {
+        out.push((0xF0u32 | (c >> 18u32)).to_u8())
+        out.push((0x80u32 | ((c >> 12u32) & 63u32)).to_u8())
+        out.push((0x80u32 | ((c >> 6u32) & 63u32)).to_u8())
+        out.push((0x80u32 | (c & 63u32)).to_u8())
+    }
+}
+
+/// The hexadecimal number of `digits` digits at `at`.
+priv fn take_hex(src: [u8], mut at: u64, digits: u64, line: u32) -> u32 fails { LoadFault } {
+    let v: u32 = 0u32
+    for _ in 0u64..digits {
+        let d: u32 = if at < src.len() { hex_value(src[at]) } else { 255u32 }
+        if d > 15u32 { fail LoadFault { message: "a bad escape in a string", line } }
+        v = v * 16u32 + d
+        at += 1
+    }
+    v
+}
+
+/// What follows a backslash, at `at`.
+priv fn take_escape(src: [u8], mut at: u64, mut out: Vec<u8>, mut line: u32) fails { LoadFault } {
+    if at >= src.len() { fail LoadFault { message: "a string does not end", line } }
+    let c: u8 = src[at]
+    at += 1
+    if c == 'n' { out.push('\n') }
+    else if c == 't' { out.push('\t') }
+    else if c == 'r' { out.push('\r') }
+    else if c == 'b' { out.push(8u8) }
+    else if c == 'f' { out.push(12u8) }
+    else if c == 'v' { out.push(11u8) }
+    else if c == '0' { out.push(0u8) }
+    else if c == '\n' { line += 1 }
+    else if c == '\r' {
+        if at < src.len() && src[at] == '\n' { at += 1 }
+        line += 1
+    } else if c == 'x' {
+        push_code(mut out, take_hex(src, mut at, 2u64, line)?)
+    } else if c == 'u' {
+        if at < src.len() && src[at] == '{' {
+            at += 1
+            let v: u32 = 0u32
+            while at < src.len() && hex_value(src[at]) <= 15u32 && v <= 0x10FFFFu32 {
+                v = v * 16u32 + hex_value(src[at])
+                at += 1
+            }
+            if at >= src.len() || src[at] != '}' { fail LoadFault { message: "a bad escape in a string", line } }
+            at += 1
+            push_code(mut out, v)
+        } else {
+            let v: u32 = take_hex(src, mut at, 4u64, line)?
+            if v >= 0xD800u32 && v <= 0xDBFFu32 && starts_at(src, at, "\\u") {
+                at += 2
+                let low: u32 = take_hex(src, mut at, 4u64, line)?
+                push_code(mut out, 0x10000u32 + ((v - 0xD800u32) << 10u32) + (low.wrapping_sub(0xDC00u32) & 1023u32))
+            } else {
+                push_code(mut out, v)
+            }
+        }
+    } else {
+        out.push(c)
+    }
+}
+
+priv fn text_of(bytes: Vec<u8>) -> str {
+    std.text.from_utf8_lossy(bytes)
+}
+
+priv fn plain(kind: Tk, move text: str, line: u32, newline: bool) -> Token {
+    Token { kind, text: move text, number: 0.0, line, newline }
+}
+
+/// The rest of a template string from `at`: up to its end or to the next `${`, which the second value says.
+priv fn take_template(src: [u8], mut at: u64, mut line: u32) -> (str, bool) fails { LoadFault } {
+    let out: Vec<u8> = Vec.new<u8>()
+    loop {
+        if at >= src.len() { fail LoadFault { message: "a template string does not end", line } }
+        let c: u8 = src[at]
+        if c == '`' {
+            at += 1
+            break (text_of(out), false)
+        }
+        if c == '$' && at + 1 < src.len() && src[at + 1] == '{' {
+            at += 2
+            break (text_of(out), true)
+        }
+        at += 1
+        if c == '\\' {
+            take_escape(src, mut at, mut out, mut line)?
+        } else {
+            if c == '\n' { line += 1 }
+            if c != '\r' { out.push(c) }
+        }
+    }
+}
+
+pub fn lex(source: str) -> Vec<Token> fails { LoadFault } {
+    let src: [u8] = source
+    if src.len() > MAX_SOURCE { fail LoadFault { message: "the script is longer than 4 MB", line: 1u32 } }
+    let out: Vec<Token> = Vec.new<Token>()
+    // For each template string that is open, how many braces are open inside its expression.
+    let templates: Vec<u64> = Vec.new<u64>()
+    let at: u64 = 0u64
+    let line: u32 = 1u32
+    let newline: bool = false
+    while at < src.len() {
+        let c: u8 = src[at]
+        if c == '\n' {
+            line += 1
+            newline = true
+            at += 1
+            continue
+        }
+        if c == ' ' || c == '\t' || c == '\r' {
+            at += 1
+            continue
+        }
+        if starts_at(src, at, "//") {
+            while at < src.len() && src[at] != '\n' { at += 1 }
+            continue
+        }
+        if starts_at(src, at, "/*") {
+            at += 2
+            while at < src.len() && !starts_at(src, at, "*/") {
+                if src[at] == '\n' {
+                    line += 1
+                    newline = true
+                }
+                at += 1
+            }
+            if at >= src.len() { fail LoadFault { message: "a comment does not end", line } }
+            at += 2
+            continue
+        }
+        let start: u64 = at
+        if is_name_start(c) {
+            while at < src.len() && is_name_part(src[at]) { at += 1 }
+            out.push(plain(.Name, std.text.from_utf8_lossy(src[start..at]), line, newline))
+        } else if is_digit(c) || (c == '.' && at + 1 < src.len() && is_digit(src[at + 1])) {
+            let value: f64 = take_number(src, mut at, line)?
+            out.push(Token { kind: .Number, text: "", number: value, line, newline })
+        } else if c == '"' || c == '\'' {
+            at += 1
+            let text: Vec<u8> = Vec.new<u8>()
+            loop {
+                if at >= src.len() || src[at] == '\n' { fail LoadFault { message: "a string does not end", line } }
+                let d: u8 = src[at]
+                at += 1
+                if d == c { break }
+                if d == '\\' { take_escape(src, mut at, mut text, mut line)? } else { text.push(d) }
+            }
+            out.push(plain(.Text, text_of(text), line, newline))
+        } else if c == '`' {
+            at += 1
+            let (text, open) = take_template(src, mut at, mut line)?
+            if open { templates.push(0u64) }
+            out.push(plain(if open { Tk.TemplateHead } else { Tk.Template }, move text, line, newline))
+        } else if c == '}' && templates.len() > 0 && templates[templates.len() - 1] == 0 {
+            at += 1
+            let (text, open) = take_template(src, mut at, mut line)?
+            if !open { templates.truncate(templates.len() - 1) }
+            out.push(plain(if open { Tk.TemplateMiddle } else { Tk.TemplateTail }, move text, line, newline))
+        } else {
+            let found: str = ""
+            for p in PUNCTUATORS {
+                if starts_at(src, at, p) {
+                    found = p.clone()
+                    break
+                }
+            }
+            // `a?.5:b` is a question mark and a number.
+            if found == "?." && at + 2 < src.len() && is_digit(src[at + 2]) { found = "?" }
+            if found.len() == 0 { fail LoadFault { message: "a character that means nothing here", line } }
+            if templates.len() > 0 {
+                let last: u64 = templates.len() - 1
+                if found == "{" { templates[last] += 1 }
+                if found == "}" { templates[last] -= 1 }
+            }
+            at += found.len()
+            out.push(plain(.Punct, move found, line, newline))
+        }
+        newline = false
+    }
+    if templates.len() > 0 { fail LoadFault { message: "a template string does not end", line } }
+    out.push(plain(.End, "", line, true))
+    out
+}
+
+priv fn take_number(src: [u8], mut at: u64, line: u32) -> f64 fails { LoadFault } {
+    let start: u64 = at
+    if src[at] == '0' && at + 1 < src.len() && (src[at + 1] == 'x' || src[at + 1] == 'X') {
+        at += 2
+        let v: f64 = 0.0
+        while at < src.len() && (hex_value(src[at]) <= 15u32 || src[at] == '_') {
+            if src[at] != '_' { v = v * 16.0 + hex_value(src[at]).to_f64() }
+            at += 1
+        }
+        return v
+    }
+    let digits: Vec<u8> = Vec.new<u8>()
+    while at < src.len() {
+        let c: u8 = src[at]
+        let exponent_sign: bool = (c == '+' || c == '-') && at > start && (src[at - 1] == 'e' || src[at - 1] == 'E')
+        if !(is_digit(c) || c == '.' || c == 'e' || c == 'E' || c == '_' || exponent_sign) { break }
+        if c != '_' { digits.push(c) }
+        at += 1
+    }
+    if at < src.len() && is_name_start(src[at]) {
+        fail LoadFault { message: "this kind of number is not supported (BigInt, binary or octal)", line }
+    }
+    number_from_text(text_of(digits)) ?? fail LoadFault { message: "a bad number", line }
+}

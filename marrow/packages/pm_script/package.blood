@@ -1,0 +1,8 @@
+Package {
+    name: "pm_script"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "pm_host", caps: [] },
+    ]
+}

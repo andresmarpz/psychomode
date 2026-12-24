@@ -1,0 +1,69 @@
+namespace pm_script
+
+//! Thin functions in front of `pm_text` (number and text, JSON strings, later regular expressions, dates, Unicode).
+//! What is here are stand-ins until that package is in: they are right for the usual cases only.
+
+/// `None` when the text is not a number.
+pub fn number_from_text(s: str) -> Option<f64> {
+    try {
+        .Some(std.num.parse_f64(s)?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+}
+
+/// As JavaScript's `String(n)`. Stand-in: the shortest form that std gives, with JavaScript's spelling of the usual cases.
+pub fn number_to_text(n: f64) -> str {
+    if n != n { return "NaN" }
+    if n == 0.0 { return "0" }
+    if n > 1.7976931348623157e308 { return "Infinity" }
+    if n < -1.7976931348623157e308 { return "-Infinity" }
+    if n == n.to_i64().to_f64() && n > -9007199254740992.0 && n < 9007199254740992.0 {
+        let out: str = ""
+        std.text.push_i64(mut out, n.to_i64())
+        return out
+    }
+    let s: str = "$n"
+    if s.ends_with(".0") { return s[0u64..s.len() - 2].clone() }
+    s
+}
+
+/// How many UTF-16 units a text has, which is its `length` in a script.
+pub fn utf16_length(s: str) -> u64 {
+    let b: [u8] = s
+    let n: u64 = 0u64
+    for c in b {
+        if (c & 0xC0u8) != 0x80u8 { n += 1 }
+        if c >= 0xF0u8 { n += 1 }
+    }
+    n
+}
+
+/// A text as a JSON string with its quotes.
+pub fn push_json_text(mut out: str, s: str) {
+    out.push("\"")
+    let start: u64 = 0u64
+    let b: [u8] = s
+    for i in 0u64..b.len() {
+        let c: u8 = b[i]
+        if c >= 32u8 && c != '"' && c != '\\' { continue }
+        out.push(s[start..i])
+        start = i + 1
+        if c == '"' { out.push("\\\"") }
+        else if c == '\\' { out.push("\\\\") }
+        else if c == '\n' { out.push("\\n") }
+        else if c == '\r' { out.push("\\r") }
+        else if c == '\t' { out.push("\\t") }
+        else if c == 8u8 { out.push("\\b") }
+        else if c == 12u8 { out.push("\\f") }
+        else {
+            let digits: [u8] = "0123456789abcdef"
+            out.push("\\u00")
+            out.push(if c >= 16u8 { "1" } else { "0" })
+            let low: u64 = (c & 15u8).to_u64()
+            out.push(std.text.from_utf8_lossy(digits[low..low + 1]))
+        }
+    }
+    out.push(s[start..s.len()])
+    out.push("\"")
+}

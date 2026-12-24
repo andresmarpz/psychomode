@@ -1,0 +1,311 @@
+namespace pm_script
+
+// The script engine in Blood, as a layer of `pm_host.Engine`: see `pm_host` for what a `Step` is and how it is replied
+// to, and README.md for what runs and how. The mod owns the `State` between hooks and hands it to the layer:
+//
+//     provide { pm_script.Engine.Blood(state) } { .. }     // state: std.sync.Mutex<pm_script.State>
+
+/// How much a script may take.
+@derive(Copy)
+pub struct Limits {
+    /// Computing this long without waiting for anything means the script is stuck.
+    pub stuck_ms: u64 = 20_000u64
+    pub heap_bytes: u64 = 268_435_456u64
+}
+/// What the engine waits for a reply to.
+@derive(Copy)
+enum Asked {
+    Nothing
+    Sync { script: u64 }
+    Async { script: u64, call: u64 }
+    Word { script: u64 }
+}
+
+/// A `pump` or `stop` that is under way. They nest when the mod calls one before it replies.
+struct Command {
+    pump: bool
+    frame: bool
+    deadline_ns: u64
+    scripts: Vec<u64>
+    at: u64
+    /// Whether the script at `at` has had its tick.
+    begun: bool
+    asked: Asked
+}
+
+pub struct State {
+    priv loaded: bool
+    priv functions: Vec<HostFunction>
+    priv scripts: Vec<Script>
+    priv commands: Vec<Command>
+    /// Calls nobody waits for any more, not yet told.
+    priv cancelled: Vec<u64>
+    priv next_script: u64
+    priv next_call: u64
+    pub limits: Limits
+}
+
+/// The engine of one mod, before `load`.
+pub fn State.new() -> State {
+    State {
+        loaded: false, functions: Vec.new<HostFunction>(), scripts: Vec.new<Script>(), commands: Vec.new<Command>(),
+        cancelled: Vec.new<u64>(), next_script: 0u64, next_call: 0u64, limits: Limits {},
+    }
+}
+
+/// False when it was loaded before. `functions` has a line `s path` or `a path` for each host function, whose id is
+/// its line.
+priv fn set_functions(mut e: State, functions: str) -> bool {
+    if e.loaded { return false }
+    for line in functions.lines() {
+        if line.len() < 3 { continue }
+        e.functions.push(HostFunction { path: line[2u64..line.len()].clone(), is_async: line.starts_with("a ") })
+    }
+    e.loaded = true
+    true
+}
+priv fn place_of(e: State, script: u64) -> Option<u64> {
+    for i in 0u64..e.scripts.len() {
+        if e.scripts[i].id == script { return .Some(i) }
+    }
+    .None
+}
+
+/// Starts a script and returns its id. A script that does not load says why as its exit, in the next `pump`.
+priv fn run_start(mut e: State, name: str, code: str, args: pm_host.Value) -> u64 {
+    e.next_script += 1
+    if !e.loaded { return 0u64 }
+    let _ = name
+    let s: Script = new_script(e.next_script, code, args, e.functions)
+    e.scripts.push(move s)
+    e.next_script
+}
+
+/// Takes a script out; its open calls are to be cancelled.
+priv fn remove(mut e: State, place: u64) {
+    for c in e.scripts[place].calls { e.cancelled.push(c.id) }
+    let _ = (try e.scripts.remove(place)).ok()
+}
+
+/// Stops a script. The engine may tell of calls of it that nobody waits for any more, so this is a `Step` too.
+priv fn run_stop(mut e: State, script: u64) -> pm_host.Step {
+    if place_of(e, script) is .Some(i) { remove(mut e, i) }
+    e.commands.push(Command {
+        pump: false, frame: false, deadline_ns: 0u64, scripts: Vec.new<u64>(), at: 0u64, begun: false,
+        asked: .Nothing,
+    })
+    advance(mut e)
+}
+
+priv fn run_pause(mut e: State, script: u64, paused: bool) {
+    if place_of(e, script) is .Some(i) { e.scripts[i].paused = paused }
+}
+
+/// Runs what is due after a tick or in a frame, for at most about `budget_us`. `Done` has how many scripts are alive.
+priv fn run_pump(mut e: State, frame: bool, budget_us: u64) -> pm_host.Step {
+    let scripts: Vec<u64> = Vec.new<u64>()
+    for i in 0u64..e.scripts.len() { scripts.push(e.scripts[i].id) }
+    let deadline_ns: u64 = std.perf.now_ns() + std.num.min(budget_us, 1_000_000_000u64) * 1000u64
+    e.commands.push(Command {
+        pump: true, frame, deadline_ns, scripts: move scripts, at: 0u64, begun: false, asked: .Nothing,
+    })
+    advance(mut e)
+}
+
+/// Ends an asynchronous call with a value, or with `pm_host.Value.Error`, which the script's call then throws.
+priv fn end_open_call(mut e: State, call: u64, value: pm_host.Value) {
+    for i in 0u64..e.scripts.len() {
+        if end_call(mut e.scripts[i], call, value) { return }
+    }
+}
+
+priv fn take_asked(mut e: State) -> Asked {
+    if e.commands.len() == 0 { return .Nothing }
+    let top: u64 = e.commands.len() - 1
+    let asked: Asked = e.commands[top].asked
+    e.commands[top].asked = .Nothing
+    asked
+}
+
+priv fn free(mut e: State, script: u64) {
+    if place_of(e, script) is .Some(i) { e.scripts[i].busy = false }
+}
+
+/// Replies to a `Call`.
+priv fn run_answer(mut e: State, answer: pm_host.Answer) -> pm_host.Step {
+    let asked: Asked = take_asked(mut e)
+    match asked {
+        .Sync { script } => {
+            free(mut e, script)
+            if place_of(e, script) is .Some(i) {
+                match answer {
+                    .Done(value) => answer_sync(mut e.scripts[i], value),
+                    .Pending => answer_sync(mut e.scripts[i], pm_host.Value.Undefined),
+                }
+            }
+        }
+        .Async { script, call } => {
+            free(mut e, script)
+            if answer is .Done(value) { end_open_call(mut e, call, value) }
+        }
+        .Word { script } => free(mut e, script),
+        .Nothing => {}
+    }
+    advance(mut e)
+}
+
+/// Replies to a `Cancel`, `Log` or `Exit`. A `Call` replied to like this gets an error.
+priv fn run_resume(mut e: State) -> pm_host.Step {
+    run_answer(mut e, pm_host.Answer.Done(pm_host.Value.Error {
+        name: "Error", message: "the call was not answered",
+    }))
+}
+
+/// Ends what a loop over steps left open, as one that trapped half way did. Does nothing when nothing is open, so a
+/// mod can call it first thing in a tick.
+priv fn run_abandon(mut e: State) {
+    while e.commands.len() > 0 { let _ = run_resume(mut e) }
+}
+
+priv fn error_report(mut s: Script, kind: str, message: str, line: f64) -> pm_host.Value {
+    let fields: Vec<pm_host.Field> = Vec.new<pm_host.Field>()
+    fields.push(pm_host.Field { key: "kind", value: pm_host.Value.Text(kind.clone()) })
+    fields.push(pm_host.Field { key: "message", value: pm_host.Value.Text(message.clone()) })
+    fields.push(pm_host.Field { key: "line", value: pm_host.Value.Number(line) })
+    fields.push(pm_host.Field { key: "column", value: pm_host.Value.Number(0.0) })
+    fields.push(pm_host.Field { key: "suggestions", value: pm_host.Value.List(Vec.new<pm_host.Value>()) })
+    pm_host.Value.Map(move fields)
+}
+
+/// The script's value, or what it threw as the Rust engine reports it.
+priv fn report(mut s: Script, value: Value, thrown: bool) -> (bool, pm_host.Value) {
+    try {
+        if !thrown { return (true, to_wire(mut s, value, 0u64)?) }
+        let kind: str = "Error"
+        let message: str = ""
+        let line: f64 = 0.0
+        if value is .Obj(o) && s.heap.objects[o.to_u64()].kind == ObjKind.Error {
+            let name: Value = property(mut s, o, "name")
+            kind = to_text(mut s, name, 0u64)?
+            let said: Value = property(mut s, o, "message")
+            message = to_text(mut s, said, 0u64)?
+            let at: Value = property(mut s, o, "line")
+            if at is .Num(n) { line = n }
+        } else {
+            message = shown(mut s, value)?
+        }
+        (false, error_report(mut s, kind, message, line))
+    } catch {
+        Thrown { .. } => (false, error_report(mut s, "Error", "the script's value can't be given back", 0.0)),
+    }
+}
+
+/// Goes on with the command on top until something has to be asked or it is through.
+priv fn advance(mut e: State) -> pm_host.Step {
+    loop {
+        if e.commands.len() == 0 { break pm_host.Step.Done { value: e.scripts.len() } }
+        let top: u64 = e.commands.len() - 1
+        if (try e.cancelled.pop()).ok() is .Some(call) { break pm_host.Step.Cancel { call } }
+        if !e.commands[top].pump || e.commands[top].at >= e.commands[top].scripts.len() {
+            let pumped: bool = e.commands[top].pump
+            e.commands.truncate(top)
+            break pm_host.Step.Done { value: if pumped { e.scripts.len() } else { 0u64 } }
+        }
+        let id: u64 = e.commands[top].scripts[e.commands[top].at]
+        let found: Option<u64> = place_of(e, id)
+        let .Some(i) = found else {
+            e.commands[top].at += 1
+            e.commands[top].begun = false
+            continue
+        }
+        if e.scripts[i].paused || e.scripts[i].busy {
+            e.commands[top].at += 1
+            e.commands[top].begun = false
+            continue
+        }
+        if e.scripts[i].fault is .Some(f) {
+            let message: str = f.message.clone()
+            let line: f64 = f.line.to_f64()
+            let value: pm_host.Value = error_report(mut e.scripts[i], "SyntaxError", message, line)
+            remove(mut e, i)
+            break pm_host.Step.Exit { script: id, ok: false, value: move value }
+        }
+        if !e.commands[top].begun {
+            e.commands[top].begun = true
+            if !e.commands[top].frame { pass_tick(mut e.scripts[i]) }
+        }
+        let deadline_ns: u64 = e.commands[top].deadline_ns
+        let asked: Run = run(mut e.scripts[i], e.functions, mut e.next_call, deadline_ns, e.limits)
+        match move asked {
+            .Idle => {
+                if outcome(e.scripts[i]) is .Some(done) {
+                    let (value, thrown) = done
+                    let (ok, given) = report(mut e.scripts[i], value, thrown)
+                    remove(mut e, i)
+                    break pm_host.Step.Exit { script: id, ok, value: move given }
+                }
+                e.commands[top].at += 1
+                e.commands[top].begun = false
+            }
+            .OutOfTime => {
+                e.commands[top].at += 1
+                e.commands[top].begun = false
+            }
+            .Host { function, call, args } => {
+                e.scripts[i].busy = true
+                e.commands[top].asked = if call == 0u64 { Asked.Sync { script: id } }
+                    else { Asked.Async { script: id, call } }
+                break pm_host.Step.Call { script: id, function, call, args: move args }
+            }
+            .Log { level, text } => {
+                e.scripts[i].busy = true
+                e.commands[top].asked = Asked.Word { script: id }
+                break pm_host.Step.Log { script: id, level, text: move text }
+            }
+            .Failed { message } => {
+                let value: pm_host.Value = error_report(mut e.scripts[i], "InternalError", message, 0.0)
+                remove(mut e, i)
+                break pm_host.Step.Exit { script: id, ok: false, value: move value }
+            }
+        }
+    }
+}
+
+/// The layer a mod and its tests use.
+pub layer Engine.Blood(state: std.sync.Mutex<State>): pm_host.Engine {
+    fn load(functions: str, scripts: str) fails { pm_host.LoadError } {
+        let fresh: bool = std.sync.Mutex.with(state) { mut e => set_functions(mut e, functions) }
+        if !fresh { fail pm_host.LoadError.Twice }
+    }
+    fn start(name: str, code: str, args: pm_host.Value) -> u64 fails { pm_host.ValueError } {
+        if too_deep(args, 0u64) { fail pm_host.ValueError.TooDeep }
+        std.sync.Mutex.with(state) { mut e => run_start(mut e, name, code, args) }
+    }
+    fn stop(script: u64) -> pm_host.Step {
+        std.sync.Mutex.with(state) { mut e => run_stop(mut e, script) }
+    }
+    fn pause(script: u64, paused: bool) {
+        std.sync.Mutex.with(state) { mut e => run_pause(mut e, script, paused) }
+    }
+    fn pump(frame: bool, budget_us: u64) -> pm_host.Step {
+        std.sync.Mutex.with(state) { mut e => run_pump(mut e, frame, budget_us) }
+    }
+    fn answer(answer: pm_host.Answer) -> pm_host.Step {
+        std.sync.Mutex.with(state) { mut e => run_answer(mut e, answer) }
+    }
+    fn answer_text(text: str) -> pm_host.Step {
+        std.sync.Mutex.with(state) { mut e => run_answer(mut e, pm_host.Answer.Done(pm_host.Value.Text(text.clone()))) }
+    }
+    fn resume() -> pm_host.Step {
+        std.sync.Mutex.with(state) { mut e => run_resume(mut e) }
+    }
+    fn abandon() {
+        std.sync.Mutex.with(state) { mut e => run_abandon(mut e) }
+    }
+    fn resolve(call: u64, value: pm_host.Value) {
+        std.sync.Mutex.with(state) { mut e => end_open_call(mut e, call, value) }
+    }
+    // Events come with the library of the second slice.
+    fn wants(name: str) -> bool { false }
+    fn event(script: u64, name: str, value: pm_host.Value) -> u32 { 0u32 }
+}

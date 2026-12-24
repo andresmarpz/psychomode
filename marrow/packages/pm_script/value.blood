@@ -1,0 +1,319 @@
+namespace pm_script
+
+//! What a script's values are and where they live. Everything a script makes is in the `Heap` of that script and named
+//! by its place there; a mark and sweep collector frees what nothing reaches. Nothing moves, so places stay valid.
+
+/// A handle that names nothing.
+const NONE: u32 = 0xFFFF_FFFFu32
+/// The most entries an array may have, and bytes a text: one instruction can't take all memory.
+const MAX_ITEMS: u64 = 4_000_000
+const MAX_TEXT: u64 = 16_777_216
+/// From this many properties on, an object has a table of them.
+const TABLE_FROM: u64 = 9
+
+@derive(Copy)
+pub enum Value {
+    Undefined
+    Null
+    Bool(bool)
+    Num(f64)
+    Str(u32)
+    Obj(u32)
+    /// A variable that functions share. Never seen by a script.
+    Cell(u32)
+    /// An async function that waits. Never seen by a script.
+    Co(u32)
+    /// A `let` or `const` before its line.
+    Hole
+}
+
+@derive(Copy, Eq)
+pub enum ObjKind {
+    Free
+    Plain
+    Array
+    /// `code`: which function; `items`: the cells it captured.
+    Function
+    /// A function of the engine; `code`: which.
+    Native
+    /// A function of the game; `code`: its line in the table.
+    Host
+    Error
+    /// `code`: 0 pending, 1 fulfilled, 2 rejected; `vals[0]`: what with; `items`: who waits, as pairs.
+    Promise
+}
+
+pub struct Obj {
+    pub kind: ObjKind
+    pub code: u32
+    /// Names of the properties, as interned texts, in the order they were added.
+    pub keys: Vec<u32>
+    pub vals: Vec<Value>
+    pub items: Vec<Value>
+    pub table: Map<u32, u32>
+    pub mark: bool
+}
+
+pub struct Text {
+    pub text: str
+    pub units: u64
+    /// Named by the table of names, which the collector then has to clear.
+    pub interned: bool
+    pub live: bool
+    pub mark: bool
+}
+
+/// An async function that waits: its frame, taken off the stack.
+pub struct Coroutine {
+    pub code: u32
+    pub pc: u32
+    pub func: u32
+    pub promise: u32
+    /// Where the awaited value goes.
+    pub into: u32
+    pub regs: Vec<Value>
+    pub live: bool
+    pub mark: bool
+}
+
+pub struct Heap {
+    pub objects: Vec<Obj>
+    pub texts: Vec<Text>
+    pub cells: Vec<Value>
+    pub coroutines: Vec<Coroutine>
+    priv free_objects: Vec<u32>
+    priv free_texts: Vec<u32>
+    priv free_cells: Vec<u32>
+    priv free_coroutines: Vec<u32>
+    priv cell_marks: Vec<bool>
+    priv names: Map<str, u32>
+    priv work: Vec<Value>
+    /// About how much the live and dead things take.
+    pub bytes: u64
+    /// Collect when `bytes` passes this.
+    pub collect_at: u64
+    pub collections: u64
+}
+
+/// What a thing costs beside its contents.
+const OBJECT_BYTES: u64 = 160
+const TEXT_BYTES: u64 = 48
+const VALUE_BYTES: u64 = 16
+const FIRST_COLLECTION: u64 = 1_048_576
+
+pub fn Heap.new() -> Heap {
+    Heap {
+        objects: Vec.new<Obj>(), texts: Vec.new<Text>(), cells: Vec.new<Value>(), coroutines: Vec.new<Coroutine>(),
+        free_objects: Vec.new<u32>(), free_texts: Vec.new<u32>(), free_cells: Vec.new<u32>(),
+        free_coroutines: Vec.new<u32>(), cell_marks: Vec.new<bool>(), names: Map.new<str, u32>(),
+        work: Vec.new<Value>(), bytes: 0u64, collect_at: FIRST_COLLECTION, collections: 0u64,
+    }
+}
+
+priv fn empty_object(kind: ObjKind, code: u32) -> Obj {
+    Obj {
+        kind, code, keys: Vec.new<u32>(), vals: Vec.new<Value>(), items: Vec.new<Value>(), table: Map.new<u32, u32>(),
+        mark: false,
+    }
+}
+
+pub fn new_object(mut h: Heap, kind: ObjKind, code: u32) -> u32 {
+    h.bytes += OBJECT_BYTES
+    if (try h.free_objects.pop()).ok() is .Some(at) {
+        h.objects[at.to_u64()] = empty_object(kind, code)
+        return at
+    }
+    h.objects.push(empty_object(kind, code))
+    (h.objects.len() - 1).to_u32()
+}
+
+pub fn new_text(mut h: Heap, s: str) -> u32 {
+    h.bytes += TEXT_BYTES + s.len()
+    let units: u64 = utf16_length(s)
+    let t: Text = Text { text: s.clone(), units, interned: false, live: true, mark: false }
+    if (try h.free_texts.pop()).ok() is .Some(at) {
+        h.texts[at.to_u64()] = t
+        return at
+    }
+    h.texts.push(t)
+    (h.texts.len() - 1).to_u32()
+}
+
+/// The one place of a name, so that names are compared as numbers.
+pub fn intern(mut h: Heap, s: str) -> u32 {
+    if h.names.lookup(s.clone()) is .Some(at) { return at }
+    let at: u32 = new_text(mut h, s)
+    h.texts[at.to_u64()].interned = true
+    h.names.insert(s.clone(), at)
+    at
+}
+
+pub fn new_cell(mut h: Heap, v: Value) -> u32 {
+    h.bytes += VALUE_BYTES
+    if (try h.free_cells.pop()).ok() is .Some(at) {
+        h.cells[at.to_u64()] = v
+        return at
+    }
+    h.cells.push(v)
+    h.cell_marks.push(false)
+    (h.cells.len() - 1).to_u32()
+}
+
+pub fn new_coroutine(mut h: Heap, move c: Coroutine) -> u32 {
+    h.bytes += OBJECT_BYTES + c.regs.len() * VALUE_BYTES
+    if (try h.free_coroutines.pop()).ok() is .Some(at) {
+        h.coroutines[at.to_u64()] = c
+        return at
+    }
+    h.coroutines.push(c)
+    (h.coroutines.len() - 1).to_u32()
+}
+
+pub fn free_coroutine(mut h: Heap, at: u32) {
+    h.coroutines[at.to_u64()].live = false
+    h.coroutines[at.to_u64()].regs = Vec.new<Value>()
+    h.free_coroutines.push(at)
+}
+
+/// Which property of an object has this name, or `NONE`.
+pub fn find(h: Heap, object: u32, key: u32) -> u32 {
+    let o: u64 = object.to_u64()
+    if h.objects[o].keys.len() < TABLE_FROM {
+        for i in 0u64..h.objects[o].keys.len() {
+            if h.objects[o].keys[i] == key { return i.to_u32() }
+        }
+        return NONE
+    }
+    h.objects[o].table.lookup(key) ?? NONE
+}
+
+pub fn set_property(mut h: Heap, object: u32, key: u32, v: Value) {
+    let at: u32 = find(h, object, key)
+    let o: u64 = object.to_u64()
+    if at != NONE {
+        h.objects[o].vals[at.to_u64()] = v
+        return
+    }
+    h.bytes += VALUE_BYTES + 4u64
+    h.objects[o].keys.push(key)
+    h.objects[o].vals.push(v)
+    let n: u64 = h.objects[o].keys.len()
+    if n == TABLE_FROM {
+        for i in 0u64..n {
+            let k: u32 = h.objects[o].keys[i]
+            h.objects[o].table.insert(k, i.to_u32())
+        }
+    } else if n > TABLE_FROM {
+        h.objects[o].table.insert(key, (n - 1).to_u32())
+    }
+}
+
+// ---------- collecting ----------
+
+priv fn reach(mut h: Heap, v: Value) {
+    match v {
+        .Str(t) => h.texts[t.to_u64()].mark = true,
+        .Obj(o) => if !h.objects[o.to_u64()].mark {
+            h.objects[o.to_u64()].mark = true
+            h.work.push(v)
+        },
+        .Cell(c) => if !h.cell_marks[c.to_u64()] {
+            h.cell_marks[c.to_u64()] = true
+            h.work.push(v)
+        },
+        .Co(c) => if !h.coroutines[c.to_u64()].mark {
+            h.coroutines[c.to_u64()].mark = true
+            h.work.push(v)
+        },
+        _ => {}
+    }
+}
+
+/// Follows what was reached, with a list of its own: a deep structure must not run out of stack.
+priv fn trace(mut h: Heap) {
+    while (try h.work.pop()).ok() is .Some(v) {
+        match v {
+            .Obj(o) => {
+                let at: u64 = o.to_u64()
+                for i in 0u64..h.objects[at].keys.len() {
+                    let k: u32 = h.objects[at].keys[i]
+                    reach(mut h, Value.Str(k))
+                }
+                for i in 0u64..h.objects[at].vals.len() {
+                    let x: Value = h.objects[at].vals[i]
+                    reach(mut h, x)
+                }
+                for i in 0u64..h.objects[at].items.len() {
+                    let x: Value = h.objects[at].items[i]
+                    reach(mut h, x)
+                }
+            }
+            .Cell(c) => {
+                let x: Value = h.cells[c.to_u64()]
+                reach(mut h, x)
+            }
+            .Co(c) => {
+                let at: u64 = c.to_u64()
+                reach(mut h, Value.Obj(h.coroutines[at].func))
+                reach(mut h, Value.Obj(h.coroutines[at].promise))
+                for i in 0u64..h.coroutines[at].regs.len() {
+                    let x: Value = h.coroutines[at].regs[i]
+                    reach(mut h, x)
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Frees what was not reached from the values given to `reach` before.
+priv fn sweep(mut h: Heap) {
+    let live: u64 = 0u64
+    for i in 0u64..h.objects.len() {
+        if h.objects[i].kind == ObjKind.Free { continue }
+        if h.objects[i].mark {
+            h.objects[i].mark = false
+            live += OBJECT_BYTES
+                + (h.objects[i].keys.len() + h.objects[i].vals.len() + h.objects[i].items.len()) * VALUE_BYTES
+        } else {
+            h.objects[i] = empty_object(.Free, 0u32)
+            h.free_objects.push(i.to_u32())
+        }
+    }
+    for i in 0u64..h.texts.len() {
+        if !h.texts[i].live { continue }
+        if h.texts[i].mark {
+            h.texts[i].mark = false
+            live += TEXT_BYTES + h.texts[i].text.len()
+        } else {
+            if h.texts[i].interned {
+                let name: str = h.texts[i].text.clone()
+                let _ = h.names.remove(name)
+            }
+            h.texts[i] = Text { text: "", units: 0u64, interned: false, live: false, mark: false }
+            h.free_texts.push(i.to_u32())
+        }
+    }
+    h.free_cells.clear()
+    for i in 0u64..h.cells.len() {
+        if h.cell_marks[i] {
+            h.cell_marks[i] = false
+            live += VALUE_BYTES
+        } else {
+            h.cells[i] = Value.Undefined
+            h.free_cells.push(i.to_u32())
+        }
+    }
+    for i in 0u64..h.coroutines.len() {
+        if !h.coroutines[i].live { continue }
+        if h.coroutines[i].mark {
+            h.coroutines[i].mark = false
+            live += OBJECT_BYTES + h.coroutines[i].regs.len() * VALUE_BYTES
+        } else {
+            free_coroutine(mut h, i.to_u32())
+        }
+    }
+    h.bytes = live
+    h.collect_at = std.num.max(live * 2u64, FIRST_COLLECTION)
+    h.collections += 1
+}
