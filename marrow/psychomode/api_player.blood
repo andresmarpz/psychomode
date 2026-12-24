@@ -244,7 +244,7 @@ fn go_to(mut c: Calls, to: pm_host.Value, options: pm_host.Value) -> pm_host.Ans
                     return fails_with("TypeError", "player.goTo: there is no option \"${f.key}\", only ${GO_OPTIONS}")
                 }
             }
-            for name in ["touch", "build", "dig", "place"] {
+            for name in ["build", "dig", "place"] {
                 if switched_on(get(options, name)) {
                     return fails_with("NotThere", "player.goTo: ${name} is not in the Marrow version of Psychomode yet")
                 }
@@ -259,6 +259,7 @@ fn go_to(mut c: Calls, to: pm_host.Value, options: pm_host.Value) -> pm_host.Ans
                 }
             }
             trip.exact = switched_on(get(options, "exact"))
+            trip.touch = switched_on(get(options, "touch"))
             trip.sprint = !(get(options, "sprint") is .Bool(false))
         }
         _ => return fails_with("TypeError", "player.goTo: argument 2 must be options such as { }"),

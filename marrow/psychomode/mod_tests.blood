@@ -273,3 +273,123 @@ test "the walker is given the speed that the game shows, not how far the body ca
     assert w.host.calls.legs.speed == (0.0, -0.0784, 0.25)
     close(move state, move w)
 }
+
+priv const CHEST: u32 = 2u32
+priv const FENCE: u32 = 3u32
+
+/// Fills a box with a state: 0 air, 1 stone, and the two above.
+priv fn put_blocks(w: Walk, from: (i32, i32, i32), to: (i32, i32, i32), state: u32) {
+    provide { marrow.SimHost(w.sim) } {
+        for x in from.0..to.0 + 1i32 {
+            for y in from.1..to.1 + 1i32 {
+                for z in from.2..to.2 + 1i32 { let _set = marrow.WorldWrite.set_block(0i32, x, y, z, state) }
+            }
+        }
+    }
+}
+
+priv fn with_chests() -> Walk {
+    let w = walk_world()
+    let chest = [0.0625f32, 0.0f32, 0.0625f32, 0.9375f32, 0.875f32, 0.9375f32]
+    marrow.sim_register_block_state(w.sim, CHEST, "minecraft:chest[facing=north]", true, marrow.BLOCK_ENTITY, 2.5f32, chest)
+    let fence = [0.0f32, 0.0f32, 0.375f32, 1.0f32, 1.5f32, 0.625f32]
+    marrow.sim_register_block_state(w.sim, FENCE, "minecraft:oak_fence", true, 0u32, 2.0f32, fence)
+    w
+}
+
+/// `goTo` with `touch`, the body put where the way it found ends. What the script was given, and where the body then was.
+priv fn walks_to_touch(state: std.sync.Mutex<pm_host.Script>, mut w: Walk, move to: pm_host.Value) -> (str, i32, i32, i32) {
+    go(state, mut w, 1u64, move to, walk_option("touch", flag(true)))
+    let at: (i32, i32, i32) = (0i32, 65i32, 0i32)
+    for _ in 0i32..400i32 {
+        let _ = tick(state, mut w)
+        if given(state) != "nothing" { break }
+        let n: u64 = w.host.calls.legs.walker.path.len()
+        if w.host.calls.legs.walker.found && w.host.calls.legs.walker.complete && n > 0u64 {
+            let end = w.host.calls.legs.walker.path[n - 1u64]
+            at = (end.x, end.y, end.z)
+            let pos = marrow.Vec3d { x: end.x.to_f64() + 0.5, y: end.y.to_f64(), z: end.z.to_f64() + 0.5 }
+            let _ = marrow.sim_add_player(w.sim, marrow.LOCAL_PLAYER_ID, 0i32, pos)
+        }
+    }
+    (given(state), at.0, at.1, at.2)
+}
+
+priv fn ends_at(text: str, x: i32, y: i32, z: i32) -> bool { std.text.ends_with(text, "aim:{x:${x},y:${y},z:${z}}}") }
+
+test "goTo with touch goes round a corner to a chest behind a wall" {
+    let state = script_state()
+    let w = with_chests()
+    put_blocks(w, (-8i32, 65i32, 6i32), (3i32, 67i32, 6i32), 1u32)
+    put_blocks(w, (0i32, 65i32, 8i32), (0i32, 65i32, 8i32), CHEST)
+    let (said, x, _, z): (str, i32, i32, i32) = walks_to_touch(state, mut w, walk_to(0.0, 65.0, 8.0))
+    assert ends_at(said, 0i32, 65i32, 8i32)
+    assert z > 6i32 || x > 3i32
+    close(move state, move w)
+}
+
+test "goTo with touch ends in front of a niche that only shows its chest from there" {
+    let state = script_state()
+    let w = with_chests()
+    put_blocks(w, (-3i32, 65i32, 6i32), (3i32, 68i32, 9i32), 1u32)
+    put_blocks(w, (0i32, 66i32, 6i32), (0i32, 66i32, 7i32), 0u32)
+    put_blocks(w, (0i32, 66i32, 8i32), (0i32, 66i32, 8i32), CHEST)
+    let (said, x, _, z): (str, i32, i32, i32) = walks_to_touch(state, mut w, walk_to(0.0, 66.0, 8.0))
+    assert ends_at(said, 0i32, 66i32, 8i32)
+    assert x == 0i32 && z < 6i32
+    close(move state, move w)
+}
+
+test "goTo with touch gets at a chest above and at one down a hole" {
+    for below in [false, true] {
+        let state = script_state()
+        let w = with_chests()
+        let y: i32 = if below { 63i32 } else { 69i32 }
+        if below { put_blocks(w, (0i32, 64i32, 8i32), (0i32, 64i32, 8i32), 0u32) }
+        put_blocks(w, (0i32, y, 8i32), (0i32, y, 8i32), CHEST)
+        let (said, x, _, z): (str, i32, i32, i32) = walks_to_touch(state, mut w, walk_to(0.0, y.to_f64(), 8.0))
+        assert ends_at(said, 0i32, y, 8i32)
+        // Never from on top of it.
+        assert !below || x != 0i32 || z != 8i32
+        close(move state, move w)
+    }
+}
+
+test "goTo with touch reaches over a fence and does not ask to cross it" {
+    let state = script_state()
+    let w = with_chests()
+    put_blocks(w, (-8i32, 65i32, 6i32), (8i32, 65i32, 6i32), FENCE)
+    put_blocks(w, (0i32, 65i32, 7i32), (0i32, 65i32, 7i32), CHEST)
+    let (said, _, _, z): (str, i32, i32, i32) = walks_to_touch(state, mut w, walk_to(0.0, 65.0, 7.0))
+    assert ends_at(said, 0i32, 65i32, 7i32)
+    assert z < 6i32
+    close(move state, move w)
+}
+
+/// A chest with stone on every side.
+priv fn walled_in(w: Walk, z: i32) {
+    put_blocks(w, (-1i32, 65i32, z - 1i32), (1i32, 66i32, z + 1i32), 1u32)
+    put_blocks(w, (0i32, 65i32, z), (0i32, 65i32, z), CHEST)
+}
+
+test "goTo with touch says at once when a chest can be seen from nowhere" {
+    let state = script_state()
+    let w = with_chests()
+    walled_in(w, 8i32)
+    let (said, _, _, _): (str, i32, i32, i32) = walks_to_touch(state, mut w, walk_to(0.0, 65.0, 8.0))
+    assert said == "NoPath: there is no place from which it can be seen and reached"
+    close(move state, move w)
+}
+
+test "goTo with touch takes the chest of a list that can be got at, though another is nearer" {
+    let state = script_state()
+    let w = with_chests()
+    walled_in(w, 4i32)
+    put_blocks(w, (0i32, 65i32, 14i32), (0i32, 65i32, 14i32), CHEST)
+    let list = Vec.new<pm_host.Value>()
+    list.push(walk_to(0.0, 65.0, 4.0))
+    list.push(walk_to(0.0, 65.0, 14.0))
+    let (said, _, _, _): (str, i32, i32, i32) = walks_to_touch(state, mut w, pm_host.Value.List(move list))
+    assert ends_at(said, 0i32, 65i32, 14i32)
+    close(move state, move w)
+}

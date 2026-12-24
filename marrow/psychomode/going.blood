@@ -25,6 +25,7 @@ const OURS: u32 = 0x17Fu32
 const STALE: i32 = 10i32
 /// How often a walk begins again because the character was moved, before it gives up.
 const MOST_MOVES: i32 = 5i32
+const NOWHERE: str = "there is no place from which it can be seen and reached"
 
 /// What one call of `goTo` asked for.
 pub struct Trip {
@@ -39,22 +40,42 @@ pub struct Trip {
     pub exact: bool = false
     pub sprint: bool = true
     pub seconds: f64 = 600.0
+    /// Ends where the hand can get at one of the blocks. A column and an entity have none.
+    pub touch: bool = false
+    spots: Option<Spots> = .None
+    /// No cell there is from which one of the blocks can be got at.
+    nowhere: bool = false
     /// The block the entity was in when the way to it was last planned, and the age of the job then.
     aimed: pm_nav.Pos = pm_nav.Pos { x: 0i32, y: 0i32, z: 0i32 }
     planned_at: u64 = 0u64
     moves: i32 = 0i32
 }
 
-/// Where a search is to end: a column, or near some blocks.
+fn by_hand(t: Trip) -> bool { t.touch && !t.column && t.entity is .None }
+
+/// Where a search is to end: a column, near some blocks, or a cell from which one can be got at.
 struct Target {
     flat: bool,
+    touch: bool,
+    spots: Map<u64, bool>,
+    /// The blocks to get at, and those of them that no chunk is loaded for.
+    hand: Vec<pm_nav.Pos>,
+    far: Vec<pm_nav.Pos>,
     near: pm_walk.Near<pm_walk.LevelTerrain<Cache>>,
     column: pm_walk.Column<pm_walk.LevelTerrain<Cache>>,
 }
 
 impl pm_nav.Goal<pm_walk.LevelTerrain<Cache>> for Target {
     fn reached(mut g: Target, mut world: pm_walk.LevelTerrain<Cache>, x: i32, y: i32, z: i32) -> bool {
-        if g.flat {
+        if g.touch {
+            if g.spots.lookup(pm_nav.block_key(x, y, z)) is .Some(_) { return true }
+            // As near as four blocks it is loaded, and the walk looks again from there.
+            for i in 0u64..g.far.len() {
+                let p = g.far[i]
+                if (x - p.x).abs() <= 4i32 && (y - p.y).abs() <= 4i32 && (z - p.z).abs() <= 4i32 { return true }
+            }
+            false
+        } else if g.flat {
             pm_nav.Goal.reached(mut g.column, mut world, x, y, z)
         } else {
             pm_nav.Goal.reached(mut g.near, mut world, x, y, z)
@@ -62,7 +83,9 @@ impl pm_nav.Goal<pm_walk.LevelTerrain<Cache>> for Target {
     }
 
     fn distance(mut g: Target, x: i32, y: i32, z: i32) -> f64 {
-        if g.flat {
+        if g.touch {
+            short_of_reach(x, y, z, g.hand.view_of(), pm_walk.Slope.walk())
+        } else if g.flat {
             pm_nav.Goal.distance(mut g.column, x, y, z)
         } else {
             pm_nav.Goal.distance(mut g.near, x, y, z)
@@ -75,6 +98,17 @@ impl pm_nav.Goal<pm_walk.LevelTerrain<Cache>> for Target {
 fn goal_of(t: Trip, mut world: pm_walk.LevelTerrain<Cache>) -> Target needs { marrow.WorldRead } {
     let targets: Vec<pm_nav.Pos> = Vec.new<pm_nav.Pos>()
     let reach: f64 = std.f64.max(0.0, t.within)
+    let spots = Map.new<u64, bool>()
+    let hand: Vec<pm_nav.Pos> = Vec.new<pm_nav.Pos>()
+    let far: Vec<pm_nav.Pos> = Vec.new<pm_nav.Pos>()
+    if by_hand(t) && t.spots is .Some(found) {
+        for i in 0u64..found.cells.len() {
+            let c = found.cells[i]
+            spots.insert(pm_nav.block_key(c.x, c.y, c.z), true)
+        }
+        for i in 0u64..found.far.len() { far.push(found.far[i]) }
+        for i in 0u64..t.targets.len() { hand.push(t.targets[i]) }
+    }
     if t.entity is .Some(_) {
         targets.push(t.aimed)
         if t.within < 0.0 { reach = 1.5 }
@@ -96,6 +130,10 @@ fn goal_of(t: Trip, mut world: pm_walk.LevelTerrain<Cache>) -> Target needs { ma
     let (x, z): (i32, i32) = if t.column { (t.targets[0u64].x, t.targets[0u64].z) } else { (0i32, 0i32) }
     Target {
         flat: t.column,
+        touch: by_hand(t),
+        spots,
+        hand,
+        far,
         near: pm_walk.Near.new<pm_walk.LevelTerrain<Cache>>(move targets, reach, pm_walk.Slope.walk()),
         column: pm_walk.Column.new<pm_walk.LevelTerrain<Cache>>(x, z, reach),
     }
@@ -238,6 +276,21 @@ fn think(mut c: Calls, i: u64, age: u64, s: pm_walk.Sense) needs { marrow.Core, 
         return
     }
     let begun = marrow.Core.monotonic_ns()
+    if by_hand(c.legs.trips[i]) {
+        if c.legs.trips[i].spots is .None { c.legs.trips[i].spots = .Some(Spots.new(s.dim)) }
+        if c.legs.trips[i].spots.take() is .Some(found) {
+            if !found.done { look_for_spots(mut found, c.legs.trips[i].targets.view_of(), s.dim, begun + SEARCH_NS) }
+            let done: bool = found.done
+            let none: bool = done && found.cells.len() == 0u64 && found.far.len() == 0u64
+            c.legs.trips[i].spots = .Some(move found)
+            if !done { return }
+            if none {
+                c.legs.trips[i].nowhere = true
+                c.legs.walker.planned(s, .None)
+                return
+            }
+        }
+    }
     let fresh = match c.legs.search {
         .Some(search) => search.ask.from.x != ask.from.x || search.ask.from.y != ask.from.y || search.ask.from.z != ask.from.z || search.ask.extend != ask.extend,
         .None => true,
@@ -296,6 +349,8 @@ fn set_off(mut c: Calls, i: u64, dim: i32) needs { marrow.Core } {
     c.legs.walker.start(pm_walk.Order { exact: c.legs.trips[i].exact, sprint: c.legs.trips[i].sprint, seconds: 1.0e12 })
     c.legs.active = c.legs.trips[i].call
     c.legs.search = .None
+    c.legs.trips[i].spots = .None
+    c.legs.trips[i].nowhere = false
     c.legs.near.blocks.clear(dim)
     c.legs.dim = dim
     c.legs.ticks = 0i32
@@ -307,7 +362,7 @@ fn walk_error(name: str, message: str) -> Option<pm_host.Value> {
 }
 
 /// What `goTo` gives when it is there.
-fn arrived(s: pm_walk.Sense) -> Option<pm_host.Value> {
+fn arrived(s: pm_walk.Sense, aim: Option<pm_nav.Pos>) -> Option<pm_host.Value> {
     let out = object()
     put(mut out, "x", num(s.x))
     put(mut out, "y", num(s.y))
@@ -315,6 +370,13 @@ fn arrived(s: pm_walk.Sense) -> Option<pm_host.Value> {
     put(mut out, "placed", pm_host.Value.List(Vec.new<pm_host.Value>()))
     put(mut out, "mined", num(0.0))
     put(mut out, "built", num(0.0))
+    if aim is .Some(p) {
+        let at = object()
+        put(mut at, "x", num(p.x.to_f64()))
+        put(mut at, "y", num(p.y.to_f64()))
+        put(mut at, "z", num(p.z.to_f64()))
+        put(mut out, "aim", record(move at))
+    }
     .Some(record(move out))
 }
 
@@ -365,7 +427,7 @@ pub fn walk_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
             let dz = a.z.to_f64() + 0.5 - s.z
             if c.legs.active == j.call && dx * dx + dy * dy + dz * dz < 2.5 * 2.5 {
                 c.legs.walker.finish(.Arrived)
-                return arrived(s)
+                return arrived(s, .None)
             }
             return walk_error("Gone", "that entity is gone")
         }
@@ -383,8 +445,17 @@ pub fn walk_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
     }
     if c.legs.walker.walking { return .None }
     match c.legs.walker.end {
-        .Arrived => arrived(s),
-        .NoPath => walk_error("NoPath", "there is no way there; digging and placing blocks on the way are not in the Marrow version yet"),
+        .Arrived => {
+            if !by_hand(c.legs.trips[i]) { return arrived(s, .None) }
+            if at_hand(s, c.legs.trips[i].targets.view_of()) is .Some(p) { return arrived(s, .Some(p)) }
+            // It came to rest off the middle, or a block has only now loaded: once more, to the middle of a cell.
+            c.legs.trips[i].moves += 1i32
+            if c.legs.trips[i].moves > MOST_MOVES { return walk_error("NoPath", NOWHERE) }
+            c.legs.trips[i].exact = true
+            c.legs.active = 0u64
+            .None
+        },
+        .NoPath => walk_error("NoPath", if c.legs.trips[i].nowhere { NOWHERE } else { "there is no way there; digging and placing blocks on the way are not in the Marrow version yet" }),
         // Something else moved the character: from there again.
         .Moved | .Screen => {
             c.legs.trips[i].moves += 1i32
