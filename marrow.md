@@ -9,7 +9,7 @@ that needs a patched Marrow, so nothing can be released yet; the official Psycho
 | Walking, with bridges and pillars | partly | `ways` 20 of 21, `edges` 20 of 22 |
 | Placing and building | partly | `storing` whole; the wall of `bundled` places nothing; no placing in passing |
 | Chests and storing | works | `storing`, `sorting`; `chests` 11 of 14: what the player opens by hand is not noted |
-| Crafting | partly | merged, not in the live tests yet; tried at a real table |
+| Crafting | partly | written and tried at a real table; not merged, not in the live tests |
 | Smelting | works | `smelting`, `furnaces` |
 | Eating, using, attacking | partly | written, only simulated tests |
 | Fights (guard) | partly | wins its fight in `bundled`; how it looks is not measured |
