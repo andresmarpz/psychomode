@@ -72,6 +72,8 @@ export class Game {
   memory: Record<string, any> = {}
   me: Pos = { x: 0.5, y: 1, z: 0.5 }
   drops: (Pos & { id: number; item: Stack })[] = []
+  /** What the server put in the inventory while a menu closed: the client hears of it with the next menu. */
+  unseen: Record<string, number> = {}
   log: string[] = []
   status = ''
   /** How many crafts fail, and with what. */
@@ -284,6 +286,8 @@ export class Game {
           if (!b) throw error('NoMenu')
           game.open = b
           game.opened++
+          for (const id in game.unseen) game.give(id, game.unseen[id])
+          game.unseen = {}
           game.visited.add(key(whole(at)))
           return true
         }),
