@@ -235,6 +235,33 @@ export function stageMod(root, src, ws, check, { testkit = false } = {}) {
 /** The pack for test games, with the stand-ins of `marrow/testkit`. It is never released, hence its own name. */
 export const TEST_MOD = 'pack-test.clot'
 
+/** The assets of a finished pack by name, read from its table (Marrow's packages/core/pack). */
+export function packAssets(pack) {
+  if (pack.toString('latin1', 0, 8) !== 'CLOTIMG1') throw new Error('that is no pack of Marrow')
+  const section = (i) => ({ from: pack.readUInt32LE(64 + i * 16) * 64, count: pack.readUInt32LE(68 + i * 16) })
+  const { from, count } = section(4), strings = section(9).from
+  const column = (before, width, i) => from + before * count + width * i
+  return new Map(Array.from({ length: count }, (_, i) => {
+    const name = strings + pack.readUInt32LE(column(8, 4, i)), length = pack.readUInt32LE(column(12, 4, i))
+    const data = strings + Number(pack.readBigUInt64LE(column(16, 8, i)))
+    return [pack.toString('utf8', name, name + length), pack.subarray(data, data + pack.readUInt32LE(column(24, 4, i)))]
+  }))
+}
+
+/**
+ * Fails unless the pack has the scripts under the names that the mod asks for. The mod's own tests give it assets under
+ * whatever names it asks for, so they pass also when Marrow keeps them under others.
+ */
+export function checkScripts(root, pack) {
+  const asked = readFileSync(join(root, 'marrow', 'psychomode', 'sources.blood'), 'utf8').match(/^const SCRIPTS: str = "([^"]*)"/m)?.[1]
+  if (asked === undefined) throw new Error('sources.blood no longer says where scripts are as `const SCRIPTS: str`')
+  const has = packAssets(pack), lines = (name) => has.get(asked + name)?.toString().split('\n').map((l) => l.trim()).filter(Boolean)
+  const bundled = lines('index.txt')
+  if (!bundled?.length) throw new Error(`the pack has no list of scripts at ${asked}index.txt: the mod would find none`)
+  const gone = [...bundled, ...lines('dev.txt') ?? []].filter((file) => !has.has(asked + file))
+  if (gone.length) throw new Error(`the pack lacks, under ${asked}: ${gone.join(', ')}`)
+}
+
 /** Tests the mod against Marrow's simulated host, unless not asked to, and fuses it into run/marrow/out. */
 export async function makeMod(p, log, { test = true, check, testkit = false } = {}) {
   const { root, at, src, out, blood } = p, ws = join(at, 'modws'), db = join(at, 'blooddb-mod')
@@ -246,6 +273,7 @@ export async function makeMod(p, log, { test = true, check, testkit = false } = 
     if (test) await run(blood.exe, ['--no-color', '--db', db, 'test', 'psychomode'], ws)
     const fuse = ['fuse', 'mods', '--compile', '--allow-host-caps', '--no-export-content', '--sdk', ws, '-o', join(out, testkit ? TEST_MOD : MOD)]
     await run(join(out, 'marrow.exe'), fuse, ws)
+    checkScripts(root, readFileSync(join(out, testkit ? TEST_MOD : MOD)))
   } finally {
     closeSync(file)
   }

@@ -9,7 +9,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { deflateRawSync } from 'node:zlib'
 import { names } from './marrow-names.mjs'
-import { HIDES, ask, logLine, pieces, stageMod, toolDir, unhidden, watchdog, watched } from './marrow.mjs'
+import { HIDES, ask, checkScripts, logLine, pieces, stageMod, toolDir, unhidden, watchdog, watched } from './marrow.mjs'
 
 /** A jar with these files, deflated as `jar` does; checksums are left out, as nothing reads them. */
 function jar(files) {
@@ -235,4 +235,35 @@ test('only the pack for test games has the testkit', () => {
   assert.ok(!existsSync(join(ws, 'mods', 'psychomode', 'dev_tests.blood')))
   stageMod(real, src, ws, undefined, { testkit: true })
   assert.match(calls(), /psychomodeDev\.command/)
+})
+
+/** A pack with these assets and nothing else, laid out as Marrow's packages/core/pack writes one. */
+function pack(files) {
+  const names = Object.keys(files), n = names.length, table = 320, strings = Math.ceil((table + 32 * n) / 64) * 64, blobs = []
+  const image = Buffer.alloc(strings)
+  image.write('CLOTIMG1')
+  image.writeUInt32LE(table / 64, 64 + 4 * 16)
+  image.writeUInt32LE(n, 68 + 4 * 16)
+  image.writeUInt32LE(strings / 64, 64 + 9 * 16)
+  let at = 0
+  const add = (text) => { const b = Buffer.from(text), here = at; blobs.push(b); at += b.length; return [here, b.length] }
+  names.forEach((name, i) => {
+    const [nameAt, nameLong] = add(name), [dataAt, dataLong] = add(files[name])
+    image.writeUInt32LE(nameAt, table + 8 * n + 4 * i)
+    image.writeUInt32LE(nameLong, table + 12 * n + 4 * i)
+    image.writeBigUInt64LE(BigInt(dataAt), table + 16 * n + 8 * i)
+    image.writeUInt32LE(dataLong, table + 24 * n + 4 * i)
+  })
+  return Buffer.concat([image, ...blobs])
+}
+
+test('a pack is refused that has no script under the name the mod asks for', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+  const at = 'assets/psychomode/scripts/'
+  const whole = { [`${at}index.txt`]: 'a.ts\r\nb.ts\n', [`${at}a.ts`]: '1', [`${at}b.ts`]: '2' }
+  checkScripts(root, pack(whole))
+  const other = Object.fromEntries(Object.entries(whole).map(([name, text]) => [name.replace('assets/psychomode/', 'psychomode:'), text]))
+  assert.throws(() => checkScripts(root, pack(other)), /no list of scripts/)
+  assert.throws(() => checkScripts(root, pack({ ...whole, [`${at}index.txt`]: 'a.ts\nc.ts\n' })), /lacks.*c\.ts/)
+  assert.throws(() => checkScripts(root, pack({ ...whole, [`${at}dev.txt`]: 'test/d.ts\n' })), /lacks.*test\/d\.ts/)
 })
