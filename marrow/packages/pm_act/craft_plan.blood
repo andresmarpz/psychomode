@@ -1,0 +1,423 @@
+// Finds the steps to make things from what there is, through as many recipes as it takes. What can't be made is traced
+// back to what it is made of, so `missing` has what to get and not only what was asked for. Knows items by their names
+// only.
+//
+// Java's act/CraftPlan.java. golden_tests.blood holds it to the same steps.
+namespace pm_act
+
+/// So many of any of these items.
+@derive(Eq)
+pub struct Need { any: Vec<str>, count: i64 }
+
+/// `at` is the block it is made at, none in the inventory; `ticks` how long a furnace takes for it; `odd` whether it is
+/// only for when its ingredients are there anyway, see `odd`.
+@derive(Eq)
+pub struct Recipe { id: str, count: i64, at: Option<str>, ticks: i64, odd: bool, needs: Vec<Need> }
+
+/// Nobody makes a tool to melt it down, or takes an ore home whole instead of what it drops.
+pub fn odd(ingredients: Vec<str>, gear: str -> bool) -> bool {
+    for id in ingredients {
+        if !(gear(id) || id.ends_with("_ore") || id == "ancient_debris") { return false }
+    }
+    true
+}
+
+/// Where the recipes for an item come from.
+pub trait Book {
+    fn recipes(mut b: Self, id: str) -> Vec<Recipe>
+}
+
+/// Making `count` of an item, out of what `uses` says.
+pub struct Step { recipe: Recipe, count: i64, uses: Map<str, i64> }
+
+/// Looking at more than this many recipes means there are too many ways; the usual one is good enough then.
+const BUDGET: i64 = 1000
+/// As deep as things made of things go.
+const DEPTH: i64 = 6
+
+struct Done { recipe: u64, count: i64, uses: Map<str, i64> }
+
+enum Attempt {
+    /// Makes so many by a recipe.
+    Make { recipe: u64, making: Vec<str> },
+    /// Gets so many of an item.
+    Get { id: str, making: Vec<str> },
+}
+
+pub struct CraftPlan<B> {
+    book: B,
+    at: Vec<str>,
+    /// Every recipe asked for so far; `known` says which are whose.
+    all: Vec<Recipe>,
+    known: Map<str, Vec<u64>>,
+    within: Set<str>,
+    looked: i64,
+    have: Map<str, i64>,
+    lacking: Map<str, i64>,
+    done: Vec<Done>,
+    /// The most of each item there could be, if nothing were used twice. Never too low.
+    bounds: Option<Map<str, i64>>,
+}
+
+/// `at` is the blocks it may use; those named first are preferred.
+pub fn CraftPlan.new<B: Book>(move book: B, move at: Vec<str>, move have: Map<str, i64>) -> CraftPlan<B> {
+    CraftPlan<B> {
+        book,
+        at,
+        all: [],
+        known: Map.new<str, Vec<u64>>(),
+        within: Set.new<str>(),
+        looked: 0,
+        have,
+        lacking: Map.new<str, i64>(),
+        done: [],
+        bounds: .None,
+    }
+}
+
+/// Adds the steps for so many of an item to those before.
+pub fn CraftPlan.make<B: Book>(mut p: CraftPlan<B>, id: str, count: i64) {
+    reach(mut p, id)
+    need(mut p, id, count, [])
+}
+
+/// In the order to do them; each item only once in a row.
+pub fn CraftPlan.steps<B: Book>(p: CraftPlan<B>) -> Vec<Step> {
+    let out: Vec<Step> = []
+    for s in p.done {
+        if out.is_empty() || out[out.len() - 1].recipe != p.all[s.recipe] {
+            out.push(Step { recipe: p.all[s.recipe].clone(), count: s.count, uses: s.uses.clone() })
+            continue
+        }
+        let last = out.len() - 1
+        s.uses.for_each { k, n => add(mut out[last].uses, k, n) }
+        out[last].count = out[last].count + s.count
+    }
+    out
+}
+
+pub fn CraftPlan.missing<B: Book>(p: CraftPlan<B>) -> Map<str, i64> { p.lacking.clone() }
+
+/// What is there when all steps are done.
+pub fn CraftPlan.left<B: Book>(p: CraftPlan<B>) -> Map<str, i64> {
+    let out = Map.new<str, i64>()
+    p.have.for_each { k, n =>
+        if n > 0 { out.insert(k.clone(), n) }
+    }
+    out
+}
+
+/// How many times a recipe was tried; the plan gives up trying at 1000.
+pub fn CraftPlan.tries<B: Book>(p: CraftPlan<B>) -> i64 { p.looked }
+
+priv fn count_of(m: Map<str, i64>, id: str) -> i64 { m.lookup(id) ?? 0 }
+
+priv fn add(mut m: Map<str, i64>, id: str, by: i64) {
+    let sum = count_of(m, id) + by
+    m.insert(id.clone(), sum)
+}
+
+/// The recipes for an item that may be used, the preferred block first and then the simpler.
+priv fn recipes<B: Book>(mut p: CraftPlan<B>, id: str) -> Vec<u64> {
+    if p.known.lookup(id) is .Some(found) { return found }
+    let found: Vec<u64> = []
+    let ranks: Vec<(i64, u64)> = []
+    for r in p.book.recipes(id) {
+        if r.needs.is_empty() { continue }
+        let rank = if r.at is .Some(at) {
+            let i = index_of(p.at, at)
+            if i < 0 { continue }
+            i
+        } else {
+            -1
+        }
+        // Keeps the book's order among equals.
+        let needs = r.needs.len()
+        let here = 0u64
+        while here < ranks.len() && (ranks[here].0 < rank || ranks[here].0 == rank && ranks[here].1 <= needs) { here = here + 1 }
+        let _ = try ranks.insert(here, (rank, needs))
+        let _ = try found.insert(here, p.all.len())
+        p.all.push(r.clone())
+    }
+    p.known.insert(id.clone(), found.clone())
+    found
+}
+
+priv fn index_of(all: Vec<str>, one: str) -> i64 {
+    for i in 0..all.len() { if all[i] == one { return i.to_i64() } }
+    -1
+}
+
+/// Finds all that can be made of what is there, not looking at how much.
+priv fn reach<B: Book>(mut p: CraftPlan<B>, target: str) {
+    let seen: Set<str> = Set.new<str>()
+    let _ = seen.insert(target.clone())
+    let queue: Vec<str> = [target.clone()]
+    let i = 0u64
+    while i < queue.len() {
+        let id = queue[i].clone()
+        for r in recipes(mut p, id) {
+            for n in p.all[r].needs {
+                for o in n.any { if seen.insert(o.clone()) { queue.push(o.clone()) } }
+            }
+        }
+        i = i + 1
+    }
+    for id in queue {
+        if count_of(p.have, id) > 0 { let _ = p.within.insert(id.clone()) }
+    }
+    let more = true
+    while more {
+        more = false
+        for id in queue {
+            if p.within.contains(id) { continue }
+            for r in recipes(mut p, id) {
+                if can(p, r) {
+                    let _ = p.within.insert(id.clone())
+                    more = true
+                    break
+                }
+            }
+        }
+    }
+}
+
+/// Whether there is something of every need of a recipe that can be had at all.
+priv fn can<B: Book>(p: CraftPlan<B>, r: u64) -> bool {
+    for n in p.all[r].needs {
+        let any = false
+        for o in n.any {
+            if p.within.contains(o) {
+                any = true
+                break
+            }
+        }
+        if !any { return false }
+    }
+    true
+}
+
+priv fn need<B: Book>(mut p: CraftPlan<B>, id: str, count: i64, making: Vec<str>) {
+    let there = std.num.min(count, count_of(p.have, id))
+    if there > 0 { change(mut p, id, -there) }
+    let left = count - there
+    if left == 0 { return }
+    let now = making.clone()
+    now.push(id.clone())
+    if p.within.contains(id) {
+        for r in recipes(mut p, id) {
+            if left == 0 { return }
+            if can(p, r) {
+                let bound = sets_of(mut p, r) * p.all[r].count
+                left = left - most(mut p, left, bound, .Make { recipe: r, making: now.clone() })
+            }
+        }
+        if left == 0 { return }
+    }
+    if usual(mut p, id, now) is .Some(r) {
+        apply(mut p, r, left, now)
+    } else {
+        add(mut p.lacking, id, left)
+    }
+}
+
+/// Makes sure that `bounds` holds what the things there are now give.
+priv fn find_bounds<B: Book>(mut p: CraftPlan<B>) {
+    if p.bounds.is_some() { return }
+    let ids: Vec<str> = []
+    p.within.for_each { id => ids.push(id.clone()) }
+    let so_far = Map.new<str, i64>()
+    for id in ids { so_far.insert(id.clone(), count_of(p.have, id)) }
+    for _ in 0i64..DEPTH {
+        let next = so_far.clone()
+        let same = true
+        for id in ids {
+            let sum = count_of(p.have, id)
+            for r in recipes(mut p, id) { sum = sum + sets(p.all[r], so_far) * p.all[r].count }
+            let capped = std.num.min(sum, 1_000_000)
+            if count_of(so_far, id) != capped { same = false }
+            next.insert(id.clone(), capped)
+        }
+        if same { break }
+        so_far = next
+    }
+    p.bounds = .Some(so_far)
+}
+
+priv fn bound_of<B: Book>(mut p: CraftPlan<B>, id: str) -> i64 {
+    find_bounds(mut p)
+    if p.bounds is .Some(b) { count_of(b, id) } else { 0 }
+}
+
+/// How often a recipe could be used at most.
+priv fn sets_of<B: Book>(mut p: CraftPlan<B>, r: u64) -> i64 {
+    find_bounds(mut p)
+    if p.bounds is .Some(b) { std.num.min(sets(p.all[r], b), 1_000_000) } else { 0 }
+}
+
+priv fn sets(r: Recipe, there: Map<str, i64>) -> i64 {
+    // Java's Integer.MAX_VALUE.
+    let out = 2_147_483_647i64
+    for n in r.needs {
+        let sum = 0i64
+        for o in n.any { sum = sum + count_of(there, o) }
+        out = std.num.min(out, sum / n.count)
+    }
+    out
+}
+
+/// Does as many as go without anything missing, and returns how many those are; `bound` are surely enough to try.
+priv fn most<B: Book>(mut p: CraftPlan<B>, wanted: i64, bound: i64, attempt: Attempt) -> i64 {
+    let count = std.num.min(wanted, bound)
+    if count <= 0 { return 0 }
+    if goes(mut p, count, attempt) { return count }
+    let low = 0i64
+    let high = count
+    while high - low > 1 && p.looked < BUDGET {
+        let middle = (low + high) / 2
+        let had = p.have.clone()
+        let did = p.done.len()
+        if goes(mut p, middle, attempt) {
+            low = middle
+            p.have = had
+            p.done.truncate(did)
+            p.bounds = .None
+        } else {
+            high = middle
+        }
+    }
+    if low > 0 && goes(mut p, low, attempt) { low } else { 0 }
+}
+
+priv fn goes<B: Book>(mut p: CraftPlan<B>, count: i64, attempt: Attempt) -> bool {
+    if p.looked >= BUDGET { return false }
+    let had = p.have.clone()
+    let lacked = std.mem.replace(mut p.lacking, Map.new<str, i64>())
+    let did = p.done.len()
+    let bound = p.bounds.clone()
+    match attempt {
+        .Make { recipe, making } => apply(mut p, recipe, count, making),
+        .Get { id, making } => need(mut p, id, count, making),
+    }
+    let good = p.lacking.len() == 0
+    p.lacking = lacked
+    if good { return true }
+    p.have = had
+    p.done.truncate(did)
+    p.bounds = bound
+    false
+}
+
+/// Makes at least so many by a recipe.
+priv fn apply<B: Book>(mut p: CraftPlan<B>, r: u64, count: i64, making: Vec<str>) {
+    p.looked = p.looked + 1
+    let each = p.all[r].count
+    let times = (count + each - 1) / each
+    let uses = Map.new<str, i64>()
+    for n in p.all[r].needs.clone() {
+        let left = n.count * times
+        for o in n.any {
+            let there = std.num.min(left, count_of(p.have, o))
+            if there <= 0 { continue }
+            change(mut p, o, -there)
+            add(mut uses, o, there)
+            left = left - there
+        }
+        let usual_one: Option<u64> = .None
+        for i in 0..n.any.len() {
+            if making.contains(n.any[i]) { continue }
+            if usual_one.is_none() { usual_one = .Some(i) }
+            if left == 0 || !p.within.contains(n.any[i]) { continue }
+            let bound = bound_of(mut p, n.any[i])
+            let made = most(mut p, left, bound, .Get { id: n.any[i].clone(), making: making.clone() })
+            if made > 0 { add(mut uses, n.any[i], made) }
+            left = left - made
+        }
+        if left == 0 { continue }
+        let one = n.any[usual_one ?? 0].clone()
+        add(mut uses, one, left)
+        if making.contains(one) {
+            add(mut p.lacking, one, left)
+        } else {
+            need(mut p, one, left, making)
+        }
+    }
+    p.done.push(Done { recipe: r, count: times * each, uses })
+    let id = p.all[r].id.clone()
+    change(mut p, id, times * each - count)
+}
+
+priv fn change<B: Book>(mut p: CraftPlan<B>, id: str, by: i64) {
+    if by == 0 { return }
+    add(mut p.have, id, by)
+    p.bounds = .None
+}
+
+/// How an item is normally made; none when it is found, or only comes out of a block it was packed into.
+priv fn usual<B: Book>(mut p: CraftPlan<B>, id: str, making: Vec<str>) -> Option<u64> {
+    if plain(mut p, id, making) is .Some(r) { return .Some(r) }
+    // Nine ingots are a block. A block is nine ingots only when there is another way to the ingots in it.
+    for r in recipes(mut p, id) {
+        if !p.all[r].odd && p.all[r].needs[0].count > p.all[r].count && is_open(p.all[r], making) { return .Some(r) }
+    }
+    for r in recipes(mut p, id) {
+        if p.all[r].odd || !is_open(p.all[r], making) { continue }
+        let every = true
+        for n in p.all[r].needs.clone() {
+            for o in n.any {
+                if plain(mut p, o, making).is_none() {
+                    every = false
+                    break
+                }
+            }
+            if !every { break }
+        }
+        if every { return .Some(r) }
+    }
+    .None
+}
+
+/// A recipe with nothing in it that is made of the item itself.
+priv fn plain<B: Book>(mut p: CraftPlan<B>, id: str, making: Vec<str>) -> Option<u64> {
+    for r in recipes(mut p, id) {
+        if p.all[r].odd { continue }
+        let every = true
+        for n in p.all[r].needs.clone() {
+            let any = false
+            for o in n.any {
+                if !making.contains(o) && !goes_back(mut p, o, id) {
+                    any = true
+                    break
+                }
+            }
+            if !any {
+                every = false
+                break
+            }
+        }
+        if every { return .Some(r) }
+    }
+    .None
+}
+
+/// Whether an item has a recipe with another item in it.
+priv fn goes_back<B: Book>(mut p: CraftPlan<B>, o: str, id: str) -> bool {
+    for back in recipes(mut p, o) {
+        for n in p.all[back].needs { if n.any.contains(id) { return true } }
+    }
+    false
+}
+
+priv fn is_open(r: Recipe, making: Vec<str>) -> bool {
+    for n in r.needs {
+        let any = false
+        for o in n.any {
+            if !making.contains(o) {
+                any = true
+                break
+            }
+        }
+        if !any { return false }
+    }
+    true
+}

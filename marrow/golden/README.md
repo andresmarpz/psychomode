@@ -11,3 +11,10 @@ javac -d $out -cp $fastutil src/main/java/dev/psychomode/nav/Terrain.java src/ma
 java -cp "$out;$fastutil" PlannerGolden marrow/golden/planner.txt
 java -cp "$out;$fastutil" PlannerBench
 ```
+
+For `pm_act`, which needs nothing but the JDK:
+
+```powershell
+javac -d $out src/main/java/dev/psychomode/act/Wrist.java src/main/java/dev/psychomode/act/CraftPlan.java marrow/golden/ActGolden.java
+java -cp $out ActGolden marrow/golden
+```n

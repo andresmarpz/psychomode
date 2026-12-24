@@ -1,0 +1,160 @@
+// The port against the Java originals: marrow/golden/ActGolden.java ran act/Wrist.java and act/CraftPlan.java on seeded
+// inputs and wrote them with what came of it.
+namespace pm_act
+
+fn golden(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text("golden/${name}") ?? std.sys.Fs.read_text("../../golden/${name}")?
+}
+
+/// Reads the words of a line one after another.
+struct Words { words: Vec<str>, at: u64 = 0 }
+
+fn word(mut w: Words) -> str {
+    let out = w.words[w.at].clone()
+    w.at = w.at + 1
+    out
+}
+
+fn number(mut w: Words) -> i64 fails { std.Malformed, std.Overflow } { std.num.parse_i64(word(mut w))? }
+
+fn bits(mut w: Words) -> u64 fails { std.Malformed, std.Overflow } { std.num.parse_u64(word(mut w))? }
+
+fn float(mut w: Words) -> f64 fails { std.Malformed, std.Overflow } { std.f64.from_bits(bits(mut w)?) }
+
+/// Whether the next three words are the bits of how far it moved and how fast it then is.
+fn moved_as(mut w: Words, moved: Turn, wrist: Wrist) -> bool fails { std.Malformed, std.Overflow } {
+    let across = bits(mut w)?
+    let down = bits(mut w)?
+    let speed = bits(mut w)?
+    moved.across.to_bits() == across && moved.down.to_bits() == down && wrist.speed().to_bits() == speed
+}
+
+fn split(line: str) -> Words { Words { words: line.split(" ").map { s => s.clone() } } }
+
+test "the wrist moves to the same bits as the Java original" {
+    provide { std.sys.Host } {
+        let text = golden("wrist.txt")?
+        let wrists = 0u64
+        let moves = 0u64
+        let wrong = 0u64
+        for line in text.lines() {
+            if line.is_empty() { continue }
+            wrists = wrists + 1
+            let w = split(line)
+            let wrist = Wrist.new()
+            while w.at < w.words.len() {
+                let what = word(mut w)
+                moves = moves + 1
+                if what == "s" {
+                    wrist.stop()
+                } else if what == "r" {
+                    let dt = float(mut w)?
+                    let camera = float(mut w)?
+                    let moved = wrist.rest(dt, camera)
+                    if !moved_as(mut w, moved, wrist)? { wrong = wrong + 1 }
+                } else {
+                    let dx = float(mut w)?
+                    let dy = float(mut w)?
+                    let dt = float(mut w)?
+                    let camera = float(mut w)?
+                    let moved = wrist.towards(dx, dy, dt, camera)
+                    if !moved_as(mut w, moved, wrist)? { wrong = wrong + 1 }
+                }
+            }
+        }
+        std.sys.Stdio.eprintln("wrist golden: ${wrists} wrists, ${moves} moves, ${wrong} differ")
+        assert wrists == 120
+        assert moves == 2880
+        assert wrong == 0
+    }
+}
+
+fn pairs(mut w: Words) -> Map<str, i64> fails { std.Malformed, std.Overflow } {
+    let out = Map.new<str, i64>()
+    for _ in 0i64..number(mut w)? {
+        let key = word(mut w)
+        out.insert(key, number(mut w)?)
+    }
+    out
+}
+
+fn pairs_into(mut out: str, m: Map<str, i64>) {
+    out.push(" ${m.len()}")
+    m.for_each { k, v => out.push(" $k $v") }
+}
+
+/// Without order, as Java's HashMap has none: by name.
+fn sorted_into(mut out: str, m: Map<str, i64>) {
+    let keys: Vec<str> = []
+    m.for_each { k, _ => keys.push(k.clone()) }
+    keys.sort()
+    out.push(" ${keys.len()}")
+    for k in keys { out.push(" $k ${count_of(m, k)}") }
+}
+
+/// One line of the golden file again, with what the port makes of its input.
+fn replay(line: str) -> str fails { std.Malformed, std.Overflow } {
+    let w = split(line)
+    let at: Vec<str> = []
+    for _ in 0i64..number(mut w)? { at.push(word(mut w)) }
+    let book: Vec<Recipe> = []
+    for _ in 0i64..number(mut w)? {
+        let id = word(mut w)
+        let count = number(mut w)?
+        let block = word(mut w)
+        let made_at: Option<str> = if block == "-" { .None } else { .Some(move block) }
+        let ticks = number(mut w)?
+        let is_odd = number(mut w)? == 1
+        let needs: Vec<Need> = []
+        for _ in 0i64..number(mut w)? {
+            let times = number(mut w)?
+            let any: Vec<str> = []
+            for _ in 0i64..number(mut w)? { any.push(word(mut w)) }
+            needs.push(Need { any, count: times })
+        }
+        book.push(Recipe { id, count, at: made_at, ticks, odd: is_odd, needs })
+    }
+    let have = pairs(mut w)?
+    let plan = CraftPlan.new(Shelf { all: book.clone() }, move at, move have)
+    for _ in 0i64..number(mut w)? {
+        let id = word(mut w)
+        plan.make(id, number(mut w)?)
+    }
+
+    let out = ""
+    for i in 0..w.at {
+        if i > 0 { out.push(" ") }
+        out.push(w.words[i])
+    }
+    let steps = plan.steps()
+    out.push(" = ${plan.tries()} ${steps.len()}")
+    for s in steps {
+        let index = 0u64
+        while book[index] != s.recipe { index = index + 1 }
+        out.push(" $index ${s.count}")
+        pairs_into(mut out, s.uses)
+    }
+    pairs_into(mut out, plan.missing())
+    sorted_into(mut out, plan.left())
+    out
+}
+
+test "craft plans are those of the Java original" {
+    provide { std.sys.Host } {
+        let text = golden("craft.txt")?
+        let cases = 0u64
+        let wrong = 0u64
+        for line in text.lines() {
+            if line.is_empty() { continue }
+            cases = cases + 1
+            let got = replay(line)?
+            if got != line {
+                wrong = wrong + 1
+                if wrong <= 2 { std.sys.Stdio.eprintln("case ${cases}\nwant ${line}\ngot  ${got}") }
+            }
+        }
+        std.sys.Stdio.eprintln("craft golden: ${cases} plans, ${wrong} differ")
+        assert cases == 500
+        assert wrong == 0
+    }
+}

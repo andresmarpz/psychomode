@@ -2,4 +2,6 @@ Package {
     name: "pm_act"
     version: "0.1.0"
     caps: []
+    // Only the tests read files: the golden answers of the Java originals.
+    test_caps: [.Fs, .Stdio]
 }

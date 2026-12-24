@@ -1,0 +1,90 @@
+// src/test/java/dev/psychomode/WristTest.java: the view moves as a hand would move it, at any frame rate.
+namespace pm_act
+
+/// Turns by an angle and notes the highest speed, the highest change of it within a 60th of a second, and the time.
+@derive(Copy)
+struct Turned { fastest: f64, jump: f64, seconds: f64, past: f64 }
+
+fn turn(degrees: f64, fps: i32) -> Turned {
+    let w = Wrist.new()
+    let at = 0.0
+    let fastest = 0.0
+    let jump = 0.0
+    let past = 0.0
+    let before = 0.0
+    let seconds: f64 = -1.0
+    let rate = fps.to_f64()
+    for i in 0i32..fps * 2i32 {
+        let moved = w.towards(degrees - at, 0.0, 1.0 / rate, USUAL).across
+        let speed = moved * rate
+        at = at + moved
+        fastest = std.f64.max(fastest, speed.abs())
+        jump = std.f64.max(jump, (speed - before).abs() * rate / 60.0)
+        before = speed
+        past = std.f64.max(past, at - degrees)
+        if seconds < 0.0 && (degrees - at).abs() < 0.5 { seconds = (i.to_f64() + 1.0) / rate }
+    }
+    assert (at - degrees).abs() <= 0.01
+    Turned { fastest, jump, seconds, past }
+}
+
+test "a wide turn neither whips nor takes long" {
+    let turns: Vec<f64> = [5.0, 20.0, 45.0, 90.0, 180.0]
+    for degrees in turns {
+        let t = turn(degrees, 60i32)
+        assert t.fastest <= 721.0
+        assert t.jump <= 140.0
+        assert t.past < 0.3
+        assert t.seconds < 0.45
+    }
+}
+
+test "a wider turn takes longer" {
+    assert turn(10.0, 60i32).seconds < turn(60.0, 60i32).seconds
+    assert turn(60.0, 60i32).seconds < turn(180.0, 60i32).seconds
+}
+
+test "it moves the same at any frame rate" {
+    let rates: Vec<i32> = [30i32, 144i32, 240i32]
+    for fps in rates {
+        assert (turn(90.0, 60i32).seconds - turn(90.0, fps).seconds).abs() <= 0.035
+        assert (turn(90.0, 60i32).fastest - turn(90.0, fps).fastest).abs() <= 40.0
+    }
+}
+
+test "a new aim goes on from the speed it has" {
+    let w = Wrist.new()
+    let before = 0.0
+    for _ in 0i32..6i32 { before = w.towards(90.0, 0.0, 1.0 / 60.0, USUAL).across * 60.0 }
+    // Now it is to go back.
+    let after = w.towards(-90.0, 0.0, 1.0 / 60.0, USUAL).across * 60.0
+    assert before > 300.0 && after > 0.0 && before - after <= 140.0
+}
+
+test "with nothing to turn to it comes to rest" {
+    let w = Wrist.new()
+    let speed = 0.0
+    let most = 0.0
+    let far = 0.0
+    for _ in 0i32..6i32 { speed = w.towards(120.0, 0.0, 1.0 / 60.0, USUAL).across * 60.0 }
+    for _ in 0i32..30i32 {
+        let moved = w.rest(1.0 / 60.0, USUAL).across
+        far = far + moved
+        most = std.f64.max(most, speed - moved * 60.0)
+        speed = moved * 60.0
+    }
+    assert w.speed() == 0.0
+    assert most <= 140.0 && far > 1.0 && far < 60.0
+}
+
+test "it goes straight there" {
+    let w = Wrist.new()
+    let x = 0.0
+    let y = 0.0
+    for _ in 0i32..60i32 {
+        let moved = w.towards(80.0 - x, 20.0 - y, 1.0 / 60.0, USUAL)
+        x = x + moved.across
+        y = y + moved.down
+        assert (x / 4.0 - y).abs() <= 0.01
+    }
+}

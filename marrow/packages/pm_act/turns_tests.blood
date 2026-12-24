@@ -1,0 +1,298 @@
+// Who holds the character: scripts take it, act, free it, stop, and interrupt one another, in any order. The properties
+// of dev/tear/turns.tear.ts, and the stand-in of src/test/java/dev/psychomode/TearHost.java.
+namespace pm_act
+
+/// splitmix64, so that a run that fails is the same the next time.
+@overflow(wrap)
+fn below(mut state: u64, n: u64) -> u64 {
+    state = state + 0x9E37_79B9_7F4A_7C15
+    let x = state
+    x = (x ^ (x >> 30)) * 0xBF58_476D_1CE4_E5B9
+    x = (x ^ (x >> 27)) * 0x94D0_49BB_1331_11EB
+    x = x ^ (x >> 31)
+    x % n
+}
+
+/// Script 4 is called by script 1, so they have the character together.
+fn root_of(run: u64) -> u64 { if run == 4 { 1 } else { run } }
+
+/// What the body was asked and told.
+struct Fake {
+    still: Set<u64>,
+    /// Calls answered, and whether with "ok" or because a newer action replaced them.
+    resolved: Vec<(u64, bool)>,
+    log: Vec<str>,
+}
+
+fn fake() -> Fake { Fake { still: Set.new<u64>(), resolved: [], log: [] } }
+
+impl Body for Fake {
+    fn root(mut b: Fake, run: u64) -> u64 { root_of(run) }
+
+    fn still(mut b: Fake, root: u64, stands: bool) {
+        b.log.push("still $root $stands")
+        if stands {
+            let _ = b.still.insert(root)
+        } else {
+            let _ = b.still.remove(root)
+        }
+    }
+
+    fn taken(mut b: Fake, call: u64) { b.resolved.push((call, true)) }
+
+    fn replaced(mut b: Fake, call: u64) {
+        b.log.push("replaced $call")
+        b.resolved.push((call, false))
+    }
+
+    fn begun(mut b: Fake, action: Action) { b.log.push("begun ${action.call}") }
+
+    fn ended(mut b: Fake, action: Action) { b.log.push("ended ${action.call}") }
+
+    fn let_go(mut b: Fake) { b.log.push("let go") }
+}
+
+fn action(run: u64, call: u64, uses: u32) -> Action { Action { run, call, uses } }
+
+test "a higher priority interrupts, and the other comes back" {
+    let t = Turns.new()
+    let b = fake()
+    assert t.take(mut b, 1, 0i32, 1)
+    t.start(mut b, action(1, 2, 1u32))
+    assert !t.take(mut b, 2, 0i32, 3)
+    assert t.take(mut b, 3, 1i32, 4)
+    assert t.holder() == Option.Some(3u64)
+    assert b.still.contains(1)
+    t.free(mut b, 3)
+    assert t.holder() == Option.Some(1u64)
+    assert !b.still.contains(1)
+    assert t.runs(2)
+}
+
+test "an action for the same part replaces the older one, in this order" {
+    let t = Turns.new()
+    let b = fake()
+    t.start(mut b, action(1, 1, 3u32))
+    t.start(mut b, action(4, 2, 2u32))
+    let want: Vec<str> = ["begun 1", "ended 1", "replaced 1", "begun 2"]
+    assert b.log == want
+    assert !t.end(mut b, 1)
+    assert t.end(mut b, 2)
+    t.settle(mut b)
+    assert t.holder().is_none()
+}
+
+test "who waits for the character gets it with the most important one first" {
+    let t = Turns.new()
+    let b = fake()
+    assert t.take(mut b, 1, 2i32, 1)
+    assert !t.take(mut b, 2, 0i32, 2)
+    assert !t.take(mut b, 3, 1i32, 3)
+    t.start(mut b, action(2, 4, 1u32))
+    t.free(mut b, 1)
+    assert t.holder() == Option.Some(3u64)
+    t.forget(mut b, 3)
+    assert t.holder() == Option.Some(2u64)
+    assert t.runs(4)
+}
+
+test "a call that is cancelled is never answered" {
+    let t = Turns.new()
+    let b = fake()
+    assert t.take(mut b, 1, 0i32, 1)
+    assert !t.take(mut b, 2, 0i32, 2)
+    t.start(mut b, action(2, 3, 1u32))
+    t.cancel(mut b, 2)
+    t.cancel(mut b, 3)
+    t.free(mut b, 1)
+    assert t.holder().is_none()
+    assert b.resolved.is_empty()
+}
+
+@derive(Copy)
+enum Op {
+    Take { run: u64, priority: i32 },
+    Act { run: u64, uses: u32 },
+    Free { run: u64 },
+    Stop { run: u64 },
+    Done { call: u64 },
+    Cancel { call: u64 },
+}
+
+/// What the scripts think: who waits for which call, and how often and how urgently each has taken it.
+struct Model {
+    calls: u64 = 0,
+    open_calls: Vec<u64>,
+    open_runs: Vec<u64>,
+    /// -1 for an action.
+    open_priorities: Vec<i32>,
+    taken: Vec<Vec<i32>>,
+    stopped: Vec<bool>,
+}
+
+fn model() -> Model {
+    let taken: Vec<Vec<i32>> = []
+    for _ in 0i32..5i32 { taken.push([]) }
+    Model { open_calls: [], open_runs: [], open_priorities: [], taken, stopped: [false, false, false, false, false] }
+}
+
+fn close(mut m: Model, at: u64) {
+    let _ = try m.open_calls.remove(at)
+    let _ = try m.open_runs.remove(at)
+    let _ = try m.open_priorities.remove(at)
+}
+
+fn weigh(mut out: Vec<Op>, op: Op, times: u64) {
+    for _ in 0..times { out.push(op) }
+}
+
+fn choices(t: Turns, b: Fake, m: Model) -> Vec<Op> {
+    let out: Vec<Op> = []
+    let priorities: Vec<i32> = [0i32, 1i32, 2i32]
+    let parts: Vec<u32> = [1u32, 2u32, 3u32]
+    for run in 1u64..=4 {
+        if m.stopped[run] || m.stopped[root_of(run)] { continue }
+        // The player may stop a script at any time; one that stands still does nothing itself.
+        out.push(.Stop { run })
+        if b.still.contains(root_of(run)) { continue }
+        for priority in priorities { weigh(mut out, .Take { run, priority }, 2) }
+        for uses in parts { weigh(mut out, .Act { run, uses }, 2) }
+        if !m.taken[run].is_empty() { weigh(mut out, .Free { run }, 6) }
+        for i in 0..m.open_calls.len() {
+            if m.open_runs[i] == run { out.push(.Cancel { call: m.open_calls[i] }) }
+        }
+    }
+    for a in t.actions() { weigh(mut out, .Done { call: a.call }, 4) }
+    out
+}
+
+/// One thing that a script or the game does, then the game's next tick. Gives what was wrong, or an empty text.
+fn step(mut t: Turns, mut b: Fake, mut m: Model, op: Op) -> str {
+    b.resolved.clear()
+    match op {
+        .Take { run, priority } => {
+            m.calls = m.calls + 1
+            m.open_calls.push(m.calls)
+            m.open_runs.push(run)
+            m.open_priorities.push(priority)
+            if t.take(mut b, run, priority, m.calls) { b.resolved.push((m.calls, true)) }
+        },
+        .Act { run, uses } => {
+            m.calls = m.calls + 1
+            m.open_calls.push(m.calls)
+            m.open_runs.push(run)
+            m.open_priorities.push(-1i32)
+            t.start(mut b, action(run, m.calls, uses))
+        },
+        .Free { run } => {
+            let _ = try m.taken[run].pop()
+            t.free(mut b, run)
+        },
+        .Done { call } => {
+            if t.end(mut b, call) { b.resolved.push((call, true)) }
+        },
+        .Cancel { call } => {
+            for i in 0..m.open_calls.len() {
+                if m.open_calls[i] != call { continue }
+                close(mut m, i)
+                break
+            }
+            t.cancel(mut b, call)
+        },
+        .Stop { run } => {
+            // A script that ends takes along those it called, the called ones first.
+            let ends: Vec<u64> = []
+            let r = 4u64
+            while r >= 1 {
+                if r == run || root_of(r) == run && !m.stopped[r] { ends.push(r) }
+                r = r - 1
+            }
+            for gone in ends {
+                m.stopped[gone] = true
+                m.taken[gone].clear()
+                let i = 0u64
+                while i < m.open_calls.len() {
+                    if m.open_runs[i] == gone { close(mut m, i) } else { i = i + 1 }
+                }
+            }
+            for gone in ends {
+                t.forget(mut b, gone)
+                let _ = b.still.remove(gone)
+                t.settle(mut b)
+            }
+        },
+    }
+    t.settle(mut b)
+    for answer in b.resolved {
+        let found = false
+        for i in 0..m.open_calls.len() {
+            if m.open_calls[i] != answer.0 { continue }
+            if m.open_priorities[i] >= 0i32 && answer.1 { m.taken[m.open_runs[i]].push(m.open_priorities[i]) }
+            close(mut m, i)
+            found = true
+            break
+        }
+        if !found { return "answered once: a call was answered though nobody waits for it" }
+    }
+    check(t, b, m)
+}
+
+fn check(t: Turns, b: Fake, m: Model) -> str {
+    // 0 is nobody.
+    let holder = if t.holder() is .Some(h) { h } else { 0 }
+    let running = t.actions()
+    for i in 0..running.len() {
+        if root_of(running[i].run) != holder { return "only the holder acts" }
+        for k in 0..running.len() {
+            if i != k && running[i].uses & running[k].uses != 0 { return "one action for a part" }
+        }
+    }
+    if b.still.contains(holder) { return "the holder moves" }
+    let priority = 0i32
+    let takes = false
+    for run in 1u64..=4 {
+        if m.taken[run].is_empty() { continue }
+        let root = root_of(run)
+        if root != holder && !b.still.contains(root) { return "taken is held" }
+        if root == holder {
+            takes = true
+            for p in m.taken[run] { priority = std.num.max(priority, p) }
+        }
+    }
+    for p in m.open_priorities { if p > priority { return "the most important has it" } }
+    if holder == 0 && (b.still.len() > 0 || !m.open_calls.is_empty()) { return "nobody waits for nothing" }
+    if holder != 0 && running.is_empty() && !takes { return "nobody holds it for nothing" }
+    for i in 0..m.open_calls.len() {
+        let runs = false
+        for a in running { if a.call == m.open_calls[i] { runs = true } }
+        if !runs && root_of(m.open_runs[i]) == holder { return "the holder waits for nobody" }
+    }
+    ""
+}
+
+test "who holds the character, whatever the scripts do" {
+    let state = 1u64
+    let interrupted = 0u64
+    let replaced = 0u64
+    for run in 0u64..20_000 {
+        let t = Turns.new()
+        let b = fake()
+        let m = model()
+        for at in 0i32..14i32 {
+            let can = choices(t, b, m)
+            if can.is_empty() { break }
+            let op = can[below(mut state, can.len())]
+            let trouble = step(mut t, mut b, mut m, op)
+            if !trouble.is_empty() {
+                provide { std.sys.Host } { std.sys.Stdio.eprintln("run ${run}, step ${at}: ${trouble}") }
+                assert trouble.is_empty()
+            }
+            if b.still.len() > 0 { interrupted = interrupted + 1 }
+            for answer in b.resolved { if !answer.1 { replaced = replaced + 1 } }
+        }
+    }
+    provide { std.sys.Host } { std.sys.Stdio.eprintln("turns: ${interrupted} steps with one interrupted, ${replaced} actions replaced") }
+    // Or the properties would say nothing about it.
+    assert interrupted > 10_000
+    assert replaced > 1000
+}

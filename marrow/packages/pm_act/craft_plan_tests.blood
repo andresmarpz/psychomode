@@ -1,0 +1,154 @@
+// src/test/java/dev/psychomode/CraftPlanTest.java
+namespace pm_act
+
+/// The recipes of a test, in the order they were written down.
+struct Shelf { all: Vec<Recipe> }
+
+impl Book for Shelf {
+    fn recipes(mut s: Shelf, id: str) -> Vec<Recipe> {
+        let out: Vec<Recipe> = []
+        for r in s.all { if r.id == id { out.push(r.clone()) } }
+        out
+    }
+}
+
+fn of(n: i64, move any: Vec<str>) -> Need { Need { any, count: n } }
+
+fn recipe(mut book: Vec<Recipe>, made: str, count: i64, at: str, move needs: Vec<Need>) {
+    let where_it: Option<str> = if at.is_empty() { .None } else { .Some(at.clone()) }
+    book.push(Recipe { id: made.clone(), count, at: where_it, ticks: if at == "furnace" { 200 } else { 0 }, odd: false, needs })
+}
+
+fn test_book() -> Vec<Recipe> {
+    let b: Vec<Recipe> = []
+    let woods: Vec<str> = ["oak", "birch"]
+    for wood in woods { recipe(mut b, "${wood}_planks", 4, "", [of(1, ["${wood}_log", "${wood}_wood"])]) }
+    for wood in woods { recipe(mut b, "${wood}_wood", 3, "", [of(4, ["${wood}_log"])]) }
+    recipe(mut b, "stick", 4, "", [of(2, ["oak_planks", "birch_planks"])])
+    recipe(mut b, "crafting_table", 1, "", [of(4, ["oak_planks", "birch_planks"])])
+    recipe(mut b, "iron_ingot", 1, "", [of(9, ["iron_nugget"])])
+    recipe(mut b, "iron_ingot", 9, "", [of(1, ["iron_block"])])
+    recipe(mut b, "iron_ingot", 1, "furnace", [of(1, ["raw_iron"])])
+    recipe(mut b, "iron_nugget", 9, "", [of(1, ["iron_ingot"])])
+    recipe(mut b, "iron_block", 1, "crafting_table", [of(9, ["iron_ingot"])])
+    recipe(mut b, "raw_iron", 9, "", [of(1, ["raw_iron_block"])])
+    recipe(mut b, "raw_iron_block", 1, "crafting_table", [of(9, ["raw_iron"])])
+    recipe(mut b, "iron_pickaxe", 1, "crafting_table", [of(3, ["iron_ingot"]), of(2, ["stick"])])
+    recipe(mut b, "white_wool", 1, "", [of(1, ["white_dye"]), of(1, ["red_wool", "white_wool"])])
+    recipe(mut b, "red_wool", 1, "", [of(1, ["red_dye"]), of(1, ["red_wool", "white_wool"])])
+    recipe(mut b, "white_wool", 1, "", [of(4, ["string"])])
+    recipe(mut b, "glass", 1, "furnace", [of(1, ["sand"])])
+    recipe(mut b, "bricks", 1, "stonecutter", [of(1, ["stone"])])
+    b
+}
+
+fn things(move pairs: Vec<(str, i64)>) -> Map<str, i64> {
+    let out = Map.new<str, i64>()
+    for p in pairs { out.insert(p.0.clone(), p.1) }
+    out
+}
+
+fn same(a: Map<str, i64>, b: Map<str, i64>) -> bool {
+    if a.len() != b.len() { return false }
+    let out = true
+    a.for_each { k, v =>
+        if b.lookup(k) is .Some(w) {
+            if w != v { out = false }
+        } else {
+            out = false
+        }
+    }
+    out
+}
+
+fn plan_of(id: str, n: i64, have: Map<str, i64>) -> CraftPlan<Shelf> {
+    let plan = CraftPlan.new(Shelf { all: test_book() }, ["crafting_table", "furnace"], have.clone())
+    plan.make(id, n)
+    works(plan, id, n, have)
+    plan
+}
+
+/// Does the steps and looks whether they go, with what is missing added.
+fn works(plan: CraftPlan<Shelf>, id: str, n: i64, have: Map<str, i64>) {
+    let now = have.clone()
+    let missing = plan.missing()
+    missing.for_each { k, m => add(mut now, k, m) }
+    for s in plan.steps() {
+        assert s.count % s.recipe.count == 0
+        let times = s.count / s.recipe.count
+        let used = 0i64
+        s.uses.for_each { _, u => used = used + u }
+        let needed = 0i64
+        for need_of in s.recipe.needs { needed = needed + need_of.count }
+        assert used == times * needed
+        s.uses.for_each { k, u =>
+            add(mut now, k, -u)
+            assert count_of(now, k) >= 0
+        }
+        add(mut now, s.recipe.id, s.count)
+    }
+    add(mut now, id, -n)
+    assert count_of(now, id) >= 0
+    let rest = Map.new<str, i64>()
+    now.for_each { k, v =>
+        if v != 0 { rest.insert(k.clone(), v) }
+    }
+    assert same(rest, plan.left())
+}
+
+fn made(p: CraftPlan<Shelf>) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in p.steps() { out.push("${s.count} ${s.recipe.id}") }
+    out
+}
+
+test "makes what it is made of first" {
+    let p = plan_of("iron_pickaxe", 1, things([("oak_log", 1i64), ("raw_iron", 3i64)]))
+    assert p.missing().len() == 0
+    let want: Vec<str> = ["3 iron_ingot", "4 oak_planks", "4 stick", "1 iron_pickaxe"]
+    assert made(p) == want
+    assert same(p.left(), things([("oak_planks", 2i64), ("stick", 2i64)]))
+}
+
+test "names what to get" {
+    assert same(plan_of("iron_pickaxe", 1, things([])).missing(), things([("raw_iron", 3i64), ("oak_log", 1i64)]))
+    assert same(plan_of("glass", 8, things([("glass", 3i64)])).missing(), things([("sand", 5i64)]))
+    // No stonecutter may be used.
+    assert same(plan_of("bricks", 1, things([("stone", 9i64)])).missing(), things([("bricks", 1i64)]))
+}
+
+test "uses up different kinds" {
+    let p = plan_of("crafting_table", 3, things([("oak_log", 1i64), ("birch_log", 1i64), ("birch_planks", 4i64)]))
+    assert p.missing().len() == 0
+    assert same(plan_of("crafting_table", 2, things([("birch_log", 1i64)])).missing(), things([("oak_log", 1i64)]))
+}
+
+test "unpacks blocks only when there are some" {
+    let want: Vec<str> = ["9 iron_ingot"]
+    assert made(plan_of("iron_ingot", 4, things([("iron_block", 1i64)]))) == want
+    assert same(plan_of("iron_ingot", 4, things([])).missing(), things([("raw_iron", 4i64)]))
+    assert same(plan_of("iron_ingot", 3, things([("raw_iron", 1i64), ("iron_nugget", 12i64)])).missing(), things([("raw_iron", 1i64)]))
+}
+
+test "does not dye in circles" {
+    assert same(plan_of("white_wool", 1, things([])).missing(), things([("string", 4i64)]))
+    let want: Vec<str> = ["1 white_wool"]
+    assert made(plan_of("white_wool", 1, things([("red_wool", 1i64), ("white_dye", 1i64)]))) == want
+}
+
+/// Whatever there is and whatever is wanted, the steps go.
+test "any plan works" {
+    let all: Vec<str> = ["oak_log", "birch_log", "oak_wood", "oak_planks", "birch_planks", "stick", "iron_nugget", "iron_ingot", "iron_block", "raw_iron", "raw_iron_block", "red_wool", "white_dye", "string", "sand"]
+    let wanted: Vec<str> = []
+    for r in test_book() { if !wanted.contains(r.id) { wanted.push(r.id.clone()) } }
+    let state = 7u64
+    for _ in 0i32..3000i32 {
+        let have = Map.new<str, i64>()
+        for _ in 0u64..below(mut state, 6) {
+            let what = all[below(mut state, all.len())].clone()
+            have.insert(what, 1 + below(mut state, 20).to_i64())
+        }
+        let id = wanted[below(mut state, wanted.len())].clone()
+        let _ = plan_of(id, 1 + below(mut state, 30).to_i64(), have)
+    }
+}

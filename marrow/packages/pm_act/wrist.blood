@@ -1,0 +1,89 @@
+// How a hand moves the view: it speeds up, goes no faster than a hand does, slows down earlier than it began and
+// settles. What it turns to may move or change at any time; the speed it has then is where it goes on from. Knows
+// nothing of the game. Angles are in degrees as the eye sees them, times in seconds.
+//
+// Java's act/Wrist.java. golden_tests.blood holds it to the same bits.
+namespace pm_act
+
+/// At a camera speed of `USUAL`. A turn of 20 degrees takes about 0.17 s, one of 90 0.3 s, one of 180 0.42 s.
+const FASTEST: f64 = 720.0
+const STARTS: f64 = 8000.0
+const BRAKES: f64 = 4000.0
+const SETTLES: f64 = 20.0
+const USUAL: f64 = 24.0
+/// How soon the speed follows, which rounds off where it begins to speed up or to slow down.
+const FOLLOWS: f64 = 80.0
+/// So short that it moves the same however often the game draws.
+const STEP: f64 = 1.0 / 480.0
+
+@derive(Copy)
+pub struct Wrist { across: f64 = 0.0, down: f64 = 0.0 }
+
+/// How far the view moved: across and down.
+@derive(Copy)
+pub struct Turn { across: f64, down: f64 }
+
+pub fn Wrist.new() -> Wrist { Wrist {} }
+
+priv fn steps_in(dt: f64) -> i64 { std.num.max(1i64, (dt / STEP).ceil().to_i64()) }
+
+/// The way over some time towards what is that far away.
+pub fn Wrist.towards(mut w: Wrist, dx: f64, dy: f64, dt: f64, camera_speed: f64) -> Turn {
+    let s = camera_speed / USUAL
+    let moved_x = 0.0
+    let moved_y = 0.0
+    let n = steps_in(dt)
+    let each = dt / n.to_f64()
+    for _ in 0i64..n {
+        let x = dx - moved_x
+        let y = dy - moved_y
+        let far = hypot(x, y)
+        let speed = fastest_at(far, s)
+        let to_x = if far < 1e-9 { 0.0 } else { x / far * speed }
+        let to_y = if far < 1e-9 { 0.0 } else { y / far * speed }
+        push(mut w, to_x, to_y, STARTS * s * s, FOLLOWS * s, each)
+        moved_x = moved_x + w.across * dt / n.to_f64()
+        moved_y = moved_y + w.down * dt / n.to_f64()
+    }
+    Turn { across: moved_x, down: moved_y }
+}
+
+/// The way over some time with nothing to turn to any more: it comes to rest, as a hand does.
+pub fn Wrist.rest(mut w: Wrist, dt: f64, camera_speed: f64) -> Turn {
+    let s = camera_speed / USUAL
+    let moved_x = 0.0
+    let moved_y = 0.0
+    let n = steps_in(dt)
+    let each = dt / n.to_f64()
+    for _ in 0i64..n {
+        push(mut w, 0.0, 0.0, STARTS * s * s, FOLLOWS / 2.0 * s, each)
+        moved_x = moved_x + w.across * dt / n.to_f64()
+        moved_y = moved_y + w.down * dt / n.to_f64()
+    }
+    if w.speed() < 1.0 { w.stop() }
+    Turn { across: moved_x, down: moved_y }
+}
+
+pub fn Wrist.stop(mut w: Wrist) {
+    w.across = 0.0
+    w.down = 0.0
+}
+
+pub fn Wrist.speed(w: Wrist) -> f64 { hypot(w.across, w.down) }
+
+/// How fast it may still be, that far from its end: so that it can brake in time, and settles over the last bit.
+priv fn fastest_at(far: f64, s: f64) -> f64 {
+    let settles = SETTLES * s
+    let brakes = BRAKES * s * s
+    let last = brakes / (settles * settles)
+    if far <= last { far * settles } else { std.f64.min(FASTEST * s, (2.0 * brakes * (far - last / 2.0)).sqrt()) }
+}
+
+priv fn push(mut w: Wrist, to_x: f64, to_y: f64, most: f64, follows: f64, dt: f64) {
+    let x = (to_x - w.across) * follows
+    let y = (to_y - w.down) * follows
+    let a = hypot(x, y)
+    let k = if a > most { most / a } else { 1.0 }
+    w.across = w.across + x * k * dt
+    w.down = w.down + y * k * dt
+}

@@ -1,0 +1,71 @@
+// Java's Math.hypot, which is fdlibm's (java.lang.FdLibm.Hypot). std.f64.hypot rounds some results the other way, and
+// the view would then not move as in the Java version.
+namespace pm_act
+
+const TWO_MINUS_600: u64 = 0x1A70_0000_0000_0000
+const TWO_PLUS_600: u64 = 0x6570_0000_0000_0000
+/// About 2 to the 500.
+const LARGE: u64 = 0x5F30_0000_FFFF_FFFF
+const TWO_MINUS_500: u64 = 0x20B0_0000_0000_0000
+const MIN_NORMAL: u64 = 0x0010_0000_0000_0000
+const TWO_PLUS_1022: u64 = 0x7FD0_0000_0000_0000
+
+priv fn high(x: f64) -> i64 { (x.to_bits() >> 32).to_i64() }
+
+/// `x` with another high word.
+priv fn with_high(x: f64, word: i64) -> f64 { std.f64.from_bits((x.to_bits() & 0xFFFF_FFFF) | (word.to_u64() << 32)) }
+
+priv fn hypot(x: f64, y: f64) -> f64 {
+    let a = x.abs()
+    let b = y.abs()
+    if !std.f64.is_finite(a) || !std.f64.is_finite(b) {
+        return if a == std.f64.INFINITY || b == std.f64.INFINITY { std.f64.INFINITY } else { a + b }
+    }
+    if b > a {
+        let tmp = a
+        a = b
+        b = tmp
+    }
+    let ha = high(a)
+    let hb = high(b)
+    // x / y > 2 to the 60
+    if ha - hb > 0x3c0_0000 { return a + b }
+
+    let k = 0i64
+    if a > std.f64.from_bits(LARGE) {
+        ha = ha - 0x2580_0000
+        hb = hb - 0x2580_0000
+        a = a * std.f64.from_bits(TWO_MINUS_600)
+        b = b * std.f64.from_bits(TWO_MINUS_600)
+        k = k + 600
+    }
+    if b < std.f64.from_bits(TWO_MINUS_500) {
+        if b < std.f64.from_bits(MIN_NORMAL) {
+            if b == 0.0 { return a }
+            let up = std.f64.from_bits(TWO_PLUS_1022)
+            b = b * up
+            a = a * up
+            k = k - 1022
+        } else {
+            ha = ha + 0x2580_0000
+            hb = hb + 0x2580_0000
+            a = a * std.f64.from_bits(TWO_PLUS_600)
+            b = b * std.f64.from_bits(TWO_PLUS_600)
+            k = k - 600
+        }
+    }
+    let w = a - b
+    if w > b {
+        let t1 = with_high(0.0, ha)
+        let t2 = a - t1
+        w = (t1 * t1 - (b * (-b) - t2 * (a + t1))).sqrt()
+    } else {
+        a = a + a
+        let y1 = with_high(0.0, hb)
+        let y2 = b - y1
+        let t1 = with_high(0.0, ha + 0x10_0000)
+        let t2 = a - t1
+        w = (t1 * y1 - (w * (-w) - (t1 * y2 + t2 * b))).sqrt()
+    }
+    if k != 0 { std.f64.from_bits((k + 1023).to_u64() << 52) * w } else { w }
+}

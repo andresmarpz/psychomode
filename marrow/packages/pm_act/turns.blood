@@ -1,0 +1,251 @@
+// Whose turn it is. One script holds the character at a time: by taking it, or for as long as an action of its runs. A
+// script with a higher priority interrupts one with a lower: that one stands still until the character is back. Scripts
+// that wait for one another have one root, and hold it together. Knows nothing of the game, so that it can be tested.
+//
+// Java's act/Turns.java. A script that runs is a number, and so is a call; an action is known by its call.
+namespace pm_act
+
+@derive(Copy, Eq)
+pub struct Action {
+    run: u64,
+    call: u64,
+    /// The parts of the body it needs, as bits; two actions run together only when they share none.
+    uses: u32,
+}
+
+/// What `Turns` asks of who it serves, and tells it. None of these may call back into `Turns`.
+pub trait Body {
+    fn root(mut b: Self, run: u64) -> u64
+
+    /// A script and those it waits for stand still, or go on.
+    fn still(mut b: Self, root: u64, stands: bool)
+
+    /// A `take` that had to wait has the character now.
+    fn taken(mut b: Self, call: u64)
+
+    /// An action was ended by a newer one that needs the same part.
+    fn replaced(mut b: Self, call: u64)
+
+    fn begun(mut b: Self, action: Action)
+
+    fn ended(mut b: Self, action: Action)
+
+    /// The holder changes: nothing it did to the body may stay.
+    fn let_go(mut b: Self)
+}
+
+@derive(Copy)
+struct Taking { run: u64, priority: i32, call: u64 }
+
+struct Hold {
+    root: u64,
+    /// Each time it was taken and is not free again; empty when only actions hold it.
+    taken: Vec<Taking>,
+    actions: Vec<Action>,
+}
+
+/// The holder is the last of `holds`; before it are those that were interrupted, the latest nearest to it.
+pub struct Turns {
+    holds: Vec<Hold>,
+    taking: Vec<Taking>,
+    waiting: Vec<Action>,
+}
+
+pub fn Turns.new() -> Turns { Turns { holds: [], taking: [], waiting: [] } }
+
+priv fn done(h: Hold) -> bool { h.taken.is_empty() && h.actions.is_empty() }
+
+priv fn priority(h: Hold) -> i32 {
+    let most = 0i32
+    for t in h.taken { most = std.num.max(most, t.priority) }
+    most
+}
+
+/// Whether the holder is of the root of a script. Only to be asked when there is one.
+priv fn by<B: Body>(t: Turns, mut body: B, run: u64) -> bool {
+    t.holds[t.holds.len() - 1].root == body.root(run)
+}
+
+/// The root of the scripts that hold it, or none.
+pub fn Turns.holder(t: Turns) -> Option<u64> {
+    if t.holds.is_empty() { .None } else { .Some(t.holds[t.holds.len() - 1].root) }
+}
+
+/// What the holder does right now.
+pub fn Turns.actions(t: Turns) -> Vec<Action> {
+    if t.holds.is_empty() { [] } else { t.holds[t.holds.len() - 1].actions.clone() }
+}
+
+/// Whether the holder does the action of this call.
+pub fn Turns.runs(t: Turns, call: u64) -> bool {
+    if t.holds.is_empty() { return false }
+    for a in t.holds[t.holds.len() - 1].actions { if a.call == call { return true } }
+    false
+}
+
+/// True when the script has it at once; otherwise `taken` says later when it has.
+pub fn Turns.take<B: Body>(mut t: Turns, mut body: B, run: u64, priority_of: i32, call: u64) -> bool {
+    let taking = Taking { run, priority: priority_of, call }
+    if t.holds.is_empty() || !by(t, mut body, run) && priority_of > priority(t.holds[t.holds.len() - 1]) { pass(mut t, mut body, run) }
+    if !by(t, mut body, run) {
+        t.taking.push(taking)
+        return false
+    }
+    let top = t.holds.len() - 1
+    t.holds[top].taken.push(taking)
+    true
+}
+
+/// Gives it to a script, with all that its scripts have waited for; who has it now stands still.
+priv fn pass<B: Body>(mut t: Turns, mut body: B, run: u64) {
+    if !t.holds.is_empty() {
+        body.let_go()
+        body.still(t.holds[t.holds.len() - 1].root, true)
+    }
+    t.holds.push(Hold { root: body.root(run), taken: [], actions: [] })
+    for one in t.taking.clone() {
+        if !by(t, mut body, one.run) { continue }
+        for i in 0..t.taking.len() {
+            if t.taking[i].call != one.call { continue }
+            let _ = try t.taking.remove(i)
+            break
+        }
+        let top = t.holds.len() - 1
+        t.holds[top].taken.push(one)
+        body.taken(one.call)
+    }
+    for a in t.waiting.clone() {
+        if !by(t, mut body, a.run) { continue }
+        for i in 0..t.waiting.len() {
+            if t.waiting[i].call != a.call { continue }
+            let _ = try t.waiting.remove(i)
+            t.start(mut body, a)
+            break
+        }
+    }
+}
+
+/// Gives back what a script took last.
+pub fn Turns.free<B: Body>(mut t: Turns, mut body: B, run: u64) {
+    if t.holds.is_empty() { return }
+    let top = t.holds.len() - 1
+    let i = t.holds[top].taken.len()
+    while i > 0 {
+        i = i - 1
+        if t.holds[top].taken[i].run != run { continue }
+        let _ = try t.holds[top].taken.remove(i)
+        t.settle(mut body)
+        return
+    }
+}
+
+/// Passes the character on when its holder is done with it, or no longer as important as one that waits.
+pub fn Turns.settle<B: Body>(mut t: Turns, mut body: B) {
+    let best: Option<Taking> = .None
+    for one in t.taking {
+        if best is .Some(b) && one.priority <= b.priority { continue }
+        best = .Some(one)
+    }
+    if !t.holds.is_empty() && done(t.holds[t.holds.len() - 1]) {
+        body.let_go()
+        t.holds.truncate(t.holds.len() - 1)
+        // Back to those that were interrupted, the latest first.
+        while !t.holds.is_empty() {
+            let back = t.holds.len() - 1
+            body.still(t.holds[back].root, false)
+            if !done(t.holds[back]) { break }
+            t.holds.truncate(back)
+        }
+    }
+    if best is .Some(b) && (t.holds.is_empty() || b.priority > priority(t.holds[t.holds.len() - 1])) {
+        pass(mut t, mut body, b.run)
+    } else if t.holds.is_empty() && !t.waiting.is_empty() {
+        let run = t.waiting[0].run
+        pass(mut t, mut body, run)
+    }
+}
+
+/// Starts an action, now or when the character is free.
+pub fn Turns.start<B: Body>(mut t: Turns, mut body: B, action: Action) {
+    if t.holds.is_empty() { t.holds.push(Hold { root: body.root(action.run), taken: [], actions: [] }) }
+    if !by(t, mut body, action.run) {
+        t.waiting.push(action)
+        return
+    }
+    for other in t.actions() {
+        if other.uses & action.uses != 0 {
+            if t.end(mut body, other.call) { body.replaced(other.call) }
+        }
+    }
+    let top = t.holds.len() - 1
+    t.holds[top].actions.push(action)
+    body.begun(action)
+}
+
+/// Ends an action of the holder. True when it was one: the caller then answers its call with the result.
+pub fn Turns.end<B: Body>(mut t: Turns, mut body: B, call: u64) -> bool {
+    if t.holds.is_empty() { return false }
+    let top = t.holds.len() - 1
+    for i in 0..t.holds[top].actions.len() {
+        if t.holds[top].actions[i].call != call { continue }
+        let action = t.holds[top].actions[i]
+        let _ = try t.holds[top].actions.remove(i)
+        body.ended(action)
+        return true
+    }
+    false
+}
+
+/// The script stopped waiting for this call.
+pub fn Turns.cancel<B: Body>(mut t: Turns, mut body: B, call: u64) {
+    t.taking.retain { one => one.call != call }
+    t.waiting.retain { a => a.call != call }
+    let i = t.holds.len()
+    while i > 0 {
+        i = i - 1
+        drop_actions(mut t, mut body, i, .Call(call))
+    }
+}
+
+/// The script ended: whatever it held is free.
+pub fn Turns.forget<B: Body>(mut t: Turns, mut body: B, run: u64) {
+    t.taking.retain { one => one.run != run }
+    t.waiting.retain { a => a.run != run }
+    if t.holds.is_empty() { return }
+    let i = t.holds.len() - 1
+    while i > 0 {
+        i = i - 1
+        forget_in(mut t, mut body, i, run)
+        if t.holds[i].root == run { let _ = try t.holds.remove(i) }
+    }
+    if by(t, mut body, run) {
+        let top = t.holds.len() - 1
+        forget_in(mut t, mut body, top, run)
+        t.settle(mut body)
+    }
+}
+
+priv fn forget_in<B: Body>(mut t: Turns, mut body: B, hold: u64, run: u64) {
+    t.holds[hold].taken.retain { one => one.run != run }
+    drop_actions(mut t, mut body, hold, .Run(run))
+}
+
+@derive(Copy)
+enum Which { Call(u64), Run(u64) }
+
+priv fn drop_actions<B: Body>(mut t: Turns, mut body: B, hold: u64, which: Which) {
+    let i = 0u64
+    while i < t.holds[hold].actions.len() {
+        let a = t.holds[hold].actions[i]
+        let goes = match which {
+            .Call(call) => a.call == call,
+            .Run(run) => a.run == run,
+        }
+        if !goes {
+            i = i + 1
+            continue
+        }
+        let _ = try t.holds[hold].actions.remove(i)
+        body.ended(a)
+    }
+}
