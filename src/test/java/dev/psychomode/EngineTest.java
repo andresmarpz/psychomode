@@ -33,6 +33,8 @@ class EngineTest {
 		Files.writeString(dir.resolve("api.d.ts"), Files.readString(RESOURCES.resolve("api.d.ts")) + "\n" + Files.readString(Path.of("src/dev/resources/psychomode.d.ts")));
 		for (Path p : scripts(RESOURCES.resolve("scripts"))) Files.copy(p, dir.resolve(p.getFileName()), StandardCopyOption.REPLACE_EXISTING);
 		for (Path p : scripts(Path.of("dev/tests/scripts"))) Files.copy(p, dir.resolve("test").resolve(p.getFileName()), StandardCopyOption.REPLACE_EXISTING);
+		Files.createDirectories(dir.resolve("native"));
+		Files.writeString(dir.resolve("native/0123456789abcdef-" + dev.psychomode.engine.Natives.ENGINE), "of an older version");
 		Engine.load(new Engine.Host() {
 			@Override
 			public Object call(long script, int function, long call, List<Object> args) {
@@ -74,6 +76,13 @@ class EngineTest {
 		Engine.start("test.ts", code, Map.of("n", 2));
 		for (int i = 0; i < 200 && SAID.stream().noneMatch(s -> s.startsWith("done ") || s.startsWith("failed ")); i++) Engine.pump(false, 4000);
 		return List.copyOf(SAID);
+	}
+
+	@Test
+	void anOlderEngineIsNotKept() throws IOException {
+		try (Stream<Path> all = Files.list(dir.resolve("native"))) {
+			assertEquals(1, all.count());
+		}
 	}
 
 	@Test

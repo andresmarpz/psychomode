@@ -133,6 +133,17 @@ public final class Engine {
 			Files.write(part, library);
 			Files.move(part, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
 		}
+		// Those of other versions: each is 20 MB.
+		try (var all = Files.newDirectoryStream(dir, "*-" + Natives.ENGINE)) {
+			for (Path old : all) {
+				if (old.equals(target)) continue;
+				try {
+					Files.delete(old);
+				} catch (java.io.IOException e) {
+					// Another game still runs with it; the next start tries again.
+				}
+			}
+		}
 		return target;
 	}
 
