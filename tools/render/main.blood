@@ -20,7 +20,8 @@ const USAGE: str = """
         --label "X,Y,Z=TEXT"   a name at a block, as often as you like. If other blocks hide that block, the name is still
                          there, but grey and with "(hidden)" behind it; glass and water hide nothing
         --labels FILE    more of them from a text file, one X,Y,Z=TEXT in each line; lines with # are left out
-        --origin X,Y,Z   the place in the world of the lowest north-west corner of the build, if it has one
+        --origin X,Y,Z   the place in the world of the lowest north-west corner of the build. If left out, the place that
+                         the file itself names, as those saved by Psychomode do
         --time NAME      day, dusk or night: day if left out. The sun stands in the south-east by day and in the west at
                          dusk; at night there are only the lamps and a little sky
         --flat           without light and shadows, only with the fixed shade of each direction
@@ -33,7 +34,8 @@ const USAGE: str = """
         --size WxH       size of the picture: 1600x900 if left out, at most 4096x4096
 
         Coordinates count blocks, x to the east, y up, z to the south, from the lowest north-west corner of the build, which
-        is 0,0,0. With --origin all of them, those that you give and those that you get, are the world's instead.
+        is 0,0,0. If the file says where it stood, or with --origin, all of them are the world's instead: those that you give
+        and those that you get. The output says which it is.
 
         It says where the eye is, which way east, south and up run in the picture, and which blocks it could not draw as
         the game shows them. Those are boxes with a cross on each side, never left out.

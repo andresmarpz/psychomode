@@ -46,13 +46,10 @@ pub struct Drawing {
 
 /// Puts the regions at their places and reads how each of their blocks looks.
 pub fn build(mut l: render.bake.Library, move regions: Vec<render.litematic.Region>, cut: i64) -> Scene fails { render.assets.Error } {
-    let low = regions[0].at
+    let low = render.litematic.lowest(regions)
     let high = low
     for r in regions {
-        for i in 0u64..3 {
-            low[i] = std.num.min(low[i], r.at[i])
-            high[i] = std.num.max(high[i], r.at[i] + r.size[i].to_i64())
-        }
+        for i in 0u64..3 { high[i] = std.num.max(high[i], r.at[i] + r.size[i].to_i64()) }
     }
     let shapes: Vec<render.bake.Shape> = []
     let counts: Vec<u64> = []

@@ -4,6 +4,8 @@ namespace render.litematic
 /// The most that a file may unpack to, and the most blocks in one region.
 pub const MAX_BYTES: u64 = 268_435_456
 pub const MAX_BLOCKS: u64 = 67_108_864
+/// The farthest that a place in the world can be, along each axis.
+pub const WORLD: i64 = 30_000_000
 
 pub enum Error {
     /// Not gzip, or a damaged one.
@@ -16,6 +18,13 @@ pub enum Error {
     TooLarge
     /// A block state points outside the palette.
     BadState
+}
+
+/// A whole file.
+pub struct Schematic {
+    pub regions: Vec<Region>
+    /// Where the position 0,0,0 of the file was in the world, if the file says so.
+    pub origin: Option<[i64; 3]>
 }
 
 /// One region. Its blocks run along x, then z, then y; each cell is an index into `palette`.
@@ -189,8 +198,35 @@ priv fn read_region(name: str, t: render.nbt.Tag) -> Region fails { Error } {
     Region { name: name.clone(), size: [x, y, z], at: [left, low, north], palette: move palette, cells: move cells, tiles: read_tiles(t, [x, y, z]), entities: read_entities(t)? }
 }
 
+/// What the mod writes beside the regions. Without all three numbers, or with one outside of any world, the file
+/// doesn't say where it stood.
+priv fn stood(root: render.nbt.Tag) -> Option<[i64; 3]> {
+    let .Some(ours) = root.get("Psychomode") else { return .None }
+    let .Some(place) = ours.get("Origin") else { return .None }
+    let at: [i64; 3] = [whole(place, "x"), whole(place, "y"), whole(place, "z")]
+    for v in at {
+        if v < -WORLD || v > WORLD { return .None }
+    }
+    .Some(at)
+}
+
+/// The lowest corner of all regions together, as the file counts.
+pub fn lowest(regions: Vec<Region>) -> [i64; 3] {
+    let low = regions[0].at
+    for r in regions {
+        for i in 0u64..3 { low[i] = std.num.min(low[i], r.at[i]) }
+    }
+    low
+}
+
 /// Every region of a .litematic, from the bytes of the file.
 pub fn read(file: [u8]) -> Vec<Region> fails { Error } {
+    let s = open(file)?
+    move s.regions
+}
+
+/// The regions, and where they stood.
+pub fn open(file: [u8]) -> Schematic fails { Error } {
     let data = std.compress.gzip.decompress(file, MAX_BYTES) catch { _ => fail Error.Gzip }
     let root = render.nbt.read(data) catch { _ => fail Error.Nbt }
     let out: Vec<Region> = []
@@ -198,7 +234,7 @@ pub fn read(file: [u8]) -> Vec<Region> fails { Error } {
         for i in 0..entries.len() { out.push(read_region(entries[i].name, entries[i].value)?) }
     }
     if out.len() == 0 { fail Error.Missing { what: "Regions" } }
-    out
+    Schematic { regions: move out, origin: stood(root) }
 }
 
 /// How many blocks there are of each palette entry.

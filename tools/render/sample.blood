@@ -193,9 +193,12 @@ pub fn begin() -> std.bytes.Bytes {
     b
 }
 
-pub fn close(mut b: std.bytes.Bytes) -> Vec<u8> {
+pub fn close(mut b: std.bytes.Bytes) -> Vec<u8> { close_with(mut b, "{}") }
+
+/// The same with more beside the regions, as the fields of an object in JSON.
+pub fn close_with(mut b: std.bytes.Bytes, more: str) -> Vec<u8> {
     b.push_byte(0)
-    b.push_byte(0)
+    let _ = value(mut b, std.json.Cursor.new(std.bytes.of_str(more.replace("'", "\"")))) catch { _ => 0 }
     std.compress.gzip.compress(b)
 }
 
