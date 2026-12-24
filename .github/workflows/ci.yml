@@ -16,6 +16,12 @@ on:
         description: Build for macOS too, which costs the most
         type: boolean
         default: false
+  # For release.yml, which wants the same jar.
+  workflow_call:
+    inputs:
+      macos:
+        type: boolean
+        default: false
 
 permissions:
   contents: read

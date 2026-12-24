@@ -1,0 +1,71 @@
+# Makes a draft of a release: the jar for all systems, built and tried on each as in ci.yml, with the text of
+# .github/release-notes.md. Only by hand, as it builds for macOS, which costs the most. Nobody but those who may write to
+# the repository sees a draft, and there is no tag until someone publishes it by hand.
+name: Draft release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version to draft, as mod_version in gradle.properties, such as 0.1.0-alpha.1
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: draft-release
+  cancel-in-progress: false
+
+jobs:
+  # Before anything is built: a wrong version or one that is out already should cost nothing.
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      # Drafts are shown only to those who may write.
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          grep -Fxq "mod_version=$VERSION" gradle.properties || { echo "gradle.properties has another version"; exit 1; }
+          grep -Fxq "## $VERSION" CHANGELOG.md || { echo "CHANGELOG.md says nothing of $VERSION"; exit 1; }
+          if gh release list --limit 200 --json tagName --jq '.[].tagName' | grep -Fxq "v$VERSION"; then
+            echo "there is a release or a draft v$VERSION already"; exit 1
+          fi
+
+  build:
+    needs: look
+    uses: ./.github/workflows/ci.yml
+    with:
+      macos: true
+
+  draft:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: psychomode
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          full=$(unzip -p psychomode.jar fabric.mod.json | jq -r .version)
+          test "${full%%+*}" = "$VERSION"
+          for platform in windows-x86_64 linux-x86_64 macos-aarch64 macos-x86_64; do
+            test "$(unzip -l psychomode.jar | grep -c "natives/$platform/.")" -eq 2
+          done
+          mv psychomode.jar "psychomode-$full.jar"
+          sha256sum "psychomode-$full.jar" | tee -a "$GITHUB_STEP_SUMMARY"
+          early=; case "$VERSION" in *-*) early=--prerelease ;; esac
+          gh release create "v$VERSION" "psychomode-$full.jar" --draft $early --target "$GITHUB_SHA" \
+            --title "Psychomode $VERSION" --notes-file .github/release-notes.md
