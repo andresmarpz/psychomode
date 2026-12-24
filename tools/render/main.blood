@@ -12,17 +12,24 @@ const USAGE: str = """
                          north, south, west, east (sides), or top (straight down, as a map with north at the top)
         --pitch DEGREES  how steeply a corner or side view looks down: 35 for corners and 20 for sides if left out
         --from X,Y,Z     put the eye here instead, and
-        --to X,Y,Z       look at this point. Both count in blocks from the lowest north-west corner of the build:
-                         x to the east, y up, z to the south. 5.5,2.6,8.5 are the eyes of a player on the block 5,0,8
-        --cut Y          leave out all above layer Y, to see inside. The lowest layer is 0
+        --to X,Y,Z       look at this point. 5.5,2.6,8.5 are the eyes of a player on the block 5,0,8
+        --cut Y          leave out all above layer Y, to see inside
+        --grid [N]       with --view top: lines over the map and numbers around it, every N blocks or as many as fit.
+                         A number names the block at the white field beside it; its line is that block's west or north
+                         edge. In other views: the coordinates of the ground at the corners of the build
+        --origin X,Y,Z   the place in the world of the lowest north-west corner of the build, if it has one
         --fov DEGREES    the angle from the top to the bottom of the picture: 40, or 70 with --from
         --size WxH       size of the picture: 1600x900 if left out, at most 4096x4096
+
+        Coordinates count blocks, x to the east, y up, z to the south, from the lowest north-west corner of the build, which
+        is 0,0,0. With --origin all of them, those that you give and those that you get, are the world's instead.
 
         It says where the eye is, which way east, south and up run in the picture, and which blocks it could not draw as
         the game shows them. Those are boxes with a cross on each side, never left out. Light and shadows are not drawn.
 
         render draw 26.4.1.jar house.litematic house.png
-        render draw 26.4.1.jar house.litematic floor.png --view top --cut 3
+        render draw 26.4.1.jar house.litematic floor.png --view top --cut 3 --grid
+        render draw 26.4.1.jar house.litematic floor.png --view top --cut 67 --grid --origin 100,64,-200
         render draw 26.4.1.jar house.litematic hall.png --from 2.5,2.6,9.5 --to 8,2,3
 
     render info FILE.litematic          size, palette and number of blocks of each kind

@@ -1,0 +1,195 @@
+/// The letters of the game's own font, read from the player's jar, and the few shapes that are painted over a picture.
+/// Places are in pixels of the finished picture, from its upper left corner.
+namespace render.font
+
+/// How far references between font files are followed.
+const MAX_DEPTH: u64 = 8
+/// Where letters stand on the line, counted from its top, and how high a line is.
+const BASE: i64 = 7
+pub const HEIGHT: i64 = 8
+
+struct Glyph {
+    w: u64
+    h: u64
+    /// How far its top is above the bottom of the letters.
+    ascent: i64
+    /// How far the next letter is from its left edge.
+    advance: i64
+    ink: Vec<bool>
+}
+
+pub struct Font {
+    priv glyphs: Map<u32, Glyph>
+}
+
+/// A rectangle in the picture: from `x`, `y` on, `w` wide and `h` high.
+@derive(Copy)
+pub struct Box {
+    pub x: i64
+    pub y: i64
+    pub w: i64
+    pub h: i64
+}
+
+/// The font that the game writes with by default. Its letters are not all equally wide.
+pub fn open(jar: zip.Archive) -> Font fails { render.assets.Error } {
+    let f = Font { glyphs: Map.new() }
+    load(mut f, jar, "minecraft:default", 0)?
+    f
+}
+
+priv fn load(mut f: Font, jar: zip.Archive, name: str, depth: u64) fails { render.assets.Error } {
+    let path = render.assets.path_of("font", name, "json")
+    if depth > MAX_DEPTH { fail render.assets.Error.Damaged { path: path.clone() } }
+    let json = render.assets.bytes(jar, path)?
+    let parts = providers(json) catch { _ => fail render.assets.Error.Damaged { path: path.clone() } }
+    for p in parts {
+        for s in p.spaces {
+            if !f.glyphs.contains(s.0) { f.glyphs.insert(s.0, Glyph { w: 0, h: 0, ascent: 0, advance: s.1, ink: [] }) }
+        }
+        if p.refers.len() > 0 { load(mut f, jar, p.refers, depth + 1)? }
+        if p.rows.len() > 0 { cut_out(mut f, render.assets.texture(jar, p.file)?, p) }
+    }
+}
+
+/// An entry of a font file: letters in a picture, widths of spaces, or another font file.
+struct Provider {
+    file: str = ""
+    height: i64 = 8
+    ascent: i64 = 7
+    rows: Vec<str> = Vec.new()
+    spaces: Vec<(u32, i64)> = Vec.new()
+    refers: str = ""
+}
+
+priv fn providers(json: [u8]) -> Vec<Provider> fails { std.json.Bad } {
+    let out: Vec<Provider> = []
+    let list = std.json.Cursor.new(json).field("providers")?
+    while list.next_elem()? is .Some(e) {
+        let p = Provider {}
+        let kind = e.field("type")?.as_str()?
+        if kind == "reference" {
+            p.refers = e.field("id")?.as_str()?
+        } else if kind == "space" {
+            let all = e.field("advances")?
+            while all.next_field()? is .Some(a) {
+                for c in a.key_str()?.chars() {
+                    let code: u32 = c
+                    p.spaces.push((code, a.value.as_f64()?.round().to_i64()))
+                }
+            }
+        } else if kind == "bitmap" {
+            let file = e.field("file")?.as_str()?
+            p.file = if file.ends_with(".png") { file[..file.len() - 4].clone() } else { file }
+            p.height = e.i64_or("height", 8)?
+            p.ascent = e.field("ascent")?.as_i64()?
+            let rows = e.field("chars")?
+            while rows.next_elem()? is .Some(r) { p.rows.push(r.as_str()?) }
+        }
+        out.push(move p)
+    }
+    out
+}
+
+/// Takes each letter out of the picture. It is as wide as its last column with ink, and the next one starts a pixel later.
+priv fn cut_out(mut f: Font, t: render.raster.Texture, p: Provider) {
+    let columns: u64 = 0
+    for _ in p.rows[0].chars() { columns += 1 }
+    if columns == 0 { return }
+    let w = t.w / columns
+    let h = t.h / p.rows.len()
+    // Pictures of another size than the letters are for resource packs with finer ones.
+    if w == 0 || h.to_i64() != p.height { return }
+    for j in 0..p.rows.len() {
+        let i: u64 = 0
+        for c in p.rows[j].chars() {
+            let at = i
+            i += 1
+            let code: u32 = c
+            if code == 0 || at >= columns || f.glyphs.contains(code) { continue }
+            let ink: Vec<bool> = []
+            let wide: u64 = 0
+            for y in 0..h {
+                for x in 0..w {
+                    let on = t.texels[(j * h + y) * t.w + at * w + x] >> 24 > 0
+                    if on { wide = std.num.max(wide, x + 1) }
+                    ink.push(on)
+                }
+            }
+            f.glyphs.insert(code, Glyph { w, h, ascent: p.ascent, advance: wide.to_i64() + 1, ink: move ink })
+        }
+    }
+}
+
+/// The letter to draw for a character: a question mark for those that the font doesn't have.
+priv fn Font.glyph(f: Font, c: u32) -> Option<view Glyph> {
+    if f.glyphs.contains(c) { f.glyphs.get_view(c) } else { f.glyphs.get_view(63) }
+}
+
+/// How wide a text is, without the gap after its last letter.
+pub fn Font.width(f: Font, text: str, scale: i64) -> i64 {
+    let sum: i64 = 0
+    for c in text.chars() {
+        if f.glyph(c) is .Some(g) { sum += g.advance }
+    }
+    std.num.max(sum - 1, 0) * scale
+}
+
+/// How far the highest letter stands out of the line, such as a capital with an accent.
+pub fn Font.rise(f: Font, text: str, scale: i64) -> i64 {
+    let most: i64 = 0
+    for c in text.chars() {
+        if f.glyph(c) is .Some(g) { most = std.num.max(most, g.ascent - BASE) }
+    }
+    most * scale
+}
+
+/// Writes a line with its upper left corner at `x`, `y`, each pixel of the font `scale` pixels wide.
+pub fn Font.write(f: Font, mut c: render.raster.Canvas, x: i64, y: i64, text: str, scale: i64, colour: u32) {
+    let at = x
+    for letter in text.chars() {
+        let .Some(g) = f.glyph(letter) else { continue }
+        for i in 0..g.ink.len() {
+            if g.ink[i] {
+                let px = at + (i % g.w).to_i64() * scale
+                let py = y + (BASE - g.ascent + (i / g.w).to_i64()) * scale
+                fill(mut c, Box { x: px, y: py, w: scale, h: scale }, colour, 256)
+            }
+        }
+        at += g.advance * scale
+    }
+}
+
+/// Paints a rectangle, `strength` of 256 parts of it over what is there. What lies outside of the picture is left out.
+pub fn fill(mut c: render.raster.Canvas, b: Box, colour: u32, strength: u32) {
+    let left = std.num.max(b.x, 0)
+    let right = std.num.min(b.x + b.w, c.w.to_i64())
+    let top = std.num.max(b.y, 0)
+    let bottom = std.num.min(b.y + b.h, c.h.to_i64())
+    for y in top..bottom {
+        for x in left..right {
+            let i = y.to_u64() * c.w + x.to_u64()
+            c.colour[i] = render.raster.mix(c.colour[i], colour, 256 - strength)
+        }
+    }
+}
+
+/// Paints a straight line, `thick` pixels wide.
+pub fn line(mut c: render.raster.Canvas, x0: i64, y0: i64, x1: i64, y1: i64, thick: i64, colour: u32) {
+    let n = std.num.max(std.num.max((x1 - x0).abs(), (y1 - y0).abs()), 1)
+    for i in 0..=n {
+        fill(mut c, Box { x: x0 + (x1 - x0) * i / n - thick / 2, y: y0 + (y1 - y0) * i / n - thick / 2, w: thick, h: thick }, colour, 256)
+    }
+}
+
+/// How large to write in a picture: agents get to see large ones shrunk to about 1,600 pixels.
+pub fn scale_for(w: u64, h: u64) -> i64 {
+    std.num.max((std.num.max(w, h).to_i64() + 700) / 800, 1)
+}
+
+/// How many pixels two rectangles share.
+pub fn Box.shares(a: Box, b: Box) -> i64 {
+    let w = std.num.min(a.x + a.w, b.x + b.w) - std.num.max(a.x, b.x)
+    let h = std.num.min(a.y + a.h, b.y + b.h) - std.num.max(a.y, b.y)
+    if w <= 0 || h <= 0 { 0 } else { w * h }
+}

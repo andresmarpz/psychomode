@@ -5,19 +5,26 @@ const SKY: u32 = 0xfff0c99c
 /// Drawn at this many times the size and then shrunk, for smooth edges.
 const FINE: u64 = 2
 const MAX_SIDE: u64 = 4096
+/// The farthest that a place in the world can be, along each axis.
+const WORLD: i64 = 30_000_000
 
 pub struct Options {
     pub jar: str
     pub file: str
     pub out: str
     pub view: str = "south-east"
-    pub from: Option<math.Vec3> = Option.None
-    pub to: Option<math.Vec3> = Option.None
+    pub from: Option<[f64; 3]> = Option.None
+    pub to: Option<[f64; 3]> = Option.None
     pub w: u64 = 1600
     pub h: u64 = 900
     pub cut: Option<i64> = Option.None
     pub fov: Option<f32> = Option.None
     pub pitch: Option<f32> = Option.None
+    pub grid: bool = false
+    /// Blocks between two lines of the grid, if not chosen by the size.
+    pub step: Option<i64> = Option.None
+    /// Where the lowest north-west corner of the build is in the world. All coordinates, in and out, then are the world's.
+    pub origin: Option<[i64; 3]> = Option.None
 }
 
 priv fn bad(why: str) -> render.Bad { render.Bad { why: why.clone() } }
@@ -28,11 +35,33 @@ priv fn number(text: str, name: str, low: f32, high: f32) -> f32 fails { render.
     v
 }
 
-priv fn point(text: str, name: str) -> math.Vec3 fails { render.Bad } {
+priv fn point(text: str, name: str) -> [f64; 3] fails { render.Bad } {
     let p = text.split(",")
-    if p.len() != 3 { fail bad("$name takes a point as x,y,z without spaces, such as 12.5,3,8, not \"$text\"") }
-    let far: f32 = 100_000.0
-    math.Vec3.new(number(p[0].trim(), name, -far, far)?, number(p[1].trim(), name, -far, far)?, number(p[2].trim(), name, -far, far)?)
+    let out: [f64; 3] = [0.0, 0.0, 0.0]
+    let good = p.len() == 3
+    if good {
+        for i in 0u64..3 {
+            out[i] = std.num.parse_f64(p[i].trim()) ?? std.f64.NAN
+            good = good && out[i].abs() <= WORLD.to_f64()
+        }
+    }
+    if !good { fail bad("$name takes a point as x,y,z without spaces, such as 12.5,3,8, not \"$text\"") }
+    out
+}
+
+/// The coordinates of a block.
+priv fn block(text: str, name: str) -> [i64; 3] fails { render.Bad } {
+    let p = text.split(",")
+    let out: [i64; 3] = [0, 0, 0]
+    let good = p.len() == 3
+    if good {
+        for i in 0u64..3 {
+            out[i] = std.num.parse_i64(p[i].trim()) ?? std.i64.MAX
+            good = good && out[i] >= -WORLD && out[i] <= WORLD
+        }
+    }
+    if !good { fail bad("$name takes a block as three whole numbers x,y,z, such as 100,64,-200, not \"$text\"") }
+    out
 }
 
 /// Reads what follows `draw` on the command line.
@@ -48,7 +77,20 @@ pub fn options(args: Vec<str>) -> Options fails { render.Bad } {
             names.push(move a)
             continue
         }
-        if !(a is "--view" | "--from" | "--to" | "--size" | "--cut" | "--fov" | "--pitch") {
+        if a == "--grid" {
+            o.grid = true
+            // The number may be left out: then what follows is something else.
+            if i < args.len() {
+                let given: Option<i64> = try std.num.parse_i64(args[i])
+                if given is .Some(n) {
+                    if n < 1 || n > 10_000 { fail bad("--grid takes the number of blocks between two lines, 1 to 10000, not $n") }
+                    o.step = .Some(n)
+                    i += 1
+                }
+            }
+            continue
+        }
+        if !(a is "--view" | "--from" | "--to" | "--size" | "--cut" | "--fov" | "--pitch" | "--origin") {
             fail bad("there is no option $a; `render help` lists them all")
         }
         if i == args.len() { fail bad("$a needs a value after it; see `render help`") }
@@ -76,8 +118,9 @@ pub fn options(args: Vec<str>) -> Options fails { render.Bad } {
         } else if a == "--cut" {
             let parsed: Option<i64> = try std.num.parse_i64(v)
             let .Some(y) = parsed else { fail bad("--cut takes a whole number, the highest layer to draw, not \"$v\"") }
-            if y < 0 { fail bad("--cut counts layers from the lowest one of the build, which is 0; $y leaves nothing") }
             o.cut = .Some(y)
+        } else if a == "--origin" {
+            o.origin = .Some(block(v, a)?)
         } else if a == "--fov" {
             o.fov = .Some(number(v, a, 5.0, 140.0)?)
         } else {
@@ -90,6 +133,14 @@ pub fn options(args: Vec<str>) -> Options fails { render.Bad } {
     if !names[2].ends_with(".png") { fail bad("the third file is the picture to write and has to end in .png, not \"${names[2]}\"") }
     if o.from.is_some() != o.to.is_some() { fail bad("--from and --to belong together: where the eye is, and the point that it looks at") }
     if o.from.is_some() && (viewed || o.pitch.is_some()) { fail bad("--view and --pitch choose the place of the eye by themselves; leave them out with --from and --to") }
+    if o.cut is .Some(y) {
+        let least = base(o)[1]
+        if y < least {
+            let why = if o.origin.is_some() { "with --origin it is the height in the world" } else { "it counts from the lowest layer of the build" }
+            fail bad("--cut $y leaves nothing: $why, and the lowest layer is $least")
+        }
+    }
+    if o.step.is_some() && o.view != "top" { fail bad("--grid takes a number only with --view top, for the lines on the map; the other views get no lines, but the names of their corners") }
     if o.view == "top" && (o.pitch.is_some() || o.fov.is_some()) { fail bad("--view top looks straight down without perspective; --pitch and --fov do nothing there") }
     o.jar = names[0].clone()
     o.file = names[1].clone()
@@ -99,33 +150,55 @@ pub fn options(args: Vec<str>) -> Options fails { render.Bad } {
 
 priv fn vec(v: [i64; 3]) -> math.Vec3 { math.Vec3.new(v[0].to_f32(), v[1].to_f32(), v[2].to_f32()) }
 
+/// What the coordinates of the player are ahead of those that count from the corner of the build.
+priv fn base(o: Options) -> [i64; 3] { o.origin ?? [0, 0, 0] }
+
+/// A point of the player as the drawing counts.
+priv fn inner(o: Options, p: [f64; 3]) -> math.Vec3 {
+    let b = base(o)
+    math.Vec3.new((p[0] - b[0].to_f64()).to_f32(), (p[1] - b[1].to_f64()).to_f32(), (p[2] - b[2].to_f64()).to_f32())
+}
+
+/// A block as the player counts.
+priv fn outer(o: Options, p: [i64; 3]) -> [i64; 3] {
+    let b = base(o)
+    [p[0] + b[0], p[1] + b[1], p[2] + b[2]]
+}
+
+priv fn triple(p: [i64; 3]) -> str { "${p[0]},${p[1]},${p[2]}" }
+
 /// A number with one digit behind the point.
-priv fn short(v: f32) -> str {
+priv fn short(v: f64) -> str {
     let n = (v * 10.0).round().to_i64()
     let whole = if n < 0 { 0 - n } else { n }
     "${if n < 0 { "-" } else { "" }}${whole / 10}.${whole % 10}"
 }
 
-priv fn spot(v: math.Vec3) -> str { "${short(v.x)},${short(v.y)},${short(v.z)}" }
+/// A point of the drawing, written as the player counts.
+priv fn spot(o: Options, v: math.Vec3) -> str {
+    let b = base(o)
+    "${short(v.x.to_f64() + b[0].to_f64())},${short(v.y.to_f64() + b[1].to_f64())},${short(v.z.to_f64() + b[2].to_f64())}"
+}
 
-/// The camera that the options ask for, and a sentence about it.
-pub fn camera(o: Options, d: render.scene.Drawing) -> (render.camera.Camera, str) fails { render.Bad } {
+/// The camera that the options ask for, and a sentence about it. A map leaves `rim` free around it, as parts of the picture.
+pub fn camera(o: Options, d: render.scene.Drawing, rim: (f32, f32)) -> (render.camera.Camera, str) fails { render.Bad } {
     let aspect = o.w.to_f32() / o.h.to_f32()
     let low = vec(d.low)
     let high = vec(d.high)
-    if o.from is .Some(eye) {
-        let to = o.to ?? eye
+    if o.from is .Some(point) {
+        let eye = inner(o, point)
+        let to = inner(o, o.to ?? point)
         let ahead = to.sub(eye)
         if ahead.length() < 0.001 { fail bad("--from and --to are the same point, so there is no direction to look in") }
         let c = render.camera.look(eye, ahead.normalize_or_zero(), o.fov ?? 70.0, aspect)
-        return (c, "view: from ${spot(eye)} to ${spot(to)}")
+        return (c, "view: from ${spot(o, eye)} to ${spot(o, to)}")
     }
-    if o.view == "top" { return (render.camera.above(low, high, aspect), "view: straight from above, without perspective") }
+    if o.view == "top" { return (render.camera.above(low, high, aspect, rim.0, rim.1), "view: straight from above, without perspective") }
     let pitch = o.pitch ?? render.camera.pitch_of(o.view)
     let ahead = render.camera.direction(o.view, pitch) ?? math.Vec3.NEG_Y
     let c = render.camera.fit(low, high, ahead, o.fov ?? 40.0, aspect)
     let place = if o.view.contains("-") { "corner" } else { "side" }
-    let line = "view: from the ${o.view} $place, looking ${short(pitch)} degrees down; the eye is at ${spot(c.eye)}"
+    let line = "view: from the ${o.view} $place, looking ${short(pitch.to_f64())} degrees down; the eye is at ${spot(o, c.eye)}"
     (c, line)
 }
 
@@ -165,37 +238,105 @@ priv fn doubts(s: render.scene.Scene, l: render.bake.Library) -> str {
     out
 }
 
+/// The top block of the ground at each corner of what is drawn, named with its coordinates.
+pub fn corners(o: Options, s: render.scene.Scene, d: render.scene.Drawing) -> Vec<render.label.Label> {
+    let out: Vec<render.label.Label> = []
+    for z in [d.low[2], d.high[2] - 1] {
+        for x in [d.low[0], d.high[0] - 1] {
+            // The highest one that is closed above, or water: no leaf or lamp post, if there is ground below it.
+            let ground: Option<i64> = .None
+            let any: Option<i64> = .None
+            for y in d.low[1]..d.high[1] {
+                let shape = s.shapes[s.at(x, y, z).to_u64()]
+                if shape.known is .Air | .Invisible { continue }
+                any = .Some(y)
+                if shape.covers[1] || shape.fluid is .Water { ground = .Some(y) }
+            }
+            let at: [i64; 3] = [x, ground ?? any ?? d.low[1], z]
+            let known = false
+            for l in out { known = known || l.at == at }
+            if !known { out.push(render.label.Label { at, text: triple(outer(o, at)) }) }
+        }
+    }
+    out
+}
+
+/// Where the map lies in the picture.
+priv fn map_box(c: render.camera.Camera, d: render.scene.Drawing, o: Options) -> render.font.Box {
+    let a = c.project(vec(d.low)) ?? math.Vec3.ZERO
+    let b = c.project(vec(d.high)) ?? math.Vec3.ONE
+    let x = (a.x * o.w.to_f32()).round().to_i64()
+    let y = (a.y * o.h.to_f32()).round().to_i64()
+    render.font.Box { x, y, w: (b.x * o.w.to_f32()).round().to_i64() - x, h: (b.y * o.h.to_f32()).round().to_i64() - y }
+}
+
 /// Everything from the bytes of the files to the picture, with what there is to say about it.
 pub fn picture(o: Options, jar: [u8], file: [u8]) -> (render.raster.Canvas, str) fails { render.Bad, render.assets.Error } {
     let regions = render.litematic.read(file) catch { e => fail bad("${o.file}: ${render.litematic_error(e)}") }
-    let l = render.bake.Library.new(render.assets.open(jar)?)
-    let s = render.scene.build(mut l, move regions, o.cut ?? std.i64.MAX)?
+    let files = render.assets.open(jar)?
+    let font: Option<render.font.Font> = .None
+    if o.grid { font = .Some(render.font.open(files)?) }
+    let l = render.bake.Library.new(move files)
+    let b = base(o)
+    let s = render.scene.build(mut l, move regions, if o.cut is .Some(y) { y - b[1] } else { std.i64.MAX })?
     let d = s.draw(mut l)?
     if d.quads.len() + d.panes.len() == 0 {
-        fail bad(if o.cut is .Some(y) { "there is nothing at or below layer $y; the build has layers 0 to ${s.size[1] - 1}" } else { "${o.file} has no block that can be seen" })
+        fail bad(if o.cut is .Some(y) { "there is nothing at or below layer $y; the build has layers ${b[1]} to ${b[1] + s.size[1].to_i64() - 1}" } else { "${o.file} has no block that can be seen" })
     }
-    let (c, line) = camera(o, d)?
+    let scale = render.font.scale_for(o.w, o.h)
+    let extent = render.grid.Extent { low: outer(o, d.low), high: outer(o, d.high) }
+    let ruled = o.grid && o.view == "top" && o.from.is_none()
+    let rim: (f32, f32) = (0.0, 0.0)
+    if ruled && font is .Some(letters) {
+        let (beside, over) = render.grid.rim(extent, letters, scale)
+        if beside * 3 > o.w.to_i64() || over * 3 > o.h.to_i64() { fail bad("a picture of ${o.w}x${o.h} has no room for the numbers of --grid; make --size larger") }
+        rim = (beside.to_f32() / o.w.to_f32(), over.to_f32() / o.h.to_f32())
+    }
+    let (c, line) = camera(o, d, rim)?
     let big = render.raster.Canvas.new(o.w * FINE, o.h * FINE, SKY)
     render.raster.draw(mut big, d.quads, l.textures, c.matrix)
+    let spots: Vec<render.label.Spot> = []
+    let outside: Vec<str> = []
+    if o.grid && !ruled {
+        for name in corners(o, s, d) {
+            if render.label.find(big, c, name) is .Some(at) { spots.push(move at) } else { outside.push(name.text.clone()) }
+        }
+    }
     render.raster.draw(mut big, d.far_first(c), l.textures, c.matrix)
     if d.water is .Some(t) {
         if s.wet(c.eye) { render.raster.dive(mut big, render.raster.Lens.of(c.matrix), render.bake.mean(l.textures[t])) }
     }
-    let out = "build: ${s.size[0]} x ${s.size[1]} x ${s.size[2]}; x 0 to ${s.size[0]} runs east, y 0 to ${s.size[1]} up, z 0 to ${s.size[2]} south, from its lowest north-west corner"
+    let last = outer(o, [s.size[0].to_i64() - 1, s.size[1].to_i64() - 1, s.size[2].to_i64() - 1])
+    let out = "build: ${s.size[0]} x ${s.size[1]} x ${s.size[2]}; its blocks are x ${b[0]} to ${last[0]} (east), y ${b[1]} to ${last[1]} (up), z ${b[2]} to ${last[2]} (south)\n"
+    out.push(if o.origin.is_some() { "coordinates: of the world, as --origin puts the lowest north-west corner of the build at ${triple(b)}" } else { "coordinates: counted from the lowest north-west corner of the build, which is 0,0,0; not of the world" })
     if s.origin[0] != 0 || s.origin[1] != 0 || s.origin[2] != 0 {
         out.push(", which the file has at ${s.origin[0]},${s.origin[1]},${s.origin[2]}")
     }
     out.push("\n$line\n")
     out.push("in the picture: x (east) runs ${c.runs(math.Vec3.X)}; z (south) runs ${c.runs(math.Vec3.Z)}; y (up) runs ${c.runs(math.Vec3.Y)}\n")
-    if o.cut is .Some(y) { out.push("cut: only layers 0 to $y are drawn\n") }
-    if o.from is .Some(eye) {
+    if o.cut is .Some(y) { out.push("cut: only layers ${b[1]} to $y are drawn\n") }
+    if o.from is .Some(point) {
+        let eye = inner(o, point)
         let n = s.at(eye.x.floor().to_i64(), eye.y.floor().to_i64(), eye.z.floor().to_i64())
         let around = s.shapes[n.to_u64()]
         let solid = false
         for c in around.covers { solid = solid || c }
         if solid { out.push("careful: the eye is inside a block of ${around.id}\n") }
     }
-    if big.written == 0 { out.push("careful: nothing of the build is in this picture; its blocks are from ${spot(vec(d.low))} to ${spot(vec(d.high))}\n") }
+    if big.written == 0 { out.push("careful: nothing of the build is in this picture; its blocks are from ${spot(o, vec(d.low))} to ${spot(o, vec(d.high))}\n") }
+    let small = render.raster.shrink(big, FINE)
+    if font is .Some(letters) {
+        let taken: Vec<render.font.Box> = []
+        if ruled {
+            let (rulers, how) = render.grid.paint(mut small, letters, extent, map_box(c, d, o), scale, o.step)
+            taken = move rulers
+            out.push(how)
+        } else {
+            out.push("corners: each name is the x,y,z of the top block of the ground at a corner of what is drawn\n")
+        }
+        render.label.paint(mut small, letters, spots, taken, scale)
+    }
+    if outside.len() > 0 { out.push("not in this picture: ${std.text.join(outside, "; ")}\n") }
     out.push(doubts(s, l))
-    (render.raster.shrink(big, FINE), move out)
+    (move small, move out)
 }

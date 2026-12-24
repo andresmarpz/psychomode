@@ -16,6 +16,26 @@ priv fn json(mut jar: zip.Archive, path: str, text: str) fails { zip.Error } {
     jar.put("assets/minecraft/$path.json", std.bytes.of_str(text.replace("'", "\"")), .Deflated)?
 }
 
+/// The letters of the font that `font_files` makes. Each is a filled block, from 1 to 5 pixels wide in turn.
+const LETTERS: str = "0123456789-xz,?()hiden"
+
+priv fn font_files(mut jar: zip.Archive) fails { zip.Error, image.Error } {
+    let n = LETTERS.len()
+    let pixels: Vec<u8> = []
+    for _ in 0u64..8 {
+        for i in 0..n {
+            for x in 0u64..8 {
+                for _ in 0u64..3 { pixels.push(255) }
+                pixels.push(if x <= i % 5 { 255 } else { 0 })
+            }
+        }
+    }
+    jar.put("assets/minecraft/textures/font/tiny.png", image.png_encode(image.Image { w: (n * 8).to_u32(), h: 8, pixels: move pixels })?, .Stored)?
+    json(mut jar, "font/default", "{'providers':[{'type':'reference','id':'minecraft:include/space'},{'type':'reference','id':'include/tiny'}]}")?
+    json(mut jar, "font/include/space", "{'providers':[{'type':'space','advances':{' ':4}}]}")?
+    json(mut jar, "font/include/tiny", "{'providers':[{'type':'bitmap','file':'minecraft:font/tiny.png','ascent':7,'chars':['$LETTERS']},{'type':'ttf','file':'x'}]}")?
+}
+
 /// `die` has a colour on each side, `slab` is the lower half of a block, `pane` is all holes, `ghost` has no elements,
 /// `stick` is a post that leans to the east by its element.
 priv fn small_jar() -> Vec<u8> fails { zip.Error, image.Error } {
@@ -41,7 +61,11 @@ priv fn small_jar() -> Vec<u8> fails { zip.Error, image.Error } {
     for name in ["red", "blue"] {
         json(mut jar, "models/block/${name}_glass", "{'parent':'block/cube','textures':{'down':'block/clear_$name','up':'block/clear_$name','north':'block/clear_$name','south':'block/clear_$name','west':'block/clear_$name','east':'block/clear_$name'}}")?
     }
-    for name in ["slab", "pane", "ghost", "red_glass", "blue_glass"] { json(mut jar, "blockstates/$name", "{'variants':{'':{'model':'minecraft:block/$name'}}}")? }
+    for side in ["green", "blue"] {
+        json(mut jar, "models/block/all_$side", "{'parent':'block/cube','textures':{'down':'block/$side','up':'block/$side','north':'block/$side','south':'block/$side','west':'block/$side','east':'block/$side'}}")?
+    }
+    font_files(mut jar)?
+    for name in ["slab", "pane", "ghost", "red_glass", "blue_glass", "all_green", "all_blue"] { json(mut jar, "blockstates/$name", "{'variants':{'':{'model':'minecraft:block/$name'}}}")? }
     json(mut jar, "blockstates/die", "{'variants':{'facing=north':{'model':'block/die'},'facing=east':{'model':'block/die','y':90},'facing=down':{'model':'block/die','x':90}}}")?
     json(mut jar, "blockstates/striped", "{'variants':{'lock=false':{'model':'block/striped','x':180},'lock=true':{'model':'block/striped','x':180,'uvlock':true}}}")?
     jar.to_bytes()
@@ -260,6 +284,118 @@ test "the eye can stand inside, and is told when it is in a block" {
     assert inside.contains("the eye is inside a block of die")
 }
 
+test "letters are as wide as their ink, and a space as wide as its file says" {
+    let f = render.font.open(render.assets.open(small_jar()?)?)?
+    // 0 is one pixel wide, 1 two, 4 five; between two letters is one pixel.
+    assert f.width("0", 1) == 1 && f.width("1", 1) == 2 && f.width("4", 1) == 5
+    assert f.width("014", 1) == 1 + 1 + 2 + 1 + 5
+    assert f.width("0 0", 2) == (1 + 1 + 4 + 1) * 2
+    // What the font doesn't have is a question mark.
+    assert f.width("$", 1) == f.width("?", 1)
+}
+
+/// A white floor of 7 x 5 with a green block on 5,1,2 and a blue one on its north-east corner 6,1,0.
+priv fn stage() -> Vec<u8> {
+    let cells: Vec<str> = Vec.filled(70, "air")
+    for i in 0u64..35 { cells[i] = "die[facing=north]" }
+    cells[35 + 2 * 7 + 5] = "all_green"
+    cells[35 + 6] = "all_blue"
+    one([0, 0, 0], [7, 2, 5], cells)
+}
+
+/// What a name at a block points at, in the picture before it is shrunk: its colour, or none if it is hidden.
+priv fn pointed(view_name: str, at: [i64; 3]) -> str fails { render.Bad, render.assets.Error, render.litematic.Error, zip.Error, image.Error } {
+    let o = args(["--view", view_name.clone()])?
+    let l = render.bake.Library.new(render.assets.open(small_jar()?)?)
+    let s = render.scene.build(mut l, render.litematic.read(stage())?, 9)?
+    let d = s.draw(mut l)?
+    let (c, _) = camera(o, d, (0.0, 0.0))?
+    let big = render.raster.Canvas.new(400, 400, SKY)
+    render.raster.draw(mut big, d.quads, l.textures, c.matrix)
+    let .Some(p) = render.label.find(big, c, render.label.Label { at, text: "" }) else { return "outside" }
+    if p.hidden { return "hidden" }
+    hue(pixel(big, (p.x * 400.0).to_u64(), (p.y * 400.0).to_u64()))
+}
+
+test "a name points at its own block in every view, not at its neighbour or its mirror image" {
+    for name in ["north", "south", "west", "east", "north-west", "north-east", "south-west", "south-east", "top"] {
+        assert pointed(name, [5, 1, 2])? == "g"
+        assert pointed(name, [6, 1, 0])? == "b"
+        assert pointed(name, [2, 0, 3])? == "rgb"
+        // Under the green block.
+        assert pointed(name, [5, 0, 2])? == "hidden"
+    }
+}
+
+test "the corners are named by the block on top of them, in the coordinates of the player" {
+    for origin in [[0i64, 0, 0], [-120i64, 63, 300]] {
+        let o = args(["--grid", "--origin", triple(origin)])?
+        let l = render.bake.Library.new(render.assets.open(small_jar()?)?)
+        let s = render.scene.build(mut l, render.litematic.read(stage())?, 9)?
+        let named: Vec<str> = []
+        for c in corners(o, s, s.draw(mut l)?) { named.push(c.text.clone()) }
+        if origin[0] == 0 {
+            assert named == ["0,0,0", "6,1,0", "0,0,4", "6,0,4"]
+        } else {
+            assert named == ["-120,63,300", "-114,64,300", "-120,63,304", "-114,63,304"]
+        }
+    }
+}
+
+/// The rectangle of pixels with one channel lit: 8 is green, 16 blue. As left, top, right, bottom.
+priv fn patch(c: render.raster.Canvas, channel: u32) -> [u64; 4] {
+    let out: [u64; 4] = [c.w, c.h, 0, 0]
+    for y in 0..c.h {
+        for x in 0..c.w {
+            let p = pixel(c, x, y)
+            if (p >> channel) & 255 > 150 && p & 255 < 100 && (p >> (24 - channel)) & 255 < 100 {
+                out = [std.num.min(out[0], x), std.num.min(out[1], y), std.num.max(out[2], x), std.num.max(out[3], y)]
+            }
+        }
+    }
+    out
+}
+
+test "the rulers of a map have their white fields at the numbered blocks, on all four sides" {
+    // The green block is at 105,65,-20 then, and the only one with a multiple of five along both axes but 100,64,-20.
+    let list: Vec<str> = ["g.jar", "a.litematic", "a.png", "--size", "400x300", "--view", "top", "--grid", "5", "--origin", "100,64,-22"]
+    let (c, said) = picture(options(list)?, small_jar()?, stage())?
+    let green = patch(c, 8)
+    let blue = patch(c, 16)
+    let left = green[0]
+    let top = green[1]
+    let right = green[2]
+    let bottom = green[3]
+    // The blue block is one to the east of the green one and two to the north, which gives the size of a block.
+    let x = (left + right).to_f32() * 0.5
+    let z = (top + bottom).to_f32() * 0.5
+    let block = (blue[0] + blue[2]).to_f32() * 0.5 - x
+    assert block > 25.0 && (z - (blue[1] + blue[3]).to_f32() * 0.5 - 2.0 * block).abs() < 1.5
+    // From its middle the floor reaches 5.5 blocks to the west, 1.5 to the east, 2.5 to the north and to the south.
+    let rows: [u64; 2] = [(z - 2.5 * block - 3.0).to_u64(), (z + 2.5 * block + 3.0).to_u64()]
+    for y in rows {
+        for x in left + 2..right - 1 { assert pixel(c, x, y) == 0xffffffff }
+        assert pixel(c, left - 4, y) != 0xffffffff && pixel(c, right + 4, y) != 0xffffffff
+    }
+    let columns: [u64; 2] = [(x - 5.5 * block - 3.0).to_u64(), (x + 1.5 * block + 3.0).to_u64()]
+    for x in columns {
+        for y in top + 2..bottom - 1 { assert pixel(c, x, y) == 0xffffffff }
+        assert pixel(c, x, top - 4) != 0xffffffff && pixel(c, x, bottom + 4) != 0xffffffff
+    }
+    assert said.contains("x 100 to 106 (east), y 64 to 65 (up), z -22 to -18 (south)")
+    assert said.contains("of the world") && !said.contains("not of the world")
+}
+
+test "with an origin the eye, its aim and the cut are given in the world" {
+    let near = picture(args(["--from", "1.5,3.5,4", "--to", "5.5,1,2"])?, small_jar()?, stage())?
+    let far = picture(args(["--from", "20000001.5,67.5,-19999996", "--to", "20000005.5,65,-19999998", "--origin", "20000000,64,-20000000"])?, small_jar()?, stage())?
+    assert near.0.colour == far.0.colour
+    assert far.1.contains("from 20000001.5,67.5,-19999996.0")
+    let low = picture(args(["--cut", "0"])?, small_jar()?, stage())?
+    let same = picture(args(["--cut", "64", "--origin", "0,64,0"])?, small_jar()?, stage())?
+    assert low.0.colour == same.0.colour
+}
+
 priv fn refused(list: Vec<str>) -> str {
     try {
         let _ = options(list)?
@@ -277,6 +413,14 @@ test "wrong options are refused with what is right" {
     assert refused(["a", "b", "c.png", "--cut"]).contains("needs a value")
     assert refused(["a", "b", "c.png", "--fov", "nan"]).contains("from")
     assert refused(["a", "b", "c.png", "--view", "top", "--cut", "3"]) == ""
+    assert refused(["a", "b", "c.png", "--cut", "-1"]).contains("lowest layer is 0")
+    assert refused(["a", "b", "c.png", "--cut", "63", "--origin", "0,64,0"]).contains("lowest layer is 64")
+    assert refused(["a", "b", "c.png", "--cut", "-3", "--origin", "0,-60,0"]) == ""
+    assert refused(["a", "b", "c.png", "--origin", "1.5,2,3"]).contains("whole numbers")
+    assert refused(["a", "b", "c.png", "--grid", "5"]).contains("--view top")
+    assert refused(["a", "b", "c.png", "--grid", "0", "--view", "top"]).contains("1 to 10000")
+    // The number may be left out, and what follows is an option or a file then.
+    assert refused(["a", "b", "--grid", "c.png"]) == "" && refused(["a", "b", "c.png", "--grid", "--view", "top"]) == ""
 }
 
 test "the sample has every row, and its mark in the north-west corner" {

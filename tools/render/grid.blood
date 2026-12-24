@@ -1,0 +1,118 @@
+/// Coordinates to read off a map: thin lines over it, and rulers around it with a white field at each numbered block.
+namespace render.grid
+
+const GROUND: u32 = 0xff26221f
+const DIVIDE: u32 = 0xff6a625c
+const WHITE: u32 = 0xffffffff
+const BLACK: u32 = 0xff000000
+/// Of 256 parts, how strong lines lie over the picture: enough to follow, too little to hide a block.
+const FAINT: u32 = 84
+/// Parts of a ruler in pixels of the font: its fields, the gaps around the numbers.
+const FIELD: i64 = 5
+const GAP: i64 = 2
+
+/// What the rulers show: blocks `low` up to and without `high`, in the numbers of the player.
+pub struct Extent {
+    pub low: [i64; 3]
+    pub high: [i64; 3]
+}
+
+/// One of the rulers: which blocks have a line, and which of those a number.
+struct Plan {
+    lines: i64
+    numbers: i64
+}
+
+/// 1, 2, 5, 10, 20, 50 and so on.
+priv fn rounder(n: i64) -> i64 {
+    let unit: i64 = 1
+    loop {
+        if n <= unit { return unit }
+        if n <= unit * 2 { return unit * 2 }
+        if n <= unit * 5 { return unit * 5 }
+        unit *= 10
+    }
+}
+
+
+/// The widest number on the rulers.
+priv fn widest(e: Extent, f: render.font.Font, scale: i64) -> i64 {
+    let most: i64 = 0
+    for text in ["x${e.low[0]}", "x${e.high[0]}", "z${e.low[2]}", "z${e.high[2]}"] { most = std.num.max(most, f.width(text, scale)) }
+    most
+}
+
+/// How much room the rulers need beside the map and above it, in pixels.
+pub fn rim(e: Extent, f: render.font.Font, scale: i64) -> (i64, i64) {
+    (widest(e, f, scale) + (FIELD + GAP * 3) * scale, (render.font.HEIGHT + FIELD + GAP * 3) * scale)
+}
+
+priv fn plan(e: Extent, f: render.font.Font, scale: i64, across: f32, step: Option<i64>) -> Plan {
+    let need = (widest(e, f, scale) + 4 * GAP * scale).to_f32()
+    match step {
+        .None => {
+            let n = rounder((need / across).ceil().to_i64())
+            Plan { lines: n, numbers: n }
+        }
+        .Some(n) => Plan { lines: n, numbers: n * rounder((need / across / n.to_f32()).ceil().to_i64()) }
+    }
+}
+
+/// Paints the grid over a map, and says how to read it. `at` is where the map lies in the picture, the rulers that come
+/// back are where nothing else should be written.
+pub fn paint(mut c: render.raster.Canvas, f: render.font.Font, e: Extent, at: render.font.Box, scale: i64, step: Option<i64>) -> (Vec<render.font.Box>, str) {
+    let across = at.w.to_f32() / (e.high[0] - e.low[0]).to_f32()
+    let p = plan(e, f, scale, across, step)
+    let field = FIELD * scale
+    let (beside, above) = rim(e, f, scale)
+    let wide = beside - GAP * scale
+    let tall = above - GAP * scale
+    let rulers: Vec<render.font.Box> = [
+        render.font.Box { x: at.x - wide, y: at.y - tall, w: at.w + 2 * wide, h: tall }
+        render.font.Box { x: at.x - wide, y: at.y + at.h, w: at.w + 2 * wide, h: tall }
+        render.font.Box { x: at.x - wide, y: at.y, w: wide, h: at.h }
+        render.font.Box { x: at.x + at.w, y: at.y, w: wide, h: at.h }
+    ]
+    for r in rulers { render.font.fill(mut c, r, GROUND, 256) }
+    for axis in [0u64, 2] {
+        let from = e.low[axis]
+        let start = if axis == 0 { at.x } else { at.y }
+        for n in from..e.high[axis] {
+            let a = start + ((n - from).to_f32() * across).round().to_i64()
+            let b = start + ((n + 1 - from).to_f32() * across).round().to_i64()
+            let lined = n % p.lines == 0
+            let numbered = n % p.numbers == 0
+            if lined && n > from {
+                // A dark line beside a light one: one of them shows on any block.
+                let dark = if axis == 0 { render.font.Box { x: a - 1, y: at.y, w: 1, h: at.h } } else { render.font.Box { x: at.x, y: a - 1, w: at.w, h: 1 } }
+                let light = if axis == 0 { render.font.Box { x: a, y: at.y, w: 1, h: at.h } } else { render.font.Box { x: at.x, y: a, w: at.w, h: 1 } }
+                render.font.fill(mut c, dark, BLACK, FAINT)
+                render.font.fill(mut c, light, WHITE, FAINT)
+            }
+            // The fields: white for a numbered block, else only the edge between it and the one before.
+            let ends: [i64; 2] = if axis == 0 { [at.y - field, at.y + at.h] } else { [at.x - field, at.x + at.w] }
+            for end in 0u64..2 {
+                let long = if numbered { std.num.max(b - a, 1) } else { 1 }
+                if !numbered && across < 5.0 && !lined { continue }
+                let mark = if axis == 0 { render.font.Box { x: a, y: ends[end], w: long, h: field } } else { render.font.Box { x: ends[end], y: a, w: field, h: long } }
+                render.font.fill(mut c, mark, if numbered { WHITE } else { DIVIDE }, 256)
+            }
+            if !numbered { continue }
+            let text = if axis == 0 { "x$n" } else { "z$n" }
+            let w = f.width(text, scale)
+            let middle = (a + b) / 2
+            if axis == 0 {
+                f.write(mut c, middle - w / 2, at.y - field - (GAP + render.font.HEIGHT) * scale, text, scale, WHITE)
+                f.write(mut c, middle - w / 2, at.y + at.h + field + GAP * scale, text, scale, WHITE)
+            } else {
+                let y = middle - render.font.HEIGHT * scale / 2
+                f.write(mut c, at.x - field - GAP * scale - w, y, text, scale, WHITE)
+                f.write(mut c, at.x + at.w + field + GAP * scale, y, text, scale, WHITE)
+            }
+        }
+    }
+    let every = if p.lines == 1 { "every block" } else { "every ${p.lines} blocks" }
+    let sparse = if p.numbers == p.lines { "" } else { ", numbers every ${p.numbers}" }
+    let said = "grid: lines $every$sparse. A number names the block at the white field beside it; its line is the west or north edge of that block\n"
+    (move rulers, move said)
+}
