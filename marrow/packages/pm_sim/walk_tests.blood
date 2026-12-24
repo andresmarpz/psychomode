@@ -22,6 +22,10 @@ struct Sim {
     /// Blocks broken, and how long the one at hand has been worked at.
     mined: i32 = 0i32,
     at_it: i32 = 0i32,
+    /// Blocks it has to build with, those it has put, and how long the one at hand has been asked for.
+    carried: i32 = 0i32,
+    built: i32 = 0i32,
+    laying: i32 = 0i32,
 }
 
 /// A body at the middle of a cell, looking south, and where it is to go.
@@ -43,8 +47,8 @@ fn tick(mut r: Sim) {
     let keys = r.walker.tick(mut r.near, s)
     if r.walker.wants() is .Some(ask) {
         let goal = pm_walk.Near.new<pm_walk.LevelTerrain<World>>([r.goal], 0.0, pm_walk.Slope.walk())
-        let found = if r.near.blocks.soft {
-            let planner = pm_nav.Planner.new(pm_walk.LevelTerrain.new(r.near.blocks.duplicate()), true, 0i32, 150000i32)
+        let found = if r.near.blocks.soft || r.carried > 0i32 {
+            let planner = pm_nav.Planner.new(pm_walk.LevelTerrain.new(r.near.blocks.duplicate()), r.near.blocks.soft, r.carried - r.built, 150000i32)
             planner.deepest(ask.deepest)
             planner.find(ask.from.x, ask.from.y, ask.from.z, mut goal)
         } else {
@@ -61,9 +65,23 @@ fn tick(mut r: Sim) {
             r.at_it = 0i32
         }
     }
+    // The hand gets at the side of the block only from past its edge.
+    if keys.bridge is .Some(p) && std.f64.abs(r.body.x - p.x.to_f64() - 0.5) < 0.48 && std.f64.abs(r.body.z - p.z.to_f64() - 0.5) < 0.48 {
+        r.laying += 1i32
+        if r.laying >= 6i32 {
+            r.near.blocks.set(p.x, p.y, p.z, .Stone)
+            r.built += 1i32
+            r.laying = 0i32
+        }
+    }
     if keys.use_click {
         r.clicks += 1i32
-        if r.body.looks_at(r.near.blocks) is .Some(p) { r.near.blocks.use_block(p.x, p.y, p.z) }
+        if keys.pillar is .Some(p) {
+            r.near.blocks.set(p.x, p.y, p.z, .Stone)
+            r.built += 1i32
+        } else if r.body.looks_at(r.near.blocks) is .Some(p) {
+            r.near.blocks.use_block(p.x, p.y, p.z)
+        }
     }
     // The way the keys push, over the ground: the keys themselves change while the view turns.
     let forward: f64 = (if keys.forward { 1.0f64 } else { 0.0f64 }) - (if keys.back { 1.0f64 } else { 0.0f64 })
@@ -181,6 +199,28 @@ test "digs down to a goal under the floor" {
         run(mut r, 600i32)
         told(r, "down")
         assert there(r) && r.mined >= 3i32 && r.ticks < 250i32
+    }
+}
+
+test "bridges over a gap that is too wide to leap, without falling" {
+    provide { std.sys.Host } {
+        let w = flat()
+        w.fill(-30i32, 80i32, 4i32, 30i32, 100i32, 8i32, .Air)
+        let r = sim(move w, 0i32, 101i32, 0i32, 0i32, 101i32, 12i32)
+        r.carried = 16i32
+        run(mut r, 600i32)
+        told(r, "bridge")
+        assert there(r) && r.built >= 5i32 && r.built <= 7i32 && r.lowest > 100.5 && r.flickers == 0i32
+    }
+}
+
+test "pillars up to a goal over its head" {
+    provide { std.sys.Host } {
+        let r = sim(flat(), 0i32, 101i32, 0i32, 0i32, 105i32, 0i32)
+        r.carried = 16i32
+        run(mut r, 600i32)
+        told(r, "pillar")
+        assert there(r) && r.built == 4i32 && r.ticks < 200i32
     }
 }
 

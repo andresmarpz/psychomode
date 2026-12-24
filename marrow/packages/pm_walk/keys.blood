@@ -16,6 +16,10 @@ pub struct Keys {
     use_click: bool = false,
     /// A block that is in the way and is to be broken before the body goes on. No key that walks is held with it.
     mine: Option<pm_nav.Pos> = .None,
+    /// A floor that is to be put there while these keys lean out over the edge for it.
+    bridge: Option<pm_nav.Pos> = .None,
+    /// A block that is to go under the feet: a filler belongs in the hand. The walk jumps and clicks by itself.
+    pillar: Option<pm_nav.Pos> = .None,
 }
 
 pub fn Keys.none() -> Keys { Keys {} }

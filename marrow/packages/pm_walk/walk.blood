@@ -1,4 +1,4 @@
-// Goes somewhere: Java's nav/Walk.java without digging, bridging, pillars, following an entity and leaning out. It takes
+// Goes somewhere: Java's nav/Walk.java without following an entity and leaning out to a place. It takes
 // what the body shows each tick and answers with keys; its camera turns the view each frame. The way is planned by
 // whoever holds it, when `wants` asks, and handed back with `planned`.
 namespace pm_walk
@@ -215,6 +215,8 @@ pub fn Walker.planned(mut w: Walker, s: Sense, found: Option<pm_nav.Path>) {
         let c = feet_cell(s)
         for i in 0u64..std.num.min(12u64, w.path.len()) {
             let l = w.path[i]
+            // Nothing may be built yet.
+            if l.how == pm_nav.Move.Pillar || l.how == pm_nav.Move.Bridge { break }
             if l.x == c.x && l.y == c.y && l.z == c.z { w.at = i + 1u64 }
         }
     }
@@ -233,6 +235,11 @@ fn retry<B: Blocks>(mut w: Walker, mut near: LevelTerrain<B>, s: Sense) {
     let from = start_of(mut near, s)
     ask_for(mut w, from, false, s)
     w.last_move = w.age
+}
+
+/// What the walk asked for could not be done: from where the body is once more, or it is stuck.
+pub fn Walker.failed<B: Blocks>(mut w: Walker, mut near: LevelTerrain<B>, s: Sense) {
+    if w.walking { retry(mut w, mut near, s) }
 }
 
 /// One game tick: the keys to hold now.
@@ -328,6 +335,7 @@ fn passed_over<B: Blocks>(mut w: Walker, mut near: LevelTerrain<B>, s: Sense) ->
     let next = w.path[w.at + 1u64]
     if next.how != pm_nav.Move.Walk && next.how != pm_nav.Move.Swim || next.y != l.y { return false }
     if l.how == pm_nav.Move.Climb || l.how == pm_nav.Move.Door || l.how == pm_nav.Move.Jump || l.digs > 0u64 { return false }
+    if l.how == pm_nav.Move.Pillar || l.how == pm_nav.Move.Bridge { return false }
     let dx = (l.x - from.x).to_f64()
     let dz = (l.z - from.z).to_f64()
     let on_x = (next.x - l.x).to_f64()
@@ -351,7 +359,7 @@ fn advance<B: Blocks>(mut w: Walker, mut near: LevelTerrain<B>, s: Sense) {
         let rests = s.on_ground || s.in_water || s.climbing
         let off = std.f64.hypot(l.x.to_f64() + 0.5 - s.x, l.z.to_f64() + 0.5 - s.z)
         let last = w.at + 1u64 == w.path.len()
-        if !here || !rests && l.how != pm_nav.Move.Walk || off > (if last { 0.45 } else { 0.4 }) { break }
+        if !here || !rests && l.how != pm_nav.Move.Walk || off > (if last { 0.45 } else { 0.4 }) || unbuilt(mut near, l) { break }
         w.at += 1u64
     }
     if passed_over(mut w, mut near, s) { w.at += 1u64 }
@@ -421,6 +429,27 @@ fn step<B: Blocks>(mut w: Walker, mut near: LevelTerrain<B>, s: Sense, mut keys:
     let dz = to_z - s.z
     let far = std.f64.hypot(dx, dz)
     if l.digs > 0u64 && dig_first(mut w, mut near, s, mut keys, l) { return }
+    if l.how == pm_nav.Move.Pillar {
+        if !floored(mut near, l) {
+            pillar(mut w, s, mut keys, l, dx, dz, far)
+            return
+        }
+        // It stands up: what is left is to come down on it.
+        w.path[w.at].how = .Fall
+        return
+    }
+    if unbuilt(mut near, l) {
+        // Nobody leans out through the shut door of the doorway they stand in.
+        if open_door(mut w, mut near, s, l) { return }
+        keys.bridge = .Some(pm_nav.Pos { x: l.x, y: l.y - 1i32, z: l.z })
+        keys.sneak = true
+        towards(mut keys, s.yaw, l.x.to_f64() + 0.5 - s.x, l.z.to_f64() + 0.5 - s.z)
+        // The view is the hand's, and nobody is stuck for standing while they build.
+        w.camera.free()
+        w.spent = 0i32
+        w.last_move = w.age
+        return
+    }
     if l.how == pm_nav.Move.Climb {
         if l.y.to_f64() > s.y - 0.05 { keys.jump = true }
         if far > 0.15 { steer(mut w, mut near, s, mut keys, dx, dz, far, false) }
@@ -448,6 +477,28 @@ fn step<B: Blocks>(mut w: Walker, mut near: LevelTerrain<B>, s: Sense, mut keys:
         }
     }
     steer(mut w, mut near, s, mut keys, dx, dz, far, l.how != pm_nav.Move.Fall && l.how != pm_nav.Move.Leap && rise < 0.6)
+}
+
+/// Whether there is something under the feet of a step.
+fn floored<B: Blocks>(mut near: LevelTerrain<B>, l: Leg) -> bool { pm_nav.Terrain.cell(mut near, l.x, l.y - 1i32, l.z).solid() }
+
+/// A bridge without its block: a body that leans out is over there already, but the step is not done.
+fn unbuilt<B: Blocks>(mut near: LevelTerrain<B>, l: Leg) -> bool { l.how == pm_nav.Move.Bridge && !floored(mut near, l) }
+
+/// Jumps and puts a block under the feet: from the middle, looking down, and clicked once the feet are over it.
+fn pillar(mut w: Walker, s: Sense, mut keys: Keys, l: Leg, dx: f64, dz: f64, far: f64) {
+    if s.on_ground && far > 0.25 {
+        keys.sneak = true
+        towards(mut keys, s.yaw, dx, dz)
+        return
+    }
+    // A little ahead of the feet, so that the yaw stays as it is.
+    let turn = s.yaw * std.f64.PI / 180.0
+    w.camera.aim(s.x - std.f64.sin(turn) * 0.05, s.y + s.eye - 2.0, s.z + std.f64.cos(turn) * 0.05)
+    keys.pillar = .Some(pm_nav.Pos { x: l.x, y: l.y - 1i32, z: l.z })
+    if s.pitch < 80.0 { return }
+    keys.jump = true
+    if s.y > l.y.to_f64() + 0.01 && s.looks_at is .Some(on) && on.x == l.x && on.y == l.y - 2i32 && on.z == l.z { keys.use_click = true }
 }
 
 /// Asks for the blocks in the way to be broken, one after the other. False when they are gone.
