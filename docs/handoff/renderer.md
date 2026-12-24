@@ -4,7 +4,8 @@
 whole build, from a point to a point, or from above, with a cut to see inside. A map can have a grid with rulers, other
 views the coordinates of their corners, and all of them names at blocks. It has the light of the game, a sun with shadows,
 three times of day, and marks where monsters can appear. Chests, banners, heads and the like, villagers and other entities,
-and the words on signs are drawn from numbers written here, as the jar has no models for them. Its README says how to build and use it.
+and the words on signs are drawn from numbers written here, as the jar has no models for them. Its README says how to
+build and use it.
 
 ## Verified
 
