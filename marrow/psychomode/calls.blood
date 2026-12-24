@@ -67,6 +67,8 @@ pub struct Calls {
     pub unix: u64 = 0u64
     /// What is remembered of this world.
     pub mem: Memory
+    /// What the server shows on the screen, gathered from the messages the client got.
+    pub hud: HudSeen
     /// Calls that wait for the hands, the oldest first.
     pub later: Vec<Later>
 }
@@ -96,6 +98,7 @@ pub fn Calls.new() -> Calls {
         files: Vec.new<ScriptFile>(),
         turns: pm_act.Turns.new(),
         mem: Memory.new(),
+        hud: HudSeen.new(),
         legs: Legs.new(),
         later: Vec.new<Later>(),
     }

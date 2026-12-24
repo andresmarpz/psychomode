@@ -1,4 +1,4 @@
-// `ui.*`. Nothing of it is there yet.
+// `ui.*`: the status of a script, and what the server shows on the screen.
 namespace psychomode
 
 pub fn ui_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } {
@@ -11,9 +11,106 @@ pub fn ui_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host
             }
             .Some(done(pm_host.Value.Null))
         }
+        "ui.hud" => .Some(hud(c)),
         _ => .None,
     }
 }
 pub fn ui_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } { .Some(pm_host.Value.Undefined) }
 pub fn ui_drop(mut c: Calls, j: Job) needs { Game } {}
 pub fn ui_tick(mut c: Calls) needs { Game } {}
+
+// ---------- what the server shows ----------
+
+/// How long the game shows a title and the text above the hotbar, in ticks. Marrow tells when one came, not how long it
+/// stays, so times that a server changed with `/title times`, and `/title clear`, are not seen.
+const TITLE_TICKS: u64 = 100u64
+const BAR_TICKS: u64 = 60u64
+/// The most boss bars and lines of a sidebar that Marrow tells.
+const BOSSES: u32 = 32u32
+const SIDEBAR_LINES: u32 = 16u32
+
+pub struct HudSeen {
+    /// The last message that was read.
+    seq: u64 = 0u64,
+    title: str,
+    subtitle: str,
+    bar: str,
+    /// Ticks until which each is shown; 0 for none.
+    title_until: u64 = 0u64,
+    bar_until: u64 = 0u64,
+    has_subtitle: bool = false,
+}
+
+pub fn HudSeen.new() -> HudSeen { HudSeen { title: "".clone(), subtitle: "".clone(), bar: "".clone() } }
+
+/// Reads the messages that came since the last tick, and forgets what is no longer shown.
+pub fn hud_tick(mut c: Calls, in_world: bool) needs { marrow.Ui } {
+    let none: Vec<u8> = Vec.new<u8>()
+    while marrow.Ui.client_message_next(c.hud.seq, mut none) is .Some(m) {
+        c.hud.seq = m.seq
+        if m.kind != marrow.MSG_KIND_ACTIONBAR && m.kind != marrow.MSG_KIND_TITLE && m.kind != marrow.MSG_KIND_SUBTITLE {
+            continue
+        }
+        let bytes: Vec<u8> = Vec.filled<u8>(m.text_len.to_u64(), 0u8)
+        let _ = marrow.Ui.client_message_next(m.seq - 1u64, mut bytes)
+        let shown: str = std.text.from_utf8_lossy(bytes[0u64..bytes.len()])
+        if m.kind == marrow.MSG_KIND_ACTIONBAR {
+            c.hud.bar = move shown
+            c.hud.bar_until = c.tick + BAR_TICKS
+        } else if m.kind == marrow.MSG_KIND_TITLE {
+            c.hud.title = move shown
+            c.hud.title_until = c.tick + TITLE_TICKS
+        } else {
+            c.hud.subtitle = move shown
+            c.hud.has_subtitle = true
+        }
+    }
+    if c.hud.bar_until <= c.tick || !in_world { c.hud.bar_until = 0u64 }
+    // The game drops the subtitle with the title; one that came first waits for its title.
+    if c.hud.title_until != 0u64 && (c.hud.title_until <= c.tick || !in_world) {
+        c.hud.title_until = 0u64
+        c.hud.has_subtitle = false
+    }
+}
+
+fn hud(c: Calls) -> pm_host.Answer needs { marrow.Ui } {
+    let titled: bool = c.hud.title_until > c.tick
+    let out = object()
+    put(mut out, "title", if titled { text(c.hud.title) } else { pm_host.Value.Null })
+    put(mut out, "subtitle", if titled && c.hud.has_subtitle { text(c.hud.subtitle) } else { pm_host.Value.Null })
+    put(mut out, "actionbar", if c.hud.bar_until > c.tick { text(c.hud.bar) } else { pm_host.Value.Null })
+
+    let bosses: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    let name = [0u8; 512]
+    for i in 0u32..BOSSES {
+        let .Some(bar) = marrow.Ui.boss_bar(i, mut name) else { break }
+        let boss = object()
+        put(mut boss, "name", text(std.text.from_utf8_lossy(name[0u64..std.num.min(bar.0.to_u64(), 512u64)])))
+        put(mut boss, "progress", num(bar.1.to_f64()))
+        bosses.push(record(move boss))
+    }
+    put(mut out, "bosses", pm_host.Value.List(move bosses))
+
+    // Line 0 is the sidebar's title.
+    let title_line: str = "".clone()
+    let lines: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    let shown: bool = false
+    for i in 0u32..SIDEBAR_LINES {
+        let .Some(line) = marrow.Ui.sidebar_line(i, mut name) else { break }
+        let said: str = std.text.from_utf8_lossy(name[0u64..std.num.min(line.0.to_u64(), 512u64)])
+        if i == 0u32 {
+            shown = true
+            title_line = move said
+        } else {
+            let entry = object()
+            put(mut entry, "text", pm_host.Value.Text(move said))
+            put(mut entry, "score", num(line.1.to_f64()))
+            lines.push(record(move entry))
+        }
+    }
+    let sidebar = object()
+    put(mut sidebar, "title", pm_host.Value.Text(move title_line))
+    put(mut sidebar, "lines", pm_host.Value.List(move lines))
+    put(mut out, "sidebar", if shown { record(move sidebar) } else { pm_host.Value.Null })
+    done(record(move out))
+}

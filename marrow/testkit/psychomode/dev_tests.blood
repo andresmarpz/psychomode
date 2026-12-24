@@ -20,17 +20,3 @@ priv fn kit_health(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, health
     vitals.max_health = health.to_f32()
     marrow.sim_set_player_vitals(sim, marrow.LOCAL_PLAYER_ID, .Some(vitals))
 }
-
-test "the action bar shows a title once the command behind it has had its effect" {
-    let sim = marrow.sim_new()
-    let h = Host.new("")
-    kit_health(sim, 20.0)
-    let _ = kit_answer(sim, mut h, "psychomodeDev.command", kit_line("title @s actionbar \"settled 1\""))
-    assert kit_answer(sim, mut h, "ui.hud", Vec.new<pm_host.Value>()) == "{title:null,subtitle:null,actionbar:null,bosses:[],sidebar:null}"
-    kit_health(sim, MARKS[0u64])
-    assert kit_answer(sim, mut h, "ui.hud", Vec.new<pm_host.Value>()) == "{title:null,subtitle:null,actionbar:\"settled 1\",bosses:[],sidebar:null}"
-    // The next one takes the other value, so the one that is still there does not count for it.
-    let _ = kit_answer(sim, mut h, "psychomodeDev.command", kit_line("title @s actionbar \"settled 2\""))
-    assert kit_answer(sim, mut h, "ui.hud", Vec.new<pm_host.Value>()) == "{title:null,subtitle:null,actionbar:null,bosses:[],sidebar:null}"
-    marrow.sim_close(move sim)
-}

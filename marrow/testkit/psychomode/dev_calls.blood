@@ -1,5 +1,4 @@
-// Only in test games, never in the released mod: what the live tests in `dev/tests` need beside `api.d.ts`, and
-// stand-ins for what Marrow does not tell a mod yet. Each is listed in `marrow/patches/README.md`, to be removed.
+// Only in test games, never in the released mod: what the live tests in `dev/tests` need beside `api.d.ts`.
 namespace psychomode
 
 pub const DEV_NAMES: str = "s psychomodeDev.command\n"
@@ -7,20 +6,16 @@ pub const DEV_NAMES: str = "s psychomodeDev.command\n"
 /// A test game is a world of one's own, where the Fabric mod has no limit on chat and commands either.
 pub const TALK_LIMITED: bool = false
 
-/// Two values the player's `max_health` takes in turn, so that the mod sees when the server has run a command.
-const MARKS: [f64; 2] = [20.001953125, 20.00390625]
-
 pub fn dev_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } {
     match name {
-        "psychomodeDev.command" => .Some(operator(mut c, arg(args, 0u64))),
-        "ui.hud" => .Some(hud(c)),
+        "psychomodeDev.command" => .Some(operator(arg(args, 0u64))),
         _ => .None,
     }
 }
 
 /// A command as the player types it, without the limit of `player.command`. The test world has cheats on, so the player
 /// may run what the tests need; Marrow lets no client hook run a command as the server itself.
-fn operator(mut c: Calls, what: pm_host.Value) -> pm_host.Answer needs { marrow.Core, marrow.Ui } {
+fn operator(what: pm_host.Value) -> pm_host.Answer needs { marrow.Core, marrow.Ui } {
     let .Text(given) = what else { return fails_with("TypeError", "psychomodeDev.command takes a text") }
     let line: str = given.clone()
     // Those are of the Fabric mod's test tools: keys pressed as a player does, saved worlds, a server that stalls.
@@ -29,28 +24,5 @@ fn operator(mut c: Calls, what: pm_host.Value) -> pm_host.Answer needs { marrow.
         return done(pm_host.Value.Null)
     }
     if !marrow.Ui.send_chat("/${line}") { return fails_with("Refused", "the game takes no such command now: ${line}") }
-    // The stand-in for reading the action bar, see `hud`: a second command behind it that the mod can see the effect of.
-    let parts: Vec<str> = std.text.split(line, "\"")
-    if std.text.starts_with(line, "title @s actionbar ") && parts.len() == 3u64 {
-        let turn: u64 = if recall(c, "dev.mark") is .Number(n) && n == MARKS[0u64] { 1u64 } else { 0u64 }
-        if !marrow.Ui.send_chat("/attribute @s minecraft:max_health base set ${MARKS[turn]}") {
-            return fails_with("Refused", "the game takes no more commands now")
-        }
-        remember(mut c, "dev.mark", num(MARKS[turn]))
-        remember(mut c, "dev.bar", text(parts[1u64]))
-    }
     done(pm_host.Value.Null)
-}
-/// STAND-IN for `ui.hud`, of which only `actionbar` is given: the text of the last `title @s actionbar` that this mod ran,
-/// once the server has also run what came after it.
-fn hud(c: Calls) -> pm_host.Answer needs { marrow.WorldRead } {
-    let shown: bool = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) is .Some(v)
-        && recall(c, "dev.mark") is .Number(mark) && std.f64.abs(v.max_health.to_f64() - mark) < 0.0005
-    let out = object()
-    put(mut out, "title", pm_host.Value.Null)
-    put(mut out, "subtitle", pm_host.Value.Null)
-    put(mut out, "actionbar", if shown { recall(c, "dev.bar") } else { pm_host.Value.Null })
-    put(mut out, "bosses", pm_host.Value.List(Vec.new<pm_host.Value>()))
-    put(mut out, "sidebar", pm_host.Value.Null)
-    done(record(move out))
 }

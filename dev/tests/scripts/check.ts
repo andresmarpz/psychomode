@@ -47,7 +47,8 @@ export async function arena(items: Record<string, number> = {}, mode = 'survival
   await settled()
   if (player.state().dead) { player.respawn(); await until(() => !player.state().dead, 200); await settled() }
   // Nothing to fall from or through until the floor is there: in a new world that takes a while.
-  command('gamemode spectator', 'tp @s 200.5 101 200.5 0 0', 'difficulty peaceful', 'time set noon', 'weather clear', 'effect clear @s', 'clear @s')
+  command('gamemode spectator', 'tp @s 200.5 101 200.5 0 0', 'difficulty peaceful', 'time set noon', 'weather clear', 'effect clear @s', 'clear @s',
+    'attribute @s minecraft:max_health base reset')
   // The server refuses to fill what it has not loaded yet, and the client can't see that: again until the floor is there.
   const corners = [185, 200, 215].flatMap((x) => [185, 200, 215].map((z) => ({ x, y: 100, z })))
   for (let i = 0; ; i++) {
