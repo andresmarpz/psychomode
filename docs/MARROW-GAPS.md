@@ -21,6 +21,17 @@ within a tick or two. For all else Marrow passes nothing on: menus, attacks, a u
 chat and commands are taken to be answered 40 ticks after the last of them. A server that lags longer than 2 seconds has
 not answered then, and the script is told it has. Unlike the Java version, a block mined while the server stood still,
 which it confirms and breaks later, is not waited for.
+
+## Schematics
+
+- `marrow.Files` reads only under `config/psychomode/`, whole files of at most 1 MiB, with no offset to read a part, and
+  writes none. So the schematics folder is `config/psychomode/schematics/` and `schematic.save` is `NotThere`.
+- `schematic.todo` goes over all cells in one call: about 0.1 ms per 1,000 blocks that are missing (115 ms for a
+  million, measured in a release build without the game). A real file that takes over 10 ms calls for keeping what is
+  known to be done between calls.
+- Nothing asks a block whether it would stay (`canSurvive`): `supports` of `schematic.open` is empty, and `ready`
+  only asks for something to place against.
+
 ## Smallest upstream changes still missing
 
 "Tests" is a lower bound: the largest "Tests" number among the rows of the table that the change unblocks, out of 25.

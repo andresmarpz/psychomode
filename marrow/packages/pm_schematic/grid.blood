@@ -242,6 +242,9 @@ pub fn Loader.new(move file: File, put: Put) -> Loader {
 
 pub fn Loader.done(l: Loader) -> bool { l.stage == 4 }
 
+/// What a finished loader has made.
+pub fn Loader.take(move l: Loader) -> (Grid, Summary) { (move l.grid, move l.summary) }
+
 fn Loader.entry(mut l: Loader, ask: (str) -> Option<str>) {
     let resolved: Option<State> = resolve(l.file.parts[l.part].palette[l.index], |name| ask(name))
     let .Some(state) = move resolved else {

@@ -432,6 +432,8 @@ async function marrowUp(words, again = false) {
     else {
       copyFileSync(join(p.out, marrow.TEST_MOD), join(dir, marrow.MOD))
       marrowScripts(dir)
+      // Where the mod reads schematics on Marrow.
+      schematics(join(dir, 'config', 'psychomode', 'schematics'))
     }
     if (!existsSync(world)) cpSync(from, world, { recursive: true, filter: (f) => !f.endsWith('session.lock') })
     silence(join(dir, 'options.txt'))

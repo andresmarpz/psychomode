@@ -14,7 +14,7 @@ pub fn on_init() needs { marrow.Core } {
 }
 
 pub fn on_client_tick() -> u64
-    needs { marrow.Assets, marrow.Core, marrow.Data, marrow.Input, marrow.InputWrite, marrow.MenuWrite, marrow.Save, marrow.Ui, marrow.WorldRead, pm_engine.Native }
+    needs { marrow.Assets, marrow.Core, marrow.Data, marrow.Files, marrow.Input, marrow.InputWrite, marrow.MenuWrite, marrow.Save, marrow.Ui, marrow.WorldRead, pm_engine.Native }
 {
     match claim() {
         .Some(lease) => {
@@ -31,7 +31,7 @@ pub fn on_client_tick() -> u64
 }
 
 pub fn on_frame_begin()
-    needs { marrow.Assets, marrow.Core, marrow.Data, marrow.Input, marrow.InputWrite, marrow.MenuWrite, marrow.Save, marrow.Ui, marrow.WorldRead, pm_engine.Native }
+    needs { marrow.Assets, marrow.Core, marrow.Data, marrow.Files, marrow.Input, marrow.InputWrite, marrow.MenuWrite, marrow.Save, marrow.Ui, marrow.WorldRead, pm_engine.Native }
 {
     let .Some(lease) = claim() else { return }
     lease.value.scripts.calls.unix = pm_engine.unix_seconds()
@@ -51,7 +51,7 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Input, marrow.Ui } {
 }
 
 pub fn on_shutdown()
-    needs { marrow.Assets, marrow.Core, marrow.Data, marrow.Input, marrow.InputWrite, marrow.MenuWrite, marrow.Save, marrow.Ui, marrow.WorldRead, pm_engine.Native }
+    needs { marrow.Assets, marrow.Core, marrow.Data, marrow.Files, marrow.Input, marrow.InputWrite, marrow.MenuWrite, marrow.Save, marrow.Ui, marrow.WorldRead, pm_engine.Native }
 {
     if claim() is .Some(lease) {
         provide { pm_engine.Engine.Rust(ENGINE) } {

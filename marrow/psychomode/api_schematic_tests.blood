@@ -1,0 +1,197 @@
+// `schematic.*` as scripts call it, against Marrow's simulated game and its files.
+namespace psychomode
+
+priv const DIRT_STATE: u32 = 30u32
+
+priv fn num_bytes(mut out: Vec<u8>, n: u64, count: u64) {
+    for i in 0u64..count { out.push((n >> ((count - 1u64 - i) * 8u64)).to_u8()) }
+}
+
+priv fn named(mut out: Vec<u8>, tag: u8, name: str) {
+    out.push(tag)
+    num_bytes(mut out, name.len(), 2u64)
+    for i in 0u64..name.len() { out.push(name.byte(i)) }
+}
+
+/// A vanilla structure, not packed: the blocks of `palette` at x = 0, 1, 2 and so on.
+priv fn structure(palette: [str], axis: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    named(mut out, 10u8, "")
+    named(mut out, 9u8, "palette")
+    out.push(10u8)
+    num_bytes(mut out, palette.len(), 4u64)
+    for name in palette {
+        named(mut out, 8u8, "Name")
+        num_bytes(mut out, name.len(), 2u64)
+        for i in 0u64..name.len() { out.push(name.byte(i)) }
+        if name == "minecraft:oak_log" {
+            named(mut out, 10u8, "Properties")
+            named(mut out, 8u8, "axis")
+            num_bytes(mut out, axis.len(), 2u64)
+            for i in 0u64..axis.len() { out.push(axis.byte(i)) }
+            out.push(0u8)
+        }
+        out.push(0u8)
+    }
+    named(mut out, 9u8, "blocks")
+    out.push(10u8)
+    num_bytes(mut out, palette.len(), 4u64)
+    for i in 0u64..palette.len() {
+        named(mut out, 9u8, "pos")
+        out.push(3u8)
+        num_bytes(mut out, 3u64, 4u64)
+        num_bytes(mut out, i, 4u64)
+        num_bytes(mut out, 0u64, 4u64)
+        num_bytes(mut out, 0u64, 4u64)
+        named(mut out, 3u8, "state")
+        num_bytes(mut out, i, 4u64)
+        out.push(0u8)
+    }
+    out.push(0u8)
+    move out
+}
+
+/// Stone, a log along x, and air.
+priv fn three() -> Vec<u8> {
+    let palette: Vec<str> = ["minecraft:stone", "minecraft:oak_log", "minecraft:air"]
+    structure(palette.view_of(), "x")
+}
+
+priv fn game_of_blocks() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
+    let sim = player_world()
+    let none: Vec<f32> = []
+    let cube: [f32; 6] = [0.0f32, 0.0, 0.0, 1.0, 1.0, 1.0]
+    let _ = marrow.sim_register_block_state(sim, 0u32, "minecraft:air", true, marrow.BLOCK_REPLACEABLE, 0.0f32, none.view_of())
+    let _ = marrow.sim_register_block_state(sim, 1u32, "minecraft:stone", true, 0u32, 2.0f32, cube)
+    let _ = marrow.sim_register_block_state(sim, 12u32, "minecraft:oak_log[axis=z]", false, 0u32, 2.0f32, cube)
+    let _ = marrow.sim_register_block_state(sim, 10u32, "minecraft:oak_log[axis=x]", false, 0u32, 2.0f32, cube)
+    let _ = marrow.sim_register_block_state(sim, 11u32, "minecraft:oak_log[axis=y]", true, 0u32, 2.0f32, cube)
+    let _ = marrow.sim_register_block_state(sim, DIRT_STATE, "minecraft:dirt", true, 0u32, 0.5f32, cube)
+    sim
+}
+
+/// What a script gets for a call of `name`, awaited when `call` is not 0, from a host that keeps what it has.
+priv fn script_gets(mut h: Host, name: str, call: u64, move args: Vec<pm_host.Value>) -> str needs { Game } {
+    let state = calling(name, call, move args)
+    drive_scripted(state, mut h)
+    for _ in 0..20 { finish_scripted(state, mut h) }
+    let after = std.sync.Mutex.into_inner(move state)
+    if after.given.len() == 0u64 { return "no answer".clone() }
+    shown(after.given[0u64], 0u64)
+}
+
+priv fn asked_to_open(file: str, at: bool, rotation: f64) -> Vec<pm_host.Value> {
+    let fields = object()
+    put(mut fields, "file", text(file))
+    if at { put(mut fields, "at", spot(1.0, 64.0, 1.0)) }
+    if rotation != 0.0 { put(mut fields, "rotation", num(rotation)) }
+    only(record(move fields))
+}
+
+priv fn first_only(move options: pm_host.Value) -> Vec<pm_host.Value> { pair(num(1.0), move options) }
+
+priv fn without_extra() -> Vec<pm_host.Value> {
+    let fields = object()
+    put(mut fields, "extra", flag(false))
+    first_only(record(move fields))
+}
+
+priv fn set_at(x: i32, y: i32, z: i32, state: u32) needs { marrow.WorldWrite } {
+    let _ = marrow.WorldWrite.set_block(0i32, x, y, z, state)
+}
+
+test "files are those of the schematics folder, in folders too" {
+    let sim = game_of_blocks()
+    let h = Host.new("")
+    provide { marrow.SimHost(sim) } {
+        assert script_gets(mut h, "schematic.files", 0u64, Vec.new<pm_host.Value>()) == "[]"
+        assert marrow.sim_put_file(sim, "schematics/town/house.litematic", "x", 1u64)
+        assert marrow.sim_put_file(sim, "schematics/a.nbt", "x", 1u64)
+        assert marrow.sim_put_file(sim, "schematics/readme.txt", "x", 1u64)
+        assert marrow.sim_put_file(sim, "other.nbt", "x", 1u64)
+        assert script_gets(mut h, "schematic.files", 0u64, Vec.new<pm_host.Value>()) == "[\"a.nbt\",\"town/house.litematic\"]"
+        assert script_gets(mut h, "schematic.placements", 0u64, Vec.new<pm_host.Value>()) == "[]"
+    }
+    marrow.sim_close(move sim)
+}
+
+test "a file that can't be opened says why and where it should be" {
+    let sim = game_of_blocks()
+    let h = Host.new("")
+    let big: Vec<u8> = Vec.filled<u8>(1572864u64, 1u8)
+    assert marrow.sim_put_file(sim, "schematics/big.nbt", big.view_of(), 1u64)
+    let bytes: Vec<u8> = three()
+    assert marrow.sim_put_file(sim, "schematics/three.nbt", bytes.view_of(), 1u64)
+    assert marrow.sim_put_file(sim, "schematics/junk.nbt", "junk", 1u64)
+    provide { marrow.SimHost(sim) } {
+        assert script_gets(mut h, "schematic.open", 5u64, asked_to_open("gone.nbt", true, 0.0))
+            == "NoFile: schematic.open: there is no file \"gone.nbt\" in config/psychomode/schematics/"
+        assert script_gets(mut h, "schematic.open", 5u64, asked_to_open("big.nbt", true, 0.0))
+            == "NoFile: schematic.open: \"big.nbt\" is 1.5 MiB, and Marrow reads files of 1 MiB at most"
+        assert script_gets(mut h, "schematic.open", 5u64, asked_to_open("../x.nbt", true, 0.0))
+            == "Error: schematic.open: only files in config/psychomode/schematics/ can be opened"
+        assert std.text.starts_with(script_gets(mut h, "schematic.open", 5u64, asked_to_open("junk.nbt", true, 0.0)), "NoFile: ")
+        assert script_gets(mut h, "schematic.open", 5u64, asked_to_open("three.nbt", false, 90.0))
+            == "TypeError: schematic.open: a turned or mirrored schematic needs a place: at: { x, y, z }"
+        assert script_gets(mut h, "schematic.open", 5u64, asked_to_open("three.nbt", false, 0.0))
+            == "TypeError: schematic.open: the file doesn't say where it stood, so it needs a place: at: { x, y, z }"
+    }
+    marrow.sim_close(move sim)
+}
+
+test "an opened schematic tells what it is, what stands where, and what is to do" {
+    let sim = game_of_blocks()
+    let h = Host.new("")
+    let bytes: Vec<u8> = three()
+    assert marrow.sim_put_file(sim, "schematics/three.nbt", bytes.view_of(), 1u64)
+    provide { marrow.SimHost(sim) } {
+        let _ = marrow.WorldWrite.chunk_force(0i32, 0i32, 0i32, true)
+        set_at(3i32, 64i32, 1i32, DIRT_STATE)
+        assert script_gets(mut h, "schematic.open", 5u64, asked_to_open("three.nbt", true, 0.0))
+            == "{id:1,from:{x:1,y:64,z:1},to:{x:3,y:64,z:1},blocks:2,materials:{oak_log:1,stone:1},unknown:[],supports:[]}"
+        assert script_gets(mut h, "schematic.state", 0u64, pair(num(1.0), spot(2.0, 64.0, 1.0))) == "oak_log[axis=x]"
+        assert script_gets(mut h, "schematic.state", 0u64, pair(num(1.0), spot(3.0, 64.0, 1.0))) == "air"
+        assert script_gets(mut h, "schematic.state", 0u64, pair(num(1.0), spot(9.0, 64.0, 1.0))) == "null"
+        // The row at z = 1 is walked back, so the log comes first.
+        assert script_gets(mut h, "schematic.todo", 0u64, only(num(1.0))) == joined([
+            "{left:3,unloaded:0,items:{oak_log:1,stone:1},blocks:[",
+            "{x:2,y:64,z:1,block:\"oak_log\",state:\"oak_log[axis=x]\",kind:\"missing\",item:\"oak_log\"},",
+            "{x:1,y:64,z:1,block:\"stone\",state:\"stone\",kind:\"missing\",item:\"stone\"},",
+            "{x:3,y:64,z:1,block:\"air\",state:\"air\",kind:\"extra\",now:{block:\"dirt\",state:\"dirt\"}}]}",
+        ])
+        // The log stands the wrong way, the stone is there, and the dirt is left alone when not asked for.
+        set_at(1i32, 64i32, 1i32, 1u32)
+        set_at(2i32, 64i32, 1i32, 11u32)
+        assert script_gets(mut h, "schematic.todo", 0u64, without_extra()) == joined([
+            "{left:1,unloaded:0,items:{oak_log:1},blocks:[",
+            "{x:2,y:64,z:1,block:\"oak_log\",state:\"oak_log[axis=x]\",kind:\"wrong\",item:\"oak_log\",",
+            "now:{block:\"oak_log\",state:\"oak_log[axis=y]\"}}]}",
+        ])
+        set_at(2i32, 64i32, 1i32, 10u32)
+        assert script_gets(mut h, "schematic.todo", 0u64, without_extra()) == "{left:0,unloaded:0,items:{},blocks:[]}"
+        assert script_gets(mut h, "schematic.todo", 0u64, first_only(record(option_field("depth", num(1.0)))))
+            == "TypeError: schematic.todo: there is no option \"depth\", only limit, minY, maxY, extra, fluid, ready, near"
+        assert script_gets(mut h, "schematic.todo", 0u64, only(num(7.0))) == "TypeError: schematic.todo takes a schematic from schematic.open"
+        // Turned a quarter, it goes along z, and the log with it.
+        assert std.text.starts_with(script_gets(mut h, "schematic.open", 5u64, asked_to_open("three.nbt", true, 90.0)),
+            "{id:2,from:{x:1,y:64,z:1},to:{x:1,y:64,z:3},")
+        assert script_gets(mut h, "schematic.state", 0u64, pair(num(2.0), spot(1.0, 64.0, 2.0))) == "oak_log[axis=z]"
+        // What a run had open goes with it.
+        schematic_forget(mut h.calls, 1u64)
+        assert script_gets(mut h, "schematic.state", 0u64, pair(num(1.0), spot(2.0, 64.0, 1.0)))
+            == "TypeError: schematic.state takes a schematic from schematic.open"
+    }
+    marrow.sim_close(move sim)
+}
+
+priv fn option_field(key: str, move value: pm_host.Value) -> Vec<pm_host.Field> {
+    let fields = object()
+    put(mut fields, key, move value)
+    move fields
+}
+
+priv fn joined(move parts: Vec<str>) -> str {
+    let out: str = "".clone()
+    for p in parts { out.push(p) }
+    out
+}

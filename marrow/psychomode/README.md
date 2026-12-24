@@ -31,6 +31,12 @@ uses its hands: walking, looking, mining, placing, using, eating, pressing keys,
 - `<part>_drop` runs once when the job goes, however it went, also after it succeeded: let go there of what the job
   holds (a stack on the cursor, what is kept in `Calls`), and do nothing if there is nothing left.
 
+## Schematics
+
+`schematic.*` reads from `config/psychomode/schematics/` in the game folder, not from `schematics/` as on Fabric: a
+Marrow mod reaches no other folder. Files of more than 1 MiB can't be read. There are no Litematica placements, and
+`save` is not there. `packages/pm_schematic` reads the files; its README says where it differs from Java.
+
 ## The hands
 
 `player.hold`, `inventory.swap` and `wear` and `container.close` answer at once and are done over the next ticks

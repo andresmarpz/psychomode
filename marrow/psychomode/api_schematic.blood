@@ -1,6 +1,447 @@
-// `schematic.*`. Nothing of it is there yet.
+// `schematic.*`: files under config/psychomode/schematics, read by `pm_schematic`. Marrow has no Litematica, so there
+// are no placements, and it writes no files, so there is no `save`.
 namespace psychomode
 
-pub fn schematic_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } { .None }
-pub fn schematic_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } { .Some(pm_host.Value.Undefined) }
-pub fn schematic_drop(mut c: Calls, j: Job) needs { Game } {}
+priv const FOLDER: str = "schematics"
+/// As a player reads it.
+priv const SHOWN: str = "config/psychomode/schematics/"
+/// Cells a tick of a schematic that is being opened, about a millisecond.
+priv const STEP: u64 = 8192u64
+priv const FOLDERS_DEEP: u64 = 6u64
+priv const MOST_FILES: u64 = 4096u64
+
+/// A schematic that a script has open.
+priv struct Opened {
+    id: u64
+    script: u64
+    grid: pm_schematic.Grid
+}
+
+/// One that is being put together.
+priv struct Opening {
+    call: u64
+    loader: pm_schematic.Loader
+}
+
+pub struct Shelf {
+    opened: Vec<Opened>
+    opening: Vec<Opening>
+    last: u64 = 0u64
+    /// What the states of the game that `todo` came across are.
+    nows: Map<u32, u32>
+    facts: Vec<pm_schematic.Now>
+}
+
+pub fn Shelf.new() -> Shelf {
+    Shelf { opened: [], opening: [], nows: Map.new<u32, u32>(), facts: [] }
+}
+
+/// A run is over: what it had open goes.
+pub fn schematic_forget(mut c: Calls, script: u64) {
+    let i: u64 = 0u64
+    while i < c.shelf.opened.len() {
+        if c.shelf.opened[i].script == script {
+            let _ = c.shelf.opened.try_remove(i)
+        } else {
+            i += 1u64
+        }
+    }
+}
+
+pub fn schematic_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } {
+    match name {
+        "schematic.files" => .Some(files()),
+        "schematic.placements" => .Some(done(pm_host.Value.List(Vec.new<pm_host.Value>()))),
+        "schematic.open" => .Some(open(mut c, arg(args, 0u64))),
+        "schematic.state" => .Some(schematic_state(c, arg(args, 0u64), arg(args, 1u64))),
+        "schematic.todo" => .Some(todo_call(mut c, arg(args, 0u64), arg(args, 1u64))),
+        "schematic.save" => .Some(fails_with("NotThere", "schematic.save: Marrow can't write files yet")),
+        _ => .None,
+    }
+}
+
+pub fn schematic_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
+    let i: u64 = 0u64
+    while i < c.shelf.opening.len() && c.shelf.opening[i].call != j.call { i += 1u64 }
+    if i == c.shelf.opening.len() { return .Some(pm_host.Value.Undefined) }
+    let over: bool = try { c.shelf.opening[i].loader.step(|name| game_state(name), STEP)? } catch {
+        bad => {
+            let _ = c.shelf.opening.try_remove(i)
+            return .Some(pm_host.Value.Error { name: "NoFile".clone(), message: "schematic.open: ${bad.message()}" })
+        }
+    }
+    if !over { return .None }
+    let .Some(o) = c.shelf.opening.try_remove(i) else { return .Some(pm_host.Value.Undefined) }
+    let (grid, summary): (pm_schematic.Grid, pm_schematic.Summary) = o.loader.take()
+    c.shelf.last += 1u64
+    let id: u64 = c.shelf.last
+    c.shelf.opened.push(Opened { id: id, script: j.script, grid: move grid })
+    .Some(opened_value(id, summary))
+}
+
+pub fn schematic_drop(mut c: Calls, j: Job) needs { Game } {
+    let i: u64 = 0u64
+    while i < c.shelf.opening.len() {
+        if c.shelf.opening[i].call == j.call {
+            let _ = c.shelf.opening.try_remove(i)
+        } else {
+            i += 1u64
+        }
+    }
+}
+
+/// The complete name of a block state of this game, from a name with or without properties.
+priv fn game_state(name: str) -> Option<str> needs { marrow.WorldRead } {
+    let .Some(state) = marrow.WorldRead.block_state_id(name) else { return .None }
+    state_name(state)
+}
+
+priv fn spot_value(x: i32, y: i32, z: i32) -> pm_host.Value {
+    let out: Vec<pm_host.Field> = object()
+    put(mut out, "x", num(x.to_f64()))
+    put(mut out, "y", num(y.to_f64()))
+    put(mut out, "z", num(z.to_f64()))
+    record(move out)
+}
+
+priv fn counts(all: [pm_schematic.Count]) -> pm_host.Value {
+    let out: Vec<pm_host.Field> = object()
+    for n in all { put(mut out, n.item, num(n.count.to_f64())) }
+    record(move out)
+}
+
+priv fn opened_value(id: u64, s: pm_schematic.Summary) -> pm_host.Value {
+    let unknown: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    for u in s.unknown { unknown.push(text(u)) }
+    let out: Vec<pm_host.Field> = object()
+    put(mut out, "id", num(id.to_f64()))
+    put(mut out, "from", spot_value(s.from.0, s.from.1, s.from.2))
+    put(mut out, "to", spot_value(s.to.0, s.to.1, s.to.2))
+    put(mut out, "blocks", num(s.blocks.to_f64()))
+    put(mut out, "materials", counts(s.materials.view_of()))
+    put(mut out, "unknown", pm_host.Value.List(move unknown))
+    // Java asks each block whether it would stay; Marrow can't yet.
+    put(mut out, "supports", pm_host.Value.List(Vec.new<pm_host.Value>()))
+    record(move out)
+}
+
+// ---------- files ----------
+
+/// `name\tsize` of the files in a folder, and its folders with a `/` at the end.
+priv fn folder_entries(dir: str) -> Vec<(str, u64)> needs { marrow.Files } {
+    let out: Vec<(str, u64)> = []
+    let none = [0u8; 1]
+    let long: i64 = marrow.Files.list(dir, mut none)
+    if long <= 0i64 { return move out }
+    let all: Vec<u8> = Vec.filled<u8>(long.to_u64(), 0u8)
+    let got: i64 = marrow.Files.list(dir, mut all.view_of_mut())
+    if got <= 0i64 || got > long { return move out }
+    for line in std.text.lines(std.text.from_utf8_lossy(all[0u64..got.to_u64()])) {
+        let parts: Vec<str> = std.text.split(line, "\t")
+        if parts.len() != 4u64 { continue }
+        let size: u64 = try { std.num.parse_i64(parts[1u64])? } catch { _ => 0i64 }.to_u64()
+        let name: str = if parts[0u64] == "d" { "${parts[3u64]}/" } else { parts[3u64].clone() }
+        out.push((move name, size))
+    }
+    move out
+}
+
+priv fn is_schematic(name: str) -> bool {
+    std.text.ends_with(name, ".litematic") || std.text.ends_with(name, ".nbt")
+}
+
+priv fn files() -> pm_host.Answer needs { marrow.Files } {
+    let found: Vec<str> = []
+    // Folders that wait to be read, each with how deep it lies.
+    let waiting: Vec<(str, u64)> = []
+    waiting.push(("".clone(), 1u64))
+    let at: u64 = 0u64
+    while at < waiting.len() && found.len() < MOST_FILES {
+        let under: str = waiting[at].0.clone()
+        let depth: u64 = waiting[at].1
+        at += 1u64
+        let dir: str = if under == "" { FOLDER.clone() } else { "${FOLDER}/${under[0u64..under.len() - 1u64]}" }
+        for entry in folder_entries(dir) {
+            let path: str = "${under}${entry.0}"
+            if std.text.ends_with(path, "/") {
+                if depth < FOLDERS_DEEP && waiting.len() < MOST_FILES { waiting.push((move path, depth + 1u64)) }
+            } else if is_schematic(path) {
+                found.push(move path)
+            }
+        }
+    }
+    found.sort()
+    let out: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    for f in found { out.push(text(f)) }
+    done(pm_host.Value.List(move out))
+}
+
+/// How big a file is that is too big to be read.
+priv fn file_size(path: str) -> Option<u64> needs { marrow.Files } {
+    let parts: Vec<str> = std.text.split(path, "/")
+    let name: str = parts[parts.len() - 1u64].clone()
+    let dir: str = if parts.len() == 1u64 { FOLDER.clone() } else { "${FOLDER}/${path[0u64..path.len() - name.len() - 1u64]}" }
+    for entry in folder_entries(dir) {
+        if entry.0 == name { return .Some(entry.1) }
+    }
+    .None
+}
+
+priv fn tenths(bytes: u64) -> str {
+    let n: u64 = bytes * 10u64 / 1048576u64
+    "${n / 10u64}.${n % 10u64}"
+}
+
+priv fn bytes_of(file: str) -> Vec<u8> needs { marrow.Files } fails { Wrong } {
+    let path: str = "${FOLDER}/${file}"
+    let all: Vec<u8> = Vec.filled<u8>(marrow.FILES_MAX_FILE_BYTES, 0u8)
+    let got: i64 = marrow.Files.read(path, mut all.view_of_mut())
+    if got >= 0i64 && got <= marrow.FILES_MAX_FILE_BYTES.to_i64() {
+        all.truncate(got.to_u64())
+        return move all
+    }
+    let name: str = "NoFile".clone()
+    let message: str = if got == marrow.FILES_ERR_NOT_FOUND {
+        "schematic.open: there is no file \"${file}\" in ${SHOWN}"
+    } else if got == marrow.FILES_ERR_TOO_LARGE {
+        let size: str = if file_size(file) is .Some(n) { "${tenths(n)} MiB" } else { "too big" }
+        "schematic.open: \"${file}\" is ${size}, and Marrow reads files of 1 MiB at most"
+    } else if got == marrow.FILES_ERR_BAD_PATH || got == marrow.FILES_ERR_SYMLINK {
+        name = "Error".clone()
+        "schematic.open: only files in ${SHOWN} can be opened"
+    } else {
+        "schematic.open: \"${file}\" can't be read"
+    }
+    fail Wrong { name: move name, message: move message }
+}
+
+// ---------- open ----------
+
+priv fn bad_source() -> Wrong {
+    Wrong { name: "TypeError".clone(), message: "schematic.open takes { file, at?, rotation?, mirror? }, such as one of schematic.placements()".clone() }
+}
+
+priv fn floored(n: f64) -> i32 { std.f64.floor(n).to_i32() }
+
+priv fn prepare(source: pm_host.Value) -> pm_schematic.Loader needs { marrow.Files, marrow.WorldRead } fails { Wrong } {
+    let .Text(file) = get(source, "file") else { fail bad_source() }
+    let turns: u32 = match get(source, "rotation") {
+        .Number(n) => (((floored(n) / 90i32) % 4i32 + 4i32) % 4i32).to_u32(),
+        .Undefined | .Null => 0u32,
+        _ => fail bad_source(),
+    }
+    let mirror: u32 = match get(source, "mirror") {
+        .Text(m) => if m == "none" {
+            pm_schematic.MIRROR_NONE
+        } else if m == "left_right" {
+            pm_schematic.LEFT_RIGHT
+        } else if m == "front_back" {
+            pm_schematic.FRONT_BACK
+        } else {
+            fail Wrong { name: "TypeError".clone(), message: "schematic.open: mirror is none, left_right or front_back".clone() }
+        },
+        .Undefined | .Null => pm_schematic.MIRROR_NONE,
+        _ => fail bad_source(),
+    }
+    let given: pm_host.Value = get(source, "at")
+    let placed: Option<(i32, i32, i32)> = match given {
+        .Undefined | .Null => .None,
+        _ => {
+            let .Some((x, y, z)) = position(given) else { fail bad_source() }
+            .Some((floored(x), floored(y), floored(z)))
+        }
+    }
+    if placed.is_none() && (turns != 0u32 || mirror != pm_schematic.MIRROR_NONE) {
+        fail Wrong { name: "TypeError".clone(), message: "schematic.open: a turned or mirrored schematic needs a place: at: { x, y, z }".clone() }
+    }
+    let bytes: Vec<u8> = bytes_of(file)?
+    let read: pm_schematic.File = try { pm_schematic.read_file(bytes.view_of())? } catch {
+        bad => fail Wrong { name: "NoFile".clone(), message: "schematic.open: ${bad.message()}" },
+    }
+    let at: (i32, i32, i32) = if placed is .Some(p) { p } else { stood(read)? }
+    move pm_schematic.Loader.new(move read, pm_schematic.Put { x: at.0, y: at.1, z: at.2, mirror: mirror, turns: turns })
+}
+
+/// Where it stood when it was saved, by what the file says.
+priv fn stood(file: pm_schematic.File) -> (i32, i32, i32) needs { marrow.WorldRead } fails { Wrong } {
+    let (x, y, z, dimension): (i32, i32, i32, str) = if file.origin is .Some(o) {
+        (o.x, o.y, o.z, o.dimension.clone())
+    } else {
+        fail Wrong { name: "TypeError".clone(), message: "schematic.open: the file doesn't say where it stood, so it needs a place: at: { x, y, z }".clone() }
+    }
+    if dimension != "" {
+        let there: str = if std.text.starts_with(dimension, "minecraft:") { dimension[10u64..dimension.len()].clone() } else { dimension.clone() }
+        if there != here() {
+            fail Wrong { name: "TypeError".clone(), message: "schematic.open: it stood in ${there}, so here it needs a place: at: { x, y, z }" }
+        }
+    }
+    (x, y, z)
+}
+
+priv fn open(mut c: Calls, source: pm_host.Value) -> pm_host.Answer needs { marrow.Files, marrow.WorldRead } {
+    let loader: pm_schematic.Loader = try { prepare(source)? } catch { w => return fails_with(w.name, w.message), }
+    c.shelf.opening.push(Opening { call: c.call, loader: move loader })
+    wait(mut c, pm_host.Value.Null, c.tick)
+}
+
+// ---------- state and todo ----------
+
+priv fn index_of(shelf: Shelf, handle: pm_host.Value) -> Option<u64> {
+    let id: pm_host.Value = if handle is .Map(_) { get(handle, "id") } else { handle.clone() }
+    let .Number(n) = id else { return .None }
+    for i in 0u64..shelf.opened.len() {
+        if shelf.opened[i].id.to_f64() == n { return .Some(i) }
+    }
+    .None
+}
+
+priv fn no_schematic(asked: str) -> pm_host.Answer {
+    fails_with("TypeError", "${asked} takes a schematic from schematic.open")
+}
+
+priv fn schematic_state(c: Calls, handle: pm_host.Value, at: pm_host.Value) -> pm_host.Answer {
+    let .Some(i) = index_of(c.shelf, handle) else { return no_schematic("schematic.state") }
+    let .Some((x, y, z)) = position(at) else { return fails_with("TypeError", "schematic.state takes a position") }
+    if c.shelf.opened[i].grid.text_at(floored(x), floored(y), floored(z)) is .Some(t) { return done(text(t)) }
+    done(pm_host.Value.Null)
+}
+
+/// What a state of the game is, as `todo` judges it.
+priv fn now_of(state: u32) -> pm_schematic.Now needs { marrow.WorldRead } {
+    let name: str = state_name(state) ?? "minecraft:air".clone()
+    // Named as the schematic names blocks, without "minecraft:".
+    let parsed: pm_schematic.State = pm_schematic.parse_state(pm_schematic.short_name(name))
+    let id: str = parsed.id.clone()
+    let flags: u32 = facts_of(state).flags
+    let source: bool = (flags & marrow.BLOCK_FLUID_SOURCE) != 0u32
+    let water: bool = (flags & marrow.BLOCK_FLUID_WATER) != 0u32
+    let lava: bool = (flags & marrow.BLOCK_FLUID_LAVA) != 0u32
+    pm_schematic.Now {
+        state: move parsed,
+        air: id == "air" || id == "cave_air" || id == "void_air",
+        liquid: id == "water" || id == "lava" || id == "bubble_column",
+        replaceable: (flags & marrow.BLOCK_REPLACEABLE) != 0u32,
+        water_source: water && source,
+        lava_source: lava && source,
+    }
+}
+
+/// What is at a place; nothing where nothing is loaded. Each state of the game is judged once.
+priv fn look_at(mut nows: Map<u32, u32>, mut facts: Vec<pm_schematic.Now>, dim: i32, x: i32, y: i32, z: i32) -> Option<pm_schematic.Now>
+needs { marrow.WorldRead } {
+    let state: u32 = state_at(dim, x, y, z)
+    if state == marrow.BLOCK_UNLOADED { return .None }
+    let at: u64 = if nows.lookup(state) is .Some(i) {
+        i.to_u64()
+    } else {
+        facts.push(now_of(state))
+        nows.insert(state, (facts.len() - 1u64).to_u32())
+        facts.len() - 1u64
+    }
+    .Some(facts[at].clone())
+}
+
+priv fn replaceable(dim: i32, x: i32, y: i32, z: i32) -> bool needs { marrow.WorldRead } {
+    let state: u32 = state_at(dim, x, y, z)
+    state == marrow.BLOCK_UNLOADED || (facts_of(state).flags & marrow.BLOCK_REPLACEABLE) != 0u32
+}
+
+/// Whether something is there to place a block against. Java also asks the block whether it would stay.
+priv fn supported_now(dim: i32, x: i32, y: i32, z: i32) -> bool needs { marrow.WorldRead } {
+    !replaceable(dim, x, y, z)
+        || !replaceable(dim, x + 1i32, y, z) || !replaceable(dim, x - 1i32, y, z)
+        || !replaceable(dim, x, y + 1i32, z) || !replaceable(dim, x, y - 1i32, z)
+        || !replaceable(dim, x, y, z + 1i32) || !replaceable(dim, x, y, z - 1i32)
+}
+
+priv fn todo_options(given: pm_host.Value) -> pm_schematic.Options fails { Wrong } {
+    let out: pm_schematic.Options = pm_schematic.Options.new()
+    let fields: Vec<pm_host.Field> = match given.clone() {
+        .Map(f) => move f,
+        .Undefined | .Null => return move out,
+        _ => fail Wrong { name: "TypeError".clone(), message: "schematic.todo takes its options as { limit?, ... }".clone() },
+    }
+    for f in fields {
+        if f.value is .Undefined || f.value is .Null { continue }
+        if f.key == "near" {
+            let .Some((x, y, z)) = position(f.value) else {
+                fail Wrong { name: "TypeError".clone(), message: "schematic.todo: near is a position".clone() }
+            }
+            out.near = .Some((floored(x), floored(y), floored(z)))
+        } else if f.key == "limit" || f.key == "minY" || f.key == "maxY" {
+            let .Number(n) = f.value.clone() else {
+                fail Wrong { name: "TypeError".clone(), message: "schematic.todo: ${f.key} is a number" }
+            }
+            let v: i32 = floored(std.f64.max(std.f64.min(n, 100000000.0), -100000000.0))
+            if f.key == "minY" {
+                out.min_y = v
+            } else if f.key == "maxY" {
+                out.max_y = v
+            } else {
+                out.limit = if v < 0i32 { 0u64 } else { v.to_u32().to_u64() }
+            }
+        } else if f.key == "extra" || f.key == "fluid" || f.key == "ready" {
+            let .Bool(b) = f.value.clone() else {
+                fail Wrong { name: "TypeError".clone(), message: "schematic.todo: ${f.key} is true or false" }
+            }
+            if f.key == "extra" {
+                out.extra = b
+            } else if f.key == "ready" {
+                out.ready = b
+            } else {
+                out.fluid = .Some(b)
+            }
+        } else {
+            fail Wrong { name: "TypeError".clone(), message: "schematic.todo: there is no option \"${f.key}\", only limit, minY, maxY, extra, fluid, ready, near" }
+        }
+    }
+    move out
+}
+
+priv fn found_value(grid: pm_schematic.Grid, f: pm_schematic.Found) -> pm_host.Value {
+    let out: Vec<pm_host.Field> = object()
+    put(mut out, "x", num(f.x.to_f64()))
+    put(mut out, "y", num(f.y.to_f64()))
+    put(mut out, "z", num(f.z.to_f64()))
+    if f.look == pm_schematic.WATER {
+        put(mut out, "block", text("water"))
+        put(mut out, "state", text("water"))
+        put(mut out, "kind", text(f.kind.name()))
+        put(mut out, "item", text("water_bucket"))
+    } else {
+        put(mut out, "block", text(grid.looks[f.look].block))
+        put(mut out, "state", text(grid.looks[f.look].text))
+        put(mut out, "kind", text(f.kind.name()))
+        if grid.looks[f.look].wanted { put(mut out, "item", text(grid.looks[f.look].item)) }
+    }
+    if f.now != "" {
+        let now: Vec<pm_host.Field> = object()
+        put(mut now, "block", text(block_id(f.now)))
+        put(mut now, "state", text(f.now))
+        put(mut out, "now", record(move now))
+    }
+    record(move out)
+}
+
+priv fn todo_call(mut c: Calls, handle: pm_host.Value, given: pm_host.Value) -> pm_host.Answer needs { marrow.WorldRead } {
+    let .Some(i) = index_of(c.shelf, handle) else { return no_schematic("schematic.todo") }
+    let options: pm_schematic.Options = try { todo_options(given)? } catch { w => return fails_with(w.name, w.message), }
+    let dim: i32 = own_dim()
+    // Taken off the shelf for the while: what the states are is kept beside it, and is written to.
+    let .Some(one) = c.shelf.opened.try_remove(i) else { return no_schematic("schematic.todo") }
+    let out: pm_schematic.Todo = pm_schematic.todo(
+        one.grid,
+        options,
+        |x, y, z| look_at(mut c.shelf.nows, mut c.shelf.facts, dim, x, y, z),
+        |x, y, z, _| supported_now(dim, x, y, z),
+    )
+    let blocks: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    for f in out.blocks { blocks.push(found_value(one.grid, f)) }
+    c.shelf.opened.push(move one)
+    let answer: Vec<pm_host.Field> = object()
+    put(mut answer, "left", num(out.left.to_f64()))
+    put(mut answer, "unloaded", num(out.unloaded.to_f64()))
+    put(mut answer, "items", counts(out.items.view_of()))
+    put(mut answer, "blocks", pm_host.Value.List(move blocks))
+    done(record(move answer))
+}

@@ -14,5 +14,6 @@ Package {
         Dep { name: "pm_engine", caps: [], allow_ffi: true },
         Dep { name: "pm_nav", caps: [] },
         Dep { name: "pm_walk", caps: [] },
+        Dep { name: "pm_schematic", caps: [] },
     ]
 }
