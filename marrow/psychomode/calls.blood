@@ -58,6 +58,8 @@ pub struct Calls {
     pub turns: pm_act.Turns
     /// The script that moved last, which is looked after while it waits.
     pub recent: u64 = 0u64
+    /// It has started to come up for air.
+    breathing: bool = false
     /// The blocks around a body that nothing moves.
     care: pm_walk.LevelTerrain<Cache>
     /// The walks of `player.goTo`.

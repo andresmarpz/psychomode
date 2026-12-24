@@ -236,6 +236,9 @@ pub fn hands_release(mut c: Calls) needs { Game, pm_host.Engine } {
 
 // ---------- the body of a script that waits ----------
 
+/// The air of a full breath, in ticks.
+const FULL_AIR: i32 = 300i32
+
 /// The keys that move the body over the ground.
 const WALKS: u32 = (1u32 << marrow.ACTION_FORWARD) | (1u32 << marrow.ACTION_BACK) | (1u32 << marrow.ACTION_LEFT)
     | (1u32 << marrow.ACTION_RIGHT)
@@ -262,8 +265,10 @@ pub fn body_care(mut c: Calls) needs { Game } {
     let .Some(felt) = sense() else { return }
     let s = felt
     if s.dead { return }
+    // Not at any moment out of the water: the top of a bob is out of it too.
+    if s.air >= FULL_AIR || s.on_ground && !s.in_water { c.breathing = false }
     // Nothing can happen to one who stands still on dry ground.
-    if !s.in_water && s.vx == 0.0 && s.vz == 0.0 { return }
+    if !s.in_water && !c.breathing && s.vx == 0.0 && s.vz == 0.0 { return }
     let at = pm_walk.feet_cell(s)
     c.care.blocks.clear(s.dim)
     c.care.blocks.need(at.x - 2i32, at.y - 4i32, at.z - 2i32, at.x + 2i32, at.y + 3i32, at.z + 2i32, true)
@@ -273,8 +278,13 @@ pub fn body_care(mut c: Calls) needs { Game } {
         s.under_water = b.fluid == .Water
     }
     // Out of a waterfall nothing else that is held counts.
-    if pm_walk.in_waterfall(mut c.care, s) { c.keys = 0u32 }
+    let falls: bool = pm_walk.in_waterfall(mut c.care, s)
+    if falls { c.keys = 0u32 }
     press_keys(mut c, bits(pm_walk.reflexes(mut c.care, s, pm_walk.Keys.none(), (c.keys & WALKS) == 0u32)))
+    // Up for air it stays until the lungs are full. Java lets go at half, wherever in its bobbing that is, and from low
+    // down it sinks and needs a second way up.
+    if s.under_water && s.air < FULL_AIR / 2i32 { c.breathing = true }
+    if c.breathing && !falls { press_keys(mut c, 1u32 << marrow.ACTION_JUMP) }
 }
 
 // ---------- the player ----------
