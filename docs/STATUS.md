@@ -207,5 +207,5 @@ game loses its world since the last autosave.
 - A checkpoint (`node dev/game.mjs save`, `load`) holds the world, the player, `store` and `memory`. Loading deletes the
   test world of that run folder first.
 - Test games are hidden, silent and on OpenGL: Vulkan crashed the driver once, and the player's own game with it.
-- It stays on Fabric. [Marrow](https://github.com/MarrowMC/marrow), a loader for vanilla with mods in its own language,
-  was read on 2026-12-23: it bans Fabric and Mixin and lacks 26.4. Look again if it gets users.
+- It is ported to Marrow, a loader for vanilla with mods in Blood, by the user's decision of 2026-12-24: Marrow has 26.4.1
+  since that day. Fabric stays beside it, and is the one that works until [the score](MARROW.md) says otherwise.

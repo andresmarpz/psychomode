@@ -1,0 +1,62 @@
+# Psychomode on Marrow
+
+Psychomode gets a second home: a mod for [Marrow](https://github.com/MarrowMC/marrow), a loader for vanilla Minecraft,
+written in [Blood](https://github.com/anomalyco/blood). Both versions live in this repository. New work goes to Marrow first;
+the Fabric version stays, builds, and is the one to play with until the score below says otherwise.
+
+## What is the same in both
+
+- `api.d.ts`, the bundled scripts, `agent-tools.json` and the live tests in `dev/tests`. They are not copied and not
+  changed to make a port pass.
+- The Rust engine and type checker in `native/`, by its `ps_*` C ABI. Blood has no TypeScript compiler to replace it with.
+- `psychomode-mcp`, the agent proxy.
+
+## The score
+
+The number of live tests in `dev/tests` that end in `ALL OK` on Marrow at 1x, out of those that pass on Fabric. Today: 0,
+as nothing runs there yet. Unit tests and type checks are not part of it. A test that can't pass by design is listed here
+with the reason, not left out silently.
+
+## What Marrow lacks
+
+Read at `76347e50` (v0.3.2). A mod sees the game through 11 services with 153 operations. Mixins and Java are closed to
+it, and the documentation asks for missing hooks to be added to Marrow's own host. We keep a pinned fork for that, as
+patches in `marrow/patches` on the commit in `marrow/UPSTREAM`. They name nothing of Psychomode, so that they can be offered
+upstream; sending them there needs the user's word.
+
+| Psychomode needs | Marrow has |
+|---|---|
+| Holding and clicking the game's keys, turning the view | `Input` only reads |
+| Clicking slots, what is in an open menu, crafting, trades, signs, books | Nothing |
+| Block states by name with their properties, shapes, tags | Numbers of states |
+| Entities with kind, health, look, equipment | A box query that gives ids; reading one is planned |
+| What the player would do on a server | `WorldWrite` acts on the server's side, which only single-player has. Never use it |
+| Chat, sounds, block changes, server answers as events | Some hooks |
+| The engine's library | A mod has no native code of its own |
+| `java`, the internals for scripts | Nothing, and against its design. Open |
+
+## Layers
+
+1. **Host** (Java, in the fork): the smallest set of operations that press the game's own inputs and read what the client
+   knows. No planning and no policy there. Reads are handed over in batches, not one call for each block.
+2. **`marrow/packages/pm_*`** (Blood): `pm_wire` the format of the engine, `pm_engine` its calls, `pm_nav` the planner,
+   `pm_act` body, hands and menus. What knows nothing of the game has no service in its `needs`.
+3. **`marrow/psychomode`** (Blood): the mod: API functions, scripts, agents, screens.
+
+## Steps
+
+Each needs the one before it. What is not proven here is not begun by many at once.
+
+1. Unmodified Marrow builds on Windows with Blood 0.0.22.
+2. The test game starts hidden. **Marrow's `headless` hides only GLFW windows, and 26.4 uses SDL**: until our own patch
+   for it is there and was proven, nobody starts a game with Marrow. It runs as `java.exe`, as `javaw.exe` means the player.
+3. One script from `native/` runs in it, presses forward through the game's own key, and the character walks.
+4. The rest of the API, by the tests it makes pass: walking, digging and placing, menus, world, screens, agents.
+5. The bundled scripts and the whole suite.
+
+## Working on it
+
+- Blood and Clang are in no PATH. Every `blood` or `clang` call that compiles, checks or tests goes through
+  `node dev/game.mjs room <program> <args>`, which waits for the one place for builds on this computer.
+- Give every `blood` call its own `--db` folder for the worktree, or they wait for each other's lock.
+- Logic that is ported keeps the numbers and the order of the Java original. A difference is a bug until it is explained.

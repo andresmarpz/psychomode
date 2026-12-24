@@ -1,0 +1,8 @@
+Workspace {
+    members: [
+        "packages/pm_wire",
+        "packages/pm_engine",
+        "packages/pm_nav",
+        "packages/pm_act",
+    ]
+}

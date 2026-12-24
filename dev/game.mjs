@@ -4,6 +4,7 @@
 //   node dev/game.mjs build [gradle tasks]       builds, one copy of this repository at a time; the log is run/build.log.
 //                                                 `build first`, `up first` and `test first` go ahead of all who wait: only
 //                                                 for what lands on main or goes to the player
+//   node dev/game.mjs room <program> [args]      runs another compiler when it is its turn to build, in the folder it is called in
 //   node dev/game.mjs up [gradle options]         builds, starts the game again and waits until it is in the test world;
 //                                                 it draws 5 pictures a second, with fps=0 as many as the game does
 //   node dev/game.mjs speed <times>               runs the game's clock faster, or with 1 as usual
@@ -219,6 +220,19 @@ async function build(words) {
   await take('build', { first: words.includes('first') })
   try {
     process.exitCode = await gradle(tasks.length ? tasks : ['build']) ? 0 : 1
+  } finally {
+    give('build')
+  }
+}
+
+/** Runs any other compiler, such as Blood's, in the one place there is for a build. */
+async function room(words) {
+  if (!words.length) throw new Error('room needs a program')
+  await take('build')
+  try {
+    setPriority(constants.priority.PRIORITY_LOW)
+    const child = spawn(words[0], words.slice(1), { cwd: process.cwd(), windowsHide: true, stdio: ['ignore', 'inherit', 'inherit'] })
+    process.exitCode = await new Promise((done, fail) => child.on('error', fail).on('exit', (code) => done(code ?? 1)))
   } finally {
     give('build')
   }
@@ -719,6 +733,7 @@ setPriority(constants.priority.PRIORITY_BELOW_NORMAL)
 const [what, ...rest] = process.argv.slice(2)
 const commands = {
   build: () => build(rest),
+  room: () => room(rest),
   up: () => up(rest),
   installed: () => up([]),
   down,
@@ -737,7 +752,7 @@ const commands = {
   test: () => test(rest),
 }
 if (!commands[what]) {
-  console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 29).map((l) => l.slice(3)).join('\n'))
+  console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 30).map((l) => l.slice(3)).join('\n'))
   process.exit(what ? 1 : 0)
 }
 await commands[what]()
