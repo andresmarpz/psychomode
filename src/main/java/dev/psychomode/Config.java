@@ -38,6 +38,13 @@ public final class Config {
 	public Map<String, String> installed = new LinkedHashMap<>();
 	/** What the player was told that a key of the mod does too, by its name. */
 	public Map<String, String> clashes = new LinkedHashMap<>();
+	/** Whether the player was told which key opens the panel. */
+	public boolean greeted = false;
+
+	/** Whether they know the panel: they were told, or chose something there before there was that message. */
+	public boolean knowsPanel() {
+		return greeted || !params.isEmpty() || !autostart.isEmpty();
+	}
 
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 	private static Config current;

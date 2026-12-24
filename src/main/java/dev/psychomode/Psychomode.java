@@ -158,6 +158,7 @@ public final class Psychomode implements ClientModInitializer {
 		if (still(mc)) return;
 		// Not behind "Loading terrain", where nobody reads a message and there is no ground yet.
 		if (starting >= 0 && mc.gui.screen() == null && --starting < 0) {
+			Safely.run("telling of the panel", Psychomode::tellPanel);
 			Safely.run("telling of keys", () -> List.of(menuKey, handKey).forEach(Psychomode::tellClash));
 			Safely.run("telling of the memory", UiApi::tellMemory);
 			for (String name : Config.get().autostart) {
@@ -197,6 +198,14 @@ public final class Psychomode implements ClientModInitializer {
 	/** For what an agent started or sent, when the next frame may be far. It has the time that a frame gives. */
 	static void between() {
 		if (!still(Minecraft.getInstance()) && !scripts.alive().isEmpty()) turn(true);
+	}
+
+	/** Says once, and never again, which key opens the panel: nothing else in the game does. */
+	private static void tellPanel() {
+		if (Config.get().knowsPanel() || menuKey.isUnbound()) return;
+		Config.get().greeted = true;
+		Config.get().save();
+		toast(Component.translatable("psychomode.hello", menuKey.getTranslatedKeyMessage()).getString(), Component.translatable("psychomode.hello.text").getString());
 	}
 
 	/** Says once that a key does something else too; again only when it is another key or another thing. */

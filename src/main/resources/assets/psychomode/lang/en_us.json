@@ -54,6 +54,8 @@
   "psychomode.settings.hand": "Take Controls",
   "psychomode.settings.keys.help": "Opens Minecraft's key binds.",
   "psychomode.broken": "Something went wrong, so all scripts were stopped. The game's log says what",
+  "psychomode.hello": "%s opens Psychomode",
+  "psychomode.hello.text": "Its scripts play for you, such as Gather, which cuts wood. Another key can be chosen in Minecraft's key binds.",
   "psychomode.clash": "%s does two things",
   "psychomode.clash.text": "%s, and %s. Another key can be chosen in Minecraft's key binds.",
   "psychomode.memory.broken": "What Psychomode knew of this world was damaged and can't be read. Your marked areas are gone, also the ones to keep out of: mark them again with the script Areas before you start a job. The damaged file is kept as %s",

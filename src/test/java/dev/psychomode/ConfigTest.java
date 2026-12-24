@@ -23,4 +23,16 @@ class ConfigTest {
 		assertEquals(12, Config.read(file).placesPerSecond);
 		assertEquals(8, Config.read(dir.resolve("none.json")).placesPerSecond);
 	}
+
+	@Test
+	void onlyWhoIsNewIsToldOfThePanel() throws IOException {
+		Path file = dir.resolve("psychomode.json");
+		assertFalse(Config.read(file).knowsPanel(), "on the first start");
+		Files.writeString(file, "{ \"installed\": { \"gather.ts\": \"00\" } }");
+		assertFalse(Config.read(file).knowsPanel(), "installed, but nothing chosen");
+		for (String known : new String[] {"\"greeted\": true", "\"params\": { \"gather\": { \"count\": 8 } }", "\"autostart\": [\"guard\"]"}) {
+			Files.writeString(file, "{ " + known + " }");
+			assertTrue(Config.read(file).knowsPanel(), known);
+		}
+	}
 }
