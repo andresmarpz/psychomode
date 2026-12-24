@@ -11,6 +11,7 @@ pub fn player_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_
     match name {
         "player.pos" => .Some(at_feet(|pos, v| -> pm_host.Answer { done(point(pos.0, pos.1, pos.2)) })),
         "player.state" => .Some(state(mut c)),
+        "player.respawn" => .Some(respawn()),
         "player.hold" => .Some(hold_call(mut c, arg(args, 0u64))),
         "player.chat" => .Some(say(mut c, arg(args, 0u64), "")),
         "player.command" => .Some(say(mut c, arg(args, 0u64), "/")),
@@ -213,6 +214,14 @@ fn state(mut c: Calls) -> pm_host.Answer needs { Game } {
     }
     done(record(move out))
 }
+/// Presses Respawn on the death screen; nothing for the living.
+fn respawn() -> pm_host.Answer needs { marrow.InputWrite, marrow.WorldRead } {
+    let dead: bool = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) is .Some(v)
+        && (v.flags & marrow.PLAYER_FLAG_DEAD) != 0u32
+    if dead && !marrow.InputWrite.respawn() { return fails_with("Refused", "the game takes no press of Respawn") }
+    done(pm_host.Value.Null)
+}
+
 /// A chat line, or with `lead` "/" a command.
 fn say(mut c: Calls, what: pm_host.Value, lead: str) -> pm_host.Answer needs { marrow.Ui } {
     let .Text(given) = what else { return fails_with("TypeError", "${c.name} takes a text") }
