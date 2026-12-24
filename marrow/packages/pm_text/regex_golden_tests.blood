@@ -1,0 +1,119 @@
+namespace pm_text
+
+// The regular expressions of Node: marrow/golden/RegexGolden.mjs wrote them.
+
+/// Undoes the `\XXXX` of the golden file.
+priv fn unescaped(s: str) -> Text {
+    let out: Vec<u16> = []
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) != '\\' {
+            out.push(s.byte(i).to_u16())
+            i += 1
+            continue
+        }
+        let u: u64 = 0
+        for k in 1..5 { u = u * 16 + std.num.digit_value(s.byte(i + k)).to_u64() }
+        out.push(u.to_u16())
+        i += 5
+    }
+    Text.from_units(move out)
+}
+
+priv fn shown_ranges(groups: Vec<Range>) -> str {
+    let out = ""
+    for i in 0..groups.len() {
+        if i > 0 { out.push(";") }
+        std.text.push_i64(mut out, groups[i].from)
+        out.push(",")
+        std.text.push_i64(mut out, groups[i].to)
+    }
+    out
+}
+
+/// The answer of this engine to a line of the golden file, written as the file writes Node's.
+priv fn answer(f: Vec<str>) -> str fails { RegexError, RangeError, std.Malformed, std.Overflow } {
+    let kind = f[0]
+    let flags = f[2]
+    let re = Regex.compile(unescaped(f[1]), flags)?
+    if kind == "e" { return "ok" }
+    let input = unescaped(f[3])
+    let budget = Budget.new(10_000_000)
+    if kind == "x" {
+        let found = re.exec(input, std.num.parse_u64(f[4])?, mut budget)?
+        return if found is .Some(groups) { shown_ranges(groups) } else { "-" }
+    }
+    if kind == "a" {
+        let out = ""
+        for groups in re.all(input, mut budget)? {
+            if !out.is_empty() { out.push("|") }
+            out.push(shown_ranges(groups))
+        }
+        return if out.is_empty() { "-" } else { out }
+    }
+    if kind == "r" { return re.replace(input, unescaped(f[4]), mut budget)?.to_str() }
+    let limit = std.num.parse_i64(f[4])?
+    let parts = re.split(input, if limit < 0 { std.u32.MAX.to_u64() } else { limit.to_u64() }, mut budget)?
+    if parts.is_empty() { return "\0none" }
+    let out = ""
+    for i in 0..parts.len() {
+        if i > 0 { out.push("\0,") }
+        if parts.get_view(i) is .Some(part) {
+            if part is .Some(t) { out.push(t.to_str()) } else { out.push("\0u") }
+        }
+    }
+    out
+}
+
+priv fn replayed(line: str) -> (str, str) {
+    let f: Vec<str> = line.split("\t").map { x => x.clone() }
+    let want = if f[0] == "r" || f[0] == "s" { unescaped(f[5]).to_str() } else { f[5].clone() }
+    let got = try {
+        answer(f)?
+    } catch {
+        RegexError.Syntax { .. } => "bad",
+        RegexError.Unsupported { message } => "unsupported: $message",
+        RegexError.TooManySteps => "too many steps",
+        RegexError.TooDeep => "too deep",
+        RangeError.Digits | RangeError.Radix | RangeError.Length => "too long",
+        std.Malformed { .. } => "unreadable",
+        std.Overflow { .. } => "unreadable",
+    }
+    (want, got)
+}
+
+priv fn run_file(path: str, at_least: u64) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, Malformed } {
+    let text = std.sys.Fs.read_text(path)?
+    let n: u64 = 0
+    let wrong: u64 = 0
+    let refused: u64 = 0
+    for line in text.split("\n") {
+        if line.is_empty() { continue }
+        n += 1
+        let (want, got) = replayed(line)
+        if want != got {
+            // What this engine says it can't do is not a wrong answer.
+            if got.starts_with("unsupported") {
+                refused += 1
+                if refused <= 4 { std.sys.Stdio.eprintln("$got\n  $line") }
+            } else {
+                wrong += 1
+                if wrong <= 8 { std.sys.Stdio.eprintln("want $want\ngot  $got\n  $line") }
+            }
+        }
+    }
+    std.sys.Stdio.eprintln("regex golden: $n cases, $wrong differ, $refused refused")
+    assert n >= at_least
+    assert wrong == 0
+    assert refused <= n / 200
+}
+
+test "regular expressions match as in Node" {
+    provide { std.sys.Host } {
+        let near = std.sys.Fs.exists("golden/regex.txt")?
+        let at = if near { "golden" } else { "../../golden" }
+        run_file("$at/regex.txt", 1700)?
+        // A big random run, when one was made on this computer.
+        if std.sys.Fs.exists("$at/local/regex.txt")? { run_file("$at/local/regex.txt", 1)? }
+    }
+}

@@ -1,0 +1,345 @@
+namespace pm_text
+
+// The tree of a pattern into the program that the matcher runs, and what can be told of a pattern before it runs:
+// the characters a match can begin with.
+
+/// What one character has to be.
+@derive(Copy)
+priv enum Test {
+    /// This one; under `i`, one that compares as this.
+    Is(u32)
+    /// `.` without `s`.
+    NoLineEnd
+    Anything
+    In(u64)
+}
+
+/// `back` is for the inside of a lookbehind, which is read towards the start.
+@derive(Copy)
+priv enum Inst {
+    One { what: Test, back: bool }
+    /// A repetition of one character, which needs one entry to back out of however long it gets.
+    Run { what: Test, min: u64, max: u64, greedy: bool, back: bool }
+    Start
+    End
+    Boundary { not: bool }
+    Backref { group: u64, back: bool }
+    Jump(u64)
+    /// Goes on here; when that fails, at the target.
+    Split(u64)
+    Save(u64)
+    /// The body follows and ends with `LookEnd`.
+    Look { not: bool, after: u64 }
+    LookEnd
+    RepeatStart(u64)
+    /// Another round or out to `exit`; `Enter` follows.
+    RepeatHead { reg: u64, min: u64, max: u64, greedy: bool, exit: u64 }
+    Enter { reg: u64, from: u64, to: u64 }
+    RepeatEnd { reg: u64, min: u64, head: u64 }
+    Done
+}
+
+/// A compiled regular expression.
+pub struct Regex {
+    priv prog: Vec<Inst> = []
+    priv classes: Vec<Class> = []
+    priv registers: u64 = 0
+    /// Groups without the match itself.
+    pub groups: u64 = 0
+    pub names: Vec<Named> = []
+    pub global: bool = false
+    pub ignore_case: bool = false
+    pub multiline: bool = false
+    pub dot_all: bool = false
+    pub unicode: bool = false
+    pub sticky: bool = false
+    /// Which of the first 128 characters a match can begin with, and whether with a later one; only if `filtered`.
+    priv first_low: u64 = 0
+    priv first_high: u64 = 0
+    priv first_other: bool = false
+    priv filtered: bool = false
+    /// Only the start of the text can match.
+    priv anchored: bool = false
+}
+
+// ---------- case ----------
+
+/// What `c` is compared as under `i`.
+priv fn canon(c: u32, unicode: bool) -> u32 {
+    if unicode { return fold_of(c) }
+    if c < 128 { return if c >= 'a' && c <= 'z' { c - 32 } else { c } }
+    let u = upper_of(c)
+    if u < 128 { c } else { u }
+}
+
+priv fn in_ranges(ranges: Vec<u32>, c: u32) -> bool {
+    let lo: u64 = 0
+    let hi: u64 = ranges.len() / 2
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if ranges[2 * mid + 1] < c { lo = mid + 1 } else { hi = mid }
+    }
+    2 * lo < ranges.len() && ranges[2 * lo] <= c
+}
+
+/// Every character that another one compares equal to under `i`: what the tables map, and what they map it to.
+priv fn cased(unicode: bool) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in 97u32..123u32 {
+        out.push(c)
+        out.push(c - 32)
+    }
+    let rows = if unicode { FOLD.len() / 4 } else { UPPER.len() / 4 }
+    for i in 0..rows {
+        let (first, last, step, distance) = if unicode {
+            (FOLD[4 * i], FOLD[4 * i + 1], FOLD[4 * i + 2], FOLD[4 * i + 3])
+        } else {
+            (UPPER[4 * i], UPPER[4 * i + 1], UPPER[4 * i + 2], UPPER[4 * i + 3])
+        }
+        let c = first
+        while c <= last {
+            out.push(c.to_u32())
+            out.push((c + distance).to_u32())
+            c += step
+        }
+    }
+    out
+}
+
+/// Sorts the ranges and joins those that touch.
+priv fn joined_ranges(ranges: Vec<u32>) -> Vec<u32> {
+    let pairs: Vec<u64> = []
+    for i in 0..ranges.len() / 2 { pairs.push((ranges[2 * i].to_u64() << 32) | ranges[2 * i + 1].to_u64()) }
+    pairs.sort()
+    let out: Vec<u32> = []
+    for p in pairs {
+        let a = (p >> 32).to_u32()
+        let b = p.to_u32()
+        if !out.is_empty() && a <= out[out.len() - 1] + 1 {
+            if b > out[out.len() - 1] { out[out.len() - 1] = b }
+        } else {
+            out.push(a)
+            out.push(b)
+        }
+    }
+    out
+}
+
+/// Makes a class ready to be asked: under `i` with all that compares as one of its own (`others` is `cased`, otherwise
+/// empty), in order, and with the bits for ASCII.
+priv fn settle(mut k: Class, others: Vec<u32>, unicode: bool) {
+    k.ranges = joined_ranges(k.ranges)
+    if !others.is_empty() {
+        let wanted: Set<u32> = Set.new<u32>()
+        for c in others {
+            if in_ranges(k.ranges, c) { let _ = wanted.insert(canon(c, unicode)) }
+        }
+        let more = k.ranges.clone()
+        for c in others {
+            if wanted.contains(canon(c, unicode)) && !in_ranges(k.ranges, c) {
+                more.push(c)
+                more.push(c)
+            }
+        }
+        k.ranges = joined_ranges(more)
+    }
+    for c in 0..128u32 {
+        if in_ranges(k.ranges, c) != k.not {
+            if c < 64 { k.low |= 1 << c.to_u64() } else { k.high |= 1 << (c.to_u64() - 64) }
+        }
+    }
+}
+// ---------- the program ----------
+
+priv struct Emit { prog: Vec<Inst> = [], registers: u64 = 0, ignore_case: bool, dot_all: bool, unicode: bool }
+
+/// The test of a node that matches exactly one character.
+priv fn single(nodes: Vec<Node>, e: Emit, n: u64) -> Option<Test> {
+    match nodes[n] {
+        .Char(c) => .Some(Test.Is(if e.ignore_case { canon(c, e.unicode) } else { c })),
+        .Dot => .Some(if e.dot_all { Test.Anything } else { Test.NoLineEnd }),
+        .Class(k) => .Some(Test.In(k)),
+        _ => .None,
+    }
+}
+
+priv fn write(nodes: Vec<Node>, mut e: Emit, n: u64, back: bool) {
+    if single(nodes, e, n) is .Some(only) {
+        e.prog.push(Inst.One { what: only, back })
+        return
+    }
+    match nodes[n] {
+        .Empty | .Char(_) | .Dot | .Class(_) => {}
+        .Start => e.prog.push(Inst.Start),
+        .End => e.prog.push(Inst.End),
+        .Boundary { not } => e.prog.push(Inst.Boundary { not }),
+        .Backref { group, .. } => e.prog.push(Inst.Backref { group, back }),
+        .Group { group, body } => {
+            e.prog.push(Inst.Save(2 * group + if back { 1 } else { 0 }))
+            write(nodes, mut e, body, back)
+            e.prog.push(Inst.Save(2 * group + if back { 0 } else { 1 }))
+        }
+        .Look { behind, not, body } => {
+            let at = e.prog.len()
+            e.prog.push(Inst.Done)
+            write(nodes, mut e, body, behind)
+            e.prog.push(Inst.LookEnd)
+            e.prog[at] = Inst.Look { not, after: e.prog.len() }
+        }
+        .Alt(all) => {
+            let jumps: Vec<u64> = []
+            for i in 0..all.len() {
+                if i + 1 == all.len() {
+                    write(nodes, mut e, all[i], back)
+                    break
+                }
+                let at = e.prog.len()
+                e.prog.push(Inst.Done)
+                write(nodes, mut e, all[i], back)
+                jumps.push(e.prog.len())
+                e.prog.push(Inst.Done)
+                e.prog[at] = Inst.Split(e.prog.len())
+            }
+            for at in jumps { e.prog[at] = Inst.Jump(e.prog.len()) }
+        }
+        .Seq(all) => {
+            for i in 0..all.len() { write(nodes, mut e, all[if back { all.len() - 1 - i } else { i }], back) }
+        }
+        .Repeat { body, min, max, greedy, from, to } => {
+            if max == 0 { return }
+            if single(nodes, e, body) is .Some(only) {
+                e.prog.push(Inst.Run { what: only, min, max, greedy, back })
+                return
+            }
+            let reg = e.registers
+            e.registers += 1
+            e.prog.push(Inst.RepeatStart(reg))
+            let head = e.prog.len()
+            e.prog.push(Inst.Done)
+            e.prog.push(Inst.Enter { reg, from, to })
+            write(nodes, mut e, body, back)
+            e.prog.push(Inst.RepeatEnd { reg, min, head })
+            e.prog[head] = Inst.RepeatHead { reg, min, max, greedy, exit: e.prog.len() }
+        }
+    }
+}
+
+// ---------- what a match can begin with ----------
+
+@derive(Copy)
+priv struct Firsts { low: u64 = 0, high: u64 = 0, other: bool = false, unknown: bool = false }
+
+priv fn first_char(mut f: Firsts, c: u32) {
+    if c < 64 { f.low |= 1 << c.to_u64() } else if c < 128 { f.high |= 1 << (c.to_u64() - 64) } else { f.other = true }
+}
+
+/// Adds what `n` can begin with; true when it can also match nothing, so that what follows counts too.
+priv fn firsts(nodes: Vec<Node>, classes: Vec<Class>, mut f: Firsts, n: u64, ignore_case: bool) -> bool {
+    match nodes[n] {
+        .Empty | .Start | .End | .Boundary { .. } | .Look { .. } => true,
+        .Char(c) => {
+            first_char(mut f, c)
+            if ignore_case {
+                if c >= 128 { f.other = true }
+                if c >= 'a' && c <= 'z' { first_char(mut f, c - 32) }
+                if c >= 'A' && c <= 'Z' { first_char(mut f, c + 32) }
+                if (c | 32) == 's' || (c | 32) == 'k' { f.other = true }
+            }
+            false
+        }
+        .Dot | .Backref { .. } => {
+            f.unknown = true
+            false
+        }
+        .Class(k) => {
+            f.low |= classes[k].low
+            f.high |= classes[k].high
+            let r = classes[k].ranges.len()
+            if classes[k].not || ignore_case || r > 0 && classes[k].ranges[r - 1] > 127 { f.other = true }
+            false
+        }
+        .Group { body, .. } => firsts(nodes, classes, mut f, body, ignore_case),
+        .Alt(all) => {
+            let nothing = false
+            for part in all {
+                if firsts(nodes, classes, mut f, part, ignore_case) { nothing = true }
+            }
+            nothing
+        }
+        .Seq(all) => {
+            for part in all {
+                if !firsts(nodes, classes, mut f, part, ignore_case) { return false }
+            }
+            true
+        }
+        .Repeat { body, min, max, .. } => {
+            if max == 0 { return true }
+            firsts(nodes, classes, mut f, body, ignore_case) || min == 0
+        }
+    }
+}
+
+priv fn begins_anchored(nodes: Vec<Node>, n: u64) -> bool {
+    match nodes[n] {
+        .Start => true,
+        .Seq(all) => !all.is_empty() && begins_anchored(nodes, all[0]),
+        _ => false,
+    }
+}
+
+/// `new RegExp(pattern, flags)`. The flags are some of `gimsuy`.
+pub fn Regex.compile(pattern: Text, flags: str) -> Regex fails { RegexError } {
+    let re = Regex {}
+    for i in 0..flags.len() {
+        let c = flags.byte(i)
+        let had = false
+        if c == 'g' {
+            had = std.mem.replace(mut re.global, true)
+        } else if c == 'i' {
+            had = std.mem.replace(mut re.ignore_case, true)
+        } else if c == 'm' {
+            had = std.mem.replace(mut re.multiline, true)
+        } else if c == 's' {
+            had = std.mem.replace(mut re.dot_all, true)
+        } else if c == 'u' {
+            had = std.mem.replace(mut re.unicode, true)
+        } else if c == 'y' {
+            had = std.mem.replace(mut re.sticky, true)
+        } else if c == 'd' || c == 'v' {
+            fail not_here("the flags d and v")
+        } else {
+            fail bad("a flag that there is not")
+        }
+        if had { fail bad("a flag twice") }
+    }
+    if pattern.len() > LONGEST_PATTERN { fail not_here("a pattern of more than 20000 characters") }
+    let src: Vec<u32> = []
+    let i: u64 = 0
+    while i < pattern.len() {
+        let c = if re.unicode { pattern.point(i) } else { pattern.unit(i) }
+        src.push(c)
+        i += if c > 0xFFFF { 2 } else { 1 }
+    }
+    let p = Parser { src: move src, unicode: re.unicode, ignore_case: re.ignore_case }
+    let root = parse(mut p)?
+    let others: Vec<u32> = if re.ignore_case && !p.classes.is_empty() { cased(re.unicode) } else { [] }
+    for k in mut p.classes { settle(mut k, others, re.unicode) }
+    let e = Emit { ignore_case: re.ignore_case, dot_all: re.dot_all, unicode: re.unicode }
+    e.prog.push(Inst.Save(0))
+    write(p.nodes, mut e, root, false)
+    e.prog.push(Inst.Save(1))
+    e.prog.push(Inst.Done)
+    let f = Firsts {}
+    let nothing = firsts(p.nodes, p.classes, mut f, root, re.ignore_case)
+    re.filtered = !nothing && !f.unknown
+    re.first_low = f.low
+    re.first_high = f.high
+    re.first_other = f.other
+    re.anchored = !re.multiline && begins_anchored(p.nodes, root)
+    re.groups = p.total
+    re.registers = e.registers
+    re.prog = move e.prog
+    re.classes = move p.classes
+    re.names = move p.names
+    re
+}

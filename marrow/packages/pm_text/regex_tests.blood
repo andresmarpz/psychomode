@@ -1,0 +1,120 @@
+namespace pm_text
+
+// What a pattern or a text of a script must not do: hang, run out of stack, or grow without end; and speed.
+
+priv fn t(s: str) -> Text { Text.from_str(s) }
+
+priv fn repeated(s: str, n: i64) -> Text { t(s).repeat(n) ?? Text.new() }
+
+priv fn compiled(pattern: str, flags: str) -> Regex fails { RegexError } { Regex.compile(t(pattern), flags)? }
+
+/// 0 for a match, 1 for none, 2 for too many steps, 3 for too deep, 4 for refused.
+priv fn outcome(pattern: str, flags: str, input: Text, steps: u64) -> u64 {
+    let budget = Budget.new(steps)
+    try {
+        let re = compiled(pattern, flags)?
+        if re.matches(input, mut budget)? { 0 } else { 1 }
+    } catch {
+        RegexError.TooManySteps => 2,
+        RegexError.TooDeep => 3,
+        RegexError.Syntax { .. } | RegexError.Unsupported { .. } => 4,
+    }
+}
+
+test "a pattern that backtracks without end stops at the step limit" {
+    let text = repeated("a", 100_000).concat(t("!"))
+    assert outcome("(a+)+b", "", text, 1_000_000) == 2
+    assert outcome("(a|a)*b", "", text, 1_000_000) == 2
+    assert outcome("(a*)*b", "", text, 1_000_000) == 2
+    assert outcome(".*.*.*.*x", "", text, 1_000_000) == 2
+    assert outcome("(?=(a+))+\\1\\1\\1!x", "", text, 1_000_000) == 2
+    assert outcome("(?<=b(a|a)*)!", "", text, 1_000_000) == 2
+    assert outcome("(?:(?:(?:a*)*)*)*c", "", text, 1_000_000) == 2
+    assert outcome("((((a)*)*)*)*", "", text, 10_000_000) == 0
+    // A budget counts down over the calls that share it.
+    let budget = Budget.new(1000)
+    let re = try compiled("a+b", "")
+    if re is .Ok(made) {
+        let _ = try made.matches(repeated("a", 100), mut budget)
+        assert budget.steps == 0
+    }
+}
+
+test "long texts and deep patterns do not run out of stack" {
+    let long = repeated("ab", 50_000)
+    assert outcome("^(a|b)*$$", "", long, 10_000_000) == 0
+    assert outcome("^(?:ab)*$$", "", long, 10_000_000) == 0
+    assert outcome("^.*?$$", "", long, 10_000_000) == 0
+    assert outcome("^[ab]*c", "", long, 10_000_000) == 2 || outcome("^[ab]*c", "", long, 10_000_000) == 1
+    // More ways back than the budget holds open.
+    let budget = Budget { steps: 100_000_000, depth: 1000 }
+    let deep = try {
+        compiled("(a|b)*c", "")?.matches(long, mut budget)?
+        false
+    } catch {
+        RegexError.TooDeep => true,
+        RegexError.TooManySteps | RegexError.Syntax { .. } | RegexError.Unsupported { .. } => false,
+    }
+    assert deep
+    assert outcome("(?:(a)|b)*c", "", repeated("ab", 2_000_000), 1_000_000_000) == 3
+}
+
+test "a pattern made to hurt the compiler is refused or small" {
+    let open = repeated("(", 10_000)
+    assert outcome(open.concat(repeated(")", 10_000)).to_str(), "", t(""), 1000) == 4
+    assert outcome(repeated("a", 30_000).to_str(), "", t(""), 1000) == 4
+    assert outcome("a{99999999999999999999}", "", t("aaaa"), 1000) == 1
+    assert outcome("(?:a{1000000}){1000000}", "", t("aaaa"), 1000) == 1
+    // Rounds that must be made are made, also when each takes nothing.
+    assert outcome("(?:){1000000000}", "", t(""), 1000) == 2
+    assert outcome("[^a-z0-9]+", "iu", t("ABC-é"), 1000) == 0
+    // Thousands of classes under `i` are thousands of small jobs, not a long one.
+    assert outcome(repeated("[é]", 2000).to_str(), "i", repeated("É", 2000), 100_000) == 0
+}
+
+test "a replacement through a pattern cannot grow without bound" {
+    let grown = try {
+        let budget = Budget.new(100_000_000)
+        compiled("a", "g")?.replace(repeated("a", 20_000), repeated("x", 100_000), mut budget)?
+        false
+    } catch {
+        RangeError.Digits | RangeError.Radix | RangeError.Length => true,
+        RegexError.TooDeep | RegexError.TooManySteps | RegexError.Syntax { .. } | RegexError.Unsupported { .. } => false,
+    }
+    assert grown
+}
+
+priv fn timed(name: str, pattern: str, flags: str, input: Text, rounds: u64) needs { std.sys.Clock, std.sys.Stdio } fails { RegexError } {
+    let re = compiled(pattern, flags)?
+    let budget = Budget.new(std.u64.MAX)
+    let start = std.sys.Clock.now()
+    let found: u64 = 0
+    for _ in 0..rounds {
+        if re.matches(input, mut budget)? { found += 1 }
+    }
+    let ns = std.sys.Clock.now() - start
+    let steps = std.u64.MAX - budget.steps
+    std.sys.Stdio.eprintln("$name: ${ns / rounds / 1000} us a run, ${steps / rounds} steps, ${steps * 1_000_000 / std.num.max(ns, 1)} steps a ms, found $found")
+}
+
+test "speed of regular expressions" {
+    provide { std.sys.Host } {
+        let log = repeated("minecraft:oak_log x 64, ", 4200)
+        let a = repeated("a", 100_000)
+        let ab = repeated("ab", 50_000)
+        timed("a literal not found in 100 KB", "zebra", "", log, 100)?
+        timed("alternation not found in 100 KB", "water|lava|torch|carpet|button", "", log, 20)?
+        timed("class and capture over 100 KB, no filter", "(\\w+)_ore\\b", "", log, 5)?
+        timed("greedy .* and back, 100 KB", "^.*zebra", "", log, 20)?
+        timed("lazy .*? over 100 KB", "^.*?zebra", "", log, 20)?
+        timed("(a|b)* over 100 KB", "^(a|b)*$$", "", ab, 5)?
+        timed("(?:ab)* over 100 KB", "^(?:ab)*$$", "", ab, 5)?
+        timed("backtracking (a+)+b", "(a+)+b", "", repeated("a", 18), 20)?
+        timed("class with i past ASCII, 100 KB", "[à-þ]x", "i", repeated("É", 100_000), 3)?
+        timed("back reference over 100 KB", "^(a{1000})\\1*b", "", a, 20)?
+        timed("lookahead at every place, 100 KB", "(?=oak_x)", "", log, 5)?
+        let start = std.sys.Clock.now()
+        for _ in 0..2000 { let _ = compiled("^(cave_|void_)?air$$|water|lava|torch|carpet|button|sign|rail|_door|gate|grass$$", "")? }
+        std.sys.Stdio.eprintln("compiling a pattern of our scripts: ${(std.sys.Clock.now() - start) / 2000} ns")
+    }
+}

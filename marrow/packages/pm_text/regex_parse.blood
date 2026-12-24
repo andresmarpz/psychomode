@@ -1,0 +1,529 @@
+namespace pm_text
+
+// A pattern of JavaScript into a tree. Without `u` the lenient grammar of browsers holds (Annex B): a lone `]` or `{`
+// stands for itself, `\5` without a fifth group is a character, and so on. With `u` all of that is an error.
+
+/// Why a pattern was refused or a match given up.
+pub enum RegexError {
+    /// JavaScript refuses the pattern too.
+    Syntax { message: str }
+    /// JavaScript may take it, this engine does not.
+    Unsupported { message: str }
+    /// The match took more steps than the budget had.
+    TooManySteps
+    /// The match had more ways left open than the budget allows.
+    TooDeep
+}
+
+/// How deep groups may be in one another, and how long a pattern may be in code units.
+priv const DEEPEST_GROUP: u64 = 100
+priv const LONGEST_PATTERN: u64 = 20_000
+/// Stands for a repetition without an end.
+priv const NO_END: u64 = 4_294_967_295
+
+priv enum Node {
+    Empty
+    /// A character, as it is in the pattern.
+    Char(u32)
+    Dot
+    /// An index into the classes.
+    Class(u64)
+    Start
+    End
+    Boundary { not: bool }
+    /// `group` is filled in at the end when the reference is by name.
+    Backref { group: u64, name: u64 }
+    Group { group: u64, body: u64 }
+    Look { behind: bool, not: bool, body: u64 }
+    Alt(Vec<u64>)
+    Seq(Vec<u64>)
+    /// The groups inside are `from` and up, below `to`: each round begins with them unmatched.
+    Repeat { body: u64, min: u64, max: u64, greedy: bool, from: u64, to: u64 }
+}
+
+/// What `[..]`, `\d` and the like match: ranges of first and last code point.
+priv struct Class {
+    ranges: Vec<u32>
+    not: bool
+    /// A bit for each of the first 128 characters, with `not` and `i` taken into account; set after parsing.
+    low: u64 = 0
+    high: u64 = 0
+}
+
+priv struct Parser {
+    src: Vec<u32>
+    at: u64 = 0
+    unicode: bool
+    ignore_case: bool
+    nodes: Vec<Node> = []
+    classes: Vec<Class> = []
+    /// Capturing groups in the whole pattern, counted before parsing.
+    total: u64 = 0
+    /// Whether any group has a name, which makes `\k` a reference.
+    named: bool = false
+    opened: u64 = 0
+    depth: u64 = 0
+    names: Vec<Named> = []
+    /// Names that references ask for, in the order of the references.
+    asked: Vec<Text> = []
+}
+
+priv fn bad(message: str) -> RegexError { RegexError.Syntax { message: message.clone() } }
+
+priv fn not_here(message: str) -> RegexError { RegexError.Unsupported { message: message.clone() } }
+
+priv fn done(p: Parser) -> bool { p.at >= p.src.len() }
+
+/// The character `ahead` of the next one, or 0x110000 past the end.
+priv fn peek(p: Parser, ahead: u64) -> u32 {
+    if p.at + ahead < p.src.len() { p.src[p.at + ahead] } else { 0x110000 }
+}
+
+priv fn eat(mut p: Parser, c: u32) -> bool {
+    if peek(p, 0) != c { return false }
+    p.at += 1
+    true
+}
+
+priv fn add(mut p: Parser, move n: Node) -> u64 {
+    p.nodes.push(n)
+    p.nodes.len() - 1
+}
+
+/// Counts the groups that capture, and whether one has a name.
+priv fn count_groups(mut p: Parser) {
+    let inside = false
+    let i: u64 = 0
+    while i < p.src.len() {
+        let c = p.src[i]
+        if c == '\\' {
+            i += 1
+        } else if inside {
+            if c == ']' { inside = false }
+        } else if c == '[' {
+            inside = true
+        } else if c == '(' {
+            if i + 1 >= p.src.len() || p.src[i + 1] != '?' {
+                p.total += 1
+            } else if i + 3 < p.src.len() && p.src[i + 2] == '<' && p.src[i + 3] != '=' && p.src[i + 3] != '!' {
+                p.total += 1
+                p.named = true
+            }
+        }
+        i += 1
+    }
+}
+
+priv fn syntax_character(c: u32) -> bool {
+    c == '^' || c == '$' || c == '\\' || c == '.' || c == '*' || c == '+' || c == '?' || c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}' || c == '|'
+}
+
+priv fn digit_of(c: u32, radix: u32) -> Option<u32> {
+    if c > 127 { return .None }
+    let d = std.num.digit_value(c.to_u8()).to_u32()
+    if d < radix { .Some(d) } else { .None }
+}
+
+/// Exactly `n` hex digits, or nothing and no step.
+priv fn hex_digits(mut p: Parser, n: u64) -> Option<u32> {
+    let v: u32 = 0
+    for i in 0..n {
+        let .Some(d) = digit_of(peek(p, i), 16) else { return .None }
+        v = v * 16 + d
+    }
+    p.at += n
+    .Some(v)
+}
+
+/// Decimal digits, at most `NO_END`.
+priv fn decimal_number(mut p: Parser) -> u64 {
+    let v: u64 = 0
+    while digit_of(peek(p, 0), 10) is .Some(d) {
+        v = std.num.min(v * 10 + d.to_u64(), NO_END)
+        p.at += 1
+    }
+    v
+}
+
+// ---------- classes ----------
+
+priv const DIGITS: [u32; 2] = [48, 57]
+priv const WORD: [u32; 8] = [48, 57, 65, 90, 95, 95, 97, 122]
+/// The two that `\w` also means under `u` and `i`: they fold into ASCII.
+priv const WORD_FOLDED: [u32; 4] = [383, 383, 8490, 8490]
+priv const SPACE: [u32; 20] = [
+    9, 13, 32, 32, 160, 160, 5760, 5760, 8192, 8202, 8232, 8233, 8239, 8239, 8287, 8287, 12288, 12288, 65279, 65279,
+]
+
+/// Appends the ranges of `\d`, `\w` or `\s`, or of their opposites.
+priv fn add_set(p: Parser, mut out: Vec<u32>, c: u32) {
+    let set: Vec<u32> = []
+    let lower = c | 32
+    if lower == 'd' {
+        for v in DIGITS { set.push(v) }
+    } else if lower == 's' {
+        for v in SPACE { set.push(v) }
+    } else {
+        for v in WORD { set.push(v) }
+        if p.unicode && p.ignore_case {
+            for v in WORD_FOLDED { set.push(v) }
+        }
+    }
+    if c >= 'a' {
+        for v in set { out.push(v) }
+        return
+    }
+    // The ranges are in order, so the gaps between them are the opposite.
+    let from: u32 = 0
+    for i in 0..set.len() / 2 {
+        if set[2 * i] > from {
+            out.push(from)
+            out.push(set[2 * i] - 1)
+        }
+        from = set[2 * i + 1] + 1
+    }
+    out.push(from)
+    out.push(0x10FFFF)
+}
+
+priv fn is_set_letter(c: u32) -> bool {
+    c == 'd' || c == 'D' || c == 's' || c == 'S' || c == 'w' || c == 'W'
+}
+
+priv fn class_node(mut p: Parser, move ranges: Vec<u32>, not: bool) -> u64 {
+    p.classes.push(Class { ranges: move ranges, not })
+    add(mut p, Node.Class(p.classes.len() - 1))
+}
+
+// ---------- escapes ----------
+
+/// A character escape, after the backslash: what stands for one character both inside a class and outside.
+priv fn character_escape(mut p: Parser, inside: bool) -> u32 fails { RegexError } {
+    let c = peek(p, 0)
+    if c == 0x110000 { fail bad("\\ at the end of the pattern") }
+    p.at += 1
+    if c == 'f' { return 12 }
+    if c == 'n' { return 10 }
+    if c == 'r' { return 13 }
+    if c == 't' { return 9 }
+    if c == 'v' { return 11 }
+    if c == 'c' {
+        let next = peek(p, 0)
+        let letter = next >= 'a' && next <= 'z' || next >= 'A' && next <= 'Z'
+        if letter || !p.unicode && inside && (digit_of(next, 10).is_some() || next == '_') {
+            p.at += 1
+            return next % 32
+        }
+        if p.unicode { fail bad("\\c needs a letter") }
+        // The backslash is itself, and the `c` is read again.
+        p.at -= 1
+        return '\\'
+    }
+    if c >= '0' && c <= '9' {
+        if c == '0' && digit_of(peek(p, 0), 10).is_none() { return 0 }
+        if p.unicode { fail bad("an octal or decimal escape") }
+        if c >= '8' { return c }
+        // Octal, up to three digits below 256.
+        let v: u32 = c - '0'
+        for _ in 0..2 {
+            let .Some(d) = digit_of(peek(p, 0), 8) else { break }
+            if v * 8 + d > 255 { break }
+            v = v * 8 + d
+            p.at += 1
+        }
+        return v
+    }
+    if c == 'x' {
+        if hex_digits(mut p, 2) is .Some(v) { return v }
+        if p.unicode { fail bad("\\x needs two hex digits") }
+        return 'x'
+    }
+    if c == 'u' {
+        if p.unicode && eat(mut p, '{') {
+            let v: u32 = 0
+            let any = false
+            while digit_of(peek(p, 0), 16) is .Some(d) {
+                v = v * 16 + d
+                if v > 0x10FFFF { fail bad("a code point past the last one") }
+                p.at += 1
+                any = true
+            }
+            if !any || !eat(mut p, '}') { fail bad("\\u{ needs hex digits and }") }
+            return v
+        }
+        if hex_digits(mut p, 4) is .Some(v) {
+            // With `u`, two escapes that are a pair are one character.
+            if p.unicode && v >= 0xD800 && v <= 0xDBFF && peek(p, 0) == '\\' && peek(p, 1) == 'u' {
+                let back = p.at
+                p.at += 2
+                if hex_digits(mut p, 4) is .Some(w) && w >= 0xDC00 && w <= 0xDFFF {
+                    return 0x10000 + ((v - 0xD800) << 10) + (w - 0xDC00)
+                }
+                p.at = back
+            }
+            return v
+        }
+        if p.unicode { fail bad("\\u needs four hex digits") }
+        return 'u'
+    }
+    if p.unicode {
+        if syntax_character(c) || c == '/' || inside && c == '-' { return c }
+        fail bad("an escape of a character that needs none")
+    }
+    if c == 'k' && p.named { fail bad("\\k needs the name of a group") }
+    c
+}
+
+/// The name in `<..>`, after the `<`.
+priv fn group_name(mut p: Parser) -> Text fails { RegexError } {
+    let units: Vec<u16> = []
+    loop {
+        let c = peek(p, 0)
+        if c == 0x110000 { fail bad("a name without its >") }
+        p.at += 1
+        if c == '>' { break }
+        if c == '\\' || c > 127 { fail not_here("a group name with characters past ASCII or escapes") }
+        let letter = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c == '$'
+        if !letter && (units.is_empty() || !(c >= '0' && c <= '9')) { fail bad("a character that can't be in a name") }
+        units.push(c.to_u16())
+    }
+    if units.is_empty() { fail bad("an empty name") }
+    Text.from_units(move units)
+}
+
+// ---------- the grammar ----------
+
+/// One atom of a class: a character, or the ranges of `\d` and the like appended to `ranges`.
+priv fn class_atom(mut p: Parser, mut ranges: Vec<u32>) -> Option<u32> fails { RegexError } {
+    let c = peek(p, 0)
+    if c == 0x110000 { fail bad("a class without its ]") }
+    p.at += 1
+    if c != '\\' { return .Some(c) }
+    let e = peek(p, 0)
+    if is_set_letter(e) {
+        p.at += 1
+        add_set(p, mut ranges, e)
+        return .None
+    }
+    if e == 'b' {
+        p.at += 1
+        return .Some(8)
+    }
+    if (e == 'p' || e == 'P') && p.unicode { fail not_here("\\p{..}, Unicode properties") }
+    .Some(character_escape(mut p, true)?)
+}
+
+/// After the `[`.
+priv fn class_escape(mut p: Parser) -> u64 fails { RegexError } {
+    let not = eat(mut p, '^')
+    let ranges: Vec<u32> = []
+    while !eat(mut p, ']') {
+        let first = class_atom(mut p, mut ranges)?
+        if peek(p, 0) != '-' || peek(p, 1) == ']' || peek(p, 1) == 0x110000 {
+            if first is .Some(c) {
+                ranges.push(c)
+                ranges.push(c)
+            }
+            continue
+        }
+        p.at += 1
+        let last = class_atom(mut p, mut ranges)?
+        if first is .Some(a) && last is .Some(b) {
+            if a > b { fail bad("a range that ends before it begins") }
+            ranges.push(a)
+            ranges.push(b)
+            continue
+        }
+        if p.unicode { fail bad("\\d, \\w or \\s as an end of a range") }
+        // Without `u` the `-` is itself.
+        ranges.push('-')
+        ranges.push('-')
+        if first is .Some(a) {
+            ranges.push(a)
+            ranges.push(a)
+        }
+        if last is .Some(b) {
+            ranges.push(b)
+            ranges.push(b)
+        }
+    }
+    class_node(mut p, move ranges, not)
+}
+
+/// `{n}`, `{n,}` or `{n,m}` at the `{`; nothing and no step when it is none of them.
+priv fn braces(mut p: Parser) -> Option<(u64, u64)> {
+    let back = p.at
+    p.at += 1
+    if digit_of(peek(p, 0), 10).is_none() {
+        p.at = back
+        return .None
+    }
+    let min = decimal_number(mut p)
+    let max = min
+    if eat(mut p, ',') { max = if digit_of(peek(p, 0), 10).is_some() { decimal_number(mut p) } else { NO_END } }
+    if !eat(mut p, '}') {
+        p.at = back
+        return .None
+    }
+    .Some((min, max))
+}
+
+/// An escape outside a class, after the backslash.
+priv fn atom_escape(mut p: Parser) -> u64 fails { RegexError } {
+    let c = peek(p, 0)
+    if is_set_letter(c) {
+        p.at += 1
+        let ranges: Vec<u32> = []
+        add_set(p, mut ranges, c)
+        return class_node(mut p, move ranges, false)
+    }
+    if (c == 'p' || c == 'P') && p.unicode { fail not_here("\\p{..}, Unicode properties") }
+    if c >= '1' && c <= '9' {
+        let back = p.at
+        let n = decimal_number(mut p)
+        if n <= p.total { return add(mut p, Node.Backref { group: n, name: 0 }) }
+        if p.unicode { fail bad("a reference to a group that is not there") }
+        p.at = back
+    }
+    if c == 'k' && (p.unicode || p.named) {
+        p.at += 1
+        if !eat(mut p, '<') { fail bad("\\k needs the name of a group") }
+        p.asked.push(group_name(mut p)?)
+        return add(mut p, Node.Backref { group: 0, name: p.asked.len() })
+    }
+    let v = character_escape(mut p, false)?
+    add(mut p, Node.Char(v))
+}
+
+/// The body of a group and its `)`.
+priv fn body_of(mut p: Parser) -> u64 fails { RegexError } {
+    if p.depth >= DEEPEST_GROUP { fail not_here("groups more than 100 deep") }
+    p.depth += 1
+    let body = disjunction(mut p)?
+    p.depth -= 1
+    if !eat(mut p, ')') { fail bad("a ( without its )") }
+    body
+}
+
+/// An atom or assertion, and whether it may be repeated.
+priv fn term(mut p: Parser) -> (u64, bool) fails { RegexError } {
+    let c = peek(p, 0)
+    p.at += 1
+    if c == '^' { return (add(mut p, Node.Start), false) }
+    if c == '$' { return (add(mut p, Node.End), false) }
+    if c == '.' { return (add(mut p, Node.Dot), true) }
+    if c == '[' { return (class_escape(mut p)?, true) }
+    if c == '\\' {
+        if eat(mut p, 'b') { return (add(mut p, Node.Boundary { not: false }), false) }
+        if eat(mut p, 'B') { return (add(mut p, Node.Boundary { not: true }), false) }
+        return (atom_escape(mut p)?, true)
+    }
+    if c == '*' || c == '+' || c == '?' { fail bad("nothing to repeat") }
+    if c == '{' {
+        p.at -= 1
+        if p.unicode || braces(mut p).is_some() { fail bad("nothing to repeat") }
+        p.at += 1
+        return (add(mut p, Node.Char(c)), true)
+    }
+    if (c == '}' || c == ']') && p.unicode { fail bad("a lone } or ]") }
+    if c != '(' { return (add(mut p, Node.Char(c)), true) }
+    if !eat(mut p, '?') {
+        p.opened += 1
+        let group = p.opened
+        let body = body_of(mut p)?
+        return (add(mut p, Node.Group { group, body }), true)
+    }
+    if eat(mut p, ':') { return (body_of(mut p)?, true) }
+    if peek(p, 0) == '=' || peek(p, 0) == '!' {
+        let not = peek(p, 0) == '!'
+        p.at += 1
+        let body = body_of(mut p)?
+        return (add(mut p, Node.Look { behind: false, not, body }), !p.unicode)
+    }
+    if eat(mut p, '<') {
+        if peek(p, 0) == '=' || peek(p, 0) == '!' {
+            let not = peek(p, 0) == '!'
+            p.at += 1
+            let body = body_of(mut p)?
+            return (add(mut p, Node.Look { behind: true, not, body }), false)
+        }
+        let name = group_name(mut p)?
+        for n in p.names {
+            if n.name.equals(name) { fail not_here("two groups of one name") }
+        }
+        p.opened += 1
+        let group = p.opened
+        p.names.push(Named { name: move name, group })
+        let body = body_of(mut p)?
+        return (add(mut p, Node.Group { group, body }), true)
+    }
+    if peek(p, 0) == 'i' || peek(p, 0) == 'm' || peek(p, 0) == 's' || peek(p, 0) == '-' { fail not_here("flags for a part, (?i:..)") }
+    fail bad("a ( followed by ? and nothing that is known")
+}
+
+priv fn sequence(mut p: Parser) -> u64 fails { RegexError } {
+    let parts: Vec<u64> = []
+    while !done(p) && peek(p, 0) != '|' && peek(p, 0) != ')' {
+        let before = p.opened
+        let (node, repeatable) = term(mut p)?
+        let c = peek(p, 0)
+        let min: u64 = 0
+        let max: u64 = NO_END
+        if c == '*' {
+            p.at += 1
+        } else if c == '+' {
+            p.at += 1
+            min = 1
+        } else if c == '?' {
+            p.at += 1
+            max = 1
+        } else if c == '{' {
+            if braces(mut p) is .Some(both) {
+                min = both.0
+                max = both.1
+                if min > max { fail bad("numbers out of order in {}") }
+            } else {
+                if p.unicode { fail bad("a lone {") }
+                parts.push(node)
+                continue
+            }
+        } else {
+            parts.push(node)
+            continue
+        }
+        if !repeatable { fail bad("nothing to repeat") }
+        let greedy = !eat(mut p, '?')
+        parts.push(add(mut p, Node.Repeat { body: node, min, max, greedy, from: before + 1, to: p.opened + 1 }))
+    }
+    if parts.len() == 1 { return parts[0] }
+    add(mut p, Node.Seq(move parts))
+}
+
+priv fn disjunction(mut p: Parser) -> u64 fails { RegexError } {
+    let first = sequence(mut p)?
+    if peek(p, 0) != '|' { return first }
+    let all: Vec<u64> = [first]
+    while eat(mut p, '|') { all.push(sequence(mut p)?) }
+    add(mut p, Node.Alt(move all))
+}
+
+/// The whole pattern: its tree is the node that is returned.
+priv fn parse(mut p: Parser) -> u64 fails { RegexError } {
+    count_groups(mut p)
+    let root = disjunction(mut p)?
+    if !done(p) { fail bad("a ) without its (") }
+    if !p.asked.is_empty() {
+        for i in 0..p.nodes.len() {
+            let n = p.nodes[i]
+            if n is .Backref { name, .. } && name > 0 {
+                let group: u64 = 0
+                for named in p.names {
+                    if named.name.equals(p.asked[name - 1]) { group = named.group }
+                }
+                if group == 0 { fail bad("a reference to a name that no group has") }
+                p.nodes[i] = Node.Backref { group, name: 0 }
+            }
+        }
+    }
+    root
+}

@@ -1,0 +1,1723 @@
+x	[,;\005cn]+		line\000d\000anext\000alast	0	5,6
+x	[,;\005cn]+		lacks 54 torches for 2 1 0; bring 3 coal and lacks 5 diamond for pantry	0	26,27
+x	[,;\005cn]+		light_blue_bed	0	-
+x	[,;\005cn]+		BY  The Barn	0	-
+x	^(\005cd+)\005cs*x?\005cs+(.+)$		10 -64 -3	0	0,9;0,2;3,9
+x	^(\005cd+)\005cs*x?\005cs+(.+)$		2 stacks of cobblestone	0	0,23;0,1;2,23
+x	^(\005cd+)\005cs*x?\005cs+(.+)$		64 oak log	0	0,10;0,2;3,10
+x	^(\005cd+)\005cs*x?\005cs+(.+)$		a, b;c\000ad	0	-
+x	^(\005cd+)\005cs*x?\005cs+(.+)$		bone	0	-
+x	^(.+?)\005cs+x?(\005cd+)$		torch 3	0	0,7;0,5;6,7
+x	^(.+?)\005cs+x?(\005cd+)$		NotLoaded: x 100200 to 100210, z 200 to 203	0	0,43;0,39;40,43
+x	^(.+?)\005cs+x?(\005cd+)$		writable_book	0	-
+x	^(.+?)\005cs+x?(\005cd+)$		short_grass	0	-
+x	^minecraft:		minecraft:flowers	0	0,10
+x	^minecraft:		minecraft:oak_planks	0	0,10
+x	^minecraft:		12 oak_log, 3 torch	0	-
+x	^minecraft:		NotLoaded: x 100200 to 100210, z 200 to 203	0	-
+x	-?\005cd+	g	oak_planks x 12	0	13,15
+x	-?\005cd+	g	64 oak log	0	0,2
+x	-?\005cd+	g	torch 3	0	6,7
+x	-?\005cd+	g	axis=y	0	-
+x	-?\005cd+	g	  spaced  out  	0	-
+x	^(chest|trapped_chest|barrel)$		chest	0	0,5;0,5
+x	^(chest|trapped_chest|barrel)$		barrel	0	0,6;0,6
+x	^(chest|trapped_chest|barrel)$		light_blue_bed	0	-
+x	^(chest|trapped_chest|barrel)$		ancient_debris	0	-
+x	^(chest|trapped_chest)\005c[.*type=(left|single)		chest[type=single,waterlogged=false]	0	0,17;0,5;11,17
+x	^(chest|trapped_chest)\005c[.*type=(left|single)		trapped_chest[facing=north,type=left]	0	0,36;0,13;32,36
+x	^(chest|trapped_chest)\005c[.*type=(left|single)		layers=3	0	-
+x	^(chest|trapped_chest)\005c[.*type=(left|single)		line\000d\000anext\000alast	0	-
+x	^barrel\005cb		barrel	0	0,6
+x	^barrel\005cb		barrel[facing=up]	0	0,6
+x	^barrel\005cb		chorus_fruit	0	-
+x	^barrel\005cb		damage: 7	0	-
+x	^(?!stripped).*_(log|stem)$		oak_log	0	0,7;4,7
+x	^(?!stripped).*_(log|stem)$		birch_stem	0	0,10;6,10
+x	^(?!stripped).*_(log|stem)$		iron_ingot	0	-
+x	^(?!stripped).*_(log|stem)$		oak_planks x 12	0	-
+x	_ore$|^ancient_debris$		iron_ore	0	4,8
+x	_ore$|^ancient_debris$		ancient_debris	0	0,14
+x	_ore$|^ancient_debris$		cooked_beef	0	-
+x	_ore$|^ancient_debris$		bowl	0	-
+x	^(cave_|void_)?air$		air	0	0,3;-1,-1
+x	^(cave_|void_)?air$		cave_air	0	0,8;0,5
+x	^(cave_|void_)?air$		short_grass	0	-
+x	^(cave_|void_)?air$		iron_ingot	0	-
+x	_(log|stem)$		stripped_oak_log	0	12,16;13,16
+x	_(log|stem)$		birch_stem	0	5,10;6,10
+x	_(log|stem)$		oak_log	0	3,7;4,7
+x	_(log|stem)$		oak_boat	0	-
+x	_(log|stem)$		wheat_seeds	0	-
+x	^((cave_)?air|short_grass|tall_grass|snow|fern|.*_leaves|vine)\005cb		cave_air	0	0,8;0,8;0,5
+x	^((cave_)?air|short_grass|tall_grass|snow|fern|.*_leaves|vine)\005cb		short_grass	0	0,11;0,11;-1,-1
+x	^((cave_)?air|short_grass|tall_grass|snow|fern|.*_leaves|vine)\005cb		cooked_beef	0	-
+x	^((cave_)?air|short_grass|tall_grass|snow|fern|.*_leaves|vine)\005cb		redstone_torch	0	-
+x	^(cave_)?air$		cave_air	0	0,8;0,5
+x	^(cave_)?air$		air	0	0,3;-1,-1
+x	^(cave_)?air$		bow	0	-
+x	^(cave_)?air$		bone	0	-
+x	^(cave_|void_)?air$|water|lava|torch|carpet|button|sign|rail|_door|gate|grass$|flower|chest|barrel|furnace|table|hopper|slab|stairs|farmland|path		torch 3	0	0,5;-1,-1
+x	^(cave_|void_)?air$|water|lava|torch|carpet|button|sign|rail|_door|gate|grass$|flower|chest|barrel|furnace|table|hopper|slab|stairs|farmland|path		hopper[enabled=true,facing=down]	0	0,6;-1,-1
+x	^(cave_|void_)?air$|water|lava|torch|carpet|button|sign|rail|_door|gate|grass$|flower|chest|barrel|furnace|table|hopper|slab|stairs|farmland|path		powered_rail	0	8,12;-1,-1
+x	^(cave_|void_)?air$|water|lava|torch|carpet|button|sign|rail|_door|gate|grass$|flower|chest|barrel|furnace|table|hopper|slab|stairs|farmland|path		building blocks	0	-
+x	^(cave_|void_)?air$|water|lava|torch|carpet|button|sign|rail|_door|gate|grass$|flower|chest|barrel|furnace|table|hopper|slab|stairs|farmland|path		64 oak log	0	-
+x	chest|barrel|furnace|smoker|table|_door|gate|ladder|lever|button|hopper|anvil|_bed|shulker		light_blue_bed	0	10,14
+x	chest|barrel|furnace|smoker|table|_door|gate|ladder|lever|button|hopper|anvil|_bed|shulker		trapped_chest[facing=north,type=left]	0	8,13
+x	chest|barrel|furnace|smoker|table|_door|gate|ladder|lever|button|hopper|anvil|_bed|shulker		chest[type=single,waterlogged=false]	0	0,5
+x	chest|barrel|furnace|smoker|table|_door|gate|ladder|lever|button|hopper|anvil|_bed|shulker		a, b;c\000ad	0	-
+x	chest|barrel|furnace|smoker|table|_door|gate|ladder|lever|button|hopper|anvil|_bed|shulker		stripped_oak_log	0	-
+x	shulker_box$|bundle$|^(elytra|totem_of_undying|nether_star|dragon_egg|heavy_core|beacon|enchanted_)		white_shulker_box	0	6,17;-1,-1
+x	shulker_box$|bundle$|^(elytra|totem_of_undying|nether_star|dragon_egg|heavy_core|beacon|enchanted_)		egg	0	-
+x	shulker_box$|bundle$|^(elytra|totem_of_undying|nether_star|dragon_egg|heavy_core|beacon|enchanted_)		barrels	0	-
+x	^(water|milk|lava)_bucket$		water_bucket	0	0,12;0,5
+x	^(water|milk|lava)_bucket$		Slot: 26b	0	-
+x	^(water|milk|lava)_bucket$		short_grass	0	-
+x	(^|_)book$|^writable_book$		book	0	0,4;0,0
+x	(^|_)book$|^writable_book$		minecraft:oak_planks	0	-
+x	(^|_)book$|^writable_book$		10 -64 -3	0	-
+x	potion$|^(tipped_arrow|experience_bottle|glass_bottle|dragon_breath|brewing_stand|nether_wart|blaze_powder|fermented_spider_eye|glistering_melon_slice|ghast_tear|magma_cream)$		potion	0	0,6;-1,-1
+x	potion$|^(tipped_arrow|experience_bottle|glass_bottle|dragon_breath|brewing_stand|nether_wart|blaze_powder|fermented_spider_eye|glistering_melon_slice|ghast_tear|magma_cream)$		splash_potion	0	7,13;-1,-1
+x	potion$|^(tipped_arrow|experience_bottle|glass_bottle|dragon_breath|brewing_stand|nether_wart|blaze_powder|fermented_spider_eye|glistering_melon_slice|ghast_tear|magma_cream)$		chorus_fruit	0	-
+x	potion$|^(tipped_arrow|experience_bottle|glass_bottle|dragon_breath|brewing_stand|nether_wart|blaze_powder|fermented_spider_eye|glistering_melon_slice|ghast_tear|magma_cream)$		cobblestone	0	-
+x	_(helmet|chestplate|leggings|boots|horse_armor|nautilus_armor|harness)$|^(elytra|wolf_armor)$|_smithing_template$		elytra	0	0,6;-1,-1;0,6
+x	_(helmet|chestplate|leggings|boots|horse_armor|nautilus_armor|harness)$|^(elytra|wolf_armor)$|_smithing_template$		damage: 7	0	-
+x	_(helmet|chestplate|leggings|boots|horse_armor|nautilus_armor|harness)$|^(elytra|wolf_armor)$|_smithing_template$		bow	0	-
+x	_(sword|spear)$|^(bow|crossbow|trident|mace|shield|arrow|spectral_arrow|wind_charge)$		crossbow	0	0,8;-1,-1;0,8
+x	_(sword|spear)$|^(bow|crossbow|trident|mace|shield|arrow|spectral_arrow|wind_charge)$		bow	0	0,3;-1,-1;0,3
+x	_(sword|spear)$|^(bow|crossbow|trident|mace|shield|arrow|spectral_arrow|wind_charge)$		diamond_sword	0	7,13;8,13;-1,-1
+x	_(sword|spear)$|^(bow|crossbow|trident|mace|shield|arrow|spectral_arrow|wind_charge)$		potion	0	-
+x	_(sword|spear)$|^(bow|crossbow|trident|mace|shield|arrow|spectral_arrow|wind_charge)$		cave_air	0	-
+x	_(pickaxe|axe|shovel|hoe|bucket)$|^(bucket|shears|flint_and_steel|fishing_rod|compass|recovery_compass|clock|spyglass|brush|lead|name_tag|saddle|map|filled_map|torch|soul_torch|ender_eye|ender_pearl|firework_rocket|totem_of_undying)$		diamond_pickaxe	0	7,15;8,15;-1,-1
+x	_(pickaxe|axe|shovel|hoe|bucket)$|^(bucket|shears|flint_and_steel|fishing_rod|compass|recovery_compass|clock|spyglass|brush|lead|name_tag|saddle|map|filled_map|torch|soul_torch|ender_eye|ender_pearl|firework_rocket|totem_of_undying)$		shears	0	0,6;-1,-1;0,6
+x	_(pickaxe|axe|shovel|hoe|bucket)$|^(bucket|shears|flint_and_steel|fishing_rod|compass|recovery_compass|clock|spyglass|brush|lead|name_tag|saddle|map|filled_map|torch|soul_torch|ender_eye|ender_pearl|firework_rocket|totem_of_undying)$		saddle	0	0,6;-1,-1;0,6
+x	_(pickaxe|axe|shovel|hoe|bucket)$|^(bucket|shears|flint_and_steel|fishing_rod|compass|recovery_compass|clock|spyglass|brush|lead|name_tag|saddle|map|filled_map|torch|soul_torch|ender_eye|ender_pearl|firework_rocket|totem_of_undying)$		raw_iron	0	-
+x	_(pickaxe|axe|shovel|hoe|bucket)$|^(bucket|shears|flint_and_steel|fishing_rod|compass|recovery_compass|clock|spyglass|brush|lead|name_tag|saddle|map|filled_map|torch|soul_torch|ender_eye|ender_pearl|firework_rocket|totem_of_undying)$		hopper[enabled=true,facing=down]	0	-
+x	_ore$|^raw_|_(ingot|nugget)$|^(coal|charcoal|diamond|emerald|lapis_lazuli|redstone|quartz|amethyst_shard|ancient_debris|netherite_scrap|flint|glowstone_dust|resin_clump)$|^(coal|iron|gold|copper|diamond|emerald|lapis|redstone|netherite)_block$		iron_ingot	0	4,10;5,10;-1,-1;-1,-1
+x	_ore$|^raw_|_(ingot|nugget)$|^(coal|charcoal|diamond|emerald|lapis_lazuli|redstone|quartz|amethyst_shard|ancient_debris|netherite_scrap|flint|glowstone_dust|resin_clump)$|^(coal|iron|gold|copper|diamond|emerald|lapis|redstone|netherite)_block$		ancient_debris	0	0,14;-1,-1;0,14;-1,-1
+x	_ore$|^raw_|_(ingot|nugget)$|^(coal|charcoal|diamond|emerald|lapis_lazuli|redstone|quartz|amethyst_shard|ancient_debris|netherite_scrap|flint|glowstone_dust|resin_clump)$|^(coal|iron|gold|copper|diamond|emerald|lapis|redstone|netherite)_block$		iron_block	0	0,10;-1,-1;-1,-1;0,4
+x	_ore$|^raw_|_(ingot|nugget)$|^(coal|charcoal|diamond|emerald|lapis_lazuli|redstone|quartz|amethyst_shard|ancient_debris|netherite_scrap|flint|glowstone_dust|resin_clump)$|^(coal|iron|gold|copper|diamond|emerald|lapis|redstone|netherite)_block$		short_grass	0	-
+x	_ore$|^raw_|_(ingot|nugget)$|^(coal|charcoal|diamond|emerald|lapis_lazuli|redstone|quartz|amethyst_shard|ancient_debris|netherite_scrap|flint|glowstone_dust|resin_clump)$|^(coal|iron|gold|copper|diamond|emerald|lapis|redstone|netherite)_block$		poppy	0	-
+x	(^|_)(rail|button|pressure_plate|piston|minecart|sculk_sensor|lightning_rod|redstone_lamp|copper_bulb)$|^(redstone_torch|repeater|comparator|observer|hopper|dropper|dispenser|lever|daylight_detector|target|tripwire_hook|note_block|tnt|crafter|trapped_chest|slime_block|honey_block|string|sculk_shrieker)$		powered_rail	0	7,12;7,8;8,12;-1,-1
+x	(^|_)(rail|button|pressure_plate|piston|minecart|sculk_sensor|lightning_rod|redstone_lamp|copper_bulb)$|^(redstone_torch|repeater|comparator|observer|hopper|dropper|dispenser|lever|daylight_detector|target|tripwire_hook|note_block|tnt|crafter|trapped_chest|slime_block|honey_block|string|sculk_shrieker)$		redstone_torch	0	0,14;-1,-1;-1,-1;0,14
+x	(^|_)(rail|button|pressure_plate|piston|minecart|sculk_sensor|lightning_rod|redstone_lamp|copper_bulb)$|^(redstone_torch|repeater|comparator|observer|hopper|dropper|dispenser|lever|daylight_detector|target|tripwire_hook|note_block|tnt|crafter|trapped_chest|slime_block|honey_block|string|sculk_shrieker)$		glass_bottle	0	-
+x	(^|_)(rail|button|pressure_plate|piston|minecart|sculk_sensor|lightning_rod|redstone_lamp|copper_bulb)$|^(redstone_torch|repeater|comparator|observer|hopper|dropper|dispenser|lever|daylight_detector|target|tripwire_hook|note_block|tnt|crafter|trapped_chest|slime_block|honey_block|string|sculk_shrieker)$		12 oak_log, 3 torch	0	-
+x	^(rotten_flesh|spider_eye|poisonous_potato|pufferfish|chorus_fruit|suspicious_stew)$		chorus_fruit	0	0,12;0,12
+x	^(rotten_flesh|spider_eye|poisonous_potato|pufferfish|chorus_fruit|suspicious_stew)$		minecraft:flowers	0	-
+x	^(rotten_flesh|spider_eye|poisonous_potato|pufferfish|chorus_fruit|suspicious_stew)$		damage: 7	0	-
+x	_(seeds|sapling|propagule|fungus|egg)$|^(wheat|sugar_cane|bamboo|bone_meal|cactus|cocoa_beans|hay_block|egg|kelp|sugar|honeycomb|pumpkin|melon|torchflower|pitcher_pod|sea_pickle|composter|bee_nest|beehive)$		beehive	0	0,7;-1,-1;0,7
+x	_(seeds|sapling|propagule|fungus|egg)$|^(wheat|sugar_cane|bamboo|bone_meal|cactus|cocoa_beans|hay_block|egg|kelp|sugar|honeycomb|pumpkin|melon|torchflower|pitcher_pod|sea_pickle|composter|bee_nest|beehive)$		wheat_seeds	0	5,11;6,11;-1,-1
+x	_(seeds|sapling|propagule|fungus|egg)$|^(wheat|sugar_cane|bamboo|bone_meal|cactus|cocoa_beans|hay_block|egg|kelp|sugar|honeycomb|pumpkin|melon|torchflower|pitcher_pod|sea_pickle|composter|bee_nest|beehive)$		egg	0	0,3;-1,-1;0,3
+x	_(seeds|sapling|propagule|fungus|egg)$|^(wheat|sugar_cane|bamboo|bone_meal|cactus|cocoa_beans|hay_block|egg|kelp|sugar|honeycomb|pumpkin|melon|torchflower|pitcher_pod|sea_pickle|composter|bee_nest|beehive)$		bread	0	-
+x	_(seeds|sapling|propagule|fungus|egg)$|^(wheat|sugar_cane|bamboo|bone_meal|cactus|cocoa_beans|hay_block|egg|kelp|sugar|honeycomb|pumpkin|melon|torchflower|pitcher_pod|sea_pickle|composter|bee_nest|beehive)$		:there	0	-
+x	(^|:)(flowers|small_flowers|leaves)$		minecraft:flowers	0	9,17;9,10;10,17
+x	(^|:)(flowers|small_flowers|leaves)$		a[x=1,b=2]	0	-
+x	(^|:)(flowers|small_flowers|leaves)$		writable_book	0	-
+x	_(leaves|roots|mushroom|coral|coral_fan|tulip|bush|vines|carpet_moss)$|^(short_grass|tall_grass|fern|large_fern|vine|lily_pad|seagrass|dead_bush|moss_carpet|moss_block|glow_lichen|azalea|spore_blossom|hanging_roots|big_dripleaf|small_dripleaf)$		vine	0	0,4;-1,-1;0,4
+x	_(leaves|roots|mushroom|coral|coral_fan|tulip|bush|vines|carpet_moss)$|^(short_grass|tall_grass|fern|large_fern|vine|lily_pad|seagrass|dead_bush|moss_carpet|moss_block|glow_lichen|azalea|spore_blossom|hanging_roots|big_dripleaf|small_dripleaf)$		oak_leaves	0	3,10;4,10;-1,-1
+x	_(leaves|roots|mushroom|coral|coral_fan|tulip|bush|vines|carpet_moss)$|^(short_grass|tall_grass|fern|large_fern|vine|lily_pad|seagrass|dead_bush|moss_carpet|moss_block|glow_lichen|azalea|spore_blossom|hanging_roots|big_dripleaf|small_dripleaf)$		a[x=1,b=2]	0	-
+x	_(leaves|roots|mushroom|coral|coral_fan|tulip|bush|vines|carpet_moss)$|^(short_grass|tall_grass|fern|large_fern|vine|lily_pad|seagrass|dead_bush|moss_carpet|moss_block|glow_lichen|azalea|spore_blossom|hanging_roots|big_dripleaf|small_dripleaf)$		leather_boots	0	-
+x	_(log|wood|stem|hyphae|planks)$|^(stick|bamboo_block|stripped_bamboo_block|bamboo_mosaic)$		oak_planks	0	3,10;4,10;-1,-1
+x	_(log|wood|stem|hyphae|planks)$|^(stick|bamboo_block|stripped_bamboo_block|bamboo_mosaic)$		oak_log	0	3,7;4,7;-1,-1
+x	_(log|wood|stem|hyphae|planks)$|^(stick|bamboo_block|stripped_bamboo_block|bamboo_mosaic)$		birch_stem	0	5,10;6,10;-1,-1
+x	_(log|wood|stem|hyphae|planks)$|^(stick|bamboo_block|stripped_bamboo_block|bamboo_mosaic)$		block_pos: [I; 13, 3, 11]	0	-
+x	_(log|wood|stem|hyphae|planks)$|^(stick|bamboo_block|stripped_bamboo_block|bamboo_mosaic)$		near the big_oak	0	-
+x	^(bone|gunpowder|spider_eye|rotten_flesh|slime_ball|blaze_rod|breeze_rod|phantom_membrane|leather|rabbit_hide|rabbit_foot|feather|ink_sac|glow_ink_sac|shulker_shell|prismarine_shard|prismarine_crystals|nautilus_shell|turtle_scute|armadillo_scute|echo_shard|poisonous_potato|pufferfish)$|_head$|_skull$		bone	0	0,4;0,4
+x	^(bone|gunpowder|spider_eye|rotten_flesh|slime_ball|blaze_rod|breeze_rod|phantom_membrane|leather|rabbit_hide|rabbit_foot|feather|ink_sac|glow_ink_sac|shulker_shell|prismarine_shard|prismarine_crystals|nautilus_shell|turtle_scute|armadillo_scute|echo_shard|poisonous_potato|pufferfish)$|_head$|_skull$		skeleton_skull	0	8,14;-1,-1
+x	^(bone|gunpowder|spider_eye|rotten_flesh|slime_ball|blaze_rod|breeze_rod|phantom_membrane|leather|rabbit_hide|rabbit_foot|feather|ink_sac|glow_ink_sac|shulker_shell|prismarine_shard|prismarine_crystals|nautilus_shell|turtle_scute|armadillo_scute|echo_shard|poisonous_potato|pufferfish)$|_head$|_skull$		cooked food	0	-
+x	^(bone|gunpowder|spider_eye|rotten_flesh|slime_ball|blaze_rod|breeze_rod|phantom_membrane|leather|rabbit_hide|rabbit_foot|feather|ink_sac|glow_ink_sac|shulker_shell|prismarine_shard|prismarine_crystals|nautilus_shell|turtle_scute|armadillo_scute|echo_shard|poisonous_potato|pufferfish)$|_head$|_skull$		BY  The Barn	0	-
+x	(^|_)(chest|shulker_box|sign|lantern|anvil)$|^(barrel|crafting_table|furnace|blast_furnace|smoker|cartography_table|fletching_table|smithing_table|grindstone|loom|stonecutter|lectern|enchanting_table|cauldron|ladder|scaffolding|item_frame|glow_item_frame|painting|armor_stand|flower_pot|campfire|soul_campfire|bell|jukebox|lodestone|respawn_anchor|end_crystal|bundle|beacon|conduit|end_rod|chain)$		crafting_table	0	0,14;-1,-1;-1,-1;0,14
+x	(^|_)(chest|shulker_box|sign|lantern|anvil)$|^(barrel|crafting_table|furnace|blast_furnace|smoker|cartography_table|fletching_table|smithing_table|grindstone|loom|stonecutter|lectern|enchanting_table|cauldron|ladder|scaffolding|item_frame|glow_item_frame|painting|armor_stand|flower_pot|campfire|soul_campfire|bell|jukebox|lodestone|respawn_anchor|end_crystal|bundle|beacon|conduit|end_rod|chain)$		barrel	0	0,6;-1,-1;-1,-1;0,6
+x	(^|_)(chest|shulker_box|sign|lantern|anvil)$|^(barrel|crafting_table|furnace|blast_furnace|smoker|cartography_table|fletching_table|smithing_table|grindstone|loom|stonecutter|lectern|enchanting_table|cauldron|ladder|scaffolding|item_frame|glow_item_frame|painting|armor_stand|flower_pot|campfire|soul_campfire|bell|jukebox|lodestone|respawn_anchor|end_crystal|bundle|beacon|conduit|end_rod|chain)$		chest	0	0,5;0,0;0,5;-1,-1
+x	(^|_)(chest|shulker_box|sign|lantern|anvil)$|^(barrel|crafting_table|furnace|blast_furnace|smoker|cartography_table|fletching_table|smithing_table|grindstone|loom|stonecutter|lectern|enchanting_table|cauldron|ladder|scaffolding|item_frame|glow_item_frame|painting|armor_stand|flower_pot|campfire|soul_campfire|bell|jukebox|lodestone|respawn_anchor|end_crystal|bundle|beacon|conduit|end_rod|chain)$		beehive	0	-
+x	(^|_)(chest|shulker_box|sign|lantern|anvil)$|^(barrel|crafting_table|furnace|blast_furnace|smoker|cartography_table|fletching_table|smithing_table|grindstone|loom|stonecutter|lectern|enchanting_table|cauldron|ladder|scaffolding|item_frame|glow_item_frame|painting|armor_stand|flower_pot|campfire|soul_campfire|bell|jukebox|lodestone|respawn_anchor|end_crystal|bundle|beacon|conduit|end_rod|chain)$		x: 1 y: -20 z: 300	0	-
+x	[;\005cn]+		lacks 54 torches for 2 1 0; bring 3 coal and lacks 5 diamond for pantry	0	26,27
+x	[;\005cn]+		line\000d\000anext\000alast	0	5,6
+x	[;\005cn]+		block_pos: [I; 13, 3, 11]	0	13,14
+x	[;\005cn]+		bread	0	-
+x	[;\005cn]+		oak_boat	0	-
+x	^(?:(\005cd+)\005cs+(?:(stacks?|items?)\005cs+)?(?:of\005cs+)?)?(.+)$		ancient_debris	0	0,14;-1,-1;-1,-1;0,14
+x	^(?:(\005cd+)\005cs+(?:(stacks?|items?)\005cs+)?(?:of\005cs+)?)?(.+)$		glass_bottle	0	0,12;-1,-1;-1,-1;0,12
+x	^(?:(\005cd+)\005cs+(?:(stacks?|items?)\005cs+)?(?:of\005cs+)?)?(.+)$		oak_log	0	0,7;-1,-1;-1,-1;0,7
+x	^(?:(\005cd+)\005cs+(?:(stacks?|items?)\005cs+)?(?:of\005cs+)?)?(.+)$		a, b;c\000ad	0	-
+x	^(rest|the rest|everything|everything else|\005c*)$		the rest	0	0,8;0,8
+x	^(rest|the rest|everything|everything else|\005c*)$		everything else	0	0,15;0,15
+x	^(rest|the rest|everything|everything else|\005c*)$		12 oak_log, 3 torch	0	-
+x	^(rest|the rest|everything|everything else|\005c*)$		oak_log	0	-
+x	^building blocks$		building blocks	0	0,15
+x	^building blocks$		spots: here; more : over here	0	-
+x	^building blocks$		oak_leaves	0	-
+x	\005cs+		spots: here; more : over here	0	6,7
+x	\005cs+		10 64	0	2,3
+x	\005cs+		10 -64 -3	0	2,3
+x	\005cs+		vine	0	-
+x	\005cs+		candle	0	-
+x	^cooked food$		cooked food	0	0,11
+x	^cooked food$		beside water	0	-
+x	^cooked food$		white_wool	0	-
+x	^(cooked_\005cw+|baked_potato|bread)$		cooked_beef	0	0,11;0,11
+x	^(cooked_\005cw+|baked_potato|bread)$		bread	0	0,5;0,5
+x	^(cooked_\005cw+|baked_potato|bread)$		oak log, 3 of 12 blocks	0	-
+x	^(cooked_\005cw+|baked_potato|bread)$		egg	0	-
+x	s$		short_grass	0	10,11
+x	s$		oak_planks	0	9,10
+x	s$		building blocks	0	14,15
+x	s$		void_air	0	-
+x	s$		stone	0	-
+x	es$		oak_leaves	0	8,10
+x	es$		leather_boots	0	-
+x	es$		vine	0	-
+x	log|stem|wood|leaves|\005c*$		12 oak_log, 3 torch	0	7,10
+x	log|stem|wood|leaves|\005c*$		oak log, 3 of 12 blocks	0	4,7
+x	log|stem|wood|leaves|\005c*$		diamond_pickaxe	0	-
+x	log|stem|wood|leaves|\005c*$		shears	0	-
+x	boat|raft		oak_boat	0	4,8
+x	boat|raft		minecraft:flowers	0	5,9
+x	boat|raft		oak_leaves	0	-
+x	boat|raft		barrels	0	-
+x	type=double|(layers|candles|pickles|eggs|_amount)=		layers=3	0	0,7;0,6
+x	type=double|(layers|candles|pickles|eggs|_amount)=		type=double,facing=east	0	0,11;-1,-1
+x	type=double|(layers|candles|pickles|eggs|_amount)=		oak log, 3 of 12 blocks	0	-
+x	type=double|(layers|candles|pickles|eggs|_amount)=		candle	0	-
+x	^(air|cave_air|water|lava)\005cb		water	0	0,5;0,5
+x	^(air|cave_air|water|lava)\005cb		cave_air	0	0,8;0,8
+x	^(air|cave_air|water|lava)\005cb		wheat_seeds	0	-
+x	^(air|cave_air|water|lava)\005cb		saddle	0	-
+x	axis=([xyz])		axis=y	0	0,6;5,6
+x	axis=([xyz])		bow	0	-
+x	axis=([xyz])		type=double,facing=east	0	-
+x	^hopper\005c[.*facing=(\005cw+)		hopper[enabled=true,facing=down]	0	0,31;27,31
+x	^hopper\005c[.*facing=(\005cw+)		a, b;c\000ad	0	-
+x	^hopper\005c[.*facing=(\005cw+)		rail	0	-
+x	:[^;\005cn]*\005cbhere\005cb		spots: here; more : over here	0	5,11
+x	:[^;\005cn]*\005cbhere\005cb		the rest	0	-
+x	:[^;\005cn]*\005cbhere\005cb		iron_ingot	0	-
+x	(:[^;\005cn]*)\005cbhere\005cb	g	spots: here; more : over here	0	5,11;5,7
+x	(:[^;\005cn]*)\005cbhere\005cb	g	wheat_seeds	0	-
+x	(:[^;\005cn]*)\005cbhere\005cb	g	barrels	0	-
+x	^(-?\005cd+)\005cs+(-?\005cd+)\005cs+(-?\005cd+)$		10 -64 -3	0	0,9;0,2;3,6;7,9
+x	^(-?\005cd+)\005cs+(-?\005cd+)\005cs+(-?\005cd+)$		oak log, 3 of 12 blocks	0	-
+x	^(-?\005cd+)\005cs+(-?\005cd+)\005cs+(-?\005cd+)$		wheat_seeds	0	-
+x	^(?:near|by|beside)\005cs+(?:the\005cs+)?(.+)$	i	BY  The Barn	0	0,12;8,12
+x	^(?:near|by|beside)\005cs+(?:the\005cs+)?(.+)$	i	beside water	0	0,12;7,12
+x	^(?:near|by|beside)\005cs+(?:the\005cs+)?(.+)$	i	chest[type=single,waterlogged=false]	0	-
+x	^(?:near|by|beside)\005cs+(?:the\005cs+)?(.+)$	i	minecraft:flowers	0	-
+x	map$|_banner$|_head$|^(written_book|firework_|suspicious_stew|goat_horn|painting|decorated_pot|bee)		beehive	0	0,3;0,3
+x	map$|_banner$|_head$|^(written_book|firework_|suspicious_stew|goat_horn|painting|decorated_pot|bee)		2 stacks of cobblestone	0	-
+x	map$|_banner$|_head$|^(written_book|firework_|suspicious_stew|goat_horn|painting|decorated_pot|bee)		building blocks	0	-
+x	^(chest|furnace|ground|job|helpers|keeper|replant)		chest[type=single,waterlogged=false]	0	0,5;0,5
+x	^(chest|furnace|ground|job|helpers|keeper|replant)		chest	0	0,5;0,5
+x	^(chest|furnace|ground|job|helpers|keeper|replant)		redstone_torch	0	-
+x	^(chest|furnace|ground|job|helpers|keeper|replant)		cooked_beef	0	-
+x	\005c[(.*)]		hopper[enabled=true,facing=down]	0	6,32;7,31
+x	\005c[(.*)]		barrel[facing=up]	0	6,17;7,16
+x	\005c[(.*)]		chest[type=single,waterlogged=false]	0	5,36;6,35
+x	\005c[(.*)]		2 stacks of cobblestone	0	-
+x	\005c[(.*)]		cooked food	0	-
+x	block_pos: ?\005c[I; ?13, ?3, ?11]		block_pos: [I; 13, 3, 11]	0	0,25
+x	block_pos: ?\005c[I; ?13, ?3, ?11]		oak_boat	0	-
+x	block_pos: ?\005c[I; ?13, ?3, ?11]		diamond_pickaxe	0	-
+x	damage"?: ?7		damage: 7	0	0,9
+x	damage"?: ?7		cooked food	0	-
+x	damage"?: ?7		minecraft:oak_planks	0	-
+x	Slot: ?26b		Slot: 26b	0	0,9
+x	Slot: ?26b		oak_log	0	-
+x	Slot: ?26b		u?run=12	0	-
+x	^Refused.*overwrite		Refused: will not overwrite	0	0,27
+x	^Refused.*overwrite		birch_stem	0	-
+x	^Refused.*overwrite		trapped_chest[facing=north,type=left]	0	-
+x	^NotLoaded.*x 100200 to 100210, z 200 to 203		NotLoaded: x 100200 to 100210, z 200 to 203	0	0,43
+x	^NotLoaded.*x 100200 to 100210, z 200 to 203		white_shulker_box	0	-
+x	^NotLoaded.*x 100200 to 100210, z 200 to 203		short_grass	0	-
+x	no option "replace"		no option "replace"	0	0,19
+x	no option "replace"		egg	0	-
+x	no option "replace"		quartz	0	-
+x	\005cr?\005cn		line\000d\000anext\000alast	0	4,6
+x	\005cr?\005cn		a, b;c\000ad	0	6,7
+x	\005cr?\005cn		glass_bottle	0	-
+x	\005cr?\005cn		diamond_sword	0	-
+x	^\005c?+$		??	0	0,2
+x	^\005c?+$		chorus_fruit	0	-
+x	^\005c?+$		wheat_seeds	0	-
+x	\005c?run=\005cd+$		u?run=12	0	1,8
+x	\005c?run=\005cd+$		skeleton_skull	0	-
+x	\005c?run=\005cd+$		iron_ore	0	-
+x	oak log .* 12 blocks		hopper[enabled=true,facing=down]	0	-
+x	oak log .* 12 blocks		diamond_pickaxe	0	-
+x	lacks 54 torches for 2 1 0; bring .*coal.*lacks 5 diamond for pantry		lacks 54 torches for 2 1 0; bring 3 coal and lacks 5 diamond for pantry	0	0,71
+x	lacks 54 torches for 2 1 0; bring .*coal.*lacks 5 diamond for pantry		quartz	0	-
+x	lacks 54 torches for 2 1 0; bring .*coal.*lacks 5 diamond for pantry		chest	0	-
+x	^(white|orange|light_blue|light_gray|gray|red|black)_(wool|carpet|dye|bed|banner|candle)$|^candle$		candle	0	0,6;-1,-1;-1,-1
+x	^(white|orange|light_blue|light_gray|gray|red|black)_(wool|carpet|dye|bed|banner|candle)$|^candle$		white_wool	0	0,10;0,5;6,10
+x	^(white|orange|light_blue|light_gray|gray|red|black)_(wool|carpet|dye|bed|banner|candle)$|^candle$		light_blue_bed	0	0,14;0,10;11,14
+x	^(white|orange|light_blue|light_gray|gray|red|black)_(wool|carpet|dye|bed|banner|candle)$|^candle$		birch_stem	0	-
+x	^(white|orange|light_blue|light_gray|gray|red|black)_(wool|carpet|dye|bed|banner|candle)$|^candle$		air	0	-
+x	^.*_planks$		oak_planks	0	0,10
+x	^.*_planks$		minecraft:oak_planks	0	0,20
+x	^.*_planks$		no option "replace"	0	-
+x	^.*_planks$		type=double,facing=east	0	-
+x	^minecraft:.*_.*$		minecraft:oak_planks	0	0,20
+x	^minecraft:.*_.*$		book	0	-
+x	^minecraft:.*_.*$		2 stacks of cobblestone	0	-
+x	(\005cd+) oak_log		12 oak_log, 3 torch	0	0,10;0,2
+x	(\005cd+) oak_log		bone	0	-
+x	(\005cd+) oak_log		redstone_torch	0	-
+a	-?\005cd+	g	10 -64 -3 to 5		0,2|3,6|7,9|13,14
+a	-?\005cd+	g	none		-
+a	-?\005cd+	g	-1x-2		0,2|3,5
+a	-?\005cd+	g	7		0,1
+s	[,;\005cn]+		a, b;;c\000ad	-1	a\0000, b\0000,c\0000,d
+s	[,;\005cn]+		,x,	-1	\0000,x\0000,
+s	[,;\005cn]+			-1	
+s	[,;\005cn]+		solo	-1	solo
+s	\005cr?\005cn		a\000d\000ab\000a\000ac	-1	a\0000,b\0000,\0000,c
+s	\005cs+		  a \0009 b  	2	\0000,a
+r	(:[^;\005cn]*)\005cbhere\005cb	g	a: here; b: there; c : right here	$110 64 -3	a: 10 64 -3; b: there; c : right 10 64 -3
+r	\005c[(.*)]		oak[axis=y]	[$1]	oak[axis=y]
+r	\005cs+		a   b c	_	a_b c
+r	^minecraft:		minecraft:oak_log		oak_log
+x	(a*)*		b	0	0,0;-1,-1
+x	(a*)b\005c1+		baaaac	0	0,1;0,0
+x	(z)((a+)?(b+)?(c))*		zaacbbbcac	0	0,10;0,1;8,10;8,9;-1,-1;9,10
+x	(a|ab)(c|bcd)(d*)		abcd	0	0,4;0,1;1,4;4,4
+x	(?=(a+))a*b\005c1		baaabac	0	3,6;3,4
+x	(?!(a)\005c1)\005c1b		aab	0	2,3;-1,-1
+x	(.*?)a(?!(a+)b\005c2c)\005c2(.*)		baaabaac	0	0,8;0,2;-1,-1;3,8
+x	(?<=(\005cd+)(\005cd+))$		1053	0	4,4;0,1;1,4
+x	(?<=(\005cd)(\005cd+))x		1053x	0	4,5;0,1;1,4
+x	(?<=\005c1(a))x		aax	0	2,3;1,2
+x	(?<=(?:\005cd{2})+)x		123x	0	3,4
+x	(?<!abc)\005cw{3}		abcdef	0	0,3
+x	(?<=^|,)[^,]*	g	a,b	0	0,1
+a	(?<=^|,)[^,]*	g	a,b		0,1|2,3
+x	(?<y>\005cd{4})-(?<m>\005cd\005cd)		on 2026-12-24	0	3,10;3,7;8,10
+x	(?<a>.)\005ck<a>		abba	0	1,3;1,2
+x	\005ck<a>(?<a>x)		xx	0	0,1;0,1
+x	\005ck		k	0	0,1
+x	\005c1(a)		aa	0	0,1;0,1
+x	(a)\005c2		a\0002	0	0,2;0,1
+x	\005c101		A	0	0,1
+x	\005c8		8	0	0,1
+x	\005cc1		\005cc1	0	0,3
+x	[\005cc1]		\0011	0	0,1
+x	\005ccJ		\000a	0	0,1
+x	x{,2}		x{,2}	0	0,5
+x	a{2		a{2	0	0,3
+x	]		]	0	0,1
+x	{		{	0	0,1
+x	}{		}{	0	0,2
+x	[]		a	0	-
+x	[^]		\000a	0	0,1
+x	[-a]		-	0	0,1
+x	[a-]		-	0	0,1
+x	[\005cd-z]		-	0	0,1
+x	[\005cb]		\0008	0	0,1
+x	[--0]		.	0	0,1
+x	a.c		a\2028c	0	-
+x	a.c	s	a\000ac	0	0,3
+x	^b$	m	a\000ab\000ac	0	2,3
+x	^b$		a\000ab\000ac	0	-
+x	$	m	ab\000acd	0	2,2
+x	\005cbfoo\005cb		a foo_ foo	0	7,10
+x	\005cB.		ab	0	1,2
+x	(?:(a)|b)*		aab	0	0,3;-1,-1
+x	(?:(x)*(y)*z)*		xyzzyz	0	0,6;-1,-1;4,5
+x	((a)|b){2,3}?c		ababc	0	1,5;3,4;-1,-1
+x	(a{2,}?){2}		aaaaaaa	0	0,4;2,4
+x	(?:a??){3}b		aaab	0	0,4
+x	(?:a*?)*?$		aaa	0	0,3
+x	(a*)+b		aaab	0	0,4;0,3
+x	(?:|a)*		aaa	0	0,3
+x	(?:a|)+?b		aab	0	0,3
+x	()*			0	0,0;-1,-1
+x	(){3,5}x		x	0	0,1;0,0
+x	a{0}b		ab	0	1,2
+x	(a){0}\005c1		a	0	0,0;-1,-1
+x	[a-z]+	i	ABC	0	0,3
+x	ABC	i	xabc	0	1,4
+x	\00e9	i	\00c9	0	0,1
+x	\03c2	i	\03a3\03c3	0	0,1
+x	[\03c2]	i	\03c3	0	0,1
+x	\00df	i	\1e9e	0	-
+x	\00df	iu	\1e9e	0	0,1
+x	s	i	\017f	0	-
+x	s	iu	\017f	0	0,1
+x	[a-z]	iu	\212a	0	0,1
+x	[a-z]	i	\212a	0	-
+x	\005cw	iu	\017f	0	0,1
+x	\005cW	iu	\017fk	0	-
+x	[^\005cW]	iu	\017f	0	0,1
+x	\005cb	iu	\017f	0	0,0
+x	\005cu212a	i	k	0	-
+x	\01c5	i	\01c6	0	0,1
+x	(\00e9)\005c1	i	\00e9\00c9	0	0,2;0,1
+x	[^a]	i	A	0	-
+x	[^\00e9]+	i	\00c9x	0	1,2
+x	.		\d83d\de00	0	0,1
+x	.	u	\d83d\de00	0	0,2
+x	^.$	u	\d83d\de00	0	0,2
+x	\d83d\de00+		\d83d\de00\de00	0	0,3
+x	\d83d\de00+	u	\d83d\de00\d83d\de00	0	0,4
+x	[\d83d\de00-\d83d\de02]	u	\d83d\de01	0	0,2
+x	[\d83d\de00]		\d83d\de00	0	0,1
+x	\005cud83d	u	\d83d\de00	0	-
+x	\005cud83d		\d83d\de00	0	0,1
+x	\005cud83d\005cude00	u	\d83d\de00	0	0,2
+x	\005cu{1F600}	u	\d83d\de00	0	0,2
+x	\005cu{2}		uu	0	0,2
+x	(?<=.)x	u	\d83d\de00x	0	2,3
+x	(?<=(.))\005c1	u	\d83d\de00\d83d\de00	0	2,4;0,2
+x	\d801\dc28	iu	\d801\dc00	0	0,2
+x	(\d801\dc28)\005c1	iu	\d801\dc28\d801\dc00	0	0,4;0,2
+x	\005cs+		 \00a0\feff\3000x	0	0,4
+x	\005cS+		\2028ab\200b	0	1,4
+x	a|		b	0	0,0
+x	|a		a	0	0,0
+x	(?:)	g	ab	0	0,0
+a	(?:)	g	ab		0,0|1,1|2,2
+x	x*	g	axxa	0	0,0
+a	x*	g	axxa		0,0|1,3|3,3|4,4
+x	(\005cw)(?=(\005cd))	g	a1b2c	0	0,1;0,1;1,2
+a	(\005cw)(?=(\005cd))	g	a1b2c		0,1;0,1;1,2|2,3;2,3;3,4
+x	a	y	ba	0	-
+x	a	y	ba	1	1,2
+x	a	g	aaa	2	2,3
+x	a	g	aaa	4	-
+x	.	gu	\d83d\de00a	1	0,2
+x		gu	\d83d\de00	1	0,0
+x	^a	g	aa	1	-
+x	(?<=a)b	y	ab	1	1,2
+r	(?<y>b)(c)?	g	abcab	$&	abcab
+r	(?<y>b)(c)?	g	abcab	$1$2	abcab
+r	(?<y>b)(c)?	g	abcab	$10	ab0ab0
+r	(?<y>b)(c)?	g	abcab	$01	abab
+r	(?<y>b)(c)?	g	abcab	$00	a$00a$00
+r	(?<y>b)(c)?	g	abcab	$<y>	abab
+r	(?<y>b)(c)?	g	abcab	$<x>	aa
+r	(?<y>b)(c)?	g	abcab	$<	a$<a$<
+r	(?<y>b)(c)?	g	abcab	$$	a$a$
+r	(?<y>b)(c)?	g	abcab	$'-$`	aab-aa-abca
+r	(?<y>b)(c)?	g	abcab	$9	a$9a$9
+r	(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)		abcdefghijk	$11$10$1a$011	kjaaa1
+r	x*	g	abc	-	-a-b-c-
+r		gu	\d83d\de00	-	-\d83d\de00-
+r		g	\d83d\de00	-	-\d83d-\de00-
+s			abc	-1	a\0000,b\0000,c
+s	(-)|(\005c+)		a-b+c	-1	a\0000,-\0000,\0000u\0000,b\0000,\0000u\0000,+\0000,c
+s	x*		axxbc	-1	a\0000,b\0000,c
+s		u	\d83d\de00\d83d\de00	-1	\d83d\de00\0000,\d83d\de00
+s	b		abc	0	\0000none
+s	(b)		abcbd	2	a\0000,b
+s	^	m	a\000ab	-1	a\000a\0000,b
+s	$		ab	-1	ab
+s	.			-1	
+s				-1	\0000none
+s	(?<=,)		a,b,	-1	a,\0000,b,
+e	(				bad
+e	(	u			bad
+e	)				bad
+e	)	u			bad
+e	(?				bad
+e	(?	u			bad
+e	(?<				bad
+e	(?<	u			bad
+e	(?<a				bad
+e	(?<a	u			bad
+e	(?<a>				bad
+e	(?<a>	u			bad
+e	(?<1a>x)				bad
+e	(?<1a>x)	u			bad
+e	[				bad
+e	[	u			bad
+e	[z-a]				bad
+e	[z-a]	u			bad
+e	*				bad
+e	*	u			bad
+e	+a				bad
+e	+a	u			bad
+e	a**				bad
+e	a**	u			bad
+e	a*??				bad
+e	a*??	u			bad
+e	{1}				bad
+e	{1}	u			bad
+e	x{2,1}				bad
+e	x{2,1}	u			bad
+e	(?=a				bad
+e	(?=a	u			bad
+e	(?<=a)*				bad
+e	(?<=a)*	u			bad
+e	\005c				bad
+e	\005c	u			bad
+e	a)				bad
+e	a)	u			bad
+e	(?:)**				bad
+e	(?:)**	u			bad
+e	^*				bad
+e	^*	u			bad
+e	\005cb+				bad
+e	\005cb+	u			bad
+e	|*				bad
+e	|*	u			bad
+e	(?<a>x)\005ck<b>				bad
+e	(?<a>x)\005ck<b>	u			bad
+e	(?<a>x)\005ck				bad
+e	(?<a>x)\005ck	u			bad
+e	(?<a>x)[\005ck]				bad
+e	(?<a>x)[\005ck]	u			bad
+e	(?=a)+				ok
+e	(?=a)+	u			bad
+e	\005cc				ok
+e	\005cc	u			bad
+e	\005cc_				ok
+e	\005cc_	u			bad
+e	\005c00				ok
+e	\005c00	u			bad
+e	\005c07				ok
+e	\005c07	u			bad
+e	\005c8				ok
+e	\005c8	u			bad
+e	\005cx1				ok
+e	\005cx1	u			bad
+e	\005cu12				ok
+e	\005cu12	u			bad
+e	\005cq				ok
+e	\005cq	u			bad
+e	\005c-				ok
+e	\005c-	u			bad
+e	[\005c-]				ok
+e	[\005c-]	u			ok
+e	[\005cq]				ok
+e	[\005cq]	u			bad
+e	{				ok
+e	{	u			bad
+e	}				ok
+e	}	u			bad
+e	]				ok
+e	]	u			bad
+e	a{				ok
+e	a{	u			bad
+e	a{1,				ok
+e	a{1,	u			bad
+e	\005cu{110000}				ok
+e	\005cu{110000}	u			bad
+e	\005cu{}				ok
+e	\005cu{}	u			bad
+e	[\005cw-a]				ok
+e	[\005cw-a]	u			bad
+e	[a-\005cw]				ok
+e	[a-\005cw]	u			bad
+e	\005c1				ok
+e	\005c1	u			bad
+e	(a)\005c2				ok
+e	(a)\005c2	u			bad
+e	\005c/				ok
+e	\005c/	u			ok
+e	[\005cc]				ok
+e	[\005cc]	u			bad
+e	\005ck				ok
+e	\005ck	u			bad
+e	a	gg			bad
+e	a	x			bad
+e	a	iI			bad
+e	a	gimsuy			ok
+x	\005cwb\00c9{2}|a{0,2}\005cS	iu	\03c2bA	0	0,1
+x	\005cb.*	iu	\03c3\03c2--1	0	4,5
+x	(_??[\03c3\005cdA]{2}.){1,3}?|\00c9		\03c3ab\000aAa	0	-
+x	[^\005cn0-9a]{0,2}$	iu	ab\000a	0	3,3
+r	([^-\005cd]|\005cD?[\005cs]+?(\005cd)(?:.\005c2.{1,3}?\005cD?|[^0-9]*?([^\005cd])){0,2})	mg	\d83d\de00	$1	\d83d\de00
+x	\005cb\005cn|.		 aBB 	0	0,1
+x	(?:(?!b*(a\00e9*.+?\005cB)*\005cB)[ ]\005c1)\005c1(?:\005c1*?(?![.\005cw0-9]\005cd|A\005cs)|(\03c3(?:\005cb[^\005cd.a-z]\005c2+?){1,3}?(?<=\005c1{0,2})([^-]_\005c2)??){1,})a	u	ba 1-\000aaB	0	-
+x	(?:a(\005c1(?<!^.{1,}[\d83d\de001a-z])(..|[0-9])??.|(b+\005cB[^b]\005cb)[\03c3\d83d\de00]^(\005cD)))_1	ms	aa\d83d\de00\000a	0	-
+x	(?=a+?(?! (?!\00e9[1\005cW]-^)(?<!\005cS\d83d\de00a|_??))(?<=(  \005c1\005c1)^(\005c2[\005cW-.].\005c2)*))\005c2?|.(?: ).((?<=a\005c1))	i	aBB -bB	0	-
+s	[-\d83d\de00][^-\005cs.]??|[^\005cn0-9]?.(?=a)(?!(?=1\005cna*?(\005c1?[1])?)\005c1*?.)	m		-1	
+x	a??			0	0,0
+x	\005cB.{1,} 	s	\00c9\d83d\de00a	0	-
+x	A|b?1(?:\005cS*?(?<!(?<!a))([\d83d\de00.\005cW]\005cn(?:\03c3)*?|(?!\005c1))\005cd|[\005cn\005cs]ab){1,}(?!\005c1-((\005c3?b1{0,2})[b1b](?=.\005c3)))		_\03c3 \d83d\de00\d83d\de00a	0	-
+x	(?:\005cd_{1,3}?.{0,2}|((?:$-aA+)?)(?:.(?<=.)(b{1,})\005c2)(\005c3+A|\005cs(?:[^0-9]){1,}){2})[a-z]{1,3}?.	u	\00c9b\d83d\de00_b\d83d\de00\03c3a	0	-
+r	([^-](?<!\00c9*?)a[0-9b\03c3]){0,2}((.*.?\005cD(.+b\005cS{0,2}))|(?<!(\005c5))\005cd)-\005c1	ug	1\000aA\03c3	-	1\000aA\03c3
+x	\005cd+((?=(?!\005c1a+?.\005cS{0,2}|[\005cn].)-(?:\005cW[a\00e90-9]+?-)+)(?=\005cn{1,}\005c1.{2})[^\005cd\005cs])(?<!1-\005c1|\005cs{1,}b)\005cw	m	b\d83d\de00Bab 	0	-
+x	a(?=(?<!(?!$)(?=[^\005cs]a{0,2}\005cb|.\005cW\00e9??)(^){1,})(.(?:.|[^\005cw\005cs\005cs]\005cd))(?:\005c1(?=A\005c2\00e9)b{0,2} ))\005c1+	iu	\03c3\000a A\000a 	0	-
+x	\005cd??_??		b	0	0,0
+x	(?:(\005c1(?<![ .\03c3].\005c1\005cs)([^a]??.{1,}\005c1{1,}_|\005c2){1,}\03c3??))\005c1{1,3}?(\005cb\005cs{1,3}?(?!b(.{1,3}?|a)|(?:b??[^\d83d\de001\005cn]. )(?=\005cb[a-z\03c3\005cn]1\005cD))){2}[-]		A a\00c9b\03c3a\03c2	0	-
+s	(((.{2})(?<!\005cW)(\005c1{2}[\005cw]|[^ A\d83d\de00]\005cD^))??(\005cn[\005cw\005cd\005cd]).|\00e9-)|((?<!(\005c1?)[\005cd\005cW](?<![^a1]{1,}.bA))\005cD{1,}a??(?=(?:\005cb.*){1,3}?))\005c7(?<=\005cd{1,})	i		-1	
+x	(?=(?=a)\00e9)(?<!(?<=(?<=a{0,2})[. -]+?([^0-9\03c3a]?-)_|\005cd*?(\005c1\005cd*\005cn.| +\005cS).(?!.))(\005cw(?<=\005cd*))+?\00e9\005cS)(\005c3\005c4|-+((?<=[\03c3 ]*-)(?<=[ 1\d83d\de00]\005c2{1,})\03c3|\005cd))(?!(?:\005cD+?.a){0,2}(\03c3($\005cs)*a){2}-+)|(?<=.*(.*?) (?<=\005c8{0,2}(?!\00c9|[\005cdA\005cs])(?: $|_[^\005cn]{2}b)*a{2}))\005cb		-\d83d\de00\00e9\00e9_\00e9	0	-
+x	a\005cn{0,2}[^\005cW\00e9]{2}	u	\03c3-\00e9	0	-
+x	[a-z]\005cW{1,3}?(?<=A(?:(?:.|[.]a{1,})+?|.+?(?:\00e9{1,}\005cW{0,2})(1{2}[\00e9][^a-z\00e9]+1|^){1,} )[^\005cw0-9 ])		1a\00c9\03c3\03c2\00e9bb	0	-
+x	\03c3a	ms	 bb_ab	0	-
+r	aab	mg	B	[$&]	B
+x	((\005cW.(?!.\00e9^\00e9))[\d83d\de00a])(?<=(?<=\005cb.(?=b)))\d83d\de00*[a\d83d\de00\03c3]	ms	a1	0	-
+x	(\005cB((?!\005cS\005cB\005cd|[\03c3\005cn] )([\005cwa-z].{0,2}b?|b.)\005c1{1,}(?!\005c3{1,}-\005cB))\005cb|\005c1(?<!\d83d\de00{1,}.??\005c1*(_aba{1,3}?))[A\005cs\005cW]-){2}\005cS{2}	i	\00e9a\00c9_	0	-
+x	.{2}(?=(?!(\005c1\005c1{0,2}b{2})))a{1,3}?	u	b	0	-
+x	\005cn*\00e9|(?<!(?<=(^\005cs)(a\005c2{1,3}?)\005cD|A(.+?)*?\005cn)(?:(\005cW{1,3}?$\005c1)(?:[\005cn])b)\005cw)	iu	a\00c91ba	0	0,0;-1,-1;-1,-1;-1,-1;-1,-1
+s	\03c3		\000a\03c2\03c3\00c9\03c2b	-1	\000a\03c2\0000,\00c9\03c2b
+x	.-\03c3?	iu	\03c2\03c2a	0	-
+x	_[Aa]+	iu	\03c3\03c2a	0	-
+x	((?!\005c1*?)){2}(_(?:._[^1a-z\00e9] )b\005cW)		A	0	-
+x	1+.(?:(?<=(?=b{1,3}?[^ 1A]\005cs*?b)(?!.??.\005cB|A)\005cB|[^\005cs](?<![^\d83d\de00 \005cW]-?\005cW))(\03c3)\005cd)		A 	0	-
+r	.(\005cS)|\005cS(?:\005c1)	ig		$2$1	
+x	(?<=(\005cW1)) {1,}[\00e9]((?!\005cs^\005cB)\005cD??(?=[\03c3])|\00e9(?:[\00e9A\00e9]|\005cs(?:.\005cbA?)(?!\005cb)\00e9)*\d83d\de00)|\005c1{2}\005cW*?	ms	b	0	0,0;-1,-1;-1,-1
+x	(b(?:[0-9]_)*[^ ].{1,})??\03c3(?<!(?=\d83d\de00a(?=[.]))(?<!.(?<=\00c9))(?<!(?: )))(1){0,2}			0	-
+x	1\005cSa{2}A{1,3}?	ms	A\00c9\000a\00c9_b	0	-
+x	.	ms		0	-
+s	(?!\00c9{1,3}?)$(?!$^(?!.(?<=\00c9ba*?).??\d83d\de00))	s	aaAb_\03c2	-1	aaAb_\03c2
+x	\005cb	u	\d83d\de00\00e9-1_\00c9B\000a	0	4,4
+x	(?!a[^.]+?[\d83d\de00\00e9])	u	a _Aa Bb	0	0,0
+x	.a\d83d\de00\005cb|(?<!((b.1){0,2} +?(b\005c2|\005c3)|$\005c3([^-]..\00e9*?)+)(?:b+.(?=[0-9]a\005c3\00e9+?)$)\005c2)((\005c3(?<!\005cwb+)(?:A+?\005cs* |\005cd).)[^ -]\005c61*)+?(?:[^\03c3]+?\005cn(b(?:[^\d83d\de00\00e9\005cs]{1,3}?\005cW){1,}[0-9a\005cs]*.{2}|(\005cD|[0-9]??\00e9\00e9*?)+?(?<!.[\005cs]\005cW|\005cn{2})(\005c4.{2}1|^\03c3 {2}[\00e9\005cW]{1,3}?).){1,}|\005c8)(?<=$\005cn{0,2})	i	aa-	0	-
+x	\00c9*a+	i	a_\03c3a1\03c31	0	0,1
+r	(?:(?!(?<=_{1,}aa+?|[^\005cs-a]+)(?!\005cba\005cB))(\005c1\005cS))(?<=(.\005c2.{1,3}?){1,3}?)|([^\03c3](?:(?!\005cs)^|a[\005cdba-z]*(a{1,3}?a))*.\d83d\de00)A??(?=( +(?!\005c3{1,}\00e9\d83d\de00))\d83d\de00{0,2})	g		-	
+x	a(([0-9\005cn]*?\005c2\00c9{2}.))^(?<=\005cn(?:(a\005cb.{1,})\005c3)*.|((\d83d\de00[\00e90-9]a)\005c1\005cd{2})(?:(--A??)+a*?_??(?:\005c5a*-+?)*)((\005c7[^a\03c3b] .)*(\d83d\de00\005c8-{2}\005cS?)\005cB(\005cw*\03c3\005cB))+)	u	_\00c9	0	-
+x	(\005cn??\d83d\de00[^\005cd])	iu	\000ab\03c3ab	0	-
+x	 {1,}[0-9 ][-a-z\005cs]+?(?:(?<=(?:aa??\005cs*.|a\005cs\005cw)ab1)\005cB(?<!.*?))*?	u	 \000aBB\d83d\de00b\03c2\00c9	0	-
+x	\d83d\de00+?(?:A_{2}(?<!(\005cb|.{2}$[a-z]\005c1)|([0-90-9.]??)(\00c9{2}\005cw\005cb.|\005cw)(.-??1)^)(?:$\005c1|\005cB\00e9+(?:.[^b\005cd]{1,}[1]\005c1)*(?<=\005c1??.\005c4\d83d\de00)))??			0	-
+s	(?:a+\03c3[^b\005cW]){2}	m	ab_\00c9AA	-1	ab_\00c9AA
+x	\005cd{1,} (\005c1\005cb)-+	ms	A\03c2B1-\00c9_	0	-
+x	[\005cw\005cw](\005cD+(?:(?=A{1,3}?[^a-z]+-)bb\00e9)|(( [^\005cs]{1,}.{0,2}^)[A].(\005c4\00c9A\00c9)){0,2}\005cW[\005cW -]??)[a-zb]			0	-
+x	(?:a*?A{2}.)	iu	\00c9\000ab	0	-
+x	\005cB((?<=(.{0,2} \005c2^)(?![\00e9]+)(?=.+\005c1)(?:\005cB_\005c1+\005cn+)|\00e9))(?!\005cn{0,2}\005cd\005cS+?$)(?<=(?<=\005c2+[\005cw\005csa]*(?<!^\005cB\005cbb{2}|_\005c2))(^\005cB(\005cd[^\00e9]??\005c3)*[^0-9\03c3 ]{1,3}?){1,3}?-{0,2})		aa-\00c9a-AB	0	-
+r	[A\005cs\d83d\de00](?<!(?<=(aA\005cw)\005c1)($(?<=b[^\03c30-9])ab{0,2}).*)	iug	1A_abAb	[$&]	1[A]_[a]b[A]b
+x	\005cw\005cn(?<!(?:\00e9??)a?)a+?|.\005cs(\005cw).	s	\d83d\de00\00c9 - a-	0	4,8;6,7
+x	a{2}(?=.((?:.\005cb-\005c1|.\005cb.\005c1{1,3}?).+|(?=[0-9].\005cS[\005cW\03c3]|.\005cw\005cs\005c1)(?:\005c1\005cD)?)??\d83d\de00(?:(?=\005c1*[\005cd\03c3\005cs]A??.)a(b)\005cw??))		b\00c9\03c2ba	0	-
+x	(?=(\005c1($)[b\005cn]{0,2})a( {0,2}(?:\005c3?.){0,2}|(?:\005cb).(?![^a-z]1{0,2}[\d83d\de00-]\005c3)-+?)a)((?<!\005cn+?)((?<=[  \005cw]{1,}\005c1^|.[\005cdb1]\00c9)\00e9+)|(?!(?!\005c3{1,}\005cB))[A]{1,}\005c3) b	ms	\03c3a\03c3	0	-
+x	\03c3|[^A][^\005cda\005cw]	i	B \00e9a	0	0,2
+s	(?!a(b.a(?<!\005c1\005cBa))?.{0,2}\005c1)(?:((?=\005cS?\005c1\00c9\005cB)a|-^)^(\005cD.\005cb){1,}|(.{1,3}?[b].)+\005c1)\005cs(\005c2(?<=(.*?$A|A)))+	s	a1	-1	a1
+x	1[^b\d83d\de00]aa| (?!((\005c1\00e9$A|\005c2\005cb))*|.1(?<=[\d83d\de00.\005cn]A{2}(?:\005cs{0,2}))[a])\005cw		\d83d\de0011 	0	-
+x	\03c3(?:(?=(?=\00e9\00e9+a\005cs)[^\005cn\005cW]\005cs)a)??(?:(?:(?<=\005cD+?[1\d83d\de001].+\005cS??))\005cS{1,}((?:\005c1{0,2}|\005cw+)(?=_[bA1]|..)(?<=\005cW.\005c1??)){1,3}?){1,3}?(b)|A 	iu	1b	0	-
+x	(?:_)((?!(?<!.\005cS[^\005cd])(?:.b){1,3}?)(?:\005c1*?(\005cbb)(?:^a*|\005cS{0,2}\005cb +_??){0,2}|(.\00c9|-{1,}\005cw)+([\005cn1]\005c2\005c2*[a]))+)??(?:b\005cs\005cW[A.\005cs])	iu	1	0	-
+x	\005cS[^\00e9](?!.(([\d83d\de00ba-z])+?[ ]\005cB(?=\005cS.)|[^\005cW1]\005c2\005c1)(?:(?=a\005csa.)(?:\005cW|\03c3))?(?=(a??.+?1)(\005cw{2}\00e9{1,}\005c4)+)|(?<!(?:[^ \005cw][-0-9a-z]\00c9|[^-\d83d\de00]\005cb)|\005cd))\005cn{1,}	m	-\00c9\d83d\de00b\03c3	0	-
+r	\00e9\005cd(([^A1]){1,}[\005cW]{2}(?:\005c1(?<=\005c2{2}[1\005cn]*?A??.))|b{1,}[\005cs\005cn]A1)	g		$1	
+x	a[^\005cwb\d83d\de00].+|1a((?!b.)(?:\005cn[^b]{1,3}?\005c1(?!..{1,3}?\00c9)))	s	 1	0	-
+x	.((?:A+(?!b)$).(\005cd{1,}-*\03c3))^	s	abb	0	-
+x	\005cW.((?<=(a\005cn)\005cb)(([\00e9][^\005csb\005cn]\005cw\00e9)(\005c1+?)(?!1)(?=.{2}\d83d\de00\00c9{1,}a*?|\005c4+.+))+)(?:(?:(?:\005cB)\005c2){1,3}?(a.??([ .] \00c9\005c3{1,})(?:$\005cd..))\005cW??a|\005c1(?:1\00c9{1,3}?(?!^\d83d\de00\005c1[A\005cd\005cn])(?=\03c3a)|b{2}(?=\005cD|[^ \03c3a]) +(?=.a))\005c7)|(?:(1[^\03c3\00e9\005cw])){2}		a\00e9\d83d\de00\00e9a	0	-
+x	(?<!a)	u	\00e9\00e9-b-\00e9b	0	0,0
+s	(.[a1\005cd](?:\005c1\00c9( +?)\005c2{1,3}?)*?[0-9\03c3])\005c2|[ ]$	s	\03c2\00c9_-\000a\000aa	-1	\03c2\00c9_-\000a\000aa
+x	[^Ab0-9][^0-9\005cn]*?	iu	1	0	-
+x	[^.\03c3]{1,}|[-.]b{0,2}		\000a-a1_\00c9	0	0,6
+x	(?:(?<=$(?![^\005cs-]\005cS^\00c9|\d83d\de00a*a)(\005cw\005cw*\00c9\005c1)[\005cnb]*))$	u	\00c9\00c9_b 	0	-
+x	a|\005cB	i	_1b\03c3\03c2a	0	1,1
+r	(\005cb.)*[^\d83d\de00a]A(?=.\005cs{2}\005cS{1,})	g		$2$1	
+x	.\005cS((([^\d83d\de00\005cn]\005cd)\d83d\de00)1)	s	b\d83d\de001a_	0	-
+x	a+|(\005c1{1,3}?a(?=.+(?:_)+?$.))[a\005cW\00e9]	m	_\000a \000aa 	0	4,5;-1,-1
+x	(?:\005cS\005cS{1,}|[\00e9]\005cB.{0,2}a)a.??[-a-za]{2}		\03c3-\00c9\00c9b	0	-
+x	\005cn{1,3}?a{1,}|(1|.\005c1+?)?\005cs+\005cb\005cs+		\d83d\de00\03c2\d83d\de00_\00c9bA	0	-
+s	\00e9.{1,}|\005cn+?(?=(?<=a|(?!\d83d\de00{0,2}a*?b?\005cB)\005cw+)(?:\03c3\005cW{1,3}?(?:\005cS)){1,3}?(?<!\03c3{0,2}|( )(?=a{2}..)).|(?!\005cs)\005c1{2}$)	s	\00c9\03c3\00c9b	-1	\00c9\03c3\00c9b
+x	^[^\00e91]((?:(?:\005cB)*?|(bA{1,}-)?)|(?:([\d83d\de00a].A??-*|\03c3-.)+?(\005c4*\00c9)\005cS([^a-z\005cs\005cd][^\005cd\005cW]+\005cW[\d83d\de00])?)*.)+?\005c5		\000a	0	0,1;1,1;-1,-1;-1,-1;-1,-1;-1,-1
+x	(?!.?^\005cb|a[^0-9\005cW\005cW]a??a)(?:(b[^Aa ]{2}){1,3}?.)[^-]*	i	Ba\03c3B\d83d\de00	0	-
+x	A((?:\005cS*|(...+?)\005c1*?\005cB1)|b*\005cd*(\005cS(?![^\00e91\005cs]+\03c3\005cD\005c2|A\005cs??\005c3[\00e9\005cnA]*)\005c1(?:b+)*?)(\005c3(-\005cb\03c3)-\005cD| (?<!_\005cd*)))+1*(?:\00c9b){1,3}?	u	\00e9\00c9\d83d\de00 B1	0	-
+x	.{1,}(\005c1((?:\005cn|\005cW))\00c9(?:a)|(?:\005cn[^\00e9])a{0,2}(\03c3??_(A*?[^\03c3]))*?)	s	_a\d83d\de00\000a\00e9	0	-
+r	(?<=(?!(?=a)))a*\005cS(((\005cs.+[a1\005cs]1))A)|.[^.\005cW][^\005cn]?	msg	1\03c3-1B\000a	-	1\03c3-\000a
+x	(?!\005cB\005cS*)	u	\000a	0	-
+x	.+?\005cn[^b\005cs]*(?=^b{2}A)		\00c9_\03c2A	0	-
+x	(?=(?<!.{2}.))		\03c31\03c3\03c3bA\000ab	0	0,0
+x	\005cB(?<=(\00c9(?:\005cd+?a{1,3}?.))[\005cd](\005c1(?:[^b\03c3\00e9]\005cB)($|^^)\005cs+?))		\03c3\00c9b1\00c9\d83d\de00-	0	-
+s	(?:[.](?<=a)(b*?\03c3{1,3}?.|$\005c1)|\005cB\00c9*?)	i		-1	\0000none
+x	a??.{0,2}[a-z]			0	-
+x	((?:$.+?(?:[a-zb0-9]?\00e9+)(?=A??\005cd*?1$))[\d83d\de00][\005cs]|(?!\005c1[^\005cd\03c3](\005cd)).\00e9){1,3}?	ms	1a_abb\000ab	0	-
+x	\005cb\d83d\de00\00c9{0,2}		\03c2\03c2bb-	0	-
+x	\005cs(?:.a)	u	\d83d\de00a\00c9bb-\00c9B	0	-
+r	(?<!\005cb)	g	b	-	b
+x	a(((?:\005cB)(?=[^A]b)(?![\005cw] [\005cw\d83d\de00\005cw]\005cw)))\005c2{2}a	m	\000a\00e9\00c9b-\00e9\d83d\de00b	0	-
+x	(?:.$)(?<=[^1\03c3a] {2}(_(?!.+?$[^. \03c3]\005c1)\005cs|.(?:\005c1-??\03c3+?)(\00e9\00e9|.)a*?)+?)(?=\00e9*?(?<=(?<!^.) )).		 1A	0	-
+x	((?=(?:[^\d83d\de00]*\d83d\de00\005c1)))*[^ ]\00c9{0,2}		aa\00e9	0	0,1;-1,-1
+x	a		AAa	0	2,3
+s	(?:((?:[^\005cd.-]\d83d\de00?){1,}(?![\d83d\de00-\005cd]{2}\005cn|.-\00e9$)[b] )(.(?:.+?\005c1{0,2}\005cB)(\005cDb\005c1[^\00e9\00e91]))\005c2{1,}(?<![^0-9])){2}\005cd		\d83d\de00	-1	\d83d\de00
+x	.{1,}\005cB\00c9\005cs	i		0	-
+x	A(?<=\005cS)(\d83d\de00([\005cn0-9]{1,3}?[^\005cn\005cnb])*?\005cn|\005cd{1,}((?<=\005cB)\00c9+?)+((\005cs.)\005c2))		\00c9	0	-
+x	(?<!\005cba{2})\005cS(?<![^ ].\03c3??(?<=(.?.{0,2})(^))|-[a-z]{2})([\005cwb]*|\005cD+?\005c1)			0	-
+x	(?=$)a\005cB|(?!.((a*\005cS{2}) ([^ \005cs]a*))?\005c1|(?:.\005c2)?(?<=\005c1(\00c9{1,3}?\005cS\005cd.{1,3}?)(?:[\d83d\de00 ])(?<! ?b\005cb\005cD| *?[^A\005cs-]\03c3\005c1)|(?:\005cs\005cb1+?\005c1{0,2})aa{0,2})) {0,2}	i	B_	0	2,2;-1,-1;-1,-1;-1,-1;-1,-1
+r	[\005cW]	sg	\03c3\00e9\00e9 aA	[$&]	[\03c3][\00e9][\00e9][ ]aA
+x	.*?(?:a(.\005cS\005c1(b){2})|(?:^\00e9{1,})){1,3}?	s	ab\03c3\03c2	0	-
+x	b[^b\03c3a-z]|(\005c1\005c1{2}[\03c3\005cs ])	iu	b\000a	0	0,2;-1,-1
+x	\00c9\d83d\de00{1,3}?[^ ]{1,}	s	1\000a\000a\00c9\00e9A 	0	-
+x	_{2}\005cd+?	s	1	0	-
+s	((?:( {2}a))*?(\005c1(?!-?$|a*?\005cS-\005c3+?)(?<=\005c1+-\005c1\005c1+)\00e9)+?.(?: 1*))([\d83d\de00 \03c3].*?((.\005c4\00e9{1,}){0,2})).$	m	\d83d\de00\03c2B\00c9 A\d83d\de00	-1	\d83d\de00\03c2B\00c9 A\d83d\de00
+x	1.	ms	B-BB\03c2\03c2	0	-
+x	a[^\005cs]??|a+$	s	A\d83d\de00_  \d83d\de00	0	-
+x	(?:[^\005cs])?	iu		0	0,0
+x	-{0,2}(?:\005cD??b$b|a(?:\005cD){1,3}?((?!1*?\005cB[^b\00e9a-z] +?|_??\005cB\005cS?A)(\005c2{0,2}\d83d\de00\005c1?[\005csb0-9]|\005c2))(\00e9a))^	u	b-\03c2\03c2	0	-
+r	\005cw|\005cS((?<!(\005c1.-)*\005cB(.+ a|\005cw\005cB)\005cn+?))(?:.((?!$\005cD+?\005cW)(.\005c3*|b){1,}|[ b]{2})a.|(?<=($)?|(ba{0,2}|a\00c9))[\005cW]){1,3}?	g		$1	
+x	(?!\00e9a*.\00e9|(\03c3\005c1_){1,3}?)\005c1?[^a]{1,}[^\005cs\00e9]		a	0	-
+x	(b\005c1{1,3}?)\005c1{0,2}\00e9*?|(\005cD\005c1((?!.\005cW{2}\005c1\005c3).b)+)(?: +\00c9 (?<=(?:.)\005cW\005c2[\005cn]))(?:\d83d\de00*?.1??\005c2{1,3}?)(\005c1+(?:\005c1)((?<!.)))	m	 \d83d\de00a-	0	-
+x	a	iu		0	-
+x	 (?<=(?:.A+?-)\005cD)a		a	0	-
+s	A\00c9	iu	A\03c2BBaBB\03c2	-1	A\03c2BBaBB\03c2
+x	(?<! {1,})[^\005cd\03c3\03c3]_(?:aa{1,3}?)??	u	\00c9Bb\d83d\de00\00c9-\03c3\00c9	0	-
+x	. {1,3}?(?<![\005cs0-9]\005cd+(?!\005cs)a)(?<![ab](?! |\005cw(bA\005cb)+?))	u	\00e9 	0	0,2;-1,-1
+x	b.(((?<=^.\005cB)(?:\005cb\005c2+)(.?|\03c3)){2}(?:A(?<!\005cs)(?:\005c3+)))+|a1	ms		0	-
+x	a.(\005c1\005c1((\005c1*a*?.{0,2})*(?<!._\005cn)|a(?:[\d83d\de00].)).)(?=[^\005cnb0-9](?<![1]+?)\005c1)	u	\000a\d83d\de00 	0	-
+r	\005cs[0-9a-z]	g		-	
+x	(?<=a-.)(?=\00c9\005cd{2}( (?<=\00c9)|(\00c9\005cS{0,2}\03c3{0,2}[\005cW]?| \005cD.+[^\005cn])\005cw(?![^ ]\005cw)-??)+|(b)(?:(\005c3a\d83d\de00+?_+)){0,2}.(?=(?!b[^\005cw\03c3\005cd])))(..??--{2})	ms		0	-
+x	.	s	\00c9\00c9-_	0	0,1
+x	(?<=(?<=a(?=[\005cW.-]*?[0-9\005cWa]_)\005cB)(?<=(..{1,3}?) {0,2}[^.\005cd](?! .\005cB|\005cd1a))(?<=.))(?=(?!(?:\005cwa{2}){2}\005c1b)(?=(b\005cW*?-??|\005cn{1,}[^.\005cs]\005cb[^ \03c3]+)+(?!\005cS\005cd))(?<=(\005c1\03c3{2}\005c1|^){2}(?:[^\d83d\de00]|A{1,}))[^a-zb])(\00e9??[^\005cs\005cda]\005cD)+(?![^b\005cs]+?.{1,}((?<!$\005c5{1,}\005c2)))		\03c3	0	-
+x	[.]		1ab Bb\03c2b	0	-
+s	(-(?:(?=\005c1\005c1\005cS*|\005cn{0,2})a(a?\005c1)|(?=.\005cd*?[0-9 ]{1,})b[\005cn\005cn1]-)?((?!\005c3.[\005cd])\005cS)(?<!A??_b|(?:_\005cb)??(?:[\005cw\00e90-9]|a\005c3*?)\005cn{1,3}?))\00c9( \005c1{1,}\00e9)-	ms	1\03c2	-1	1\03c2
+x	(?=(?:(?:b$[ba-zb]*\03c3|\005cw*?a){2}(?!\00c9+?\005cs\005cn))+?\005cW)((?<!(?<!\005cS-+?\005cS^|[^\005cd\d83d\de00]?^\005cd^)(?:\d83d\de00\005c1)..|(1|\005c1{0,2}\005c1*?)\005c1\005cd{0,2}.+)bb{1,})(\005c1{1,})($\005cw{0,2}\03c3(a.*?(?!.[ \005cd])_|(?:\005cw[^1-\00e9]?b.+?))|((?<!1\005c5+?\005c6)\005c6(?<!a)(?<!\00e9|\005c1?-*.{2}[a-zA]*)){2})			0	-
+x	A{1,}|(\005cD(?:(?![\005cw\d83d\de00]{2}[^\005cn].{1,3}?)(.\005cdb*$)(?=1a\005cB)( )))\005c1\005c3+?	s	a_\00c9BA-\03c2	0	4,5;-1,-1;-1,-1;-1,-1
+x	^\00c9			0	-
+x	b((?=\00c9*?\005cn )(?!([ ]-{1,} ??)*?b{2}[^\00e9b\005cs]\005c1)b+|(?<=\005c2*(\00c9*?\005csb[^\03c3]+?|b*?\005c3){2})((?<!\005cBa??|^a+?\005cn)\005c3?\005cW)??(?=(?<!\00c9\005c1)\005cb))(\005cd[^-]+[\005cw]*?[0-9 ])	iu		0	-
+r	 *(?:\005cD)	iug		$1	
+x	-{1,3}?	ms	\00e9AaB b	0	-
+x	(?:(?!\03c3?|[^\00e9\005cW])(?!.([ ]|$.??)1\005c1)\005cS)	u	\000aaa\d83d\de00\03c2AB	0	-
+x	a|[\005cW\005cn.]	ms	1a\000a	0	1,2
+x	_((?!($\005c1|\00c9*?)))\005cw	i	\00c9Ab\03c3	0	-
+s	(?!\005cd[\d83d\de00b])	ms	\03c2	-1	\03c2
+x	(?!..{2}a+)-^.|(a\005cn_?\d83d\de00)+?\005c1	iu	ba-\03c2	0	-
+x	[\005cW.a-z]\d83d\de00^_		b	0	-
+x	A+|[^a-z-]*.+?((-??){2})	ms	 a\00e91	0	0,2;2,2;2,2
+x	_(?<=-.\005cb(A+(?:..)|\005cS(?<=[^\005cw]*?\03c3)([^A]*){2}))\005cn+?a		1b	0	-
+r	((?<!\005cs*|(?<=-1\00c9{0,2}\005c1|\005cn+)\005c1+)((?<!\00e9\005cS+?)))[\005cw\005cW]	msg	b_aa___\03c2	$2$1	b_aa___\03c2
+x	\00e9|\005cn	i	\000a\03c3_\00c9\00e9__	0	0,1
+x	(?:((?:[^b \005cn]*)(?<=\005cd[.]\005cd.+|\005cS_*.A)){1,}(?<=\005cb[1\d83d\de00])\d83d\de00[\005cs\005cd]*)(?:\00c9?|^(?<!(?=\00e9^.\005cb)(?:\00c9{1,3}?\005cs|\005cn{1,}^\03c3)(?<!\005c1\005cd\005cw\005c1)(?!\005cn))A??)	s	ba\00c9\d83d\de00Bb  	0	-
+x	(?!((?<!.\005cb)(?:\005c1-){1,3}?\005c1+(\d83d\de001))a(?:(\005cn[^a]*?\03c3){1,3}?(?!\005c2{1,3}?\005c3)(?!a))((?=\005c4*?\005cS{2}\005cB[^a\005cd]|\005c1a-b)(..+?\005cS?\005cb|-\005c5*?){1,}\d83d\de00\d83d\de00{1,3}?|(b+?\005c2*\005cb\d83d\de00)))-?.{1,}	ms	  _Aabaa	0	0,8;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1
+x	(?<![^\00e9.]b.\005cw|\005cwa$\005cB)(?!\00c9+(?:\005cd ([\005cd]\005c1\005cd-)\005c1{1,}|(?<= *?\005c1[^A\005cd\03c3]|[^.\005cs]b)(?<=\005c1{0,2})_))	u	aB	0	0,0;-1,-1
+s	a+[^\00e9]+?	m	a\03c3	-1	\0000,
+x	(((?=\005cs|A{1,3}?b\005cs))|(?<=\d83d\de00+)-)(?<!(?:( {1,}\005c1.a|b[\005cd\005cW]{2}.b*?)\03c3\005cs?))		 A	0	0,0;0,0;0,0;-1,-1
+x	(((?<![^0-9\005cn]*\005cn?\005c2)|\005c2).{1,3}?)-?\005cn		1	0	-
+x	(?:-(.(\005cw)+){1,}\005c1)??bb\005cS	m	\d83d\de00 	0	-
+x	(((?!\005c2[.])(?:\005cb1+?\005c2\005cS{0,2}|[a-z]\005cw))(?=([a-z-]?\005c3+.).|\005cb))	u	bA	0	0,2;0,2;0,2;-1,-1
+r	a(?:\00c9{1,}(\005c1[^1-\005cw]*?(b{1,3}?)|\005c2*(?:[^\03c3]*\005c2??\005c1\00e9)(?<=\03c3\005c2{0,2}[^\00e90-9a]+?a*?|.+$)\005cd) [^\005cs\005cs\d83d\de00])|A(?<!(?=(?![^ -])A.)\005c2+)	g	 A1b	$1	 1b
+x	[.]+?(?:_($(?!\00e9.b).){1,})|\005cW{1,3}?.[\03c3\005cW]\005cB		1BaBa\00c9	0	-
+x	(?:(_(?![^.].)(.*? )\005c1)\005cD(\005c1|(?:\005cB\005c3[^\005cs.]{2}$|\005cW$.)){1,3}?)(_.{1,}([^A\005cn]{1,3}?[^b]^)\005cD)(\00c9\005cS){1,}a{1,3}?|(?<=.-\005c1(ab\005cB(?<!\005cn??\005cs.)){2})(?:\005c4.((?!.\005cn^[a])))+?	u		0	-
+x	a+?[ a]$(?<=1\005cn)	m		0	-
+x	\005cD{2}(?!(?!A?\00c9??))(\005cb\00e9{1,}(^(?<=[^\005cw0-9]))+)\005cw	u	\000a1	0	-
+s	a|((?<!A(?: \005cb[-\00e9\005cn]\005cd?))(?:\d83d\de00$)((?:\00c9\00e9[^\03c3.]*?)(?<=1))?)(?<=(?<=a\005c2*$)\005cdA*?)	s	A1a	-1	A1\0000,\0000u\0000,\0000u\0000,
+x	$\03c3??[^.]|.\005cd	m	\03c3\00e91	0	1,3
+x	\005cn(?<!\00c9??[-1\005cn]?(\005cn??)[\00e9.]|(?:(\005cb\005c2\d83d\de00\005cs)A(?=.\005cb[.\005cd]?|[\005cd ]{0,2}\00e9)(?<=b\00c9{2})|\005c2_\005c1\03c3)\005c1\005c1{1,3}?(?!a{0,2}a+?))\005c1{2}\03c3		b1 b	0	-
+x	(\00c9\d83d\de00{1,}\005c1{2}((\00e9?\005c1_)(?![^\00e9\d83d\de00]\d83d\de00[\03c3\005cd]a)([  \005cd]{1,}a?$\005c2){2}))\03c3+((?![^ ][^-a-z\005cn]{2}.{1,})[^\005cn\005cs.].[^-\005cda-z]{2}|\03c3(([^b]))(?!([a]+\005c8??[^\03c3][.\00e9 ]?)+?(\005c1)) )|^	ms	 a\d83d\de00	0	0,0;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1
+e	(((?<!\005c1\005c1{1,}\005c11)(\005cs.a){1,}){2}\00c9\005c3??)(?<=(\005c4*?b{1,}))	u			bad
+r	\005cb((?:(.{1,3}?.*?_ ){0,2})|\005cw{1,3}?-)	ig	\000a\00e9-\d83d\de00a\000aB-	$2$1	\000a\00e9-\d83d\de00a\000aB-
+x	(?=(?<=a{1,3}?)(?!\03c3{1,3}?\005cd\005cs)(\00e9*(.a{0,2}\005cn.??)$|(?<=[A]+\005cn.a)(1?\005c1?-$)(.* |[\005cn].{1,3}?\005c1\005c4??)*$){0,2})(?<=\005cw\005cB\005cS\005cb)		\00c9Bb\03c2A	0	-
+x	\005cw*?\00e9*[^0-91\005cw][^\005cs\005cW\005cw]	m	1\03c3	0	-
+x	((?<!(?:\005cb1\005cB){0,2}(?<!\005c1\005cb\005cn?\00c9{1,}))[10-9.])((?:_(?<!\005cD|a?[\03c3a-z\005cW])([Aa-z-]\005cn??a)\00c9??|(?:\005cdA{0,2}\005cn{1,}.|a\005c1)(?<!a.|.{2}_)\005cW? ??)\005c1|\005cB$)*?A|((?![\03c30-9][\005cn\005cd]*?.|(?<=\00c9\00e9{1,3}?)(?<=bb[^0-9]).??\005c2)([^ ])(\00c9??|\005c4\005cw*?[^.\d83d\de00\005cs]+?))			0	-
+x	([^\005cW.])+?	ms	\03c3bB_Ba\00e9	0	1,2;1,2
+s	\005cb(.+)(?:(.1+?)?((?:\00e9*\005cd\005c3)??(?<=\005c2+A..|[A-\005cw]+_)a{1,}.)(?!(?!.\d83d\de00\005cB^))|-)	m	_BBB_	-1	_BBB_
+x	\005cn(.\00e9{1,}[^\005cd\005cs\005cw]1)	u	b_\000aB	0	-
+x	\005cS?-*?.	iu	 	0	0,1
+x	(?<!(?:(?:a\005cwa)){1,}a+(?<=.\03c3\005cS))|a?a(1\005c1(\d83d\de00)\00c9?|(?:1A|\00e9+(?:A{2}\005c1*?$\005cB)(?:\005cb\00c9A\d83d\de00))((?=-[^\03c3A]\005cs?-+))b){0,2}(\00c9|(?<=a{1,3}?.(?<=\00c9|a\d83d\de00[^a-z1]))[Ab]*?\005cW{1,}[a])+?	ms	bb b \00c9-_	0	0,0;-1,-1;-1,-1;-1,-1;-1,-1
+x	.*?\005cW(?<=\005cW{1,}(([^A ]{2}\d83d\de00)\005cw\005c2??(-.*?\005c2|\005c1a?[^A\005cs ]))\03c3)\005cn|\005c2	iu	1 \03c3-BaB\03c3	0	0,0;-1,-1;-1,-1;-1,-1
+r	\00e9(?<=(?=_[^\005csA]??\005cd|\005cS{0,2}[^\005cWb\005cn])^)((?<!\005c1))	ug	_a\d83d\de00A\03c2	$2$1	_a\d83d\de00A\03c2
+x	(_{0,2}\005c1[ ]*(?<!\005c1))(b*?|(?!(.{0,2}|a\005cb)[A\005cs]+\005c3\005c2*)\005cs)			0	-
+x	(\005c1.(?<=\005cb_{1,}.))(?=(?<=(..)?-A(\005c3{2}\005cb\d83d\de00){1,3}?|(-+\005c4A|\005c1)\005c3))(\005c3\005c1(?<!.{1,3}?(?<!\005cB\005cD\005c4{1,})([a\03c3b]\d83d\de00a\005cs*?)+?.))	i	B\000a	0	-
+x	(?:(?<!\005cw(\005cb\005cD?-)\005cn*?|(1\005c2{1,}\005cB)+(\005c3\005cS)(?=.{2}\005c1+\03c3?))$|((?:^.??|\005c2\005cS[\d83d\de000-9]\00e9){0,2}(\005c5??)).?\00c9)[-A ](?:(?:.(?<=\005cB\005c1{1,3}?\005cn{1,}\005cd)\005c1)(?:^($\03c3a*?\005cs|[^\d83d\de00]\00e9{1,3}?\00e9{2}\00c9)\005cB))??|(([^.a-z]?)\005cb\005cD(.\005cw{1,}(?!\005cS\005cD\005cd{0,2}\005cb))+)(\005cB(?<=(\005c4^)(?![^1].-+)b)A*) ?$	m	b_a	0	-
+x	.\005cD^^|\d83d\de00{0,2}\d83d\de00		-\03c3_\000a	0	-
+s	\005cb	s	aa\03c2	-1	aa\0000,\03c2
+x	.(?=\005cW|\005cd(\005cB\005cW^(?<=[1\005cs].))*)|(?!((b)b_|.[^a\005cnb].+?(?<!$\005cw{1,}))?(?<=^(?=\005c2.bA+?))\005cb\005c1{0,2}|..\005cw)(?=(?:(?!.)A$)\005cb(?<=(..{1,3}?)))\005cS	u	\00e9b	0	-
+x	a+?(?=aa??).\03c3	i		0	-
+x	(?=.(?:([\005cw]\005cs?|..\03c3[^\005cW])??(?<!.??b\005c11*))+|\005c1(.(?=\005cB\005c21|.))??).{1,3}?(?!_(?!(A+\005c1*?1){0,2}(?!\005c1*?\005cn).|(a*[ ] [\005cd])))	ms	b\d83d\de00\03c2\03c2\03c2a\d83d\de00	0	0,1;-1,-1;-1,-1;-1,-1;-1,-1
+x	a		_bbB \000a\000aA	0	-
+r	((?:\d83d\de00??)|\005cW.(?:(.){2}(?<!\005cw\005cn+)(?=[\005cs]\005cs\005c2{0,2}.{2}|$)\005cn))A|(?:(?:(?!\00c9*\005c1[\005cw.]{1,}\005c1)(.?\005cW)(\005cD|\005cs)|a??(^^\005c1[^.]*?)+[^\03c3]){1,}(\005c2{0,2})^(?:(?:$a)))	msg	b1\03c3b	$1	b1\03c3b
+x	.		\00c9	0	0,1
+x	\00c9{2}(\00e9((?!\005c1{0,2}\005cn?)(?= \00c9).)*(?:[^\03c3\00e9](\005c1)\005cd(?=\005c1\005cw))|\005c2\005cn{1,3}?\005c3{2}){0,2}.		b	0	-
+x	(?:(?!(?!.).$a)(a\005cW*?)(\005cd*\005cs){1,3}?\005cb|\005cD)\005cn{1,3}?|(?:\03c3{1,3}?_){0,2}\005c1{2}\00e9	i	1	0	-
+x	a		\03c2b \00c9-	0	-
+s	[^.\005cw]([^a\005cW\005cs]\00e9.(?!(\03c3\03c3)??(?:$){1,3}?))\005c2(?:(?<!$|\005c1[^\005cn-]?\005cd)(?<!(.{1,}b+-){0,2}(?=\005c1{1,3}?\005cB1-))(?:(?<![^b]{1,}\005cn.)|(.^)([^a-z\005cna-z]?|[^\005cw].)(?:_b)+?)_){2}		_\00c9	-1	_\00c9
+x	.		-a\03c2AAb	0	0,1
+x	\00c9{0,2}	u		0	0,0
+x	\00e9\005cn(.\00e9((?<=\005cb\005c2[ .\00e9]$))_){1,}\005cn	iu	\03c2_\d83d\de00-	0	-
+x	(?<![^\005cs0-9\00e9](\005cb(?:1[^\005cd\005cwA]|a)\005cb).|_\005c1(?=([.\03c3]{2}|[^\005cd\005cs]*$)??)\d83d\de00*)(\005cb\005cs)	m	_bab	0	-
+r	_(?:\00e9(?<=\00e9a{1,}[^\00e9])(a{0,2})?|(\00e9.(?!1*?|b\005cS)(?=.))(.\005cn+\005cs)bA*)	g	b\00e9	[$&]	b\00e9
+x	[\005cw](?=(\00c9|.+\005c1 .))	u	AA__\00c9 	0	3,4;4,5
+x	.\005cnb		 \00c9B\03c3A	0	-
+x	(?:\005cD+?){2}.?(?:(?: [\005cw0-9]A+?|\005cS(?<=\00c9a|.{1,3}?\03c3a\005cW)b*?)(?<!\005cD(?<!.\005cWA\005cn)b{1,3}?)A)	ms	1\000aba\00c9\03c3bB	0	-
+x	(A([^ 0-9]+(?!b{1,}.|\d83d\de00)(A?)|\005c2(?:.aa)[aa-za-z]?.)(?<!(?=[\005cs]{1,}\00c9)-*?.b*?)){2}[^\005cW\005cW]		a_\00e9aB\00e9	0	-
+s	(^\00c9{0,2}\005cs\d83d\de00??) |(b)	ms	-\00c9	-1	-\00c9
+x	\005cn(.{1,3}?)|[^aa-z]((\d83d\de00|(\005cS{1,}){1,}(_\00c91{1,})(?<=a|b\005cn)(?<!.)))\005c2.	ms	\03c2\00c9b1B\03c2a\000a	0	-
+x	_[^\03c3ab]\005cd-|(?!(?:-.\03c3|\005cB\d83d\de00a?(\d83d\de00{0,2}[\d83d\de00\005cw]\005cb[^1\005cW\03c3]{1,3}?|..\005csa??))\005c1(?:([a-z\005cWa-z].{0,2}\005c2$){0,2}\00e9.+|\005cs*.?\005c2(\00c9[^\00e9\005cs\005cW]{1,3}?\005c2*?\005cn){0,2})??((?! |[^\03c3b][^\005cn] ??\d83d\de00)$)|\03c3 a(?:(\03c3\005cSa+?|\005cn).|.*.*?^(A{1,3}?_\005cW{2})))	u	aA\d83d\de00-a 	0	0,0;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1
+x	b(?<!([^\005cW.\005cW]_+?$)-{0,2})\005c1		b1\d83d\de001A	0	0,1;-1,-1
+x	(?<=[a]\005cn{0,2})	iu	bb\03c2\00e9 	0	-
+r	.?\005cs+(?=A{1,}|(?!.{1,3}?)b{1,3}?\00e9??((?:\005cB^\d83d\de00\00c9|\005cn{1,}[ 1]+)\005cB[^b\005cs]{2}))	sg	aB\03c2	$2$1	aB\03c2
+x	(?<=(?:\03c3(.*?)))\005cb\03c3	s	\03c3-A\00e9	0	-
+x	(?<!\005cB) a(?:[\005cW]a{2})+	s	A	0	-
+x	(?=.a(?=(?:.){2})|(?<!$(A^[a-z\d83d\de00]){0,2}\03c3*)(\005cD(?:b.|.)(\03c3[^A\005cW])\005cs).a)(?:.([b\005cw].)??|A\005c1)?((?:\005cD|(^^ |\d83d\de00\005c3)(?<!a{1,3}?[^\03c3\005cn\d83d\de00]\00e9+?[.\005cs])(?:\005c5.a+)?)*?(.??))b	i		0	-
+x	\03c3		a	0	-
+s	(\00e9+1(($[\005cW\03c3\005cs]{1,}\005cS{1,3}?^|\005c2+\005cW).{1,}(. \00e9.)[^b])?|\005cB(_\00e9)*((?<!.[-]*\00c91)1{2}([1\03c3\005cW])\005cS)(?!(\00e9[^\005cWa\d83d\de00]^)\005c5*?|\005cS{1,}_{1,3}?(?:\005c3\d83d\de00)+.))*b.a	i		-1	
+x	a(?=((A?) (\03c3*.*?^)(?![^.a]1_?[0-9\005cn]))+?\005cb|(a\005c3[^1\03c3\005cs]([^\d83d\de00.]{0,2}.??){1,})((a*?.\005cB)+?(\005cn{0,2}[\005cn]\005c3)?|(?<!\005c4{2})\005cb){1,}\005cd\00e9).\005cw*?|(?=A+b?(?:\005c3(.{1,3}?\005cB\005cs[\d83d\de00]*?){1,}-.){2})		\00c9bbB	0	-
+x	\d83d\de00\005cb	iu	b_\03c3-1	0	-
+x	(.{1,}_\005c1??)\005cwA?(.+?\005c2\005cS(?:^))		a\000a\03c3 A-	0	-
+x	(?=( )([^.]\d83d\de00*1|(?<!\005cnb*\005c1)){1,}|\005cB)[^-1]	m		0	-
+r	(?<!\d83d\de00(?:b{2}a{1,3}?)??((?=.{1,}[^.1\005cW]b).*))\005cn(?<!\03c3)	g	 1b\00e9_a1	$2$1	 1b\00e9_a1
+x	\005cn(?:1)(((?:[b]$\00c9))(?<!\005cS(?=\005c1\005cd\00c9))([^\005cd\00e9\005cs]\005c3{1,}[^\00e9\d83d\de000-9]*\d83d\de00|(?!.)(A\005cs|\005cB.\005cs){0,2}[0-9]a)-)*(((?:\005c2)\005cn+?(.\005c2[^\005cw\005cd-]b)+| (\005cW)b))+?|\005c1{0,2}(?=\005c3)b		a1\00e9aa\03c2AA	0	-
+x	(\005cn\00e9(?<=b))[^\00e9]*?\005cS	s	\d83d\de00\00e9\d83d\de00\00e9\000a_B	0	-
+x	.? (?<=(?!.(-.[\00e91]+\00c9){1,3}?\005c1\005cW+)|-+.*?(.{1,}|..*?)(?<!(?=.{1,3}?\005cW|[^0-9b]\005cna[^.])(\005cb.\005c2)(?<=\005cw{1,}a$|[a]) *?))(?<!(a)+(?!(?<!\005cD1+?))(?:(?<!\005c4?))\005c4+?|\005cw.{1,3}?\03c3{1,})	i	 A\d83d\de00_AA\00c9	0	0,1;-1,-1;-1,-1;-1,-1;-1,-1
+x	-([^ \d83d\de00\03c3]-(?:(?= |ab{1,3}?aa+)|(?<=\005cW.[1a\d83d\de00].)\03c3(?=1\d83d\de00)(..)??))(?:[^11\d83d\de00]{0,2}\005cd)	ms	a\000aa1a	0	-
+s	[^0-9](?!(?:(?<=A\005cwa))*)\005cn\005cd|(?<!\005cS(?!b))[a-z-]?a{0,2}(?:(\00c9)(?<! \d83d\de00{1,3}?(?<!\005c1[^A][-b\005cW]|.\00c9+?\d83d\de00)(A?.))(?=(?!\005cs{2}.{1,}b+?[^\005cW]).)$)		_\03c2_\000a\d83d\de00A	-1	_\03c2_\000a\d83d\de00A
+x	([a-z](?:.)[\d83d\de00\03c3](?=\005cS|\005cs+\005c1+))	iu	a\03c3_\d83d\de00Ba-	0	-
+x	[\03c3]	i		0	-
+x	([b\d83d\de00\005cn]){1,3}?(?=(\005cn+a\03c3)(?:.\00e9(?<=\005c2{1,}[0-9]\00e9\005cD)^))b\005cs+|\005cD{2}(?<=(?<=(\005cb\03c3\005c1)*?)((\00c9|\005cw\03c3){1,}(\005cd?[a-]?)[\005cs].){1,3}?)\00c9{0,2}		A\d83d\de00aAA\03c2	0	-
+x	(^(?!\005c1{1,3}?\005cn*?)).{1,}[\03c3\00e9]??		b\00e9a1\000a\000a\00c91	0	-
+r	[^a-z] 	ig	 \d83d\de00	$1	 \d83d\de00
+x	(?:(?! )(?!A{0,2})a*?)	m	b \00c9	0	-
+x	.?	i	1\03c3\03c2-A	0	0,1
+x	\005cw(?<=(?:.)(?=a.{0,2}\00e9*([^\005cW]{0,2}))$^)A{1,}\005c1	i	\00e9A\000a\000a\03c3b\00e9	0	-
+x	A.((?=(?!$\005cD\005cw{0,2}[\00e9a ])\d83d\de00+\005c1b)\005c1(?!([.]|\00c9?b*)b[.1]))	ms	ba\00c9\03c3B	0	-
+s	A?	ms	-ba\03c2-	-1	-\0000,b\0000,a\0000,\03c2\0000,-
+x	(?:.*(?=\005cb$|$)(?=(?:[\005cd\00e9][^\005cw.a-z]*?A)(.??[a-z\00e9]{2}1\005c1)??))1{0,2}	u	1\00c9\03c2Ab	0	-
+x	_([ b\00e9]{0,2}(?:.(\005c2+)(?!a\005cs??[^\d83d\de00\005cw].{1,})(?!\005cW*\005cD+?$))??(?=[^\005cs0-9])|((?:\005cB|[^aa]){0,2}\00e9??(\005cs??\005cw{1,}\005c2_+?|-\005cs??)??)*[1\005cn ](?<!(?!\005c3?)\005c4|ab)\d83d\de00)+?\005cW*	u		0	-
+x	\03c3+(^\005c1+)\005c1?(^)|((?<!\005c2^b|(1_)(\00c9\00e9\005cB))^).{2}( |1{2}[^0-9]){0,2}	i	1	0	-
+x	\005cS(?:(?<!(\d83d\de00\005cs+?[\d83d\de00\d83d\de00].)b[\005cW]([\005cd]\005c1[^-\005cd\005cd]b)))+?	ms	\03c3\d83d\de00	0	0,1;-1,-1;-1,-1
+r	.((?:.\005cS\005c1|(\03c3\00e9^){1,}(?:\005cw[0-9]+?.b|[A]\005cn)\00e9)+\03c3)(?!((?<!\005c3??\005cw{1,}\005cb)))-|.	g	Bb-aB_ 	$2$1	
+x	(?=a)(?<!\005cn+?\00e9)|\00c9 	s	\000a 	0	-
+x	(?<!a*?\03c3.+|b\005cB\005cS)-{1,}.{1,}\00e9{1,3}?	ms	1	0	-
+x	$(b(?:(?<!a)-b| *(?:.))?[^-]*)(?<=\005c1b[^\005cwa\d83d\de00]{1,3}?)|b(?=\005c1*(?<!(a\005c1\005c2*\00e9{1,}){1,}b(?=[b0-90-9]|\005cB1[^A])[-])(b(\005cb\005cW.+.)(?:\005cs.)+(?:\005cB\005c1)*?){0,2})\d83d\de00.{1,}	ms	B1A	0	-
+x	.\d83d\de00(?!(\d83d\de00??|(?=.)))	iu	\03c3a\03c2\03c2b	0	-
+s	[..a]	m	\03c3	-1	\03c3
+x	(\005c1+?|.)	u	 	0	0,0;0,0
+x	(A.((?=\005cb _|[0-9\005cd]\005c1[^A\005cw]*?\005cW)([\005cn.])\d83d\de00+))?(((?!\00e9{2}.{1,}\005cS)$\005cW_){1,}(?!\d83d\de00(?:\005c1)b\005cs+)|(A+(?<=^\005cn*)[a-z\005cn](?!\005cd\005cw a{2}|\005cD{1,3}?\d83d\de00$.{1,3}?))??((?<= \005cS{1,}\005cb\005c6)\005cn?(?<=[^\00e9\005cdb]))\005c3\005cB)(?=1(?<!(\005c3)\005cd)^)	i		0	-
+x	\005cDa*?(?<!a1)|(?<!(?:(?!.??^.?)\005cSa*(?<=aa)|\005cs$a(?<!\03c3_[^\00e9\005csa]{1,}|A+\d83d\de00a))(\00c9\005c1 (\005c1a+)+)_{1,}(1)|a{0,2})	m	 a	0	0,1;-1,-1;-1,-1;-1,-1
+x	..\005cn		 -B\000a	0	1,4
+r	[^0-9\00e9b]	msg	\00c9_b\03c3	$1	$1$1b$1
+x	[^A] {1,3}?ba		bab	0	-
+x	.(?=a\03c3??)\00c9|\03c3	u	b	0	-
+x	\005cD(?<= |a??\005cSa.)[^\005cW\005cw1]\005cn|(\005cS*\005cW(.|-[^1.a]+a+)??).*	m	\03c3\03c2	0	0,2;0,2;-1,-1
+x	a*[^\005cw\005cn1]	m	1ab\00c9_ab	0	3,4
+s	[^0-9\00e9](?<!((?:1))(\00c9*(?<!.\005c2{1,3}?a?).)[^\005cw- ])			-1	
+x	\00c9	i	B1a	0	-
+x	(?:(?<!(?!\03c3+?\00e9)\d83d\de00+(\005cw|\00e9\005cW\005cs{2})|\005c1)((?:[\005cd1b].?)+?\005cw??(a$[^\d83d\de00]\03c3*|\005cB\005cS\005cs?^)*))(?!(\00e9*?\d83d\de00([^\005cd]\00e9\005cD)\00e9){1,3}?(?=.+)[\005cWb\00e9]).(([\005cw\005cs\005cW]??\005cB)?){1,3}?	m	\03c3-_	0	-
+e	(?!a+((\005cW$.).)?)((?!\005c31).{2}\005cW+?)\005c3|\005c2[\005cn][^a-z ]a??	iu			bad
+x	([1]+?\005cD\005cb|([b\d83d\de00]?b*[.\005cW]_)[^\005cw]+\005cb)	m		0	-
+r	\005cWa	ug	\d83d\de00ba	[$&]	\d83d\de00ba
+x	(\005cb(.){2}(?:a)|(?!1.b(.b\005cs[^\005cn\005cs\005cd]?| +?b{0,2}A\00c9))aa\005cB)[.]|(a+?)(?!(.??($ $.)\d83d\de00)(?:[^\005cWA\d83d\de00]+(ba{2}[A\005cd]?A{2})\03c3)*)\005c2	i	\03c2aAa 	0	1,2;-1,-1;-1,-1;-1,-1;1,2;-1,-1;-1,-1;-1,-1
+x	 (?:(?=a(\005cs|\005c1))(?!(?![a-z0-9a-z]\005c1??[.\00e9\03c3])\005c1(?!^\005c1|\005cs+?)|\d83d\de00\005cS*?)a??A)a(((?<!\005c2\005c2\00e9{1,}|a\d83d\de00)1\005cw(?:[ \005cd]\005cd){0,2})b*.)	i	 	0	-
+x	(?<!(?<=-*?\00c9(\00c9\005c1[\03c3]1|^){0,2}|_)\005cdb)a{1,}\005cW	s		0	-
+x	(?=\00c9((?:\005c1\005cn)[1\005cs1](?![^10-9\00e9]{1,3}?)){2}\005cW[\03c3])a$\005cb	ms	\03c31\00c9_A \03c3	0	-
+s	(?:\03c3*)[^a-za-z]		-_\000aB 	-1	\0000,\0000,\0000,\0000,\0000,
+x	\03c3		\03c3	0	0,1
+x	(?:(?=(\005cS_..|\005c1)(?![a].{1,3}?\005cD))((?<![^1a-z ]a+?b?b?)1)(a[^\005cs1]*?(?<!.*?)){2})(?:(?=a\005cs{0,2}^(A\005c3|\d83d\de00)+?)(?<=\005cW\005c4(?:\00e9?_1+?-)).((?=\03c3{1,3}?^aA*|[^a-z\005cW]{0,2}\d83d\de00)^\03c3|..{2})|\00e9??)_ |\00c9((?=.(.a+?)(.\00e9|[0-9\005cna]{0,2}Aa{1,})$))\005cS			0	-
+x	[ \005csa]\005cn??(?=\005cB((?=\005c1{1,3}?)(.|b*?)\005cBA)(?! (?<!\005c1|.[ ]\005cs)(\00e9\005c1*?.)+)(?<!(?<= [ba-z]+\d83d\de00\005c3?|b*\005c3{2}\005c2)b\d83d\de00))(?=b+)		-a\00e9 a	0	-
+x	\005cB.	ms		0	-
+r	[^\005cw\005cs]+	iug	\03c2\03c3\03c2\d83d\de00_	[$&]	[\03c2\03c3\03c2\d83d\de00]_
+x	\005cb\005cn{1,}(?<!b\00e9{2}(?!a\005cD(?<=\005cSa{1,})b)(?!(?<!$[ba\00e9][\03c3\d83d\de00]{1,3}?a)a{1,3}?\00e9{1,3}?\d83d\de00))(?:([\005cn\005cs\005cw]?))|..		a	0	-
+x	(?<![^\005cn-]((?=\00e9)(-*?^.*\00c9|\005cD^.*).+?){0,2}[b]{0,2}a|(?:a{1,}(?:[.1\d83d\de00]{0,2})\005cn)1)1{1,}-[10-9a-z]|\005cn	i		0	-
+x	(?<!a\005cd{1,})[^.a-z].		\00c9	0	-
+x	a(b{0,2}|(?! [^.1]??)($\005cb(\005cD{1,3}?^\005cs+?)))[\005cs]((?:(?<=[b]\03c3)(a*?)+)|.{1,}[\005cs]*?\005c1)*	u		0	-
+s	(?![^ 1\005cd] )	iu	AAB\d83d\de00ab1b	-1	A\0000,A\0000,B\0000,\d83d\de00\0000,a\0000,b\0000,1\0000,b
+x	(?:(([^.]*.\005c2)+a\005cs(?<!\005cs+[A\005cWa-z]{1,}\005cW*\005c2*?|\005cd??[^\005cW\005cs]))[^\00e90-9])\005cW{1,3}?(?:(?<! ([-0-9]^)1b{0,2})\005cb(.?^)(?=\005c2(\005c4.*?)+)|[a-z\005cw\005cw]\005cBA{1,})	iu	_1a	0	-
+x	($)|(?:^.)\005cb	s	b\00c9b	0	0,1;-1,-1
+x	(?!.)		b_	0	2,2
+x	\00c9\00c9	iu		0	-
+r	\005cW(A(?<=A\005c1[^a-z]*?(\005cs|..)).{1,3}?.)|\005cw..(?:1\00c9)??	ig	-1	$2$1	-1
+x	A\005cS(?: (?:(?<!.[.-\005cs]\d83d\de00_)(?!\005cd?)(?<=\005cd{2})))*?\005cD		_\03c2a\d83d\de00\d83d\de00\00e9\d83d\de00	0	-
+x	.(.a)+?\00c9+			0	-
+x	.([a-z\d83d\de00-].+?(?<!(?:\005cb)\005c1\005cw))\005c1a|\005cd\00c9		1b-\d83d\de00A-_1	0	-
+x	a?((?:(\03c3b|\03c3*a))\005cn\005c1)([ba-za]+b*){2}	u	\00c9a\000ab b_\000a	0	-
+s	(?<=\005cBa\00c9)|((b*?))\005c1((?!($ ??-\00c9))|((-{0,2}1??)(?: \005cD){1,3}?\005c4)1)(?<=(?=(\005csb+a)\005c3|(?!\005cB.\005cW\005cd)(?:\03c3b$)*)\03c3[\03c3a]b|(?!\005c5\005cD|[\d83d\de00aa-z])[a-z\005cWb]A*\005cw+?)	i	 b\03c2b	-1	 b\03c2b
+x	A_?a-		A\03c3bB\03c2\00c9 \03c2	0	-
+x	\005cW{1,3}?(.-|\00e9{0,2}a)??		a\03c3	0	1,2;-1,-1
+x	\00e9*?1|.			0	-
+x	[\005cd \03c3](?!^((\005c1*?\005cDb){1,}(?<!\d83d\de00*.*?)(?<!.).|(?<=[b]\005c2[^\005cs\03c3\d83d\de00]))\00c9)\005cs		-\d83d\de00\03c3\000a-b	0	3,5;-1,-1;-1,-1
+r	(?!.{1,3}?\005cS).{1,3}?([0-9]\005cd\005cS*([^a]{1,}))\00c9	mg		$2$1	
+x	.*?	iu	a_\000a\03c3_a	0	0,0
+x	[\d83d\de00](?<=((?!\005c1)\005c1)\d83d\de00\005c1[a\005cn\00e9])	u	b\d83d\de00Ba	0	-
+x	b|.	ms	a\00c9-\d83d\de00	0	0,1
+x	(?:[^11]\005cw*?(?<=a{1,3}?)_|(?=(?: ??\005cb)(?<=..\005cS|\00c9$a))\005cB\005cS\00e9)\00e9*? \005cb|(?:[^-\005cs])a(?:\005cw)	i	\03c3_A1b	0	1,4
+s	[\005cw]a			-1	
+x	[^.\03c3](?!b)|( +\03c3\005c1\005cB){1,}[^\005cs](?!(?<=\005cw\005c1)1-(?<=a(?<!.+\005cD\005c1).{1,}[a-z]|(?![^b\00e9]b$))|($).)	iu	aBB\d83d\de00b1\03c2\00e9	0	2,3;-1,-1;-1,-1
+x	b{0,2}.\d83d\de00		a	0	-
+x	(\005c1.{1,3}?\005cdb)(?=(a([\005cW]{2}..?\005cW|\005c2*) (?=\005cB))\005cb)[^. ](?:(.\005c4)|1)|.+?(?:.|.){1,3}?	s	a\03c2\d83d\de00-b	0	0,2;-1,-1;-1,-1;-1,-1;-1,-1
+x	\00c9	u		0	-
+r	.a+?^b	iug		[$&]	
+x	(?=\005cd+?_[\005cs\005cw]| *?[^\00e9\005cdb])(a{2}(?<!\005cW\005c1(?<!. {1,3}?b+?.{2})(?:A?-\005cW){1,3}?)\005c1*)(?<!((?=.a[^\00e9\005cW]^) ?)+?.|([ ](?:\005cS)*?|(?=.*\005c1?\005c3 ))(.$)(\005cS*(?:[^\d83d\de00\00e9]*?\005cb[^\005cW]\005cD|A\03c31[.a])??|(?:\005cn.*?\00c9)*?(?<!\005c3?\00e9.-)b{2}\005c3))		1\00c9_1\03c2_A	0	-
+x	b{0,2}	s		0	0,0
+x	[\00e9a-z\005cW](\005cb)	i	\00e9	0	-
+x	b+?(?!.(\00c9\005cw(1\005cs))*(?:(?!\005c2\005cd\005c1)(a?\005c1+?))?)	u	1\00c91-\00c9	0	-
+s	(((?<!\005c1*?\03c3)|(?!.))(?!\005cs(?<=[-\d83d\de00\00e9]\005c1)(?:\005cb)))\03c3\d83d\de00?	m	A\d83d\de00	-1	A\d83d\de00
+x	(?:a.b){2}\005cW\005cw??	iu		0	-
+x	[^1]*|(?=[^\005cda-z])	s	-b\000aab\03c311	0	0,6
+x	(\03c3)+^|(?:A*?\00e9+?(?:\005c1[\005cs\d83d\de00]+))\005cb(?:-)	iu	\000a_\000ab\03c2	0	-
+x	\005cs|(?<=.((?:[\005cs]+?\00c9.*?|\00e9{1,3}?A$\005cn)\005c1)$\005c1|[a-z]b)(?:(?:\005cs(-.\005c1\d83d\de00*?){0,2}){1,}[.\005cw](?=\005cw(?<=\005c2{0,2})\005cD\005cd)|\005c11)\005c1\005cW??		\d83d\de00\000a	0	2,3;-1,-1;-1,-1
+r	aa{0,2} A*	g	Ba	$2$1	Ba
+x	(?:\005cb((a\d83d\de00+)+)\005cB|(?=a{0,2}\03c3|b\005c1?(?<![^a-zaa].)a)[^a-z\005cn\005cd]\00c9\005cW?)|\005c2(?:\005cs+? +?b){2}[\005cW]	i		0	-
+x	\005cW{2}(?![^\005cw]??(?:(?<=a)[11a-z]\03c3(-{2}\005cb\005cb\005cd)|(ba\00c9)(\005cw[^.]))*?)(?=(\d83d\de00*?(?!.\005cn[^\005cW-]))|\03c3^)	m	a	0	-
+x	(?=a)[\005cW].	iu	\03c2_\03c2b	0	-
+x	b(.b+?.*((?=\005cb\005cw.??)\005c1(\005c1\005cD{2})|(.a*?.\005c1{0,2})(?:[.\005cn\005cw]*|\005cs.*.\005cB)\005c2)??)_+(?<=(?=(-[^1a.]_{0,2}\005cD|..*\d83d\de00){2}(?<![^\005cw]*\d83d\de00..{2}) |-(?<![^\005cw1]a{1,}\03c3+?)(\03c3\005cs-+\005cs).))	u	_A-BAba	0	-
+s	-	i	1B	-1	1B
+x	\005cBA. {1,}		\03c31a--a -	0	-
+x	_\00c9$|(?!.(?<!_{1,3}?\005cs(?<=\00c9.1$)\005cD)_|a(\005cB\005cb(?<=1\005c1[0-9\005cn])\005cS+?|(?:..\005cB)?-+?\005c1(_{2}\d83d\de00\005cd){2}){1,3}?\005cd*)(?:\005cW\005cW)\d83d\de00		\d83d\de00a\00e9_	0	-
+x	((^){2}\005c2(?=(?!.*?\d83d\de00\005cw\03c3*|.a)\005cS|\005cn[-\005cn]+?)(?=b*..|(?:\d83d\de00??)+\00c9))\005cD	ms	_A_b1 Bb	0	0,1;0,0;0,0
+x	\005cDa[\d83d\de00b ](?=a+(.(?!.\005cs??^)){0,2})	iu	b \00c9\d83d\de00-	0	-
+r	 .|\00e9A (?:((?<=\005cD*)\005c1([^\d83d\de00]b^a)(?:\005c2*\005cs*?[ 0-9\005cW]| \005cS)){1,3}?(?:\005cD\005c1[\00e9\005cn]){1,3}?(?:..)a)	ug	_\000a1	$2$1	_\000a1
+x	ba		\03c2\03c2\d83d\de00-	0	-
+x	\00c9(?:(?:([^\005cW][b\d83d\de00].){1,})*(b-(?:-{1,3}?.\03c3\00e9))\005c1_).{2}.|(\005cb..+?(?=(?:\005c1\005c2\005c1)??(?=a{2}\005cd_[\005cs])\00c9\005cn|\005cs[^0-9\005cs\03c3](?:\005cw[ ]*?\005cW{2}.|.+?)*.))(?<=\005cB(?:[^A\00e9]\005c3(?:\03c3.+?\005c1[^b\03c3\005cW])([^\005cn\03c3-]{0,2}[^\d83d\de00]?\005cS[^1.1])*)??(?=$A$)|[0-9\005cs]{0,2}.)a(?:(?:.(^1)(?:a.*)*(?:[^0-91])|(?<!\005cS+?[.1]\005cs\005cw|\03c3-_?))([\005cs\005cdA]\005cD)|.*)		_ \00e9\000a\d83d\de00	0	-
+x	.*aa	m	ab\03c2aa\000a\00e9	0	0,5
+x	[.\d83d\de001].	iu	\03c2-\000aa\000a	0	-
+s	a	u	b_\03c3\000aa	-1	b_\03c3\000a\0000,
+x	A??(.?)*\005c1(\005cs{0,2})	u		0	0,0;-1,-1;0,0
+x	a(?![\005cw\005cwa-z](.(\005c1[^\005cW\005cn\005cw]\005c1+))(?:\005cb-(?:\03c3*?)??\005c2){2})		\000a\00e91bb\00c9a\03c3	0	6,7;-1,-1;-1,-1
+x	a(?<!(?:a*?\d83d\de00(?<!-??).)*\005cW+?\00c9{0,2}1).{1,}	s	-\03c3\00e9	0	-
+x	[^0-9]b	s		0	-
+r	[\005cw.1]\005cb(\005c1(b*(?!\005c2)(b {2}|$\005c2+?))+(?=a{1,}(?<=.+))(?:$)+?)+?(^\00c9*?\005c4|(?<=.*?(?! \d83d\de00|\005c2\005cB$))){1,}	g	b	$1	b
+e	(([-- ]+?)\005c1(?<!\005cD{1,}))(?!(?:\005c1(.{1,}[^b\00e9][\005cW\005cd\03c3]-{1,3}?)(\005c4[A0-90-9]){1,3}?)\005cw)(((?:[0-9]\005cwa{0,2}[^ ]){1,}(?<=\005c2?\00c9{0,2}\005c3b)|(?!\005cs-\005c2{0,2}.)\005cB)(\03c3[^\d83d\de00b](?:\005c3+b*?A{1,}|A\00c9??^\005c6?)??(?:\005cS)).{0,2}[^\00e90-9A])|a	iu			bad
+x	(?<=(?:(?=\005cb\005cwa*)1*|A(?:[^\d83d\de00.a-z])+\00e9[^1\005cw]{0,2}){2}.+\d83d\de00)(.\005c1(\005cs\d83d\de00(a*?\005c2$)+?(?:a\005c2*[^.]?b|b)|(\005c4[^ ][^1]*?))?.){1,3}?\005cn(.[^\005cda-zb]b|\03c3(?:(?!.b\005cd-)){2}\005c2{1,3}?(?=(?:_{2}[^1\005cd]\d83d\de00*?.)))+?	u		0	-
+x	(?!(?=[.])1)_??|-	s	b	0	0,0
+x	(?!(?<=\005cs)\005cd{1,3}?(?=\005cS(?:[^\005cwA ]b\00e9|\005cB\005cS?\005cS{0,2}\005cs{1,3}?)))[^-\005csb](((?![^A\005cs\005cs]??\00c9_)\005c1(\005c1-[\03c3-]??|. \005cW-)[\00e9]{2}){1,}[\d83d\de00-]|((?<=[^A\005cs\005cW]a)\005cB.|(?<=.a+?\00c9*b|\005c4\d83d\de00{1,3}?\005c4+?)\005cn*?[b\005cs-])??b){2}	i	\000a\03c3bA	0	-
+s	[\d83d\de00]	i	\03c3\03c3a\d83d\de00\000a\00c9	-1	\03c3\03c3a\0000,\0000,\000a\00c9
+x	.*?(\005c1){1,}((?:\005c2(?=_[^\00e9-]{2}.*)|(?:a)*?A*(?!\005c2b\005cs\005cn))\005cW\005cd(?:(\d83d\de00.\005cb\005cd)??(.*?)))+		\000a1	0	0,2;0,0;0,2;-1,-1;2,2
+x	[^\d83d\de000-9]|A(?:1a*(?<=-{2}|\005cw??a))(?<!(?:(?!\00c9)1(?=\d83d\de00[\03c3\d83d\de000-9])[ b\03c3]){1,3}?[^\005cn]{2}a* ).		\d83d\de00_b	0	2,3
+x	(\005cnb*?\005cD*|(?=\005c1{0,2}1??(?![0-9]$-+[A\005cn]{0,2}))(?<![^\d83d\de00])\005cs{1,}(\005cS?(_ \00e9)))((([A\03c3\d83d\de00]|\005cD{0,2})(?:b)\005c4+)|.+?(?<!(?:1[^-1b]|\005c6[\005cW-a]\005cD)\00c9\005cSa| )((.[\03c3\005cd]..)+(A)([\d83d\de00.]*))).		\03c3A\00c9A\000aA\000a\00c9	0	-
+x	.?[^\03c3](a(?<!([^\03c3b]??\005cW\005cn\005c2)a\005cd+)|\005c1\00e9(?<=(?<=[\d83d\de000-9 ]{1,}\005c2)))\005cB|\005cs	iu	b\00e9	0	-
+r	.??\005cb	g	\00e9	[$&]	\00e9
+x	a.a(?<=((\005cw{1,3}?\005c2). )\005c1+?(?<=\005c1\005cs{1,}(?:^\005cn{1,}){0,2}(?:\005cw{1,3}?\005cb\00c9\005cW+)))	s	aa\000aBba\03c3	0	-
+x	[ a1]*(?<=a+?|.)\005cS\005cD+		b\03c3\03c2a\03c3	0	1,5
+x	a{1,3}?(?!\00c9(?:(?:[^ a-z].[A ])\005cb(_a.{1,3}?|\005cS[^\005cd]+?)(?:\005c1\005cn{0,2}\005cw+?))\00c9{1,3}?|\03c3\00c9(?<=(.)\005cB\005cn|(?<=\005cb\005cn+)([^\005cw])\005c3(?<=$[\005cW-]\005c2\005c3+))(?:b??bA){2})(?<=\005c2a)	ms	\00e9	0	-
+x	([\005cw\005cd0-9]{0,2})+?(?!(?![\005cn.]+?(?!\00e9.$^)|[^1]{0,2}(\005c1{1,3}?\005cs)b))\005c1*?[\d83d\de00A]{0,2}		b\00c9\03c3a	0	-
+s	(?!(^(a)??\005c2)\005c1??|\005c2?-{2}(?<=(A\005c2|1$b{2}\005cB)??\03c3{1,3}?-{1,}\005c3??)(?:\00e9[\00e9a-zb]))(?:\005c21??(?=.\005c1{1,3}?\005cB[^A]|\005cB)[^11])	ms	 Ba\000a\000a\d83d\de00a	-1	 \0000,\0000u\0000,\0000u\0000,\0000u\0000,\0000,\0000u\0000,\0000u\0000,\0000u\0000,\0000,\0000u\0000,\0000u\0000,\0000u\0000,\000a\d83d\0000,\0000u\0000,\0000u\0000,\0000u\0000,a
+x	[\03c3a-z]|\00e9(?<=(?!(?=.)(?:\00c9.??.)(?<!a[a-z\005cdb]).))((?:\005c1(A*[^.]|._{0,2}\005c1)+\005c1\00e9|\d83d\de00{0,2}\005cb(?<=b)\005cB)^|((\00e9)(?<!-)(?<=\00e9))+(?=(?:\005c3_{1,3}?1)+|(\005c5{1,}\005cW+?\005c3?))a)\005c1		-\d83d\de00\d83d\de00aa1\03c3	0	5,6;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1
+x	(?:\005cS)	u	_1\03c3	0	0,1
+x	a|((?:^){0,2}[^a0-9 ](?=(\d83d\de00{0,2}\005cs)\00c9(\03c3){0,2})(?<=\005c21*(?<!b+?\005c2\005cb\005cs??)\005c3)|(?<!\005cB[a\005csa-z](?:_{1,})(?=\005cD*))\005cd?_[^0-9 ])+\00e9.{1,3}?		abA\03c2\03c3 ab	0	0,1;-1,-1;-1,-1;-1,-1
+x	(?!(?:1)a\03c3)(?=.+?a{1,})A-	s	a\00e9a\000a	0	-
+r	[\d83d\de00\005cs\005cn]b(?:( \005cb)((.\03c31{1,3}?\00c9)(?!\005cs{1,3}?\005cn*b\005c1)[\d83d\de00b]|_{2}[^a\03c3]\005c3)|(\005cS(?=.+1)))(?:\005cd+?[^\005cs\005cn])	ig	--	-	--
+x	\005cn	iu	b \00c9\03c3\d83d\de00B	0	-
+x	(?:(?:a)(?:(?<=_a|A+?\005cS1))(?:aa([a.\005cn]^){2}|(?<=[^a][^\005cd\005cW\005cn]?a.)$A+(.{0,2}\005cS))(?<=(_?.[\005cw1]\005cD?)(-?))|.+?((.??\00c9{1,3}?)$))\005cS	s	1b-	0	-
+x	\005cb\005cn+			0	-
+x	\d83d\de00{2}(?:$(?=(?<!a{0,2})[\005cW]a{2})\005cD^)\005cB	s	-bbA\d83d\de00\03c2\00e9	0	-
+s	a(?=(?<=a+?\005cd(?!a\00c9[^.A]-{2})a)a(?<!([^\005cw-]{1,})(?!.\005cw\005cn??))(1{1,}\005cd))		\000a-\03c3A-bBb	-1	\000a-\03c3A-bBb
+x	A		-	0	-
+x	[^\d83d\de00b]{1,}(?<=-a)	ms	- Bb1\00c91b	0	-
+x	1*?		\03c2aa\03c3Ba	0	0,0
+x	 |\005cd		\03c3aBaba	0	-
+r	-	msg	\03c2 -a\03c3--	$2$1	\03c2 $2$1a\03c3$2$1$2$1
+x	((\d83d\de00(?![^-1].\00e9)\005c2)\005cb[0-9\005cs]??|(\005cW{2}A|[^..\005cn]??)1[^\005cw ])$\005c3	s		0	-
+x	\005cd\005cs(?:\005cb((\00c9\005c2|\005cb\005cb_{2}[^\005cw])\00c9*?.?).[^0-9])	m	\03c2\d83d\de00Ba	0	-
+x	 	i	-a	0	-
+x	\005cd		\00c9 1\000a\d83d\de00B\03c3_	0	2,3
+s	[ \005csA]{0,2}\005cS	u		-1	
+x	[\03c3](.(?!\005cD)\005c1{0,2}(a*?|[^\00e9].(.A)b){0,2})	iu	\d83d\de00\00e9	0	-
+x	(?<!(?=(\005cW+?A)*-)(?![\03c3.\00e9])1+[^\00e9]+)	m	-b	0	0,0;-1,-1
+x	\005cd??[\005cdAa]	iu	_bb_\d83d\de00	0	-
+x	((?<!.+?\d83d\de00(\005c1{2}))(\00c91??(?![\005cw ]\005cB)))\005cn(1??$\03c3).	ms	\03c2\d83d\de00b\03c3\00c9 \00e9	0	-
+e	(^[^Ab0-9]?)*(?:(?<=([bb] \005c1??)|a(?:$\005c21\03c3)a)\00e9)|..(?=.{1,}(?:\d83d\de00{0,2})*)	ug			bad
+e	Ab{1,}\005cD|((?<!( {1,3}?\005cW)(?<!.{2}\005cd *\005cB)([^1-]*..|b\00e9\005cn.)|\005c1{2}(\00c9*-|\005c2)(?!\005cs[^\005cs\03c3\005cs]\00c9)\005cD+?)((?:\005cs+\005cw\005c4)+(?<=b*?\005c2A)\005c1{2}[^ab0-9]+|\005cD(\005cs[.]\005c3{1,}[\005cs- ]))(?<!\005cW|[^\005cs]).?)?b?a??(?:(1(?=[\005cw]|^\00c9{1,})(?<!\005cD.{1,3}?\00c9+?)(?:\d83d\de00| +)+)(?<!(?<=aa)([^-1\005cW].\005c6.+|\00c9\005cB\005cS? {0,2})(\00e9a)[^\005cn.]|.*\005cB)b{1,3}?(\005cd{1,3}?(?!\005cS*)(?=\005c9{0,2}.)|(?<!\005c3\03c3.+?\005cW)\005c8))*?	u			bad
+x	\005cB|(\005c1(?!\03c3\005cb(?<=\005cs??\005c1) ?)(?!(?<=\00c9+[^\005cw]+?.)(^)(?!\005csa.)|$)[\03c3\005cwa])*\005cb	u	a aA\03c3--	0	0,1;0,1;-1,-1
+x	(?<=(\005cs\005c1\005c1*?[^.]*)?\005cS)\00e9?|aa		11\03c2	0	1,1;-1,-1
+x	(?=.($.\005cs*\005cb).-|((?<!._+)(.|^[^0-9\005cd]\005cW*?a)|(?=\00e9\005cn)\00e9+?)[^\005cw ]((.\d83d\de00{0,2}$$)\00c9|.){1,3}?((A\005cS|\00c9)(.|1{2}\005c5[a10-9]{2}){1,}.)*?)\005cW[A0-9\00e9]*|\00c9	i	 --b__\000ab	0	0,1;-1,-1;0,1;0,1;2,3;-1,-1;-1,-1;-1,-1;-1,-1
+s	(?<!^\00c9+(b??\005c1\005c1.)[^.]).(?:[.\d83d\de00\d83d\de00](?!(?:\00e9\005cn\d83d\de00*?\005cd|\005c1*[^ a-z]){2}\005c1+?(?=\00c9a\005cd))\005cW{2}\005cB)?(b)?		AA	-1	\0000,\0000u\0000,\0000u\0000,\0000,\0000u\0000,\0000u\0000,
+x	^((?=(\005c1|\005c1[^A]{2}-\d83d\de00{0,2})\03c3{2}(\005cS)|\005c1{0,2}.(?=\005cd+.1| \005c1\00c9.)\005c3)(a))*|((\005c2|.+?b){0,2}\005c5(\005cD[\00e9]( [^b])+)\005c4??)(((?:.\005c9){1,3}?_A*))??\005c9\005cB	ms	  \000a	0	0,0;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1
+x	(?:(?<=(?:^\005cn.[\005csb]+).*)|[\005cn][^\005cWa-z\d83d\de00]_{1,}\03c3)*.\005cS*?	ms	-\03c2\03c3-\000a_ 	0	0,1
+x	\005cb\d83d\de00{2}	iu		0	-
+x	(?!\005cD[-.]{0,2}[.])	m	aA\000aA\d83d\de00_b	0	0,0
+r	((?!\005c1{0,2}\005c1)|1+)(?![\03c3.]\005cb|\005cw((\00c9+.-{1,3}?)([a-zb]{1,}))+)[a-z\005csA]	ig	\000a\00c9	[$&]	\000a\00c9
+x	(\005cb|(?=.[1][\03c3\005cW]^)b?(?![-](b| [^-\03c3b])b(?<=\005cs.{1,3}?|[^a]\005cW)|(?<!_)(?=[^\d83d\de00\005cs\005cn])[^a\005cd.])(?:.1{0,2}(\005cd\005c2{0,2}_)*?(?:\005cn\005c3\00c9)+| \005cn(?=\005cDbA\005cS)))+?	u	aAa	0	0,0;0,0;-1,-1;-1,-1
+x	\005cB((?!(?<=\d83d\de00{2}\005c1*?\005c1*?).[^bA\005cw])(?=\005cB(?<=_\005c1\005c1\03c3)-??)-|((?:\00c9*)))|\00c9	iu	\d83d\de00	0	0,0;0,0;0,0
+x	\005cb-+?(\00e9{0,2}(?!a^|(\00e9\005cw*^\005cB|\005c2)?)(b[^\00e9\03c3]??\00c9+?([\005cd\005cn].\03c3{1,3}?)?){2})	m	B\03c2\d83d\de00Bb\000a11	0	-
+x	(?:[\005cd](?:1))-*?(?<!(b(?<!.{1,3}?[^b\03c3]{1,3}?\005cs|\005cDb+?1{1,}\005cn)b|([^.])\005c1\005c2)??|((?<![^\03c3\03c3]{0,2}-[b]??\d83d\de00??|\005c1{1,}.-)\005c3^){1,}.)a|[^1]	u		0	-
+s	\00c9(^(\005cB_+\005cw{1,3}?(\005cS\005c1.|\d83d\de00)*?){1,}(?:a{1,}(?=b*)\005cD{0,2}\00c9+)+\005cb)1	s	\00c9a\03c3b\d83d\de00\03c2b	-1	\00c9a\03c3b\d83d\de00\03c2b
+x	(?:((?:.?|A)+?(?<![^a-z]*?\005cb\005c1)[^0-9]{1,3}?|_))		\00e9\00e9\00c91	0	0,2;0,2
+x	.+a([-]??)	s	\d83d\de00\000a	0	-
+x	(?:a(?:\03c3+?)(1?([^\03c3\03c3b] 1{1,}A){0,2}.+))[\005cn]{2}\005c1.	ms	\00e91_	0	-
+x	\005cD		\000ab	0	0,1
+r	(?!b*|\005cD(?=\03c3+?|(?:\03c3a[^\005cs]|.\005cB)(?<!\d83d\de00*)[\03c3.b])(?<!(?<!\005cda)\005cD*(?!.)\005cn))(?:_*?[^0-9b](..+(\005c1|[^0-9\005cs\d83d\de00][a-z\005cw\00e9]))((\005c3)(\005cB\005cn*?)([111]??\d83d\de00\005c6\03c3*?)))$\03c3	mg	\03c3\03c2B\00e9\03c3\00c9\000a\03c3	-	\03c3\03c2B\00e9\03c3\00c9\000a\03c3
+x	(_\005cw(?<=(?<!$\005cw)|\005c1\005c1{2}b{2}))[a-z.\005cd]		\00e9\00c9\03c3ba 	0	-
+x	(A(?=(?:aa[^.]+?a)?\005cd*|-)\00e9\005c1)1((?<!$[^-.])(?:\005cd.(.??[\005cs.\005cW]{0,2}\00c9{0,2}\005cw))+([.][^a\005cwA]{2}){1,})+?(?<=(?=.(?![- \005cw]*?)\d83d\de00{2}b)A+)		-bb	0	-
+x	((?!(\00e9+\d83d\de00\005cW??\005c2)a??-\00c9{1,})(?:b?(\005c3*?\005cw\005cB))(A*|(?<!\d83d\de00[a-z \005cd]a\005c1))(?:(?:.{1,}\005cw\d83d\de00b).??b+?)|((?: Aa?b|b){0,2})(?<=a(b.\005c2+\00c9)b|(\005cS{2}.\d83d\de00|\005c1\00e9{0,2}[a]\005c1)(?!b*|1\005cS+\005cw)(a)+)){1,}|.	s	\00c9 \03c2- 1\03c3B	0	0,1;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1
+x	([^\005cs-\d83d\de00](?<!_ [\005cw\005cn]{0,2}\005c1))[\d83d\de00]{2}	ms	-\03c3\d83d\de00a\000aB-\000a	0	1,4;1,2
+s	(?<![^-]*)	ms		-1	
+x	([^\005cnA\00e9]\d83d\de00|(\005cd(?<=a.|-*?.)\005cW+))		B	0	-
+x	[^0-9](?=[a-z]{0,2}(?=(aA?)*)(\d83d\de00*_??(?![1]b+?a_)\005cD+?)+?)|a[aa-z]\00e9?	s	\00c9AbB	0	-
+x	.*?a?		 \00e9\00c9	0	0,0
+x	(?<=\005cn?\005cd{1,}A)\d83d\de00?((\005cb)\005cs(?:[\005cW]+.)?)\d83d\de00|\00c9.*?(((\005cn\005c5?_\005cW)??^b{1,}(?![^.\03c3A]))?\005cD(($_*?.*? |\005cW\005c6+\005cn\d83d\de00)\005cb)(1.A([1]??.+?.|\005c9Aa))|(A\d83d\de00.+(?=\005cS\005cBa$)|.*?(?=\005c7.))(?<!.\005cD+?\005cw{1,3}?)(?:\00e9(b\005cn\005cb.){1,}\005cb[.\005cs]))	iu	 -1\000aA\000a	0	-
+r	[^\005cs ]	iug	\00e9\03c3\000abA	$2$1	$2$1$2$1\000a$2$1$2$1
+x	(?:\005cd1*|\005cn( *?(?<!\00e9*1\00c9)\005cn|(?<=\03c3-+a?\005cS)$\005c1a)*(\00e9)??((?:-|[\03c3]\005c1{2}\005c2)(?=\005cB\00e9_)\005c1{1,}))\005cs+	s	\03c2\000a\03c2\00e9b-	0	-
+x	.\005cd.{1,3}?			0	-
+x	(?=\005cw?.)[^\005cn](((?:\005c2\005c1[^1a\005cn]){1,}(?:\00e9a|1))|[^a-z]+$^)	u		0	-
+e	(?<!\00e9{1,3}?(?:(.?\005c1)(\005cn*? +\005c1\005c1*)*(?![\d83d\de00-\005cn]{1,}\005cba)\00c9)^[^.-\005cd]{0,2})	u			bad
+s	[\005cd]a{1,}| (?:[^\d83d\de00\005cW\005cW](A(.??\005c1??\005cW?[^\03c3b\005cw]??).{0,2}).){0,2}[-\005cW]+?[\005cs\005cwb]		Bb	-1	Bb
+x	[^a-z.]b{1,}	ms	\d83d\de00\00e9	0	-
+x	b[^\d83d\de00.](\005cB){2}	iu	 	0	-
+x	[^\005cs\005cn\005cs]{0,2}(?:.(.+)){0,2}		\d83d\de001\03c3\000a-\00c9\000a	0	0,4;3,4
+x	((?=[^\005cd]|\00e9\005c1\005c1)\005cs(?<!(?:A+\005cw)[\005cW\03c3\005cn](?=-{2}_{2}\005c1\03c3)(.a_\00c9|\005c1)+)).{1,3}?-+([^\03c3]{1,}a|a+?-.)+	ms	\000a\000aA \00c9 A_	0	-
+e	(?<=(\005c1(?<!\00c9)a{2})(([ ]{1,}[\005csa]b{1,3}?))A{1,}\005cW)_??((_*(?<!\005cW+\005c2)\d83d\de00*)(?=.\005c31?|(?:\005cs^\d83d\de00+|[\005cd1\d83d\de00]\005cb)a\00c9.{1,3}?)|(?<=(.|\005c5{2}a[b\005cd]{0,2})??|\005cs[^0-9])_b)((?<=-\005cB))+?	ug			bad
+x	(?<=[^1 \03c3]_)(?=(?=[^\00e9b\00e9]{1,}|1??)(?<!(?!a_|-\03c3)|\005cD?1{0,2}\005cB(\005c1\d83d\de00\d83d\de00|\005cb))\005c1{0,2}(?:(\005cS{1,3}?A*[^\03c3\00e9 ]\005cn))+)\005cS{2}	u	a_ _b_	0	-
+x	[^.]a	u		0	-
+x	\005cD\005cS		B1\00c9\d83d\de00\000a	0	0,2
+x	(?:[.])?	ms	B\03c2_1\d83d\de00\00e9A	0	0,0
+s	(?<=a\d83d\de00[\005cd])a|.		\d83d\de00-_aa  	-1	\0000,\0000,\0000,\0000,\0000,\0000,\0000,\0000,
+x	a[^a-z0-9][\005cd\03c3\005cn]	s	\03c211\03c2	0	-
+x	\03c3\005cb	i	B -_aA1-	0	-
+x	\005cB|b		ab\00c9\03c3 ba	0	1,1
+x	(?:((\d83d\de00|b) ? )?\005cW ){0,2}$		\000aA_	0	3,3;-1,-1;-1,-1
+r	[^ ]+^	iug	b\d83d\de00A	-	b\d83d\de00A
+x	\005cd??		\00c9b__B\03c2B	0	0,0
+x	(a{0,2}((?<=\005cn\005c1)(?:_{2})(\005cW*?a+?[A\005cn])+?)(?:(b+\005cD|A *)(?:\03c3?^[^\03c3\005cw]{2}b)|(?<=b))\005c2)?\005cs	iu	\03c2_aabaB	0	-
+x	ab(?=(\00c9(?=.)(\005cn\00c91 )){1,}\03c3)-	ms	\00e9b	0	-
+x	 +._1	iu	a\000a	0	-
+s	[\03c30-9-](?=(?:b(1\005cD\005cD{1,}\005cD)[^  ].|^\005cW{1,}$.).{1,3}?\005c1)(?<!\005cd*[ba-z]??((\005cb\005c2\00c9?[^\00e9a]*?|\005c1+?\005c3A{1,3}?\005c1)[^\03c3b\00e9]([\005csA]))??([^\005cd]{1,3}?(?:\005cw|\005c2.\00c91)(?!\005cw\005cB\00c9{1,} )))	s	-aa\03c3\000a\03c3	-1	-aa\03c3\000a\03c3
+e	\d83d\de00(?=[^\005cs])[\03c3-b]{2}(?:\03c3)|[^ b]a(?!\005cDa)[^b\005cd]{1,}	iu			bad
+x	 .	m	\03c2	0	-
+x	.{0,2}[0-9]	m	\03c3_\00c9b\000a	0	-
+x	a\005cd+?	m	\d83d\de00	0	-
+r	(?!(?!a{2}))	g	\00e9aBb1\00e9b\00e9	[$&]	\00e9aBb1\00e9b\00e9
+x	(?<!\005cn-.)	ms	ba\00c9a	0	0,0
+x	[bb]*?|\03c3.{1,}	u	\03c2\00c9bb\00c9\03c2-	0	0,0
+x	\005cB^.(_(?<!\005cd(1)*\005c2*?(?![.]{1,} \005cw.|.[^a-z\005cd1]+?))(?:.*?.*)?)	i	\000aa\000ab-\000aA	0	-
+x	..|(?:[A\005cw])+(a*?[\03c3-]*\005c1(?<=(?:\005c1{1,}))){2}a	u	a-A	0	0,2;-1,-1
+s	\005cd|(?:a)[\005cs]			-1	
+x	(?<!.+?)	s	A\00c9\000a ab	0	0,0
+x	[\00e90-9]+?(?<!a)|\005cb((?<!\005cD(?<!1)\005c1.)[ \00e9a]{1,}\03c3).	ms	b\03c2a\000a_ \03c3\03c3	0	-
+x	(?:a.(?!a.(.+\005cW..|.{1,3}?\00e9\005c1)\005c1)b|[\00e9\005cs]\005cs(?![^-]{1,}\03c3{1,}))\03c3[\005cn1a-z]		\000a\00c9b\00c9\03c21	0	-
+x	a_|(?<!.\005cBa(?:b)+)(?!(?:(^)*?))([^ ])	ms	11a\00e9\00c9\d83d\de00\03c2	0	-
+r	(?=[\005cd\005cs]\03c3b?((\005c2\03c3\03c3+\005c2)^(?:\005c1\00e9.)|(\005cs?[-]\00c9?a)*){1,})| -??(?<!(?<!\005cd{1,}_+?[^0-9 \005cn]{2}\005cb)\00c9*|(\005cd(?:.*\005cW{0,2})\d83d\de00*?(?:[^a-z]1{2}\d83d\de00[\005cW\005cw]|-?[\005cW\d83d\de00]{1,}\005cSA*?){1,3}?|(?<=\03c3)(\005c2) ){2}(b[^\03c3](?:bb+b{1,})+)*?(?=(?!\00e9\03c3\d83d\de00$|[a-z\005cs]\005cd\00c9{1,3}?[^\00e90-9]*)[^A](?:\005cd.{2}^\03c3)(?<![0-9\d83d\de00-]{1,3}?a*\005cs))[^\005cs\00e9 ])	g	Bb\d83d\de00 ab\03c3\d83d\de00	[$&]	Bb\d83d\de00 ab\03c3\d83d\de00
+x	(.\d83d\de00\00c9+)[^0-9]?\005cd[^\005cn]	iu	\00c9ba\03c3a	0	-
+x	.??(?:b.a(?!b)|(?:.(?<!^)|a(\00c9|[\d83d\de00A]*?)(?:.)){2}(?<=[\00e9\03c3]{1,}\005cb)\00e9)*?[A1\d83d\de00]{2}	i	Aa	0	0,2;-1,-1
+x	(?=\00c9??(?<=(?<=\03c3[-\005cd][\00e9\005cs\005cW]*?)aa?\005cw{2})(?!(?:.\005cb.b|\005cDa{2})a))\005cW{0,2}	ms	a\000aaAb\d83d\de00	0	-
+x	[11](?:[^\d83d\de00\005csb]|(?<=b))	s		0	-
+s	(?!(?<!\005cW??(\005cW+?\005cS\005cD*){1,3}?(?!.a\005cD|\03c3\005cB\005cB)|[^\00e9A\00e9]($-\005c1){1,3}?(?!b)(?<![\005cW.]))((?:\005cB\03c3*?[\03c3][^\005cn\005cW]).*?a(\00c9^\005c2))|._[^\005cw])\005c3|(?!b+?-(.|\005cB\005c4*) +?|(?:.*^([^b\005cW1]??.*?1?\005cn+)\005cn)-)	ms		-1	\0000none
+x	$(?!a(?<!(?<=.?a_+?)))[^aa-z]*?		a	0	1,1
+x	.*^[.\005cn]		\03c2 a-aA	0	-
+x	(?:\00c9??)$(?:a(\005c1(?<!b*)(\005c2[\03c3a]{1,3}?_){1,}(?!_))\00c9(?:(?:\03c3[a\005cWa].?\005c2)A\005cD+a))(?=\005cS([^a-z\005cn]A.(?:$\03c3\005cw{1,}a*?| a[^ a-z])|(b1\005cd??|. b*\03c3){1,}(?:[^\005cw\005cd\005cd]?\005cs\d83d\de00\00c9))((?:\005c1*\005cs{1,}$1?|\00c9. )??(a?\005cn?[^\005cw\00e9\00e9][^1\03c3\d83d\de00])*?([^1]1\005c1)??|(?=.)\005cD(?:^\005cW+\005c5|\005cS_$)_{1,}))	i	\00c9\03c2a\03c31--\00e9	0	-
+x	.{1,3}?\005cw.??	i	Aa_ 	0	0,2
+r	a+a(1(?<= {1,}|(?=\005c1)[^\005cw\005cW]))\00c9*	ug	abB\00e9	$1	abB\00e9
+x	a*?\00e9*(?<=a)	iu	b 	0	-
+x	(?:[a]+\03c3*?)((?!.\005cd(?<=\d83d\de001\005c1??A{2})( \00e9){1,3}?|[\00e9\005cd]*?(?<!\005c2\005c1*\d83d\de00)\005cW*?(?=\005c1$.?a+?|1{0,2}b))((.\005c1{2}.|\005cd{2}a\03c3*?){2})|([ 0-9]*?(\d83d\de00+?\005c3?\005c2)?|.(?:.\005cw)a) \005c1)\005c1	i	b\d83d\de00aBb	0	-
+x	(?<=((?:\005cb_).)|A.\03c3(?=\03c3\005c1.(\00e9*?)|\005cW[0-9A\d83d\de00](?=\005c2[\005cd\03c3A].{0,2}b*?)))[-0-9\005cw](?<!(?=$.{2}b??))		 - A\00e9a-b	0	-
+x	((?!.{1,3}?(\005cb){1,}(?=b.+?\d83d\de00{0,2})|b{0,2}))(?!(?=\005cd(\00c9??\005c1a?|\03c3.a?A)+|(?=^.))\005c2*)		- 	0	-
+s	(.??\005cs*?(.[^a\00e9\005cn]{1,}a??)\03c3{1,})|a(?!.)\00c9{0,2}	iu		-1	
+x	(1*?\d83d\de00|a\005cd+?)*(?<=.[^\005cnA]{1,}(\005cS{1,} \005cD)*?\005cB|.?((?<!\005c1|\005cd\005c1\005c2*a?)\005c1{0,2})*?)(?<!(\005cd?)*.??[^.]??(?<!(?!.{1,}b{2}.?\005cd)A+?|\03c3))\005cD{2}		\d83d\de00	0	-
+x	$(?<=\03c3)(?=.a\005cd|((?<= ??b)b*?b{1,3}?(?=\005cS^))\d83d\de00\005c1?)|(?<!.(ab\00c9\03c3*|(?<!\03c3)[^\005cW\005csb]\005cS{2}_))a		\00e9	0	-
+x	\005cn?_*?(((\005cD|^.\005c3)[^\005cW\005cn]a?(\005cn_)??)(?!(?=. *[^\d83d\de00-]\005cD))|(?:_+$)??(?:.))??	s	\d83d\de00\03c3aBBb-	0	0,0;-1,-1;-1,-1;-1,-1;-1,-1
+x	(?:\005cw{1,3}?a(?<=a{0,2}[\d83d\de00])b*)((1(?!b{2}\005c1{2}))+\00c9[a-z])[-\005cd]a		\00e9\00c9\03c3b	0	-
+r	[\03c3\005cd\005cs][^\005cda-z0-9]{2}\005cB-|\03c3A\005cW(?<!.?a)	g	\000a\03c3aaB	$2$1	\000a\03c3aaB
+x	\005cw(((.a\005cw)+?)).	ms		0	-
+x	[^a-z]		\03c2\d83d\de00 \00e9\00c9	0	0,1
+x	(((A|\00e9[^\d83d\de000-9]\005cd)*?\005cd??|(?!\005cW\005c1+?)(?:\005cw{2}[-\005cw])$\005c2){0,2}.)((?=\005cS)(([0-9b][^\005cn\005cs.]*?))[1\d83d\de001][\00e9.]|^(?<!(?:\005cD[^0-9\005cd]_?\005cb)(?:\005c2{0,2}\005cd{0,2}){1,}(?:[^A])+|(?: A\d83d\de00{1,3}?\005cs?)))(?:b)+		\03c2	0	-
+x	(?!(_(?:[0-9\005cn].\005c1|\d83d\de00.a){1,3}?(.\00e9.)).{0,2}|(?:a([^\03c3]{0,2}.*?\005cs[^\005cw\03c3\00e9])\005cDb{0,2})(?<!(a[ \03c3]).[\005cw\03c3]?\00c9{0,2}|\00e9{0,2})\005cs((\00c9\005cw{1,3}?\005c3)(?=[^b0-9\005cW]+)(?<![^\d83d\de001].\005cB[-\005cW\005cs]).+?){1,})(\005c6??(.[\005cna]{1,3}?^)|-_)[^\005cn]	u	_B\d83d\de00\03c3	0	-
+s	aaA		b	-1	b
+x	.[^\005cWa\d83d\de00](?=_)\005cS|.[\005cna]{2}\005cw	iu	bb	0	-
+x	a{1,3}?(?!(\005cn\d83d\de00.[^.\005cd]){1,}.+?)-a	ms	\000a\03c2 b\00c9B\00e9a	0	-
+x	(?:[a-z-]b(?=(\005cb[\d83d\de00\005cW\005cw]+\005cB|\005cd+\005c1){2})|\005cd)	iu	\000aa\00e91aa	0	3,4;-1,-1
+x	(.((\00e9[0-9]1?A{2}))(\005c3(?<=\00e9+?\005c2b{0,2}|\005cW[^\005cW-]{1,}\005cd\00e9)-))[\d83d\de00\005cw]	s	\d83d\de00\d83d\de00b	0	-
+r	(?=(\005cd(?:\005c1{2}\005cw+?[^\d83d\de00][^0-9]*?)a+)(?!a))	ug	a\00c9\03c3\03c3\00e9	[$&]	a\00c9\03c3\03c3\00e9
+x	[^\00e9]\d83d\de00A?	i	-	0	-
+x	a+(((?!.)(?:b\00c9*?\005cb.))(?:\005cD))(. (?:(?<=[^1]?[ ]1??)(\005cB\00c9?))(?<!a+))		\00c9\03c2A\d83d\de00\03c3\00e9	0	-
+x	(($)??([a0-9]\005c1{0,2}_)|(?!\005cd{0,2}(?<!1{2})(.?[^.\005cn]A{1,3}?|^\d83d\de00?1*))(?=[^\d83d\de00\005cdA].|[^ .].\005c2\005cd)).{2}	i	\00c91\d83d\de00\d83d\de00\03c3\000a	0	0,2;0,0;-1,-1;-1,-1;-1,-1
+x	(?=((?=\005c1\005cW[\005cs][^1]|.\005c1\005cW.).b??(?!\005cD?|\00e9?[\005cn\005cW].))*[1\00e9b])			0	-
+s	-??\d83d\de00\005cba		1	-1	1
+x	(?!\d83d\de00)|[ 1]?[1a]..	ms	\03c3b\00c9b\03c2\00e9\03c3	0	0,0
+x	\00c9\005cS*|a*?	m	b-\03c2a1	0	0,0
+x	(?!.+a|(?:\d83d\de00) )$a	s		0	-
+x	.\00c9b{1,}a??|(?<!(\005cS(\00e9+?[\005cd]\005cWb|.*?[^\005cw\005cd]?[\005cW].{0,2})??|\005cs[\d83d\de00]?\005cS??)?(?:\005cs(_?\005cD\005cs+?.*))*)		ba_	0	-
+r	\005cn	g	-\03c2\03c2\000a\00e9Bab	[$&]	-\03c2\03c2[\000a]\00e9Bab
+x	bb	s	-__1\03c2-	0	-
+x	-{1,}\005cS(?=\00e9(?:a[^a-z0-9\005cd]{2}a)|[^A])(\005cn{0,2}(A.*.{1,3}?\005c2))		\03c3aAB	0	-
+x	(?<![^\005cd].+?-[^\005cs])a(?<=(^(?:-).|\005cw(?<=a??)1){0,2}|a\005cs[\d83d\de00\005cw]A{1,})|((?=\005c2\005c2{1,3}?)\005cW$\00e9)*	iu	ab\00e9-\000a\00c9\00e9	0	0,1;-1,-1;-1,-1
+x	A(?!a(?=.{0,2}(?<! )).)bb??	u		0	-
+s	[^1]			-1	
+x	1?	iu	b	0	0,0
+x	.\005cW.+	iu	_\03c2\00e9A\d83d\de00_	0	0,7
+x	((?:(.A*1+?^)\005cW\005c1|\005c2(a\00e9{2}\005c2+?)^(?:\005cw$\005c1){0,2})|\d83d\de00b.{2})|[\00e9\00e9\005cn]	ms	_	0	-
+x	a1{2}(\005cw|\005cB\005cD(\005cd*?[^A\005cd ](?!\005cs??\03c3\005cW?))b)	u	\03c21\03c2b\000a	0	-
+r	(($(?=\005c1*[b])\00e9+-{0,2})(?=[1\03c3.][\005cw]([^\005cW].)$)[-]|((?:\005cW{1,3}?\d83d\de00\005cba)\005cs(?!$-*\005c4.)[\005cW\005cw]*).-)\005cS(?<!\005c4(?<=\005c4(?<=\005c3|\005cD.*\005cw??)\005c2(?=1))\005cB(?:(_a\d83d\de00??$|\00c9{2})|1 (?:\005c3{1,})){0,2})[a\005cW\00e9]	g		-	
+x	((.){1,}\005cB)\005c2??\03c3{0,2}	u	_bb\03c3-b	0	0,4;0,4;3,4
+x	(?<=(?!(?:b\005cb[-\005cW\03c3]*b)|a??.[^\03c3])a(?<=\005cd\00e9($ab)|a(\005cd\005c2\00e9[\005cw])*?\005cb\005c2))(?<=$(?<!( {2}Aa+^))|\00c9.{0,2})\005cB	m	\03c2	0	-
+x	(([a]{1,3}?)(?<!a\005cD)((_??\005c4[\005cw]|a[\005cWA]+?$){1,3}?$(\005c3[^\005cnb0-9][^ ]{2}){1,}(?<!\005c5.a*\00c9+?)){1,}\005cb){1,3}?\005cW.+?(?:\005cS((?:\005c6.\005c3\005cS{1,3}?){1,3}?\005c1*?\d83d\de00\005c6)|\005cd)?		\00e9\d83d\de00	0	-
+x	.??(?:[^\00e9\005cw-].*[1\005cs]+?(-\005cB(a+|.*?\005c2+?)\00e9{2}){1,})[-]	i	\03c2A	0	-
+s	(\005cW)|.		bbB1	-1	\0000,\0000u\0000,\0000,\0000u\0000,\0000,\0000u\0000,\0000,\0000u\0000,
+x	.\005cs	m	B	0	-
+x	(?=.(a){1,}.{1,3}?)		\03c2 a_a\03c3	0	1,1;2,3
+x	((?!aa{2}(?!\005cb\00e9[b-])[^0-9])|-)	s	a B	0	0,0;0,0
+x	(?:(?<!([\00e91]\005cw??.{1,})\005cd(?!.\005cw{1,}a)|\005cn(\005cd.??\005c2*?[1\00e9])+(?<=a))(?:.{1,}A(?:\005cwba{1,3}?$|.{1,}\005c1??\d83d\de00)|\005c2(?!\00c9+)-*?(?<=[^b]{2}_[^\005cd]))((?<=.\005cS?)|\03c3(A.+?\00c9 ){1,}[b-](.))+)|(\03c3{1,3}? 1)	ms	  A\03c3\03c2bb\03c2	0	-
+r	(?:(?:[^\005cs\005cn].?)1[\00e9\005cW]+(?<=[^a\00e9](^[^\d83d\de000-9])?( \005cS\005c1{1,})))(?=..)	g	b_\03c3\d83d\de00\03c2\000a b	[$&]	b_\03c3\d83d\de00\03c2\000a b
+x	(?=(?!\00e9|a(\005cs*?_){1,3}?.\005c1{2})$(?<=([0-9\005cd][^\005cW]{1,3}?)1*|(?!.{2})(\005cw+[^\005cn]\005cd?1)\005cb$)a)\00e9{0,2}b		\03c2b\00c9 a  _	0	-
+x	((?<=[^\d83d\de00]??(?:\005c1+?)+(?=[\005cWa-z]{1,}))|.-{1,3}?)_(?:[^..\005cw]??)+?b		b_\00e9aa\03c2aa	0	-
+x	A\005cn{2}(?!(?!a{2})\005cW)a	m	\03c3a1	0	-
+x	 | \005cB	u	_ba_\00e9\00c9	0	-
+s	\005cb(?:-((?:[^bb]{1,3}?\005cB_{1,}\005cB){1,}a){1,3}?(?=(?!\005c1)\00c9_\005cB)[\005cd\005cd])	m	_\03c3bab	-1	_\03c3bab
+x	a?	iu	1 AB\03c2b	0	0,0
+x	(?:[^.\03c3.])(?<!(?<!.)(?<!.(A |A){1,}.)(?<!(?:[\005cn\005cW\00e9]\005cn+|[^1A]+))(?!\005cDa{0,2}\005c1|.+?(?<=\00c9\005cs{2}\005c1{2})))		\00e9\00c9-	0	0,1;-1,-1
+x	( +(?<=(?<=\005cD{1,})([^0-9b]?\00e9[-\005cs\005cw]?)[^-\005cw\03c3](\d83d\de00[a\03c3-]\005cs1)|\005cd(?<!\d83d\de00\03c31^)[^.\d83d\de00\005cW]-+))*?	ms	\000a\000a\00c9\000aB\000a	0	0,0;-1,-1;-1,-1;-1,-1
+x	.+(?:\00c9{1,}(?<!a$)).|\00e9\005cw	iu	a\03c3\d83d\de00\d83d\de00 	0	-
+r	a\005cbb	g	\00c9\03c2_	$2$1	\00c9\03c2_
+x	$	ms	1	0	1,1
+x	b|a\00c9{2}(?<!\005cw(?<!(\005cD?a|[-0-9a]\005c1?\005c1)b{1,})\005c1)(\00e9?)?	s	b\d83d\de00	0	0,1;-1,-1;-1,-1
+x	 *?.(?= ??\005cD+?((?:\005c1{0,2}\005cB\005cB).??|(?:-\005cs)??))	ms	aB\00e9\00c9\d83d\de00\03c2	0	0,1;2,2
+x	^\d83d\de00((?<=(?:[\d83d\de00]??.+\005cS\005c1|[\005cn\00e9]\005c1\00c9?))a(.b(\005cW)))(?:\005cS?\005cD{2}\005cs(?!(\005cS)(?!1.[1][\005cw ])\005cd\005cb)){0,2}	u	\00e9bB\03c3\d83d\de00\00e9\00c9	0	-
+s	\005cW(?=[^b\005cd])\005cn\005cb	ms	b1\03c2\03c2A-a\03c2	-1	b1\03c2\03c2A-a\03c2
+x	b(?<=\005cB)(?:ab{2} *((?:\005c1*\005cs )??(?!1{1,}|[^0-9\03c3a-z]))|(?:\005c1([^A\005cd]\005c1{0,2}.\005cB| ) {1,3}?(?<=A{0,2}\005cB\d83d\de00$))\005cb(?:(?<=-+.)|(?<!\00c9)){0,2})	s	b	0	-
+x	(((a{0,2}.*)\005c3{1,}){1,3}?\00c9){1,}.[^\005cw\005cn\005cw]+.{1,}	s	_	0	-
+x	[^\005cdAa]\005cS{1,3}?		-	0	-
+x	A+?\005cb|\03c3[1]\00c9		Baa\00e9A b\00e9	0	4,5
+r	AA{2}|(?!((?:\005cB.{2}_){1,}|\03c3+b{2}\00c9)?)	ug	\00c9Ab\03c2	$1	\00c9Ab\03c2
+x	(\005c1 {1,}_ )..	m	\d83d\de00a\000a\00e9\03c2a	0	-
+x	\005cw((?:[^0-9\005cd]?)(.[\005cd](?:\005c2.{1,})(\005c3*?\005cb)))?\005cW		_\03c2	0	0,2;-1,-1;-1,-1;-1,-1
+e	(.{2}|(.a+|\005c1??\005c1(?!\005c2\005c2$\005cd{1,})(.\005c3)+?))(?=(?<!(?<=.\00e9* [^b-\005cn]))(\005cn{2}(A{1,}$\005cn\005cd))*\005c1+\005cb)\00e9|(?=(?<!\005cS(\005c3\00c9\03c3{2}[^\005cs1\005cs]{1,3}?){1,}\00c9|A).?[\005cd\005csa]{1,}|A(?<!\005c5)$)(?:(?:\d83d\de00{0,2}(?:\005cn{0,2}\005c6|\005cS[^.\d83d\de00a-z]\03c3\00c9)*|(\005c7\005c5.\005cn)?(?:\005cB)?(?<=\005cn|.).)(?<=.(?!$_*?\005cs??.|^1 \005c1)))(?<!(?:(?=\00c9{0,2}A1??\005cB))(?:\005cw(?<!.??[\005csb][\005cn]*)) (-(?=-??|b.[a-z]+)\005c7))\d83d\de00				bad
+x	[a-z\d83d\de00.](?:\005cb.)_	m	bA\03c31	0	-
+s	.(?:(?=(?:\005cb\005cn|a\d83d\de00a*?A*)(\03c3)\00e9)(.(.[^a-z]|[a]\005c1_{1,3}?\00e9).\005c2|( .[\00e9]-))|\005c1.\005c1*){2}(?:(\005cdb?(1*$|\005cS.??1))\03c3+?[-0-91]?)??\005cs{2}	m	1bb\03c3b	-1	1bb\03c3b
+x	.a	ms	aA\00c9b--\d83d\de00\03c2	0	-
+x	ab(?<!-{1,})	u	\d83d\de00\00c9\00c9	0	-
+x	((?!b|(.-\00e9{0,2}[^-\005cw\005cw]{2}|_\00c9{2}[aa-z\005cn]b)\005c2b(?<=_\005c1\03c3|\005cw))((?<=a))*?(?:(?<![^ ]\005cS)[^\03c3\005cW]\03c3(\005c3|b[^0-91A]$\005c2)|\005cs{1,3}?)|[^\005cna-z\00e9])(?<=.b\00c9+?-?)(?:1)|.*(\005csa((?=\005cS|\005c5[^a-za]+?a+?)|\005c3(\005cn\03c3)(_+?\005cs\00e9)[^\005cd\03c3\d83d\de00]))	u		0	-
+x	a		\d83d\de00\03c3	0	-
+r	_*?	sg	 \000a	-	- -\000a-
+x	(?=.(?:[^\005cW\005cd\005cd]{1,})a.)[\005cw\d83d\de001]((?<!-{1,})([^\005cd](?!a\00e9)[\d83d\de00\005cw])[b\005cw]*?\005cb)|[\005cs1](?:(?:\005cS|(?!\00c9*?|\00c9.)[bA\005cw]{2}.{2}a{2}).(?=\d83d\de00+?(\00e9|a\d83d\de00\005cw+?)( ??)+?(?<!.*[^ ]?))$|(?<!(.a\005cD_)??([\005cWA0-9]\00e9\005cb\00e9)(\005c7[\005cn][\005cW]\00c9)_))\005cW	u	\d83d\de00ABAB	0	-
+x	(?<!(.)(?:(?:.).{0,2}\005cD[^\005cW\005cd\005cw])+)_[a\005cs1]	i	_	0	-
+x	\005cDa			0	-
+x	(?:(?=.a+)){1,}\005cd+?$			0	-
+s	a1|(?:\d83d\de00*?)(?<! *\03c3\00e9+|-b(a+?.(a*\005cb-|b*\005cS1*?){1,}\005cs+?)(?=[^\005cW\00e91]{1,3}?))(?:b{1,}\005cW)		\00e91-a	-1	\00e91-a
+x	1(?<!b*?)	i		0	-
+x	(?:a*?[^a-z]|\005cs1-*?(?!ab\005cWa))	s	B\00c9	0	0,1
+x	(?<=.a[^a-zb]{1,}|((b)\005cd\00c9)??.a).(?!\d83d\de00\005cW(?<=\03c3{1,}[-](^))((?!1?^\d83d\de00)(?=..{1,}_)(?:\005c3??b+A1{1,3}?).{2}))	i	A_AbB1_	0	3,4;-1,-1;-1,-1;-1,-1;-1,-1
+x	(\005c1*?((?:A)^)\005cn+?\03c3|.+?(\d83d\de00+\005cS){0,2}\005c1{1,3}?.)		\d83d\de00\00c9b\03c2 	0	0,2;0,2;-1,-1;-1,-1
+r	_\005cd((.*){1,}).	sg	_B\00c9 \d83d\de00	[$&]	_B\00c9 \d83d\de00
+x	(?:(?=(\005c1{1,3}?[.].|\005cd b{2}\005cW){1,3}?\005c1([\005cs][b\005cW1]*|\005cW{1,}[^\005cnA\d83d\de00]^))\005cD-)+[1ab]?[^0-9](?<=1)	i	\00e9\00c9\03c3a\03c3	0	-
+x	(?:(1*\005cW(?<=\005cW1{0,2})(-.|\03c3))+[\005cn\005cW0-9]\005cd)\005cS(?<=.(?=.[^ \d83d\de00b]{1,3}?a|a(?<!\00e9+?\005cw{0,2})(?:\005cd)))\005cs?|((?<=\005cB[^\03c3.].)(?=\005cD*([0-9-1]|\005cwA){1,}(?=^\005c1b)([^A\005csa]*?\005c5.|\005cd{2}){2})|\005cb(?<=(\03c3{1,}|.)\005cw[^.])).(?=.)		\d83d\de00b	0	-
+x	\005cs\005cb._	i	a\00c9B	0	-
+x	(((?: _\005cB\00c9+)*\005cs\005c2)+(?<!(?<!\005c1[^\005cs1]\005c1)[^\005cw]A??([^a-z]*A+A|\d83d\de00))A*) A		 \000a\d83d\de00b	0	-
+s	[0-9\005cW]$	i	\000a\00e9	-1	\000a\0000,
+x	a*_([.1]b?)\03c3	m	-aBa	0	-
+x	(\005cw)*	i	 	0	0,0;-1,-1
+x	[\d83d\de00](?<!(?:_*?).[A]+?)|(?!$a(?=a))^(([a\005cW]$)+?|(?<!(\005c1.\005c2{2})*?[\005cw\005cw\005cd][\d83d\de00]+\d83d\de00)(?!(?<!\005cb\005cs+)\005c2{0,2}-)[\005cs\03c3].??)		b-	0	-
+x	a(?<!\d83d\de00)[^a]	s	A-\00e9\03c2 a	0	-
+r	[^0-9]$(?:b??[\005cW]{0,2}|( a{1,}(?<!\005c1?[b1]^\005cw{1,3}?)|_(?:\005cs[a-za-z]?)(\005cb[^aA]b*)\005cs))\d83d\de00{1,}	ug	\000a11b\03c3	$2$1	\000a11b\03c3
+x	$(?!A)\00e9?|(?<=(?<!(a+?).\005c1?).??|b)\005c1	i	\000a1B \000abA	0	0,0;-1,-1
+x	[^.-A]*\005cD?|(b.)(?!(?<=\005cB(?<!b)(\005c1\005cS)[^0-9\d83d\de00])_)	ms	\00e9	0	0,1;-1,-1;-1,-1
+x	\005cW{1,3}?((?=(?:[^\00e9b].\005cn)(?<=$[^b.a-z].A)\005cb\00c9*?))*|\d83d\de00*\00e9_\005cW	iu	\000a\00e9_-B\03c3Ab	0	0,1;-1,-1
+x	.*|_$	s	-	0	0,1
+s	(?<=a\00e9{1,}.(?<![.a]b{2}a{1,3}?))\005cB\00e9		 b	-1	 b
+x	(?!.?a[\005cn]?-*|(\005cD(?<![^\005cs0-91]{2}.a)(?:[^ \005cn]){1,3}?(\005c2.{1,3}?.\005cn|1\005c1A\00c9))*?\00e9b)(?![^0-9-a]{2})\d83d\de00(?<=\005cb(?=(?!\005cn\005cw).{2}[^\005cw](1a){1,3}?)(.$(?:\005cn[\03c31-]..{0,2})(?<=^\005cw)))		aa\d83d\de00	0	-
+x	\005cB([\005cd\00e9\005cW]\005cw\005cB([\005cWb]|.{0,2}))\03c3		b\00c9Bb	0	-
+x	a{0,2}.\005cs+?(?<=\00e9_1)|(?:a*?)\00e9		b	0	-
+x	^(?<=1{1,})[^\005cw\d83d\de00]	iu	A_A\03c3BB	0	-
+r	a[\d83d\de00-]	msg		$2$1	
+x	_(?:(b(.\005cS )[\005cw])(\00e9(?!a+\03c3\03c3)(?:.1)(?:a\005c3[^\005cs\00e9].))b).	ms	b\00c9	0	-
+x	a	s	b	0	-
+x	$	i	a\03c3\d83d\de00A1	0	6,6
+x	[^.1\005cW]{1,}\005cD{1,}	s	\d83d\de00\00e9\d83d\de00b-A	0	5,8
+s	\005cS{2}	s	A11\d83d\de00\00c9Aa	-1	\0000,\0000,\0000,\0000,
+x	\005cb	u	A\000a\00e9-A\d83d\de00Ba	0	0,0
+x	a(?:a((-)*|(?:^[\005cW]\005csa))[^\005cW]{0,2}\005cB|((?!\005cSa^.))(.(?!1{1,}.b^)(\00c9[^A\005cW\03c3]*\005cB)$){1,}.+?)$		-\00c9	0	-
+x	(?:(?:\03c3.{1,})*|\005cB)(?<=-)(((?=\005cs\005cs{2}\005cw{0,2})(?=.))(?=(?:\00e9).{1,}(?:\00e9[ ]{1,}\005c2))$|(?:[ ])*?){1,3}?	i		0	-
+x	(?:a1$|(?:^1+?a+)..)	iu	1\00e9\00e9	0	-
+r	\03c3*a_{1,3}?[^\005cW0-9b]	iug	_A\d83d\de00 b\03c2	-	_A\d83d\de00 b\03c2
+x	[^A]+?.		\000a1_ 	0	0,2
+x	(?:1)			0	-
+x	\005cW+?[^a]	i	\000aaa11A_	0	-
+x	b((?:(?<!\005cS\d83d\de00.{1,3}?a{1,})$(\005cD+))(\005cD-.|\03c3[a-za-](?=[\005cW]\005c1\005c2{1,3}?[^\d83d\de00]|\d83d\de00.b{2}\00e9??)(?<=\00c9\005c3?))\03c3)\03c3|\005cS(?: (?<=(?:\00c9*\005cW{0,2}){1,}(?=.{0,2}..\005c2*?))b){2}\005cB			0	-
+s	(\005cW.{1,}b)	iu	-B\00c9	-1	-B\00c9
+x	a*?		\00c911bb	0	0,0
+x	\005cSa(?!\005cb)a|[^\03c3A]??(_\005c1| \005c1)(?=\005c1\005c1(-\00c9A*)|^)	m	\00e9b\000a	0	-
+x	a{0,2}	iu	 \00c9aa\d83d\de00\03c3b\d83d\de00	0	0,0
+x	a*\00c9.[\00e9\d83d\de00\005cW]	u	_A	0	-
+r	(?:b\005cda-|\005cs(?=(?:\00e9) +?(?<!\d83d\de00..*?.))(?:.{0,2}a\005cn)(?<=(^\005cs)))\005cW(?:(?<=([^\005cw\005cw\d83d\de00]{2}a)??..$)a[^a-zA]){0,2}	g	\03c3B	$2$1	\03c3B
+x	(?<=((?=.\005c1{2}\005cB)\005cS*?(?:\00e9{0,2}\005cB\005c1*? ?|[\03c3]?.{1,}\005c1+?[1])*?)\005cw*a{1,}(?<![^\005cwa-z1](?<=\005c1*)))\005c1(?:(?!\005cb.{1,3}?^(\005c2{2}^-)))|\03c3??	i	AB\03c3ab\00e9b\00e9	0	0,0;-1,-1;-1,-1
+x	\005cw{1,3}?[^A](?:a{1,3}?(?<!(_\005cnA??|[\d83d\de00])?[\005cs-])(?<=[.a-zb]+?(?:\005c1\005c1{2})(?!\005c1+?.\005c1[A a])\005c1+?))(\005cW{2}((?!\005c1a)[\005cW])\005cS{0,2})	m		0	-
+x	(?<!.(\005c1)??[A\d83d\de00]\005c1?)\005cB	ms	\000ab \d83d\de00a\03c2\00e9a	0	0,0;-1,-1
+x	(?:(?:.\00e9|(?:a[^a\00e9]{2}a|.[\03c3\005cW\005cn])(?=b)[^-]{2}a{2})*?\005cD?(?<![-]?$(?=aa\005cd)|(\005c1)+?\005cD))(?<=\005cb\005cW??A|(?<=_\005c1??\005cS|(?<![^\005cd\005cn])(?<=.[^.\005cd]?)\00e9{2}))|(?<=(?:(?=\005c1{1,3}?^|1??.{1,3}?).*(\00c9\00e9\00c9[^\005cw\00e9]|\005cB))*?(?:[^b]\d83d\de00|a{2}..)(?:\005c2{2}))(\005cn_[\d83d\de00]\005c3+)^(?:-\005c1\005cS)	ms	_ aB\00c91	0	-
+s	(\00c9[^a-z.])a(\005cD)*(?:\005cb\00e9|^)|([^b\005cw]((?! .{1,3}?)(?:\005cn^|\005cb.{1,3}?)){1,3}?((\005c1*?\005c2\005cs*)(\005cS\005cB\005cn$)|b[^\005cn\005cda]{1,}.{1,}(?!.\005cW[\005cWa]{1,}))1|a(?:[b](.{0,2}[^\03c3]-.)\005c1+?(?![\005cd\005cw\005cs]{2}))\00c9){1,3}?		 	-1	 
+x	a+?[\005cW ]{1,}	ms	ab\03c3\00e9a\03c2	0	4,6
+x	\005cn((\005c1(?<!\005c1[^\d83d\de00\005cd]\00c9))(?<!.*)(?:[bA1]\005cn\005c1{2}|(\005cb){1,3}?(.\005cn\005c4+))*?|.[^10-9\00e9].1).{1,}(.??\005cw(\03c3(?<=-|\005c5)(?:\005c5){0,2})+(\005cw+b\d83d\de00{2}\005c2)){1,}	i		0	-
+x	_1(\005cB(?=\d83d\de00??[-\03c3.](?:bb[^b]{1,})(?:\005cB\00c9\005cDb)|\00c9)(?!.(?!\005cw[\005cn]b\005cB)|.(?<=.+[^\005cw]\005c1\00c9*?)\03c3)){1,3}?|[^a-z\005cd]\005c1(?:(?<=\005c1{1,3}?\005cn??(\d83d\de00\03c3[.])\005cB)1*?-)	s	 ab\000a	0	-
+x	(.(?=(?<!\005cd[^\005cd]{1,3}?\005cW[\00e9]{1,3}?).a(?:.){2}).\00c9)(\005c1b*?(?:\005cS\00c9-){2}b)\d83d\de00*|[^.\005cW\d83d\de00]*\005c1-+?(?:[^-\005cs]\005cS?)			0	-
+r	(?:(\005cB_(\00c9)*|([-0-9]?\005cW\005cb)(?<!\005cB)( ^|.{2})(?=$[^a-z\005cd]?)).|((?:\005cD{1,3}?.))(?!(?=_\005c3.+|b{2}.??.\005cB)[a\005cs\d83d\de00](?<=$b.))){2}(?:\005c5A\005cw){0,2}\005c3\005cw	g	-_	[$&]	-_
+x	(?<=a(\005cB|(_.*?_\005cd?)(aa{0,2})*(\005cS[^\005cs\00e9]{0,2}a*.)(?<=-[^-]\005cS-))(\005cD(?<!\005cn\005c4\005c5{0,2}|\03c3\005c1{0,2})))[^a-za-z]*?|.+b\d83d\de00	s	\d83d\de00	0	-
+x	[^\005cn-]		\03c2	0	0,1
+x	(?!.)\005cw\005cn	m	b	0	-
+x	(?:(?<=.*11)|\005cD((\005c2+?\005cB\005c2?.){2})?)	ms	 \000a\03c3a	0	0,3;1,3;2,3
+s	b		B--b	-1	B--\0000,
+x	.a*?((?<!(\005cn)-(?!\005cn)\00e9{1,3}?)\00e9)		\000a\03c2\000aba\000a\d83d\de00\d83d\de00	0	-
+x	\005cw(\005cn{1,3}?((?<!.[0-9]a{2}\005cW)[^\005csb1].{2}1*?|\005c1(?:.\005cs\00e9-*?)+?A(?!\005c1\005c2.)))??\005c1		A\00e9Ab\d83d\de00Ba	0	0,1;-1,-1;-1,-1
+x	(\005c1_\00e9a){1,}\005cw[^\d83d\de00-]\03c3+|(\005cw.{1,3}?(?!a|[^1\005cw\d83d\de00]??(?:\005cS[\00e9a\005cW])(?<![^ ab]\03c3-+\005cW))a??|(?:([\005cs\005cd-]_{2}\00c9?[\005cda-za-z]){0,2}(?<=\005c3\005c2\d83d\de00\005cS).+?)(?=\005c3{1,}\005c1(.[\03c3\005cs]?)+|(?=\005cS\03c3a.)[^a-z])\005cW??)\00e9??\005cd+?	i	\00c9b\00e9\d83d\de001\00c9\000a\000a	0	-
+x	\005cD{1,3}?(((?!\005cn|\005cSa[\005cs\005cs]+\005cS)(\00e9??1b+|\005cnb*[^0-9-]??\005cs)|(?!\005cD1b)([.b\00e9]*\005c1|[^\00e9\005cd.]?1A[^A..])1?\005cd)|[^\005cd\005cd])	m	b\000a\00c9Ab\03c3aa	0	0,2;1,2;-1,-1;-1,-1;-1,-1
+r	\005cB	ug	 aaa1 1	$1	$1 a$1a$1a$11 1
+x	\005cwa+$		\00e9_\03c3 	0	-
+x	[a-z]+((?!_(?<=b[^\00e9-]{1,}[.\005cn])))	iu	 	0	-
+x	(?:.\03c3.*?(?:(\005cB[^\005cs]\005c1|a*?.)(?!\005cd*?|.^a{2})($)[^\005cw\d83d\de00])?|\005cs??)*?(\00c9*?(?:[^\005cwa-zA]a{2}|(\005c1{1,}[\005cW0-9b]_^){1,})|(?:\005c4)\005cB)((?:a{2}(?:A{0,2}a)(?!\005c5+?a[^\005cW\005cd]\005cb)){1,}|.(^(?<!\005c3.{0,2}\03c3\005cB|[^a-z].\005cb)|\005cn_b?b{1,3}?)\005c1)	ms	\00e9\03c3aA\03c2\000ab\00c9	0	-
+x	-\005cn*|(?=([^\005cW\00e9]\005c1b\005c1)*(([^\005cW\00e9.]\00e9?){1,})).a		\d83d\de00a	0	-
+s	((?:\005cba){1,}(?!.|\005c1\03c3+?)[.]\005c1?)+?b((?<!(\005cb)(?<=\005c2?)-^)){1,}(?!-*?[\005cs]{1,3}?A)	u	 A\00e9b\03c3b\000a	-1	 A\00e9b\03c3b\000a
+x	([^A\03c3]a((?!\00e9)).|(?:.|^))	iu	\000ab	0	0,0;0,0;-1,-1
+x	(?=a)	ms	\d83d\de00a\00c9_\00c9	0	2,2
+x	[\005cd\005cw].	u		0	-
+x	\005cs|[^a-z\005cn\03c3](-(?<![\d83d\de00])[0-9A\005cd].)+\005cD?		\00c9 \00e9A\03c31B	0	1,2;-1,-1
+r	\00e9\005cb|[^ \03c3]b+?.	msg	B	$1	B
+x	\00c9[ \00e90-9]{0,2}	s		0	-
+x	a[^\d83d\de00]{1,3}?(.\005c1 )($(?:(?:[^0-9 \00e9]\d83d\de00{1,3}?)+(?=\005cd{0,2}^\005c1)\005c1b)(?=\005c2)\005cB)	s	\000aA\000a\00e9\000a\00e9	0	-
+x	\d83d\de00 {1,3}?	s	\03c3AbA	0	-
+x	\005cB	iu		0	0,0
+s	\00e9(?!((?:.+[\005cw0-9.]\00c9[\00e9\005cn]|..)(b)[^\005cn]??))|(?<=(1(\005cS\00c9)ab)*?(.\005cs*)*?(?=(^\005cd?b){1,3}?\00e9a1|\005c5)|\005cB.(?=[-.]\005cb-[^Aa-z\005cw]))((?<=\005cw(-\005c6*?\005cw\005c1)*?)1{0,2})\00e9*\005c4?		b-\03c3\03c3	-1	b\0000,\0000u\0000,\0000u\0000,\0000u\0000,\0000u\0000,\0000u\0000,\0000u\0000,\0000,\0000u\0000,-\03c3\03c3
+x	[\005cw\005cw\00e9]\03c3(\005cb){1,3}?\00e9?	m	\00e9\d83d\de00B\03c2_ aA	0	-
+x	.{0,2}(?!(?<!b{1,3}?b.(b*a\005c1|\005cW??[\d83d\de00.a-z]{1,3}?.+))\005cB\005cd).+?	m	 \03c3\00c9	0	0,3;-1,-1
+x	(?:((?<=b*?\005cB)\005c1{1,}(?<!\005cs\005cn+?)|\005cn\005cs$)A{1,3}?(?=\005c1.(?:.??){1,3}?\005c1?)|(?<!(b)))(?=a\005c2*((..)?(?=\005cba[0-9]*?)(?!b|b\005cD{0,2}\005c2)\005cD))\03c3		\000a11b 	0	-
+x	\005cb(\03c3??(?=(?=.)(?=.{1,}..{1,3}?)[\00e9](?=a?\00c9))(\005cD+b$|[A0-9\00e9]b( ^\005cS\005c3?))|(?=(?<=\005c1{1,3}?\005cS)$([\005cnb\00e9]b-))(1??^[\03c31](\005c6aA))+(?<!1|[^a-za1]))*?(?!(AA{1,}(\005cd\005c2|\005cS*))((?![1\d83d\de00\005cW]+?\005c2\005cS{1,3}?|\005c6\005cB)\005c7|\005c3)\005cw??\005cS??)	s	-\03c21_a\00e9 	0	2,2;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1
+r	\005cb\00c9{2}(?<=(-)([^A ]{1,}|\005cn^))$	g		$1	
+x	(?<=_)	s	  BA-\00c9	0	-
+x	\005cs(?!((?<!\005csA.b))+?.\005cn{0,2})|-\005cb(?:^)	s	AA\d83d\de00	0	-
+x	\00e9-(?!(?:[A  ]\005cD|(?<=\00c9?.)(?:\00c9+a{1,}\00c9|\005cs{0,2}a){1,3}?-.*)(1[^\005cw]){2}(?<=[\005cdA]?|\005c1*))		\03c3_b \03c31	0	-
+x	a		B	0	-
+s	(\005cd)	s	\000a\03c31B\d83d\de00\03c2\000a	-1	\000a\03c3\0000,1\0000,B\d83d\de00\03c2\000a
+x	((b(\00e9\005c2\005cd*?)\005cn{2})??)?|\005cB\005cw	s	\03c2\00e9b	0	0,0;-1,-1;-1,-1;-1,-1
+x	a(\005c1\005c1)1??\d83d\de00		_\00c9\03c2b\03c3	0	-
+x	[^a-z]+\005cW[\005cd\005cW\03c3]	s	\000a1b-_\00c9	0	-
+x	(?<!b{0,2}\005cS)	m		0	0,0
+r	\005cw{1,}\005cb \005cb|.(\00c9(?!$|(?=\d83d\de00)\005cw)\00c9+?[^a-z]*)	g	aB	$2$1	aB
+x	\005cW.??	u	aa1B\d83d\de00\03c2	0	4,6
+x	\005cSa[^aa-z](?:a\005cW_)*?		-Ba	0	-
+x	(?:((.[a-z0-9\005cw][^\005cn\005cw]\005cb|$\00c9\005cs){1,3}?\005c1*?(\03c3 ) )[\d83d\de00\005cw.]{2}|b){1,}[\005cw]+_a		a	0	-
+x	\d83d\de00[^\005cW\005cd\005cs]|A((?:(?=a{0,2}-b*\005cn)\005c1?\00e9*))(?=\005c1\005cw(_+\005c1{2}\005c1(?=\005cD)){1,3}?)\005c2{0,2}	u	\000aa	0	-
+s	(?=\005cB.??)((.)[^\005cw\00e9]|[^ ]??-+?(\00c9??(?=\00c9)|.*))	u	\00c9 \00c9ba	-1	\0000,\00c9 \0000,\00c9\0000,\0000u\0000,\00c9ba
+x	\005cb (?<!(?:(\005cd.\005c1[1 ]|\005c1{2}\00e9)\d83d\de00([ ]\005cn\005c1)+[b])*(?<=-{1,} \005c1)b-{2}|\005cb)( (\005cB){1,3}?)|(a*?\00e9\00e9*?)(b(?<=_|\005cd-).((?<=\005c6)A{1,}(?=$|\00e9[^\005cs1]*?\00e9)))((\005cn)[a-z]\005c8{1,3}?(?=(?:\005c4[\00e9]{1,}\00e9.)))(?:$.?(?!\005c9\005c3).)		\03c2\d83d\de00b	0	-
+x	a\00c9{1,}(?<![^\00e9].{1,} )(((\005c1a.)*?))		a- \00e9\03c3b\00e9B	0	-
+x	[^\005cn-](\005cs^|.^)1+?(?!(?:.*\005c1??(?<=\03c3{2}1\005cb|.\005c1{2}\005cd{0,2}.)).*[^-a-z]* {1,3}?)|(.{1,}(?:(\005cn\005c2{0,2})a|[^a\005cn])+?[^\d83d\de00](?!(?:_{2}\00e9*)[^-]|^)).	iu		0	-
+x	$(?<=(?:(\005c1)\005cW^\00c9)*(?=\005cb[\005cw\005cw]{1,3}?|(?<!\005cD)\03c3{1,3}?_)\005c1.)	u	\03c2Bbb1	0	-
+r	(?<!\00c9*[.-]\00c9)	msg	b\03c2 	-	-b-\03c2- -
+x	(\005cW)([^\00e9\005cd ].[^\005cW]((?!_+?[^Ab]|a)(.){1,}\00c9\005c1|\03c3(?<=\03c3\005cd\005c3|\005csb??$[^b]*)\00c9))			0	-
+x	(.|[^0-90-9b]{0,2}(?:(?<!\005c1*?|\005c1+?)[^a-z]|.{2})).\00c9(?=\005c1|\005cw\005c11)|b	ms	\000a \00c9	0	-
+x	.a(?:((?<!\005cs\005cD\005cB)[ ]{2}(?:.)[^. ])((?<!\005cw+[^\d83d\de000-91]$)[^\005cs\005cn\00e9]\005cd?|$([\005cw]a[^\005cd11].)[^-]))	iu	b\00e91aB-\000a	0	-
+x	a	u	Bb \d83d\de00b \03c3	0	-
+s	(?:(?:[a]?.)\005cn(^(?<!\005c1\005cs)(?<![^.]+?\005cD.??\00e9|$\005cB\005cD{1,3}?))A??)\005c1(?!.\005cw)|(_(\005c1)+?)??[^\00e9\03c3b]$		\d83d\de00\000a	-1	\d83d\de00\0000,\0000u\0000,\0000u\0000,\0000u\0000,
+x	(((\005cb[^ .]+\005cB|.){0,2}^|1\005c1([^\00e9]\005cW{0,2}\005c3\005cs{1,3}?)\03c3{1,}){0,2}(?=(\00c9\005c4)\005c3\005c1??))*\00e9(((?<!\d83d\de00{1,3}?)[^-a ]+?)+?(?:.{1,}a_)+|\005cD\005c3{2})(?<=-?(?:(?!a{0,2}\d83d\de00*?.[^\005cs]?)1(?:\005cDa.)*|(\00e9+?)\d83d\de00[^-]\005cw){2}[^a\005cna-z]|\00e9[^A](\005cb(.[1]|\005c5_1[\005csA-])|(?=[\005cw\d83d\de00])\005c2.\005c7))	u	\00c9a\00e9b-	0	-
+x	a	u	\00c9a1 \000a	0	1,2
+x	\00c9(\005cb|[^-\005cw ](\005c2[^\005cd\005cn\d83d\de00]) )\005cS|\005c1 {1,}[aa\03c3]{0,2}(?<!(?:A*1+?(?<!\d83d\de00))(?<=(?<!.A  )\005cD\00e9+?(?<=\005c1.|\005c2))| {0,2}a)	s	\03c3\000ab\00e9bB-	0	-
+x	\005cD??|(?=(?<![\00e9\005cd\005cs](?<=[^\00e9a-z0-9]|\005cW))|(?:a\005cB|(?<=\005cba)(?=.+?\005cB[^\005cw\d83d\de00])(\005c1[^\005cs]+\005c1\005cw?))(.)$1)(?<=a\005cB\005cB *|[\005cw\005cs\d83d\de00]+?\005cn+\005cw?)	i	ab\d83d\de00a	0	0,0;-1,-1;-1,-1
+r	(?:(?=(\005cs??| .*?){0,2}\005cna).??\005c1)??|.	g	a\03c3bb	-	-a-\03c3-b-b-
+x	b(?:\d83d\de00([-\03c3](?<!\005c1..+?)|(?!.*?^|\005c1\005c1)(\d83d\de001\005cB))(?=\005cn{1,}))\00e9(((?:.{2}\005csa+|.+?[a])\005c3(?:\005c2{1,}$[\005cda-z]|A*\d83d\de00{0,2})_))	iu	\d83d\de00a\000a\d83d\de00 	0	-
+x	(?<!.\005cn[-](?!a{1,}(?<!\03c3{1,3}?)(\005c1\005c1.??)?a)).(?<!(?: .))((\005cS)(?<=\03c3[a-z]{1,}$b|(?=\00c9{0,2}\005cD{1,3}?)(?!A*))([^0-90-9\005cs]{1,}\005c4(\03c3.?1\005c2|.)[^b\005cw]))	i	\000a1BAa\00e9	0	-
+x	(\005cs)	u	a\d83d\de00\03c21	0	-
+x	(((?<![^1]a.?|\d83d\de00\005c1)(\00c9[^\03c3])(\00e9)+(a$b\005cD)*)(\005c2(A|\005cs\00c9b)(?:.\005c1[^\005cw\03c3A]b+))){1,}	s	\00e9A\00c9\00c9aB-\000a	0	-
+s	$(?!(?:.)\d83d\de00{1,3}?|.\005cb)|(?!(?=(?<![ab]\005cBaa|\005cda*?-+)[a-z\005cn](?:1\005cs\005cD??.)(?<=\005cW\00e9[^\005cw-\d83d\de00]+?[^-\00e9.]{1,}))^\00e9.*?)(\005c1[^\005cW\005cW\00e9]\00c9*?(?<=b|(?:\005cBb*?b)[^a-z0-9\03c3]))	s	\00c9 \03c3_\d83d\de00\00c9 	-1	\00c9 \03c3_\d83d\de00\00c9 
+x	a{0,2}^a|\03c3(?:(?<=(?<!A\00c9a|a+\005cs{0,2}\005cs\03c3)a[1].+)[^\00e91]{2})	u	AaA	0	-
+x	\03c3??	i	b_\03c3\03c2	0	0,0
+x	\005cb	m	- b	0	2,2
+x	[1]*?\03c3+	s	a-	0	-
+r	(?!(A??.([\005cn ]\005c2{1,3}?)(?!\005cWb1\005cW)|(?!\03c3\03c3{1,3}?.))+)((?<=(?<=.b+)\005c3{1,3}?\005c3(.\005cb))\005c2(.)(?<=\03c3{0,2}\00e9{0,2}|\005c5\005c4{0,2}(b+?|\005c4[^bA]{0,2}.)(?!-\00e9+\005cd|\005c5a))|(?=(?:\005cD){1,}|(A.{0,2}|.*A)))*?	g		$2$1	
+x	(?<=(b\005c1{0,2})(?<=[^1]{1,3}?([^0-9A]b|\005cda\005c1[^ ]{1,})[^-\d83d\de00](?<=\d83d\de00.b{2}|^\00e9.-)).\005c1?|((?<=\005cw[a-z\005cw.]*\00c9)| )??[\d83d\de00A]+((?:\005cD?A*[^\005cw\005cs\005cn]*?))[\005cW0-9])([\005csA\00e9](?!(?:.\005c3)??([\005csa-z\00e9]A-{1,3}?|[^\03c31]*){1,}|(?:\d83d\de00).(?:[^\005cW-]{1,}.[^-0-9\00e9]))\005cb)(?:\005c1)[^.b]|\005c3	u		0	0,0;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1
+x	(?=(?:\00e9*?(?<=1a{2}b))a{2}((?<=\03c3[^. ]\005cB[^\03c3]+)(?<=^\005cn.[^-])1(\005c1+--)|$[\005cs1](\005c1+?A??\005cB))+|\005cB\03c3?((\00c9+?)\005cS(\005cw)\005cd)\d83d\de00)-	s	1Ba\000a\00e9\000a\d83d\de00	0	-
+x	.(?!a|\005cD(?<=(?=Aa|\d83d\de00\005cs[^\00e9a-z\03c3])(?: ??\005cs*$\005cB)))	u	_b\03c3b	0	0,1
+x	[\03c3]{1,}	s	__AB\00c9\00c9\d83d\de00	0	-
+s	((([\005cd0-9]\00e9[^\005cW0-9]*\d83d\de00{2}|[\005cW\00e9\00e9]b))((\005cd)(?<!\005cS|.?b)\005c1b)(?<![^\005cw-]*(.+?\005c6\005c3+?A+) ))\005cs{1,3}?((?: (?=b[^\005cd\005cn]{2}.)(?<=b\005cD)(\005c2.$|a*\005c2_.){1,}|(?:\005c3+^)(?:\005c2)*\005cw(?:[1\005cw]\005cw\005c2))+?(?:.\005cs){0,2}((\005c1+?_)\00c9(?:[^\03c3]+\005cd-|\03c3)+.){1,}\03c3)\005cd	m	A	-1	A
+x	a(?<=\03c3+([\005cW](\00e9..$)*|[.A]))\005cs(\005c1[^b\03c3](?:\005cd*(\005cd[^\03c3]+?b {1,}|A.{1,}))\00e9)		\03c3\00e9\000aab\d83d\de00b\03c3	0	-
+x	((?:(?<=\00c9._+?\005cs*)_{1,3}?[-0-9.])|(?:[.a-z\005cn]*?(?<=1??\005c1{1,3}?\00e9{0,2})(.{2}))+?\d83d\de00??\005c1\005cn)|b+	u	\000a\000a\000a	0	-
+x	(?=\005cn\005cW+[\005cW\005cn])[0-9a\005cd]?|(?=(?<=(\d83d\de00\005c1b??)(?:[^-]1\005cS)?(\005cw\005c1{0,2}.??-{1,3}?|..{1,})*)\005c1)1		\00c9a1	0	-
+x	(?=a|(?!.)b$)		1\d83d\de00bba	0	5,5
+r	 +?\00e9.{2}|.	g		$1	
+x	a*?\005cs{0,2}(\005c1?(\005c2*){0,2}\005c1(?<!([^ \005cs\005cd].+)?))|-		\00e9a\000a	0	-
+x	\005cs|a	u	b	0	-
+x	[^\005cs]\03c3	u	A\00c9 	0	-
+x	a{1,3}?	m	_	0	-
+s	\005cS{0,2}\00e9		11	-1	11
+x	_\005cB.{1,}((?!(?:[^\005cw ])\03c3?))?		A\d83d\de00aB\03c2-	0	-
+x	((?:(?=\00c9.[A1 ]*?)\005c1(?:-[\03c3].{0,2})(.{0,2}.|.+\005c1\005cd)+?)\005c1{1,}[.]??|((?:\00e9?\005cs)([^.1]|[^.\005cw][A]*?-)b\005cb|-1)\005cB(?<!(?=.[^\03c3]*\005cB)A[\005cw.]*(?:\005c3a)|\005c1\d83d\de00))|(?=(?:\005cs-(?:\005c3\005c2$b)A{1,3}?|(-)*?(?<=\005c1A[b]|.{1,3}?[\005cWa-]\005c4*.)).\005c3)	s	a1bB	0	-
+x	(?<=(?:(?!a))(?!(\03c3a?\005cB\005c1{0,2})(?<=\005cn\d83d\de00??\005cD)aa+?)_??\005c1)|((?:a{1,3}?(?:\005c2\005cb|[^1]??)|^.)[^\d83d\de00a]{1,}_?.+?|(?:A(?:b{2})))a	i		0	0,0;-1,-1;-1,-1
+x	[A-](.[^a\005cw\00e9]|\005cD)			0	-
+r	\005cs|(?<!(?=\005cd*?.??|(?=\005cW)[^a-z])\005cD{0,2}(.{1,}|\005cnb(?:b\03c3^.?|[^-]b??.[^1])(\005cW\005c2*?))+)((?<!(?!^a[^\00e9\00e9])|\d83d\de00(?:\005cn)+)\03c3+?-{1,})-{1,}(?=-(?=(?!1+\005cn{1,}|[^\005cd]+)([^\03c3 ]))(?:(?<=1.|[^-0-9]\005c4) )??.|\005cB[\005cs]{1,}\005cD(?![^a0-9-]??\00e9|(?<=. +.{1,}^|.{1,3}?.*?.)(\005c2+?\005cn[^\005cn\005cs\03c3]{2})(?:\005c5)(?=\005cS[\005cd]{1,3}?\005cd[\03c3]|[\005cwa-z].)))	g	\03c2-bb-\03c3A	[$&]	\03c2-bb-\03c3A
+x	a(\005cDb{0,2} a)+a{2}		\d83d\de00\03c3\03c3\000aa 	0	-
+x	\005cW(?<!(?<!\005cd([\00e9\005cs].*-*)\005cb)(?:[^-]b(\005c2\005c2.|A?.\00e9[^\005cd]){1,3}?))(?<=(^\005cw.))		1b\000aa\00e9	0	-
+x	(_{2}((?<!a^|\005c1\005cW)\d83d\de00{2})a(?!.+\005cn(?<!A[0-9]\005c2)(?!\00e9\005cd.\d83d\de00|\005cb)|\005cS))(?=\005c1)			0	-
+x	_[\005cw\005cW][^-\005cw][a]	i		0	-
+s	a	ms	-a-_\d83d\de00a	-1	-\0000,-_\d83d\de00\0000,
+x	(?:\005cn\005cB\00e9((?:.{1,3}?b?1*?|\005c1[\d83d\de00])(?=\03c3{1,3}?\005cd+?\005cS|.\005c1.??\005cB)(\005c1.\005cd)\005c2{1,})|(?!([\005cd-\00e9]\005c2\00c9.)\005cw+?(^\005cn){2}(\005c2{2}\005c3+?1_)))??		-\00c9\03c3Ab\d83d\de00b	0	0,0;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1
+x	(.?(?<!.+\005cS{1,3}?1-?)-?(\005cB\005cd[a-z\005cs0-9]^|\005c2{0,2}$)?){1,}b|.?(?!(\005c1{1,}(?=.+?)\005c3(\00e9\005c3{2}.\005c4*))(?:.*?(b\005c4\005cb\03c3{2}|.{2}\005cn{2}\005cb[^aa\005cW]*)){0,2}[^A0-9\00e9]\005cb)\00e9(?!\005cB)	iu	 	0	-
+x	(?<!.\00c9(?=$a+?)(b_(a??\005c2{2}\005cDa|.))|(?=(?:\005cbb.)(\00e9{0,2}.[^-]{0,2}|bb\00e9\005c3)|( )(?=\005cs??\005cs[1\005cs]\d83d\de00|\005c4\005c3\005c4*)1*?))	s	\000aB\00e9_\000a	0	0,0;-1,-1;-1,-1;-1,-1;-1,-1
+x	.	m	\00e9b\03c3_\03c2-BB	0	0,1
+r	[\005cw\d83d\de00][^\005cw1]{0,2}	sg	\00e9A_\00c9\00e9\03c3A	$2$1	\00e9$2$1$2$1\03c3$2$1
+x	(?<!(.){0,2}.*.)		\00c9\d83d\de00A	0	0,0;-1,-1
+x	(?=(?=([\005cw\005cs\005cW])(\005cn\005cw[1a-z]\00c9|..{0,2})[^\005cd\d83d\de00\d83d\de00]??)((?:\005cb\005cn{1,3}?)- +|(?:\005c1)(\005cw+?\005c2)(?:^\005cnb)1)?\005c4{0,2}_)\d83d\de00-\005c2		\00c91b\000aB	0	-
+x	[\005cd ](?:(?=.))??(?<!(.\005cd.[^-\d83d\de00]{0,2})?b(?!$|[^\005cw\005cn](\d83d\de00\005cB)?\005cB)b*?)(?<=\005c1{2}a{1,}\005c2(?=\005cD?.))	iu	Bb1\000a\00e9\000a	0	-
+x	a+?		\000a\03c2b\00c9	0	-
+s	[^aa-zb]| *	iu	b-ba\d83d\de00	-1	b\0000,b\0000,a\0000,
+x	\005cw{1,3}?\005cd$\d83d\de00?|(?<!(?:\005cw+b??)+?.\00e9((?:\d83d\de00)+?(\005cb)*?\005cb))	ms	_ 	0	0,0;-1,-1;-1,-1
+x	\005cd+?a$(?:\03c3a((?!\005cb\005cb\005c1a*?)(?!\005c1|\005cW{1,}a[AA.].))a{2})|b\005c1\03c3??	iu	\d83d\de00\d83d\de00ba1b	0	4,5;-1,-1
+x	(?<=(?=\d83d\de00(\00c9)(?=\005cD\005c1\005cS*|[^\00e9]\005cd\005c1))\005c1(?<=(\00e9[-A-]^)\00c9).|[\03c30-9])[\005cda-z]\00c9b		b\00c9	0	-
+x	\00c9((?:[^1]+(?<!b_.\005cd)\005cS)).|\005cW		B-\03c2--\03c2	0	1,2;-1,-1
+r	(?<=_((?<=\005c1)|\005c1(?=A..?)[\00e9]\005c1).).(?:(?=\d83d\de00|(?:[\00e9a]?|.*1{1,}))[0-9]$)|.??	g	\03c2	-	-\03c2-
+x	\005cd\005cDb 	i	bA\d83d\de00\00c9B_\000aa	0	-
+x	a(A(?<=1?)[^\005cn]?)	i	1	0	-
+x	(?=\03c3[^A\005cn\d83d\de00](\005cba){1,}(?<!.\005cd[^\005cdA]|(\005cw{0,2}.[^.\005cs\005cs])*?(1\005cb[^\005cn\005cw]+\00e9)*?.))\00e9-|(?<!(\005cW(\005c4| +))-{2}(1(?:[1A ]??..)(?![^a-z.a])))\005c4[bA\005cW]		 \00e9\d83d\de00	0	0,1;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1;-1,-1
+x	\00c9+?((?!(?=\005cB\005c1\005c1{1,3}?)(_.\005c2.??)*.{1,3}?)(\005cn(.\00c9\005cb)(\005c5)){0,2}(?<=1\005cB))(?<=([b]*?^\005cn?\005cD)(?!\005cb(?<=1*?)\005cB(?=\005c5A\005c3\00c9))(?<!.{1,}[^\005cd]\005c1|\00e9(A??.[^\005cW\005cd]{1,3}?)(?!_{1,}.\005c2b{1,}|\005cD{1,3}?)(?=b\03c3))(A))((?<= +(?<=.a?\005cs??a)))+?		1ba\000a\00c9A\00e9_	0	-
+s	b[.A\005cn](?:(?=([^A1\005cd]{1,3}?))[^a-z\d83d\de00]+?){1,}	i	\03c3 	-1	\03c3 
+e	[d*7w>0q				bad
+e	-b+1*	u			ok
+e	b\005cu	u			bad
+e	{!$				ok
+e	*-,:	u			bad
+e	c-B				ok
+e	:*7-}	u			bad
+e	x{}*+(s				bad
+e	.p|9k	u			ok
+e	.180q	u			ok
+e	b>=0[	u			bad
+e	x^,>,\005c.?				ok
+e	k+9				ok
+e	sd90b7				ok
+e	acwBs				ok
+e	-[	u			bad
+e	.*				ok
+e	8<b}0b	u			bad
+e	+cB				bad
+e	w{$p!+	u			bad
+e	7(B(8				bad
+e	b8!0b]{	u			bad
+e	wu,d=?:9				ok
+e	sx+^]s0a				ok
+e	78<?				ok
+e	?,	u			bad
+e	><				ok
+e	-+d.	u			ok
+e	9,=a=s	u			ok
+e	qwp)wu				bad
+e	q|d-				ok
+e	0{c}*x				ok
+e	+	u			bad
+e	qq$				ok
+e	}p:|8?				ok
+e	d$wa				ok
+e	*(ckb.	u			bad
+e	k,*				ok
+e	s				ok
+e	1B<				ok
+e	0k	u			ok
+e	|s\005cq.bu				ok
+e	b0*18*,				ok
+e	wB7>}				ok
+e	}7099				ok
+e	b$B81.	u			ok
+e	?*k|p				bad
+e	($u:p?$w				bad
+e	+]!				bad
+e	B				ok
+e	u?b):				bad
+e	17!,(bx	u			bad
+e	8<k[kk?w				bad
+e	}				ok
+e	^ba!-:<{	u			bad
+e	$->c}*c	u			bad
+e	*c*qd*:				bad
+e	),,{*<b				bad
+e	8xs	u			ok
+e	d<*w				ok
+e	.w				ok
+e	?				bad
+e	p*(,9$				bad
+e	:{q?.u^				ok
+e	B+]k8	u			bad
+e	8{	u			bad
+e	!w0bB:a				ok
+e	):ww<				bad
+e	|0\005cd(}8				bad
+e	a+|0$	u			ok
+e	<				ok
+e	-:u>8				ok
+e	>+{b|,				ok
+e	<,*				ok
+e	^\005c,.				ok
+e	]*{w?q				ok
+e	a0-!\005c)k				ok
+e	:q!	u			ok
+e	9-x7d>				ok
+e	,>>				ok
+e	,*				ok
+e	d1p[				bad
+e	1	u			ok
+e	<[q},q	u			bad
+e	s,				ok
+e	*s\005c0]}|	u			bad
+e	p<)<1\005ca\005c				bad
+e	7usdw				ok
+e	,9qc				ok
+e	,				ok
+e	d*px[c8				bad
+e	b+\005c	u			bad
+e	p>.*u				ok
+e	a>x-*				ok
+e	]:<b>|>B				ok
+e	p\005c[c				ok
+e	01	u			ok
+e	\005c7!|				ok
+e	.B0B-<}	u			bad
+e	(Bx+[ad$				bad
+e	\005cw):^				bad
+e	s>7				ok
+e	\005c				bad
+e	sB7B=!				ok
+e	{+[!w				bad
+e	8=(	u			bad
+e	\005c				bad
+e	$	u			ok
+e	u,,	u			ok
+e	]{}ss!=				ok
+e	p1xx1{<p	u			bad
+e	[]b				ok
+e	ax1				ok
+e	0^(\005c^b+				bad
+e	={s}				ok
+e	q^<^				ok
+e	s|}x]	u			bad
+e	-u				ok
+e	u	u			ok
+e	p[	u			bad
+e	k)7{-?	u			bad
+e	!wb				ok
+e	:1>				ok
+e	d.c				ok
+e	8[}B				bad
+e	^				ok
+e	\005c$	u			ok
+e	w$>*w	u			ok
+e	(+8!				bad
+e	}				ok
+e	-0b[u				bad
+e	)				bad
+e	$(B\005c$->				bad
+e	k7	u			ok
+e	u				ok
+e	[	u			bad
+e	u)				bad
+e	!k				ok
+e	cca\005c				bad
+e	(!				bad
+e	xs\005c>b				ok
+e	9{bd8				ok
+e	>u!:	u			ok
+e	q	u			ok
+e	?k>7]7				bad
+e	bauu[(*7	u			bad
+e	bd7<\005c(97				ok
+e	}{b9	u			bad
+e	0q:p(\005cp[	u			bad
+e	}+u8<8p9				ok
+e	[<7				bad
+e	b[-	u			bad
+e	0<				ok
+e	!8ub|$0q				ok
+e	.<(	u			bad
+e	a0$u$|b				ok
+e	:+}<!q	u			bad
+e	7?b:1|q				ok
+e	*				bad
+e	[^<b				bad
+e	.BB<8)[d				bad
+e	k\005c				bad
+e	.a	u			ok
+e	!)).				bad
+e	B	u			ok
+e	8x?				ok
+e	u!1	u			ok
+e	[u	u			bad
+e	.+				ok
+e	?<c	u			bad
+e	p(78?$]				bad
+e	q:7}b	u			bad
+e	:!\005cqa+uB				ok
+e	kb9				ok
+e	:x9x}Bkk				ok
+e	qab$s				ok
+e	b^+u:	u			bad
+e	b+				ok
+e	s$c				ok
+e	(}-<wk^				bad
+e	=				ok
+e	?	u			bad
+e	c[s=c1s*				bad
+e	{d.s):				bad
+e	]0bd				ok
+e	:}				ok
+e	u.				ok
+e	ks$9+p	u			ok
+e	<x,[				bad
+e	c17sb<				ok
+e	0q				ok
+e	{}bB<w				ok
+e	-*	u			ok
+e	*\005c|^	u			bad
+e	)	u			bad
+e	<	u			ok
+e	0s8^=)				bad
+e	+*7*0*kk				bad
+e	>				ok
+e	.:?7|\005c	u			bad
+e	${s:-c	u			bad
+e	^a$q?8				ok
+e	:b				ok
+e	0!d				ok
+e	,<{,d	u			bad
+e	(^9				bad
+e	{(k?>(*b				bad
+e	u^?{^d0				bad
+e	b				ok
+e	:.*1!pxs	u			ok
+e	pBkb\005c				bad
+e	B}1u+	u			bad
+e	.				ok
+e	],{b(pw				bad
+e	cq				ok
+e	:(u$}=+9				bad
+e	x?				ok
+e	]b8[				bad
+e	},{,8?=				ok
+e	k*88				ok
+e	wkqu$				ok
+e	]s}1{}]				ok
+e	]0				ok
+e	$du1a	u			ok
+e	da|(B				bad
+e	bB				ok
+e	$:7],				ok
+e	1\005c	u			bad
+e	w1?k0a)	u			bad
+e	9-				ok
+e	(*1=}k				bad
+e	*0k|	u			bad
+e	+8<				bad
+e	.]:,(				bad
+e	p<a^.x\005c				bad
+e	bb}8)	u			bad
+e	w				ok
+e	dp!][<)				bad
+e	kk8:p|$				ok
+e	u:(	u			bad
+e	$pk^,*=*				ok
+e	:b				ok
+e	()0.-1!1	u			ok
+e	8	u			ok
+e	(}				bad
+e	uws	u			ok
+e	0-9>,b[				bad
+e	a1c[}x[>	u			bad
+e	p8bB<				ok
+e	(-				bad
+e	=7				ok
+e	0uq	u			ok
+e	}bw{.1x{				ok
+e	)|?ds9a				bad
+e	x				ok
+e	Bu				ok
+e	$?7?cd<				bad
+e	kb\005c.w|}	u			bad
+e	8p0	u			ok
+e	^>:$10a				ok
+e	?}aBw*				bad
+e	\005c\005c				ok
+e	![.Bw[}	u			bad
+e	+9				bad
+e	{=	u			bad
+e	(a^0\005c-u	u			bad
+e	0*w889-				ok
+e	{9(9?-+	u			bad
+e	)w	u			bad
+e	|:1-1				ok
+e	xa7<(*(				bad
+e	*a]+>qs				bad
+e	)9(	u			bad
+e	8w|)x				bad
+e	b1}8$	u			bad
+e	b,9up-7	u			ok
+e	{]b=				ok
+e	B[?$:s				bad
+e	8:sx	u			ok
+e	!p				ok
+e	..a!u.)d				bad
+e	^*-|)				bad
+e	<^]-,$*				bad
+e	d0				ok
+e	wa?s+	u			ok
+e	+=]b!d				bad
+e	)w	u			bad
+e	)+}c				bad
+e	!0				ok
+e	\005c.,				ok
+e	:B]	u			bad
+e	($|aw0]				bad
+e	,|	u			ok
+e	=*91				ok
+e	=:?q}	u			bad
+e	+-B	u			bad
+e	!-w=>				ok
+e	8=$.				ok
+e	8$,\005cw*)	u			bad
+e	0=)qx				bad
+e	.u	u			ok
+e	c}!d\005c=$				ok
+e	w}->9{	u			bad
+e	<				ok
+e	(.				bad
+e	.B$q)]				bad
+e	:)				bad
+e	|p<x*<				ok
+e	{)d]8|^				bad
+e	q-				ok
+e	|9x	u			ok
+e	1b]*cb	u			bad
+e	dab				ok
+e	-!cu<a(8				bad
+e	8:]B?B,d				ok
+e	p9dbb}?-				ok
+e	cb?+?du	u			bad
+e	-d(]-qk-				bad
+e	1qq				ok
+e	$0|	u			ok
+e	.,-				ok
+e	,s				ok
+e	b}\005c*{0=	u			bad
+e	*0(8s				bad
+e	.xa\005c				bad
+e	7				ok
+e	)x				bad
+e	]9,^	u			bad
+e	p$9u-9>*				ok
+e	sd-d	u			ok
+e	Bp!^.^\005c*				ok
+e	p0$)^c				bad
+e	b)sqx	u			bad
+e	c				ok
+e	{709\005c8qx	u			bad
+e	B\005c]	u			ok
+e	d?xBb]	u			bad
+e	c}*{>				ok
+e	1x=d1				ok
+e	.s)	u			bad
+e	,7!b,p$	u			ok
+e	0*[aB-				bad
+e	}sk\005c				bad
+e	w9+\005c-sa>				ok
+e	0x1!)\005c				bad
+e	db				ok
+e	?8cs(b				bad
+e	u.)				bad
+e	}$=.B97	u			bad
+e	a07db<				ok
+e	?	u			bad
+e	u{				ok
+e	dq-\005cb<	u			ok
+e	+<-?=!.	u			bad
+e	-	u			ok
+e	d{)][=c(				bad
+e	8c-,9k1!				ok
+e	+*7}bu:				bad
+e	1				ok
+e	0d				ok
+e	{[				bad
+e	u!				ok
+e	|0	u			ok
+e	p=9w:				ok
+e	<$wu				ok
+e	,1	u			ok
+e	)(	u			bad
+e	=	u			ok
+e	b}				ok
+e	1w]+[^a>	u			bad
+e	]?:				ok
+e	7b^8=7k				ok
+e	b!|				ok
+e	>	u			ok
+e	\005c8(+				bad
+e	xB-Bs				ok
+e	98]8>?}				ok
+e	|c9b				ok
+e	s)u>q$				bad
+e	db-1b9a1				ok
+e	s*b				ok
+e	()}?=w	u			bad
+e	=+9	u			ok
+e	0	u			ok
+e	$^				ok
+e	7|]				ok
+e	<(:b				bad
+e	q^{+\005c	u			bad
+e	)	u			bad
+e	qB				ok
+e	8|bw\005c}9)				bad
+e	*:=d9-$	u			bad
+e	wsq	u			ok
+e	b\005c	u			bad
+e	s				ok
+e	)-7bs^	u			bad
+e	b0x88	u			ok
+e	-9x?				ok
+e	>a1				ok
+e	.dxkB.				ok
+e	k^*uuk				bad
+e	]a	u			bad
+e	$:\005c|				ok
+e	s?\005cc	u			bad
+e	c-<d\005c[				ok
+e	b	u			ok
+e	)<,				bad
+e	b?-8u				ok
+e	8Bu88<				ok
+e	s	u			ok
+e	$B^=.17=	u			ok
+e	!(1b1b]	u			bad
+e	:)k?}	u			bad
+e	1]q,\005c	u			bad
+e	\005cbw	u			ok
+e	-:?a7,{c				ok
+e	c9-8*|[q				bad
+e	c(b9				bad
+e	1}b				ok
+e	\005c{07!|<				ok
+e	]|^-7],				ok
+e	a9^(	u			bad
+e	pc	u			ok
+e	qq				ok
+e	q}				ok
+e	:>+}				ok
+e	>7:p}	u			bad
+e	u{*				ok
+e	k.	u			ok
+e	\005c?0.\005c	u			bad
+e	+u,cx.w	u			bad
+e	dp\005ccsd8				ok
+e	Bq				ok
+e	8xu	u			ok
+e	,	u			ok
+e	k!.a.	u			ok
+e	]?:+|{$	u			bad
+e	accd}<b				ok
+e	=				ok
+e	-b]$>}d				ok
+e	)-xc.x8.				bad
+e	k(u,p				bad
+e	-0				ok
+e	cu|8a				ok
+e	us97w	u			ok
+e	0!b}.B				ok
+e	)B{	u			bad
+e	7|*				bad
+e	{89	u			bad
+e	.>>upk{				ok
+e	(B				bad
+e	{]^!]	u			bad
+e	d=]^0				ok
+e	>9*1kbc				ok
+e	?	u			bad
+e	}Bc[[]?u				ok
+e	8				ok
+e	1\005c(q				ok
+e	c:x				ok
+e	]^]	u			bad
+e	0[B(:,a				bad
+e	7	u			ok
+e	qkq70:?:				ok
+e	{c^>	u			bad
+e	>$?.|	u			bad
+e	*pk?{7c	u			bad
+e	q{?,<				ok
+e	{}9				ok
+e	w1				ok
+e	?:\005cpw				bad
+e	x{\005c[(w>a				bad
+e	b				ok
+e	dd{8+				ok
+e	^{}[				bad
+e	)+(<Bk[|	u			bad
+e	=k)				bad
+e	u}d\005c	u			bad
+e	(?				bad
+e	8a]9*|,				ok
+e	kq[!	u			bad
+e	x.:	u			ok
+e	{0,p$,=	u			bad
+e	{|	u			bad
+e	B8q				ok
+e	=s\005cxbk				ok
+e	x0u-	u			ok
+e	a??,k80d	u			ok
+e	:\005c\005c				ok
+e	0b{(c				bad
+e	xk}-!,\005c)				ok
+e	?{				bad
+e	a{\005ck	u			bad
+e	sb*7!,				ok
+e	,{u71B	u			bad
+e	([				bad
+e	,=-$	u			ok
+e	b?]!((x	u			bad
+e	>(u-s\005c				bad
+e	B).x:				bad
+e	x)|b:a				bad

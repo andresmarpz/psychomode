@@ -1,0 +1,518 @@
+namespace pm_text
+
+// Runs a compiled pattern over a text. It backtracks with a stack of its own, so that no pattern and no text can run
+// out of the program's stack, and it counts its steps.
+
+/// What a match may cost. One budget can serve several calls; it counts down.
+@derive(Copy)
+pub struct Budget {
+    pub steps: u64
+    /// Ways back that may be open at once; each is some 32 bytes.
+    pub depth: u64 = 1_048_576
+}
+
+pub fn Budget.new(steps: u64) -> Budget { Budget { steps } }
+
+/// A code unit of either form of `Text`.
+priv trait Unit {
+    fn wide(x: Self) -> u32;
+}
+
+impl Unit for u8 {
+    fn wide(x: u8) -> u32 { x.to_u32() }
+}
+
+impl Unit for u16 {
+    fn wide(x: u16) -> u32 { x.to_u32() }
+}
+
+@derive(Copy)
+priv enum Back {
+    Choice { pc: u64, pos: u64 }
+    Slot { slot: u64, old: i64 }
+    Reg { reg: u64, old: i64 }
+    /// Where a lookaround began.
+    Around { not: bool, after: u64, pos: u64 }
+    /// A greedy run that can give one back, down to `low`.
+    Fewer { pc: u64, pos: u64, low: u64, back: bool }
+    /// A lazy run that can take one more.
+    More { pc: u64, pos: u64, count: u64 }
+}
+
+priv struct Machine {
+    stack: Vec<Back> = []
+    /// Where each group begins and ends; -1 for not.
+    slots: Vec<i64> = []
+    /// Two for each counted repetition: rounds begun, and where the last one began.
+    regs: Vec<i64> = []
+}
+
+priv fn keep(mut m: Machine, way: Back, budget: Budget) fails { RegexError } {
+    if m.stack.len() >= budget.depth { fail .TooDeep }
+    m.stack.push(way)
+}
+
+priv fn spend(mut budget: Budget, steps: u64) fails { RegexError } {
+    if budget.steps < steps {
+        budget.steps = 0
+        fail .TooManySteps
+    }
+    budget.steps -= steps
+}
+
+priv fn line_end(c: u32) -> bool { c == 10 || c == 13 || c == 0x2028 || c == 0x2029 }
+
+priv fn high_half(c: u32) -> bool { c >= 0xD800 && c <= 0xDBFF }
+
+priv fn low_half(c: u32) -> bool { c >= 0xDC00 && c <= 0xDFFF }
+
+/// The character at `pos` and where it ends; under `u` a pair of halves is one.
+priv fn ahead<T: Unit + std.Copy>(text: [T], pos: u64, unicode: bool) -> (u32, u64) {
+    let c = Unit.wide<T>(text[pos])
+    if unicode && high_half(c) && pos + 1 < text.len() {
+        let d = Unit.wide<T>(text[pos + 1])
+        if low_half(d) { return (0x10000 + ((c - 0xD800) << 10) + (d - 0xDC00), pos + 2) }
+    }
+    (c, pos + 1)
+}
+
+/// The character that ends at `pos`, which is not 0, and where it begins.
+priv fn behind<T: Unit + std.Copy>(text: [T], pos: u64, unicode: bool) -> (u32, u64) {
+    let c = Unit.wide<T>(text[pos - 1])
+    if unicode && low_half(c) && pos >= 2 {
+        let d = Unit.wide<T>(text[pos - 2])
+        if high_half(d) { return (0x10000 + ((d - 0xD800) << 10) + (c - 0xDC00), pos - 2) }
+    }
+    (c, pos - 1)
+}
+
+priv fn passes(re: Regex, what: Test, c: u32) -> bool {
+    match what {
+        .Is(want) => c == want || re.ignore_case && canon(c, re.unicode) == want,
+        .NoLineEnd => !line_end(c),
+        .Anything => true,
+        .In(k) => {
+            if c < 64 { return (re.classes[k].low >> c.to_u64()) & 1 == 1 }
+            if c < 128 { return (re.classes[k].high >> (c.to_u64() - 64)) & 1 == 1 }
+            in_ranges(re.classes[k].ranges, c) != re.classes[k].not
+        }
+    }
+}
+
+/// Where one character that passes `test` takes `pos` to.
+priv fn one<T: Unit + std.Copy>(re: Regex, text: [T], what: Test, pos: u64, back: bool) -> Option<u64> {
+    if back {
+        if pos == 0 { return .None }
+        let (c, next) = behind(text, pos, re.unicode)
+        return if passes(re, what, c) { .Some(next) } else { .None }
+    }
+    if pos >= text.len() { return .None }
+    let (c, next) = ahead(text, pos, re.unicode)
+    if passes(re, what, c) { .Some(next) } else { .None }
+}
+
+priv fn word_at<T: Unit + std.Copy>(re: Regex, text: [T], pos: u64) -> bool {
+    if pos >= text.len() { return false }
+    let c = Unit.wide<T>(text[pos])
+    if c < 128 { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' }
+    re.unicode && re.ignore_case && (c == 383 || c == 8490)
+}
+
+/// The end of the text that group `group` matched, found again at `pos`.
+priv fn again<T: Unit + std.Copy>(re: Regex, text: [T], slots: Vec<i64>, group: u64, pos: u64, back: bool) -> Option<u64> {
+    if slots[2 * group] < 0 || slots[2 * group + 1] < 0 { return .Some(pos) }
+    let from = slots[2 * group].to_u64()
+    let to = slots[2 * group + 1].to_u64()
+    let n = to - from
+    if back && pos < n || !back && pos + n > text.len() { return .None }
+    let at = if back { pos - n } else { pos }
+    let i: u64 = 0
+    while i < n {
+        let a = Unit.wide<T>(text[from + i])
+        let b = Unit.wide<T>(text[at + i])
+        if re.ignore_case && re.unicode && high_half(a) && i + 1 < n {
+            // A pair folds as the one character it is.
+            let (x, past) = ahead(text, from + i, true)
+            let (y, _) = ahead(text, at + i, true)
+            if x != y && canon(x, true) != canon(y, true) { return .None }
+            i = past - from
+            continue
+        }
+        if a != b && !(re.ignore_case && canon(a, re.unicode) == canon(b, re.unicode)) { return .None }
+        i += 1
+    }
+    // Under `u` half a pair is no match for a whole one.
+    let end = if back { at } else { at + n }
+    if re.unicode && end > 0 && end < text.len() && high_half(Unit.wide<T>(text[end - 1])) && low_half(Unit.wide<T>(text[end])) { return .None }
+    .Some(end)
+}
+
+/// Whether the pattern matches from `start`; then the slots say where.
+priv fn attempt<T: Unit + std.Copy>(re: Regex, text: [T], start: u64, mut m: Machine, mut budget: Budget) -> bool fails { RegexError } {
+    // A failed attempt has undone all it wrote, so the slots are as the search left them.
+    m.stack.clear()
+    let pc: u64 = 0
+    let pos = start
+    loop (failed: bool = false) {
+        if failed {
+            // Back to the last way that is still open.
+            if m.stack.is_empty() { return false }
+            spend(mut budget, 1)?
+            let way = m.stack[m.stack.len() - 1]
+            m.stack.truncate(m.stack.len() - 1)
+            match way {
+                .Choice { pc: to, pos: at } => {
+                    pc = to
+                    pos = at
+                    continue(false)
+                }
+                .Slot { slot, old } => m.slots[slot] = old,
+                .Reg { reg, old } => m.regs[reg] = old,
+                .Around { not, after, pos: at } => {
+                    // The body found nothing, which is what a negative one asks for.
+                    if not {
+                        pc = after
+                        pos = at
+                        continue(false)
+                    }
+                }
+                .Fewer { pc: to, pos: at, low, back } => {
+                    let less = if back {
+                        ahead(text, at, re.unicode).1
+                    } else {
+                        behind(text, at, re.unicode).1
+                    }
+                    if less != low { keep(mut m, Back.Fewer { pc: to, pos: less, low, back }, budget)? }
+                    pc = to
+                    pos = less
+                    continue(false)
+                }
+                .More { pc: run, pos: at, count } => {
+                    let .Run { what, max, back, .. } = re.prog[run] else { return false }
+                    if one(re, text, what, at, back) is .Some(next) {
+                        if count + 1 < max { keep(mut m, Back.More { pc: run, pos: next, count: count + 1 }, budget)? }
+                        pc = run + 1
+                        pos = next
+                        continue(false)
+                    }
+                }
+            }
+            continue(true)
+        }
+        spend(mut budget, 1)?
+        match re.prog[pc] {
+            .One { what, back } => {
+                let .Some(next) = one(re, text, what, pos, back) else { continue(true) }
+                pos = next
+                pc += 1
+            }
+            .Run { what, min, max, greedy, back } => {
+                let count: u64 = 0
+                while count < min {
+                    let .Some(next) = one(re, text, what, pos, back) else { break }
+                    pos = next
+                    count += 1
+                }
+                if count < min {
+                    spend(mut budget, count / 4)?
+                    continue(true)
+                }
+                if greedy {
+                    let low = pos
+                    while count < max {
+                        let .Some(next) = one(re, text, what, pos, back) else { break }
+                        pos = next
+                        count += 1
+                    }
+                    if pos != low { keep(mut m, Back.Fewer { pc: pc + 1, pos, low, back }, budget)? }
+                } else if min < max {
+                    keep(mut m, Back.More { pc, pos, count }, budget)?
+                }
+                spend(mut budget, count / 4)?
+                pc += 1
+            }
+            .Start => {
+                if pos != 0 && !(re.multiline && line_end(Unit.wide<T>(text[pos - 1]))) { continue(true) }
+                pc += 1
+            }
+            .End => {
+                if pos != text.len() && !(re.multiline && line_end(Unit.wide<T>(text[pos]))) { continue(true) }
+                pc += 1
+            }
+            .Boundary { not } => {
+                let before = pos > 0 && word_at(re, text, pos - 1)
+                if (before != word_at(re, text, pos)) == not { continue(true) }
+                pc += 1
+            }
+            .Backref { group, back } => {
+                let .Some(next) = again(re, text, m.slots, group, pos, back) else { continue(true) }
+                spend(mut budget, (if back { pos - next } else { next - pos }) / 4)?
+                pos = next
+                pc += 1
+            }
+            .Jump(to) => pc = to,
+            .Split(other) => {
+                keep(mut m, Back.Choice { pc: other, pos }, budget)?
+                pc += 1
+            }
+            .Save(slot) => {
+                keep(mut m, Back.Slot { slot, old: m.slots[slot] }, budget)?
+                m.slots[slot] = pos.to_i64()
+                pc += 1
+            }
+            .Look { not, after } => {
+                keep(mut m, Back.Around { not, after, pos }, budget)?
+                pc += 1
+            }
+            .LookEnd => {
+                // Find where it began. Its ways are closed; what it captured stays, to be undone from outside.
+                let i = m.stack.len()
+                let not = false
+                let after: u64 = 0
+                let at: u64 = 0
+                while i > 0 {
+                    i -= 1
+                    if m.stack[i] is .Around { not: n, after: a, pos: p } {
+                        not = n
+                        after = a
+                        at = p
+                        break
+                    }
+                }
+                spend(mut budget, (m.stack.len() - i) / 4)?
+                if not {
+                    // It was found, so this fails, and what it captured is undone.
+                    while m.stack.len() > i {
+                        let way = m.stack[m.stack.len() - 1]
+                        m.stack.truncate(m.stack.len() - 1)
+                        if way is .Slot { slot, old } { m.slots[slot] = old }
+                        if way is .Reg { reg, old } { m.regs[reg] = old }
+                    }
+                    continue(true)
+                }
+                let to = i
+                for from in i + 1..m.stack.len() {
+                    let way = m.stack[from]
+                    if way is .Slot { .. } | .Reg { .. } {
+                        m.stack[to] = way
+                        to += 1
+                    }
+                }
+                m.stack.truncate(to)
+                pos = at
+                pc = after
+            }
+            .RepeatStart(reg) => {
+                keep(mut m, Back.Reg { reg: 2 * reg, old: m.regs[2 * reg] }, budget)?
+                keep(mut m, Back.Reg { reg: 2 * reg + 1, old: m.regs[2 * reg + 1] }, budget)?
+                m.regs[2 * reg] = 0
+                pc += 1
+            }
+            .RepeatHead { reg, min, max, greedy, exit } => {
+                let count = m.regs[2 * reg].to_u64()
+                if count < min {
+                    pc += 1
+                } else if count >= max {
+                    pc = exit
+                } else if greedy {
+                    keep(mut m, Back.Choice { pc: exit, pos }, budget)?
+                    pc += 1
+                } else {
+                    keep(mut m, Back.Choice { pc: pc + 1, pos }, budget)?
+                    pc = exit
+                }
+            }
+            .Enter { reg, from, to } => {
+                keep(mut m, Back.Reg { reg: 2 * reg, old: m.regs[2 * reg] }, budget)?
+                keep(mut m, Back.Reg { reg: 2 * reg + 1, old: m.regs[2 * reg + 1] }, budget)?
+                m.regs[2 * reg] = m.regs[2 * reg] + 1
+                m.regs[2 * reg + 1] = pos.to_i64()
+                spend(mut budget, (to - from) / 4)?
+                for slot in 2 * from..2 * to {
+                    if m.slots[slot] >= 0 {
+                        keep(mut m, Back.Slot { slot, old: m.slots[slot] }, budget)?
+                        m.slots[slot] = -1
+                    }
+                }
+                pc += 1
+            }
+            .RepeatEnd { reg, min, head } => {
+                // A round that was not needed and took nothing would go on for ever.
+                if m.regs[2 * reg].to_u64() > min && m.regs[2 * reg + 1] == pos.to_i64() { continue(true) }
+                pc = head
+            }
+            .Done => return true,
+        }
+        continue(false)
+    }
+}
+
+/// The first match at or after `from`; under `y` only at `from`.
+priv fn search<T: Unit + std.Copy>(re: Regex, text: [T], from: u64, mut m: Machine, mut budget: Budget) -> bool fails { RegexError } {
+    let n = text.len()
+    let at = from
+    let skipped: u64 = 0
+    for s in mut m.slots { s = -1 }
+    while at <= n {
+        if re.anchored && !re.sticky && at > 0 { return false }
+        if re.filtered && !re.sticky {
+            while at < n {
+                let c = Unit.wide<T>(text[at])
+                let can = if c < 64 {
+                    (re.first_low >> c.to_u64()) & 1 == 1
+                } else if c < 128 {
+                    (re.first_high >> (c.to_u64() - 64)) & 1 == 1
+                } else {
+                    re.first_other
+                }
+                if can { break }
+                at += 1
+                skipped += 1
+                if skipped % 16 == 0 { spend(mut budget, 1)? }
+            }
+            if at == n { return false }
+        }
+        if attempt(re, text, at, mut m, mut budget)? {
+            // What is made of a match grows with its groups.
+            spend(mut budget, re.groups / 4)?
+            return true
+        }
+        if re.sticky || at == n { return false }
+        at = if re.unicode { ahead(text, at, true).1 } else { at + 1 }
+    }
+    false
+}
+
+priv fn machine(re: Regex) -> Machine {
+    let m = Machine {}
+    for _ in 0..2 * (re.groups + 1) { m.slots.push(-1) }
+    for _ in 0..2 * re.registers { m.regs.push(0) }
+    m
+}
+
+priv fn find(re: Regex, input: Text, from: u64, mut m: Machine, mut budget: Budget) -> bool fails { RegexError } {
+    if from > input.len() { return false }
+    // Under `u` a start between the halves of a pair is the start of the pair.
+    let at = from
+    if re.unicode && at > 0 && at < input.len() && low_half(input.unit(at)) && high_half(input.unit(at - 1)) { at -= 1 }
+    match input {
+        .Ascii(s) => {
+            let bytes: [u8] = s
+            search(re, bytes, at, mut m, mut budget)?
+        }
+        .Wide(u) => {
+            let units: [u16] = u
+            search(re, units, at, mut m, mut budget)?
+        }
+    }
+}
+
+priv fn ranges_of(m: Machine) -> Vec<Range> {
+    let out: Vec<Range> = []
+    for i in 0..m.slots.len() / 2 {
+        let a = m.slots[2 * i]
+        let b = m.slots[2 * i + 1]
+        out.push(if a >= 0 && b >= 0 { Range { from: a, to: b } } else { Range { from: -1, to: -1 } })
+    }
+    out
+}
+
+/// Where the search goes on after an empty match at `at`, as `lastIndex` does.
+pub fn Regex.after(re: Regex, input: Text, at: u64) -> u64 {
+    if re.unicode && at < input.len() && input.point(at) > 0xFFFF { at + 2 } else { at + 1 }
+}
+
+/// The match at or after `from`, or at `from` under `y`: its range and those of its groups. Keeping `lastIndex` is the
+/// caller's: a script's `exec` passes it under `g` or `y`, and 0 otherwise.
+pub fn Regex.exec(re: Regex, input: Text, from: u64, mut budget: Budget) -> Option<Vec<Range>> fails { RegexError } {
+    let m = machine(re)
+    if !find(re, input, from, mut m, mut budget)? { return .None }
+    .Some(ranges_of(m))
+}
+
+/// `test` of JavaScript without `g` or `y`.
+pub fn Regex.matches(re: Regex, input: Text, mut budget: Budget) -> bool fails { RegexError } {
+    let m = machine(re)
+    find(re, input, 0, mut m, mut budget)?
+}
+
+/// Every match, as `matchAll` and a global `match` walk them; without `g`, the first only.
+pub fn Regex.all(re: Regex, input: Text, mut budget: Budget) -> Vec<Vec<Range>> fails { RegexError } {
+    let m = machine(re)
+    let out: Vec<Vec<Range>> = []
+    let at: u64 = 0
+    while find(re, input, at, mut m, mut budget)? {
+        out.push(ranges_of(m))
+        if !re.global { break }
+        let from = m.slots[0].to_u64()
+        let to = m.slots[1].to_u64()
+        at = if from == to { re.after(input, to) } else { to }
+    }
+    out
+}
+
+/// `input.replace(re, template)`: every match under `g`. A script's function instead of a template is the engine's to
+/// call, over `all`.
+pub fn Regex.replace(re: Regex, input: Text, template: Text, mut budget: Budget) -> Text fails { RegexError, RangeError } {
+    let m = machine(re)
+    let out = Text.new()
+    let done: u64 = 0
+    let at: u64 = 0
+    while find(re, input, at, mut m, mut budget)? {
+        let groups = ranges_of(m)
+        let from = groups[0].from.to_u64()
+        let to = groups[0].to.to_u64()
+        if from >= done {
+            out.push(input.part(done, from))
+            substitute(mut out, template, input, groups, re.names)?
+            done = to
+        }
+        if !re.global { break }
+        if out.len() > LONGEST { fail RangeError.Length }
+        at = if from == to { re.after(input, to) } else { to }
+    }
+    out.push(input.part(done, input.len()))
+    out
+}
+
+/// `input.split(re, limit)`; a group that took no part is `None`, which a script sees as `undefined`. A limit that was
+/// not given is `std.u32.MAX`.
+pub fn Regex.split(re: Regex, input: Text, limit: u64, mut budget: Budget) -> Vec<Option<Text>> fails { RegexError } {
+    let out: Vec<Option<Text>> = []
+    if limit == 0 { return out }
+    let m = machine(re)
+    let n = input.len()
+    if n == 0 {
+        if !find(re, input, 0, mut m, mut budget)? { out.push(Option.Some(input.clone())) }
+        return out
+    }
+    let done: u64 = 0
+    let at: u64 = 0
+    while at < n {
+        if !find(re, input, at, mut m, mut budget)? { break }
+        let from = m.slots[0].to_u64()
+        let to = std.num.min(m.slots[1].to_u64(), n)
+        if from >= n { break }
+        // An empty piece is not cut off right where the last one ended.
+        if to == done {
+            at = re.after(input, from)
+            continue
+        }
+        out.push(Option.Some(input.part(done, from)))
+        if out.len() == limit { return out }
+        for r in ranges_of(m).view_of()[1..] {
+            out.push(if r.from >= 0 { Option.Some(input.part(r.from.to_u64(), r.to.to_u64())) } else { Option<Text>.None })
+            if out.len() == limit { return out }
+        }
+        done = to
+        at = if from == to { re.after(input, to) } else { to }
+    }
+    out.push(Option.Some(input.part(done, n)))
+    out
+}
+
+/// `input.search(re)`: where the first match begins, or -1.
+pub fn Regex.search(re: Regex, input: Text, mut budget: Budget) -> i64 fails { RegexError } {
+    let m = machine(re)
+    if find(re, input, 0, mut m, mut budget)? { m.slots[0] } else { -1 }
+}
