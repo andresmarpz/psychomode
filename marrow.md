@@ -31,4 +31,6 @@ that needs a patched Marrow, so nothing can be released yet; the official Psycho
 
 ## Taken over
 
-Nothing yet.
+- F1: not needed. Laying takes only stacks that are as their item is made, and counts only those as enough: nothing
+  enchanted, renamed, damaged or filled (`craft.blood`, `is_plain`; simulated test "no enchanted, renamed, damaged or
+  filled item is an ingredient"). Not tried in a game.
