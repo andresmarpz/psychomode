@@ -150,7 +150,7 @@ $env:JAVA_HOME='C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot'; $en
 - **The computer is shared**: one build and three test games at a time, over all threads, and two while somebody plays.
   `build` and `up` wait for a place and run below normal priority; never build another way beside them. `down` as soon
   as you stop testing. `build first`, `up first` and `test first` go ahead of all who wait: only the coordinating thread
-  uses them.
+  uses them. For the `marrow` commands it is `$env:PSYCHOMODE_FIRST='1'`.
 - In a new worktree, first copy `native/target` and `native/mcp/target` from another one with `robocopy /E`: the first
   build then takes a minute. No edits to sources while a build runs.
 - Batch changes to the native interface. Each costs a rebuild and makes older libraries useless.

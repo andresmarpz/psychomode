@@ -116,7 +116,7 @@ function waiting(kind) {
  */
 async function take(kind, { now = false, first = false } = {}) {
   // The line goes by these names, so a 0 for the time is before everyone, also for copies that don't know `first`.
-  const dir = join(tmpdir(), 'psychomode-slots'), ticket = `wait-${kind}-${first ? 0 : Date.now()}-${process.pid}`
+  const dir = join(tmpdir(), 'psychomode-slots'), ticket = `wait-${kind}-${first || process.env.PSYCHOMODE_FIRST === '1' ? 0 : Date.now()}-${process.pid}`
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, ticket), me)
   try {
