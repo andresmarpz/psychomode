@@ -347,7 +347,19 @@ fn go_to(mut c: Calls, to: pm_host.Value, options: pm_host.Value) -> pm_host.Ans
                     return fails_with("TypeError", "player.goTo: there is no option \"${f.key}\", only ${GO_OPTIONS}")
                 }
             }
-            if switched_on(get(options, "build")) { return fails_with("NotThere", "player.goTo: build is not in the Marrow version of Psychomode yet") }
+            if switched_on(get(options, "build")) {
+                let items = Vec.new<pm_host.Value>()
+                match to {
+                    .List(list) => { for item in list { items.push(item.clone()) } }
+                    _ => { items.push(to.clone()) }
+                }
+                // Refused as `player.build` would refuse them.
+                let checked: Laying = empty_laying(c.call)
+                try { spots(mut c, pm_host.Value.List(items.clone()), mut checked)? } catch { w => return as_failure(w), }
+                for item in items {
+                    if block_given(item) is .Some(b) && get(item, "state") is .Text(state) { trip.build.push((b, state.clone())) }
+                }
+            }
             let place: pm_host.Value = get(options, "place")
             if switched_on(place) {
                 let fill: pm_host.Value = if place is .Bool(true) {

@@ -56,6 +56,13 @@ struct Leg {
     digs: u64 = 0u64,
 }
 
+/// The cell a way ends in, and the side of it that the body leans out over there.
+@derive(Copy)
+struct Lean { at: pm_nav.Pos, dx: i32, dz: i32 }
+
+/// How far past the middle of a block a sneaking body leans over its edge.
+const LEANS: f64 = 0.74
+
 /// A door being opened or shut.
 @derive(Copy)
 struct Door { at: pm_nav.Pos, open: bool, since: i32, clicked: i32 }
@@ -82,6 +89,8 @@ pub struct Walker {
     last_move: i32 = 0i32,
     door: Option<Door>,
     opened: Option<pm_nav.Pos>,
+    lean: Option<Lean> = .None,
+    leaning: i32 = 0i32,
     seen: bool = false,
     last_x: f64 = 0.0,
     last_z: f64 = 0.0,
@@ -119,6 +128,8 @@ pub fn Walker.start(mut w: Walker, order: Order) {
     w.last_move = 0i32
     w.door = .None
     w.opened = .None
+    w.lean = .None
+    w.leaning = 0i32
     w.seen = false
     w.coasting = 0i32
 }
@@ -221,6 +232,8 @@ pub fn Walker.planned(mut w: Walker, s: Sense, found: Option<pm_nav.Path>) {
         }
     }
     w.complete = path.complete
+    w.lean = .None
+    w.leaning = 0i32
     w.headed = -1i64
     w.found = true
     w.last_move = w.age
@@ -235,6 +248,11 @@ fn retry<B: Blocks>(mut w: Walker, mut near: LevelTerrain<B>, s: Sense) {
     let from = start_of(mut near, s)
     ask_for(mut w, from, false, s)
     w.last_move = w.age
+}
+
+/// At the end of the way, which is in this cell, it sneaks out over the edge on this side. Told after `planned`.
+pub fn Walker.lean_out(mut w: Walker, at: pm_nav.Pos, dx: i32, dz: i32) {
+    w.lean = .Some(Lean { at, dx, dz })
 }
 
 /// What the walk asked for could not be done: from where the body is once more, or it is stuck.
@@ -296,7 +314,8 @@ fn drive<B: Blocks>(mut w: Walker, mut near: LevelTerrain<B>, s: Sense, mut keys
     if close_door(mut w, mut near, s) { return }
     if w.at >= w.path.len() {
         if !w.complete { return }
-        if w.order.exact && !centre(mut near, s, mut keys) { return }
+        if w.order.exact && w.leaning == 0i32 && !centre(mut near, s, mut keys) { return }
+        if w.lean is .Some(l) && !leaned(mut w, s, mut keys, l) { return }
         w.finish(.Arrived)
         return
     }
@@ -585,6 +604,20 @@ fn steer<B: Blocks>(mut w: Walker, mut near: LevelTerrain<B>, s: Sense, mut keys
             keys.sneak = true
         }
     }
+}
+
+/// Sneaks out over the edge. True once it is as far as it goes.
+fn leaned(mut w: Walker, s: Sense, mut keys: Keys, l: Lean) -> bool {
+    let x = s.x - l.at.x.to_f64() - 0.5
+    let z = s.z - l.at.z.to_f64() - 0.5
+    let out = x * l.dx.to_f64() + z * l.dz.to_f64()
+    let aside = if l.dx != 0i32 { z } else { x }
+    w.leaning += 1i32
+    if out > LEANS - 0.06 || w.leaning > 40i32 { return true }
+    keys.sneak = true
+    let back = if std.f64.abs(aside) > 0.2 { -aside } else { 0.0 }
+    towards(mut keys, s.yaw, l.dx.to_f64() + (if l.dx == 0i32 { back } else { 0.0 }), l.dz.to_f64() + (if l.dz == 0i32 { back } else { 0.0 }))
+    false
 }
 
 /// Small sneaking steps to the middle of the block.

@@ -48,6 +48,8 @@ pub struct Trip {
     /// entity the one it is in, which mostly cannot be: NoPath.
     pub touch: bool = false
     spots: Option<Spots> = .None
+    /// With `build`: the blocks it goes to put down, with their states. The walk ends where one can be put.
+    pub build: Vec<(pm_nav.Pos, str)> = []
     /// What may be broken on the way: true, names, or nothing for no digging. And where, when the script listed places.
     pub dig: pm_host.Value = .Undefined
     pub dig_at: Vec<u64> = []
@@ -75,6 +77,9 @@ pub struct Trip {
     /// For how many ticks in a row it has waited for a screen or for the hands.
     waited: u64 = 0u64
 }
+
+/// Whether the cells the walk may end in are looked for.
+fn seeks(t: Trip) -> bool { t.touch || t.build.len() > 0u64 }
 
 fn digs(t: Trip) -> bool { !(t.dig is .Undefined) }
 
@@ -137,6 +142,9 @@ struct Target {
     flat: bool,
     touch: bool,
     spots: Map<u64, bool>,
+    /// With `build`, how much can be put from each of them, and the most that counts.
+    worth: Map<u64, i32>,
+    most: i32,
     /// The blocks to get at, and those of them that no chunk is loaded for.
     hand: Vec<pm_nav.Pos>,
     far: Vec<pm_nav.Pos>,
@@ -162,6 +170,12 @@ impl pm_nav.Goal<pm_walk.LevelTerrain<Cache>> for Target {
         }
     }
 
+    fn worth(mut g: Target, mut world: pm_walk.LevelTerrain<Cache>, x: i32, y: i32, z: i32) -> i32 {
+        g.worth.lookup(pm_nav.block_key(x, y, z)) ?? 1i32
+    }
+
+    fn most(g: Target) -> i32 { g.most }
+
     fn distance(mut g: Target, x: i32, y: i32, z: i32) -> f64 {
         if g.touch {
             short_of_reach(x, y, z, g.hand.view_of(), g.slope)
@@ -182,17 +196,20 @@ fn goal_of(t: Trip, mut world: pm_walk.LevelTerrain<Cache>) -> Target needs { ma
     let spots = Map.new<u64, bool>()
     let hand: Vec<pm_nav.Pos> = Vec.new<pm_nav.Pos>()
     let far: Vec<pm_nav.Pos> = Vec.new<pm_nav.Pos>()
-    if t.touch && t.spots is .Some(found) {
+    let worth = Map.new<u64, i32>()
+    let most: i32 = if t.build.len() > 0u64 { std.num.min(t.build.len(), 14u64).to_i64().to_i32() } else { 1i32 }
+    if seeks(t) && t.spots is .Some(found) {
         for i in 0u64..found.cells.len() {
             let c = found.cells[i]
             spots.insert(pm_nav.block_key(c.x, c.y, c.z), true)
+            if found.worth.lookup(pm_nav.block_key(c.x, c.y, c.z)) is .Some(n) { worth.insert(pm_nav.block_key(c.x, c.y, c.z), n) }
         }
         for i in 0u64..t.bad.len() {
             let c = t.bad[i]
             let _ = spots.remove(pm_nav.block_key(c.x, c.y, c.z))
         }
         for i in 0u64..found.far.len() { far.push(found.far[i]) }
-        for i in 0u64..t.targets.len() { hand.push(t.targets[i]) }
+        for i in 0u64..std.num.min(t.targets.len(), if t.build.len() > 0u64 { 24u64 } else { t.targets.len() }) { hand.push(t.targets[i]) }
     }
     if t.entity is .Some(_) {
         targets.push(t.aimed)
@@ -220,7 +237,9 @@ fn goal_of(t: Trip, mut world: pm_walk.LevelTerrain<Cache>) -> Target needs { ma
     let (x, z): (i32, i32) = if t.column { (t.targets[0u64].x, t.targets[0u64].z) } else { (0i32, 0i32) }
     Target {
         flat: t.column,
-        touch: t.touch,
+        touch: seeks(t),
+        worth,
+        most,
         spots,
         hand,
         far,
@@ -378,8 +397,12 @@ fn think(mut c: Calls, i: u64, age: u64, s: pm_walk.Sense) needs { marrow.Core, 
         return
     }
     let begun = marrow.Core.monotonic_ns()
-    if c.legs.trips[i].touch {
-        if c.legs.trips[i].spots is .None { c.legs.trips[i].spots = .Some(Spots.new(s.dim, c.legs.trips[i].targets.view_of(), s, digging_of(c.legs.trips[i]))) }
+    if seeks(c.legs.trips[i]) {
+        if c.legs.trips[i].spots is .None {
+            let fresh: Spots = Spots.new(s.dim, c.legs.trips[i].targets.view_of(), s, digging_of(c.legs.trips[i]))
+            if c.legs.trips[i].build.len() > 0u64 { fresh.build_for(c.legs.trips[i].build.view_of()) }
+            c.legs.trips[i].spots = .Some(move fresh)
+        }
         if c.legs.trips[i].spots.take() is .Some(found) {
             if !found.done { look_for_spots(mut found, s.dim, in_creative(), begun + LOOK_NS) }
             let done: bool = found.done
@@ -445,7 +468,7 @@ fn think(mut c: Calls, i: u64, age: u64, s: pm_walk.Sense) needs { marrow.Core, 
     if done is .Some(found) {
         c.legs.search = .None
         // None of the cells found so far can be reached: those around the other blocks are still to be looked for.
-        if found is .None && c.legs.trips[i].touch && c.legs.trips[i].spots.take() is .Some(spots) {
+        if found is .None && seeks(c.legs.trips[i]) && c.legs.trips[i].spots.take() is .Some(spots) {
             let more: bool = spots.more()
             if more { spots.widen() }
             c.legs.trips[i].spots = .Some(move spots)
@@ -455,7 +478,22 @@ fn think(mut c: Calls, i: u64, age: u64, s: pm_walk.Sense) needs { marrow.Core, 
         if found is .None && c.legs.walker.found && c.legs.trips[i].entity is .Some(_) {
             c.legs.walker.asks = .None
         } else {
+            // Where it ends, when the whole way is known, and whether it leans out there.
+            let end: Option<pm_nav.Pos> = if found is .Some(path) && path.complete {
+                .Some(if path.steps.len() > 0u64 {
+                    let last = path.steps.len() - 1u64
+                    pm_nav.Pos { x: path.steps[last].x, y: path.steps[last].y, z: path.steps[last].z }
+                } else {
+                    ask.from
+                })
+            } else {
+                .None
+            }
             c.legs.walker.planned(s, found)
+            if end is .Some(at) && c.legs.trips[i].spots.take() is .Some(spots) {
+                if spots.leans.lookup(pm_nav.block_key(at.x, at.y, at.z)) is .Some(d) { c.legs.walker.lean_out(at, d.0, d.1) }
+                c.legs.trips[i].spots = .Some(move spots)
+            }
         }
     }
 }
@@ -715,8 +753,15 @@ pub fn walk_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
             let mined: u64 = c.legs.trips[i].mined
             take_note(mut c, i, s.dim, j.script)
             let placed: Vec<pm_nav.Pos> = c.legs.trips[i].placed.clone()
-            if !c.legs.trips[i].touch { return arrived(s, .None, mined, placed.view_of()) }
-            if at_hand(s, c.legs.trips[i].targets.view_of()) is .Some(p) { return arrived(s, .Some(p), mined, placed.view_of()) }
+            if c.legs.trips[i].build.len() > 0u64 {
+                if at_site(s, c.legs.trips[i].build.view_of()) is .Some(p) { return arrived(s, .Some(p), mined, placed.view_of()) }
+                // As in Java, it is there all the same: whoever builds says what can't be placed.
+                if c.legs.trips[i].moves >= 2i32 { return arrived(s, .None, mined, placed.view_of()) }
+            } else if !c.legs.trips[i].touch {
+                return arrived(s, .None, mined, placed.view_of())
+            } else if at_hand(s, c.legs.trips[i].targets.view_of()) is .Some(p) {
+                return arrived(s, .Some(p), mined, placed.view_of())
+            }
             // Beside a buried block that it may dig there is nothing to see yet: whoever mines it digs on.
             if digs(c.legs.trips[i]) && c.legs.trips[i].exact { return arrived(s, .None, mined, placed.view_of()) }
             // It came to rest off the middle, or a block has only now loaded: once more, to the middle of a cell.

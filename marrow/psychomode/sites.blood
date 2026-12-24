@@ -1,0 +1,163 @@
+// `goTo` with `build`: Java's `Goals.Spot`. A walk ends where one of the wanted blocks can be put down, from the middle
+// of a cell or leaning over the edge it ends at. The cells are looked for as those of `touch` are, by `place`'s own rules
+// for a click.
+namespace psychomode
+
+/// How far past the middle of a block a sneaking body leans over its edge.
+const LEANS: f64 = 0.74
+/// From a cell no more blocks than these count, and no more are looked at.
+const MOST_WORTH: i32 = 14i32
+const COUNTED: u64 = 150u64
+
+priv fn side_of(d: u64) -> (i32, i32) { if d == 0u64 { (1i32, 0i32) } else if d == 1u64 { (-1i32, 0i32) } else if d == 2u64 { (0i32, 1i32) } else { (0i32, -1i32) } }
+
+/// The blocks a walk builds, as `place` knows them.
+pub fn wanted_spots(build: [(pm_nav.Pos, str)]) -> Vec<Spot> {
+    let out = Vec.new<Spot>()
+    for i in 0u64..build.len() {
+        let p = build[i].0
+        out.push(spot_for(p.x, p.y, p.z, build[i].1.clone()))
+    }
+    out
+}
+
+/// What this search looks for from now on.
+pub fn Spots.build_for(mut s: Spots, build: [(pm_nav.Pos, str)]) {
+    s.wants = wanted_spots(build)
+    for i in 0u64..build.len() {
+        let p = build[i].0
+        s.index.insert(pm_nav.block_key(p.x, p.y, p.z), i)
+    }
+}
+
+/// Whether a click from these eyes puts the block `i`, or gets it on its way.
+priv fn can_put(dim: i32, mut wants: Vec<Spot>, i: u64, eye: pm_act.Point, sneaking: bool, creative: bool) -> bool needs { marrow.WorldRead } {
+    let state: u32 = marrow.WorldRead.get_block(dim, wants[i].x, wants[i].y, wants[i].z)
+    if state == marrow.BLOCK_UNLOADED || state != 0u32 && is_done(wants[i], state) { return false }
+    let way: Option<bool> = if state == 0u32 { .None } else { on_the_way(wants[i], state) }
+    if way is .None && !state_free(wants[i], state) { return false }
+    wants[i].way = way
+    let height: f64 = if sneaking { 1.27 } else { 1.62 }
+    let me = Stance {
+        feet: pm_act.Point { x: eye.x, y: eye.y - height, z: eye.z },
+        eye: eye,
+        yaw: 0.0,
+        pitch: 45.0,
+        dim: dim,
+        flags: marrow.PLAYER_FLAG_ON_GROUND | (if sneaking { marrow.PLAYER_FLAG_SNEAKING } else { 0u32 }),
+        creative: creative,
+        vitals: marrow.player_vitals_empty(),
+    }
+    click_for(me, wants[i], state) is .Some(_)
+}
+
+/// Whether an eye sees the side of the block next to this one that faces it.
+priv fn faces(side: u8, x: i32, y: i32, z: i32, eye: pm_act.Point) -> bool {
+    match side {
+        0u8 => eye.y > y.to_f64(),
+        1u8 => eye.y < y.to_f64() + 1.0,
+        2u8 => eye.z > z.to_f64(),
+        3u8 => eye.z < z.to_f64() + 1.0,
+        4u8 => eye.x > x.to_f64(),
+        _ => eye.x < x.to_f64() + 1.0,
+    }
+}
+
+/// How many could be put one after another from there, as each gives the next a side to click on. Roughly: by what is
+/// there now and which side is towards the eye.
+priv fn buildable(s: Spots, dim: i32, eye: pm_act.Point, x: i32, y: i32, z: i32, creative: bool) -> i32 needs { marrow.WorldRead } {
+    let far: f64 = hand_reach(creative) + 0.5
+    let done = Map.new<u64, bool>()
+    let found: i32 = 0i32
+    let n: u64 = std.num.min(s.wants.len(), COUNTED)
+    for _ in 0i32..5i32 {
+        let before: i32 = found
+        for i in 0u64..n {
+            let (bx, by, bz): (i32, i32, i32) = (s.wants[i].x, s.wants[i].y, s.wants[i].z)
+            if done.lookup(i) is .Some(_) || bx == x && bz == z && (by == y || by == y + 1i32) { continue }
+            if far_apart(eye, pm_act.Point { x: bx.to_f64() + 0.5, y: by.to_f64() + 0.5, z: bz.to_f64() + 0.5 }) > far { continue }
+            for side in 0u8..6u8 {
+                let (nx, ny, nz): (i32, i32, i32) = cell_next(bx, by, bz, side)
+                if !faces(side, bx, by, bz, eye) { continue }
+                let next: u32 = marrow.WorldRead.get_block(dim, nx, ny, nz)
+                let there: bool = next != 0u32 && next != marrow.BLOCK_UNLOADED && (facts_of(next).flags & marrow.BLOCK_REPLACEABLE) == 0u32
+                if there || s.index.lookup(pm_nav.block_key(nx, ny, nz)) is .Some(j) && done.lookup(j) is .Some(_) {
+                    done.insert(i, true)
+                    found += 1i32
+                    break
+                }
+            }
+            if found == MOST_WORTH { return found }
+        }
+        if found == before { break }
+    }
+    found
+}
+
+/// Whether the block `t` can be put from this cell: from its middle, or else leaning out over one of its edges. One look
+/// at a time, so that the tick's time is kept.
+fn site_from(mut s: Spots, dim: i32, t: pm_nav.Pos, x: i32, y: i32, z: i32, creative: bool, until: u64, mut cast: bool) -> Sure
+    needs { marrow.Core, marrow.WorldRead }
+{
+    let .Some(i) = s.index.lookup(pm_nav.block_key(t.x, t.y, t.z)) else { return .No }
+    if s.corner == 0u64 {
+        if t.x == x && t.z == z && (t.y == y || t.y == y + 1i32) { return .No }
+        let (dx, dz): (f64, f64) = ((t.x - x).to_f64(), (t.z - z).to_f64())
+        let dy: f64 = t.y.to_f64() + 0.5 - y.to_f64() - 1.62
+        if std.f64.hypot(std.f64.hypot(dx, dz), std.f64.max(0.0, std.f64.abs(dy) - 1.0)) > hand_reach(creative) + 1.6 { return .No }
+        if !pm_nav.Terrain.stand(mut s.near, x, y, z) { return .No }
+    }
+    cast = true
+    let floor: f64 = y.to_f64() + pm_nav.Terrain.floor(mut s.near, x, y, z)
+    // No body leans out of a doorway: the door may be in between.
+    let below = pm_nav.Terrain.cell(mut s.near, x, y - 1i32, z)
+    let leans: bool = (below.solid() || floor > y.to_f64())
+        && pm_nav.Terrain.cell(mut s.near, x, y, z).kind != pm_nav.Kind.Door && pm_nav.Terrain.cell(mut s.near, x, y + 1i32, z).kind != pm_nav.Kind.Door
+    while s.corner < 5u64 {
+        let (dx, dz): (i32, i32) = if s.corner == 0u64 { (0i32, 0i32) } else { side_of(s.corner - 1u64) }
+        let out: bool = s.corner > 0u64
+        if out {
+            if !leans { break }
+            let (nx, nz): (i32, i32) = (x + dx, z + dz)
+            if t.x == nx && t.z == nz && (t.y == y || t.y == y + 1i32) || pm_nav.Terrain.stand(mut s.near, nx, y, nz)
+                || !pm_nav.Terrain.cell(mut s.near, nx, y, nz).open() || !pm_nav.Terrain.cell(mut s.near, nx, y + 1i32, nz).open() {
+                s.corner += 1u64
+                continue
+            }
+        }
+        let eye = pm_act.Point {
+            x: x.to_f64() + 0.5 + dx.to_f64() * LEANS,
+            y: floor + (if out { 1.27 } else { 1.62 }),
+            z: z.to_f64() + 0.5 + dz.to_f64() * LEANS,
+        }
+        let begun: u64 = marrow.Core.monotonic_ns()
+        let can: bool = can_put(dim, mut s.wants, i, eye, out, creative)
+        let now: u64 = marrow.Core.monotonic_ns()
+        s.one = std.num.max(s.one, now - begun)
+        s.corner += 1u64
+        if can {
+            s.corner = 0u64
+            let key: u64 = pm_nav.block_key(x, y, z)
+            if out { s.leans.insert(key, (dx, dz)) }
+            let n: i32 = buildable(s, dim, eye, x, y, z, creative)
+            s.worth.insert(key, std.num.max(n, 1i32))
+            return .Yes
+        }
+        if s.corner < 5u64 && now >= until { return .Later }
+    }
+    s.corner = 0u64
+    .No
+}
+
+/// The first of the wanted blocks that can be put from where the body now is.
+pub fn at_site(s: pm_walk.Sense, build: [(pm_nav.Pos, str)]) -> Option<pm_nav.Pos> needs { marrow.WorldRead } {
+    let creative: bool = in_creative()
+    let eye = pm_act.Point { x: s.x, y: s.y + s.eye, z: s.z }
+    let wants: Vec<Spot> = wanted_spots(build)
+    for i in 0u64..wants.len() {
+        let at = build[i].0
+        if far_apart(eye, pm_act.Point { x: at.x.to_f64() + 0.5, y: at.y.to_f64() + 0.5, z: at.z.to_f64() + 0.5 }) > hand_reach(creative) + 1.0 { continue }
+        if can_put(s.dim, mut wants, i, eye, s.eye < 1.5, creative) { return .Some(at) }
+    }
+    .None
+}

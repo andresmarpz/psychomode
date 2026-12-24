@@ -164,7 +164,7 @@ test "goTo refuses what it does not know and what is not there yet" {
     go(state, mut w, 1u64, walk_to(0.0, 65.0, 20.0), walk_option("speed", num(2.0)))
     assert given(state) == "TypeError: player.goTo: there is no option \"speed\", only within, touch, build, exact, sprint, dig, place, avoid, seconds"
     go(state, mut w, 2u64, walk_to(0.0, 65.0, 20.0), walk_option("build", flag(true)))
-    assert given(state) == "NotThere: player.goTo: build is not in the Marrow version of Psychomode yet"
+    assert starts(given(state), "TypeError: player.build takes a list")
     go(state, mut w, 3u64, walk_to(0.0, 65.0, 20.0), walk_option("within", text("near")))
     assert given(state) == "TypeError: player.goTo: within must be a number"
     go(state, mut w, 4u64, text("home"), no_option())
@@ -545,5 +545,55 @@ test "goTo with place and nothing to place says that there is no way" {
     go(state, mut w, 1u64, walk_to(0.0, 67.0, 0.0), walk_option("place", flag(true)))
     for _ in 0i32..30i32 { let _ = tick(state, mut w) }
     assert starts(given(state), "NoPath: there is no way there")
+    close(move state, move w)
+}
+
+priv fn to_build(x: f64, y: f64, z: f64) -> pm_host.Value {
+    let out = object()
+    put(mut out, "x", num(x))
+    put(mut out, "y", num(y))
+    put(mut out, "z", num(z))
+    put(mut out, "state", text("stone"))
+    record(move out)
+}
+
+/// Runs the walk, moving the body to the end of the way, and out over the edge once it sneaks there. True when it did.
+priv fn walked_to_build(state: std.sync.Mutex<pm_host.Script>, mut w: Walk, out: f64) -> bool {
+    let sneaked = false
+    let there = false
+    for _ in 0i32..300i32 {
+        let _ = tick(state, mut w)
+        if given(state) != "nothing" { break }
+        let n: u64 = w.host.calls.legs.walker.path.len()
+        if !there && w.host.calls.legs.walker.complete && n > 0u64 {
+            let end = w.host.calls.legs.walker.path[n - 1u64]
+            moved(w, marrow.Vec3d { x: end.x.to_f64() + 0.5, y: end.y.to_f64(), z: end.z.to_f64() + 0.5 })
+            there = true
+        }
+        if there && !sneaked && (marrow.sim_mod_held_actions(w.sim) & (1u32 << marrow.ACTION_SNEAK)) != 0u32 {
+            let end = w.host.calls.legs.walker.path[n - 1u64]
+            moved(w, marrow.Vec3d { x: end.x.to_f64() + 0.5, y: end.y.to_f64(), z: end.z.to_f64() + 0.5 + out })
+            sneaked = true
+        }
+    }
+    sneaked
+}
+
+test "goTo with build ends where the block can be put, and says which it aims at" {
+    let state = script_state()
+    let w = walk_world()
+    go(state, mut w, 1u64, to_build(0.0, 65.0, 12.0), walk_option("build", flag(true)))
+    let _ = walked_to_build(state, mut w, 0.0)
+    assert std.text.contains(given(state), "aim:{x:0,y:65,z:12}")
+    close(move state, move w)
+}
+
+test "goTo with build leans out over the edge for a side that shows from nowhere else" {
+    let state = script_state()
+    let w = walk_world()
+    put_blocks(w, (-8i32, 64i32, 3i32), (8i32, 64i32, 24i32), 0u32)
+    go(state, mut w, 1u64, to_build(0.0, 64.0, 3.0), walk_option("build", flag(true)))
+    assert walked_to_build(state, mut w, 0.7)
+    assert std.text.contains(given(state), "aim:{x:0,y:64,z:3}")
     close(move state, move w)
 }

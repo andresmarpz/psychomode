@@ -406,3 +406,16 @@ impl pm_walk.Blocks for Falls {
         .Some(facts(.Air))
     }
 }
+
+test "sneaks out over the edge at the end of a way, and does not fall" {
+    provide { std.sys.Host } {
+        let w = flat()
+        w.fill(-30i32, 80i32, 5i32, 30i32, 100i32, 20i32, .Air)
+        let r = sim(move w, 0i32, 101i32, 0i32, 0i32, 101i32, 4i32)
+        while r.plans == 0i32 && r.ticks < 40i32 { tick(mut r) }
+        r.walker.lean_out(r.goal, 0i32, 1i32)
+        run(mut r, 300i32)
+        told(r, "lean")
+        assert !r.walker.walking && r.body.z > 5.15 && r.body.z < 5.31 && r.lowest > 100.5
+    }
+}
