@@ -330,10 +330,19 @@ function startInstalled() {
   for (const m of readdirSync(join(mc, 'mods'))) if (m.endsWith('.jar') && (clean ? m.startsWith('fabric-api') : !m.startsWith('psychomode'))) copyFileSync(join(mc, 'mods', m), join(mods, m))
   const jars = readdirSync(join(built, 'libs')).filter((j) => j.endsWith('.jar') && !j.endsWith('-sources.jar'))
   if (jars.length !== 1) throw new Error(`one jar is expected in build/libs, there are ${jars.length}`)
-  copyFileSync(join(built, 'libs', jars[0]), join(mods, jars[0]))
+  // An older one, for dev/update.mjs.
+  const older = process.env.PSYCHOMODE_JAR
+  copyFileSync(older ?? join(built, 'libs', jars[0]), join(mods, older ? 'psychomode-older.jar' : jars[0]))
   // What hides the window and opens the test world is not in the jar.
   if (!existsSync(join(built, 'classes/java/dev/dev/psychomode/dev/mixin/MouseMixin.class'))) throw new Error('run gradlew devClasses first')
   execFileSync(join(process.env.JAVA_HOME, 'bin/jar.exe'), ['cf', join(mods, 'psychomode-dev-test.jar'), '-C', join(built, 'classes/java/dev'), '.', '-C', join(built, 'resources/dev'), '.'], { windowsHide: true })
+  if (older) {
+    // What measures the mod itself fits only the mod it was built with; what hides the window has to be there.
+    const name = 'psychomode-dev.mixins.json', mixins = JSON.parse(readFileSync(join(built, 'resources/dev', name), 'utf8'))
+    mixins.client = mixins.client.filter((m) => ['ClipboardMixin', 'ClockMixin', 'MouseMixin', 'OpenMixin', 'WindowMixin'].includes(m))
+    writeFileSync(join(run, name), JSON.stringify(mixins))
+    execFileSync(join(process.env.JAVA_HOME, 'bin/jar.exe'), ['uf', join(mods, 'psychomode-dev-test.jar'), '-C', run, name], { windowsHide: true })
+  }
   const natives = Object.fromEntries(['java', 'jna', 'lwjgl', 'netty'].map((n) => [n, join(run, 'natives', n)]))
   for (const n of Object.values(natives)) mkdirSync(n, { recursive: true })
   const args = ['-Xmx3G', '--enable-native-access=ALL-UNNAMED', '--add-exports', 'java.base/jdk.internal.misc=ALL-UNNAMED', `-Djava.library.path=${natives.java}`,
