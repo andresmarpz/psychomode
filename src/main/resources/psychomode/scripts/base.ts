@@ -115,7 +115,12 @@ export const reachable = () => chests.filter((c) => !lost.has(key(c)))
 /** How many of each are in the chests, or in those of one storage area. */
 export const stock = (name = '') => plus(...reachable().filter(within(name)).map((c) => c.items))
 
-/** Goes to the places, the nearest first, opens each and does something with it. Returns those it could not open. */
+/**
+ * Goes to the places, the nearest first, opens each and does something with it. Returns those it could not open.
+ *
+ * What the server puts in the inventory while a menu closes it tells to that menu, and the client hears of it only with the
+ * next one. So when the job has nothing of its own, what comes to light with a menu is the player's.
+ */
 export async function visit<T extends Pos>(places: T[], act: (at: T) => unknown) {
   const left = new Set(places), failed: T[] = [], tries = new Map<T, number>()
   while (left.size) {
@@ -134,8 +139,9 @@ export async function visit<T extends Pos>(places: T[], act: (at: T) => unknown)
     const right = here.filter((p) => turn(p) >= 0).length * 2 >= here.length
     here.sort((a, b) => right ? turn(a) - turn(b) : turn(b) - turn(a))
     for (const p of here) {
+      const none = !!working && !working.dead() && !total(working.goods())
       try {
-        await player.interact(p, { menu: true })
+        try { await player.interact(p, { menu: true }) } finally { if (none) working!.leave() }
       } catch (error) {
         if (!LOST.includes(error.name)) throw error
         const n = (tries.get(p) ?? 0) + 1
@@ -965,6 +971,8 @@ export interface JobRecord { script: string; args: Record<string, any>; state: '
   rests?: boolean
 }
 
+/** The job of this script, if it has one. */
+let working: Job | null = null
 /** A job that goes on where it was when it is started again with the same options. */
 export class Job {
   readonly script: string
@@ -975,6 +983,7 @@ export class Job {
 
   constructor(script: string) {
     this.script = script
+    working = this
     const before = memory.get(`job ${script}`) as JobRecord | undefined
     const same = before && before.state === 'running' && JSON.stringify(before.args) === JSON.stringify(args)
     // Stopped or failed a moment ago, it still knows what is whose. Later on, all that is carried is the player's.
@@ -1023,6 +1032,8 @@ export class Job {
   }
 
   own = () => this.record.own
+  /** All that is carried now is the player's. */
+  leave() { if (!this.dead()) this.record.own = carried() }
   /** While it rests the player goes on, and what they pick up is theirs. */
   rests(yes: boolean) {
     this.record.own = carried()

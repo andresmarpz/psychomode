@@ -143,6 +143,25 @@ test('rests, wakes when something is ripe or taken out, and leaves alone what th
   assert.match(g.status, /All is well/, tail(g))
 })
 
+test('leaves alone what the player had before it began, also when that shows only at the first chest', async () => {
+  const g = base([{ torch: 64 }, {}])
+  g.unseen = { emerald: 3 }
+  await g.run('keeper.ts', { ...OPTIONS, wishes: '1 stack torches: 2 1 0' })
+  assert.equal(at(g, 2, 0).torch, 64, tail(g))
+  assert.deepEqual([g.count('emerald'), g.stored().emerald], [3, undefined], tail(g))
+})
+
+test('leaves alone what the player got while it rested, also when that shows only at the next chest', async () => {
+  const g = base([{ torch: 64, coal: 64, stick: 64 }, {}]), how = { ...OPTIONS, once: false, look: 2, wishes: '1 stack torches: 2 1 0' }
+  let rested = ''
+  // While it rests, so not at a start, when it counts anew; the order wakes it.
+  g.order = { when: () => { if (g.time < 1500) return false; rested = g.status; g.boxes.get('2 1 0')!.slots[0] = null; g.unseen = { emerald: 3 }; return true }, to: {} }
+  assert.equal(await g.run('keeper.ts', how, 9000), false)
+  assert.match(rested, /All is well; looks/, tail(g))
+  assert.equal(at(g, 2, 0).torch, 64, tail(g))
+  assert.deepEqual([g.count('emerald'), g.stored().emerald], [3, undefined], tail(g))
+})
+
 test('gets there however often it is stopped, and whoever dies', async () => {
   for (let seed = 1; seed <= +(process.env.SEEDS ?? 40); seed++) {
     const d = dice(seed), some = (n: number) => Math.floor(d() * n)
