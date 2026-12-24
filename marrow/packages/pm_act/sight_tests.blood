@@ -90,3 +90,27 @@ test "breaking what one stands on is a fall as deep as the next floor" {
     assert drop_below(0.5, 64.0, 0.5, true, (0i32, 63i32, 0i32), { x, y, z => lava_under(x, y, z) }) == 99i32
     assert drop_below(0.5, 64.0, 0.5, true, (0i32, 63i32, 0i32), { x, y, z => nothing(x, y, z) }) == 99i32
 }
+
+test "every face is told by its number and name, as the game counts them" {
+    let box = block(0.0, 0.0, 0.0)
+    let middle = Point { x: 0.5, y: 0.5, z: 0.5 }
+    let from: [(f64, f64, f64); 6] = [(0.5, -1.0, 0.5), (0.5, 2.0, 0.5), (0.5, 0.5, -1.0), (0.5, 0.5, 2.0), (-1.0, 0.5, 0.5), (2.0, 0.5, 0.5)]
+    let names: [str; 6] = ["down", "up", "north", "south", "west", "east"]
+    for i in 0u64..6u64 {
+        let (x, y, z) = from[i]
+        let .Some((_, face)) = ray_box(Point { x: x, y: y, z: z }, middle, box) else { assert false; return }
+        assert face.to_u64() == i && face_name(face) == names[i]
+    }
+    // From inside there is no face, though the box is met at once.
+    assert ray_box(middle, Point { x: 3.0, y: 0.5, z: 0.5 }, box) is .None
+    let .Some((t, face)) = entry(middle, Point { x: 3.0, y: 0.5, z: 0.5 }, box) else { assert false; return }
+    assert t == 0.0 && face == ANY_FACE
+}
+
+test "a line goes through its cells one by one, the nearest first" {
+    let line = Cells.new(Point { x: 0.5, y: 0.5, z: 0.5 }, Point { x: 2.5, y: 1.7, z: 0.5 })
+    let seen = Vec.new<(i32, i32, i32)>()
+    while line.following() is .Some(cell) { seen.push(cell) }
+    assert seen.len() == 4u64
+    assert seen[0u64].0 == 0i32 && seen[3u64].0 == 2i32 && seen[3u64].1 == 1i32
+}

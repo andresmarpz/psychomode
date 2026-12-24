@@ -18,7 +18,7 @@ const HANDLES: u32 = 10u32
 const EYE_STANDING: f64 = 1.62
 const EYE_SNEAKS: f64 = 1.27
 
-/// What one call of `look` keeps from tick to tick.
+/// What one call of `look` or `mine` keeps from tick to tick.
 pub struct Reach {
     pub call: u64
     /// Of `look`: an entity, a point, or a direction.
@@ -26,12 +26,28 @@ pub struct Reach {
     pub point: Option<pm_act.Point> = .None
     pub yaw: f64 = 0.0
     pub pitch: f64 = 0.0
+    /// Of `mine`: the block, what is to be in the hand, and whether it must drop.
+    pub bx: i32 = 0i32
+    pub by: i32 = 0i32
+    pub bz: i32 = 0i32
+    pub tool: pm_host.Value
+    pub must_drop: bool = false
     /// Ticks in which it could act.
     age: u64 = 0u64
+    /// What the block was at first.
+    before: str
+    /// The point of the block that is looked at, from where it was chosen, and those that did not do it.
+    at: Option<pm_act.Point> = .None
+    from: pm_act.Point = pm_act.Point { x: 0.0, y: 0.0, z: 0.0 }
+    missed: Vec<pm_act.Point>
+    off: u64 = 0u64
+    /// Ticks without the crosshair on the block.
+    since: u64 = 0u64
+    clicked: bool = false
 }
 
 pub fn Reach.new(call: u64) -> Reach {
-    Reach { call: call }
+    Reach { call: call, tool: pm_host.Value.Bool(true), before: "".clone(), missed: Vec.new<pm_act.Point>() }
 }
 
 /// The hands and the head, shared by all scripts.
@@ -111,6 +127,341 @@ priv fn body_now() -> Option<Stance> needs { marrow.Input, marrow.WorldRead } {
     })
 }
 
+// ---------- the blocks around ----------
+
+priv fn air(name: str) -> bool { name == "air" || name == "cave_air" || name == "void_air" }
+
+/// The name of a block state without `minecraft:` and properties.
+priv fn kind_of(state: u32) -> str needs { marrow.WorldRead } {
+    match state_name(state) {
+        .Some(name) => shortened(name, false),
+        .None => "unknown".clone(),
+    }
+}
+
+/// The collision boxes of a state, where they are in the world.
+priv fn add_boxes(mut into: Vec<pm_act.Aabb>, f: marrow.BlockFacts, x: i32, y: i32, z: i32) needs { marrow.WorldRead } {
+    let (ox, oy, oz): (f64, f64, f64) = (x.to_f64(), y.to_f64(), z.to_f64())
+    for i in 0u32..f.box_count {
+        let b: [f32; 6] = [0.0f32; 6]
+        if marrow.WorldRead.block_boxes(f.first_box + i, mut b) != 1u32 { break }
+        into.push(pm_act.Aabb {
+            x0: ox + b[0u64].to_f64(), y0: oy + b[1u64].to_f64(), z0: oz + b[2u64].to_f64(),
+            x1: ox + b[3u64].to_f64(), y1: oy + b[4u64].to_f64(), z1: oz + b[5u64].to_f64(),
+        })
+    }
+}
+
+/// The boxes of the cells between two points, but for one cell; water and what one walks through are not in the way.
+priv fn blocks_between(dim: i32, a: pm_act.Point, b: pm_act.Point, skip: (i32, i32, i32)) -> Vec<pm_act.Aabb>
+    needs { marrow.WorldRead }
+{
+    let x0: i32 = std.f64.floor(std.f64.min(a.x, b.x)).to_i32() - 1i32
+    let y0: i32 = std.f64.floor(std.f64.min(a.y, b.y)).to_i32() - 1i32
+    let z0: i32 = std.f64.floor(std.f64.min(a.z, b.z)).to_i32() - 1i32
+    let sx: u32 = (std.f64.floor(std.f64.max(a.x, b.x)).to_i32() + 2i32 - x0).to_u32()
+    let sy: u32 = (std.f64.floor(std.f64.max(a.y, b.y)).to_i32() + 2i32 - y0).to_u32()
+    let sz: u32 = (std.f64.floor(std.f64.max(a.z, b.z)).to_i32() + 2i32 - z0).to_u32()
+    let out: Vec<pm_act.Aabb> = Vec.new<pm_act.Aabb>()
+    // Farther than any hand or eye needs.
+    if sx > 24u32 || sy > 24u32 || sz > 24u32 { return out }
+    let states: Vec<u32> = Vec.filled<u32>((sx * sy * sz).to_u64(), 0u32)
+    let got: u32 = marrow.WorldRead.get_blocks(dim, x0, y0, z0, sx, sy, sz, mut states.view_of_mut())
+    let last: u32 = marrow.BLOCK_UNLOADED
+    let f: marrow.BlockFacts = marrow.block_facts_empty()
+    for i in 0u32..got {
+        let state: u32 = states[i.to_u64()]
+        if state == marrow.BLOCK_UNLOADED { continue }
+        // Neighbours are mostly alike.
+        if state != last {
+            last = state
+            f = facts_of(state)
+        }
+        if f.box_count == 0u32 { continue }
+        let x: i32 = x0 + (i % sx).to_i32()
+        let z: i32 = z0 + ((i / sx) % sz).to_i32()
+        let y: i32 = y0 + (i / (sx * sz)).to_i32()
+        if x == skip.0 && y == skip.1 && z == skip.2 { continue }
+        add_boxes(mut out, f, x, y, z)
+    }
+    out
+}
+
+/// What the game would not let the crosshair pass.
+priv fn entities_near(me: Stance, range: f64) -> Vec<pm_act.Aabb> needs { marrow.WorldRead } {
+    let ids: [ai.EntityId; 64] = [ai.ENTITY_NULL; 64]
+    let n: u32 = marrow.WorldRead.entity_query_box(me.dim,
+        marrow.Vec3d { x: me.eye.x - range, y: me.eye.y - range, z: me.eye.z - range },
+        marrow.Vec3d { x: me.eye.x + range, y: me.eye.y + range, z: me.eye.z + range }, mut ids)
+    let out: Vec<pm_act.Aabb> = Vec.new<pm_act.Aabb>()
+    for i in 0u32..n {
+        if i >= 64u32 { break }
+        let .Some(e) = marrow.WorldRead.entity_get(ids[i.to_u64()]) else { continue }
+        if e.type_hash == id_hash("item") || e.type_hash == id_hash("experience_orb") || e.type_hash == id_hash("arrow") { continue }
+        // The character itself.
+        if std.f64.abs(e.pos.x - me.feet.x) < 0.05 && std.f64.abs(e.pos.z - me.feet.z) < 0.05 && std.f64.abs(e.pos.y - me.feet.y) < 0.05 { continue }
+        out.push(box_of(e))
+    }
+    out
+}
+
+priv fn box_of(e: marrow.EntityInfo) -> pm_act.Aabb {
+    pm_act.Aabb { x0: e.bb_min.x, y0: e.bb_min.y, z0: e.bb_min.z, x1: e.bb_max.x, y1: e.bb_max.y, z1: e.bb_max.z }
+}
+
+/// How far a hand gets, from the eye.
+pub fn hand_reach(creative: bool) -> f64 { (if creative { 5.0 } else { 4.5 }) - 0.05 }
+
+/// Where the eyes of one are who stands with the feet there.
+pub fn eye_over(x: f64, y: f64, z: f64) -> pm_act.Point { pm_act.Point { x: x, y: y + EYE_STANDING, z: z } }
+
+/// A block and what stands before it, seen from `eye`.
+priv fn block_scene(dim: i32, eye: pm_act.Point, x: i32, y: i32, z: i32, state: u32) -> pm_act.Scene
+    needs { marrow.WorldRead }
+{
+    let (ox, oy, oz): (f64, f64, f64) = (x.to_f64(), y.to_f64(), z.to_f64())
+    let middle = pm_act.Point { x: ox + 0.5, y: oy + 0.5, z: oz + 0.5 }
+    let scene = pm_act.Scene.new()
+    scene.others = blocks_between(dim, eye, middle, (x, y, z))
+    add_boxes(mut scene.target, facts_of(state), x, y, z)
+    if scene.target.len() == 0u64 {
+        // A flower, a torch or a lever: Marrow gives no shape to look at, so the lower middle and then the whole cell.
+        scene.target.push(pm_act.Aabb { x0: ox + 0.3, y0: oy, z0: oz + 0.3, x1: ox + 0.7, y1: oy + 0.5, z1: oz + 0.7 })
+        scene.target.push(pm_act.Aabb { x0: ox, y0: oy, z0: oz, x1: ox + 1.0, y1: oy + 1.0, z1: oz + 1.0 })
+    }
+    scene
+}
+
+/// The same, with the entities that are there now.
+priv fn scene_at(me: Stance, x: i32, y: i32, z: i32, state: u32) -> pm_act.Scene needs { marrow.WorldRead } {
+    let scene = block_scene(me.dim, me.eye, x, y, z, state)
+    scene.entities = entities_near(me, 6.0)
+    scene
+}
+
+/// The point of a block that a hand with the eyes at `eye` can get at: in reach and in sight, or `.None`. `mine` and
+/// `interact` choose what they look at by the same rule, so what this finds from where the character stands they find
+/// too. Entities are not reckoned with: by the time of a walk's end they have moved.
+pub fn reach_point(dim: i32, eye: pm_act.Point, x: i32, y: i32, z: i32, creative: bool) -> Option<pm_act.Point>
+    needs { marrow.WorldRead }
+{
+    let state: u32 = marrow.WorldRead.get_block(dim, x, y, z)
+    if state == marrow.BLOCK_UNLOADED || air(kind_of(state)) { return .None }
+    let scene = block_scene(dim, eye, x, y, z, state)
+    let found = pm_act.points_on(scene, eye, 0.0, 0.0, hand_reach(creative), pm_act.ANY_FACE)
+    if found.len() == 0u64 { return .None }
+    .Some(found[0u64].point)
+}
+
+// ---------- world.sees ----------
+
+/// `world.sees`: whether some side of a block, or an entity, is in plain sight from the eyes.
+pub fn sees_call(at: pm_host.Value) -> pm_host.Answer needs { marrow.Input, marrow.WorldRead } {
+    let .Some(me) = body_now() else { return fails_with("NoWorld", "there is no world") }
+    let eye: (f64, f64, f64) = (me.eye.x, me.eye.y, me.eye.z)
+    let id: pm_host.Value = if at is .Number(_) { at.clone() } else { get(at, "id") }
+    if id is .Number(n) {
+        if n < 0.0 { return done(flag(false)) }
+        let .Some(e) = marrow.WorldRead.entity_get(ai.EntityId { bits: n.to_i64().to_u64() }) else { return done(flag(false)) }
+        let box: pm_act.Aabb = box_of(e)
+        let (cx, cz): (f64, f64) = ((box.x0 + box.x1) / 2.0, (box.z0 + box.z1) / 2.0)
+        let ups: [f64; 5] = [0.6, 0.85, 0.35, 0.95, 0.1]
+        for up in ups {
+            if cast(me.dim, eye, (cx, box.y0 + (box.y1 - box.y0) * up, cz), true, false) is .Clear { return done(flag(true)) }
+        }
+        return done(flag(false))
+    }
+    let .Some((x, y, z)) = position(at) else { return fails_with("TypeError", "world.sees takes a position or an entity") }
+    done(flag(in_sight(me.dim, eye, std.f64.floor(x).to_i32(), std.f64.floor(y).to_i32(), std.f64.floor(z).to_i32())))
+}
+priv fn on_block(me: Stance, x: i32, y: i32, z: i32) -> bool {
+    let v = me.vitals
+    v.target_kind == marrow.TARGET_BLOCK && v.target_bx == x && v.target_by == y && v.target_bz == z
+}
+
+priv fn called(name: str, x: i32, y: i32, z: i32) -> str { "${name} at ${x} ${y} ${z}" }
+
+priv fn far_apart(a: pm_act.Point, b: pm_act.Point) -> f64 {
+    std.f64.hypot(std.f64.hypot(a.x - b.x, a.y - b.y), a.z - b.z)
+}
+/// Turns towards the block of `r`. True once the game's crosshair is on it.
+priv fn aim_at_block(mut c: Calls, mut r: Reach, me: Stance, state: u32) -> bool needs { marrow.WorldRead } fails { Wrong } {
+    let there: bool = on_block(me, r.bx, r.by, r.bz)
+    if there && r.age > 0u64 { return true }
+    // One point is kept, so that the view does not flicker between two; another when the body moved or it did not do.
+    if r.at is .Some(at) && far_apart(me.eye, r.from) > 0.1 { r.at = .None }
+    if r.at is .Some(at) && c.arms.owner == r.call && c.arms.camera.error(me.eye.x, me.eye.y, me.eye.z, me.yaw, me.pitch) < 0.5 {
+        r.off += 1u64
+        if r.off > TRY_TICKS {
+            r.missed.push(at)
+            r.at = .None
+        }
+    }
+    if r.at is .None {
+        r.off = 0u64
+        r.from = me.eye
+        let scene = scene_at(me, r.bx, r.by, r.bz, state)
+        for found in pm_act.points_on(scene, me.eye, me.yaw, me.pitch, hand_reach(me.creative), pm_act.ANY_FACE) {
+            let used: bool = false
+            for p in r.missed {
+                if far_apart(p, found.point) < 0.15 { used = true }
+            }
+            if !used {
+                r.at = .Some(found.point)
+                break
+            }
+        }
+    }
+    let .Some(at) = r.at else {
+        if there { return true }
+        if r.age > 10u64 {
+            let other: str = if me.vitals.target_kind == marrow.TARGET_BLOCK {
+                let v = me.vitals
+                let seen: u32 = marrow.WorldRead.get_block(me.dim, v.target_bx, v.target_by, v.target_bz)
+                "; ${called(kind_of(seen), v.target_bx, v.target_by, v.target_bz)} is in the way"
+            } else {
+                "".clone()
+            }
+            fail Wrong { name: "Unreachable".clone(), message: "${called(kind_of(state), r.bx, r.by, r.bz)} can't be seen or reached from here${other}" }
+        }
+        return false
+    }
+    aim(mut c, r.call, HANDLES, at)
+    there
+}
+
+// ---------- tools ----------
+
+/// How good a material an item of the game is made of, as far as blocks ask.
+priv fn tier_of(item: str) -> u32 {
+    if std.text.starts_with(item, "stone_") || std.text.starts_with(item, "copper_") { return 1u32 }
+    if std.text.starts_with(item, "iron_") { return 2u32 }
+    if std.text.starts_with(item, "diamond_") || std.text.starts_with(item, "netherite_") { return 3u32 }
+    0u32
+}
+
+priv fn tier_needed(block: str) -> u32 needs { marrow.Data } {
+    let key = resource.key_from_bits(id_hash(block))
+    if marrow.Data.tag_has(id_hash("needs_diamond_tool"), key) { return 3u32 }
+    if marrow.Data.tag_has(id_hash("needs_iron_tool"), key) { return 2u32 }
+    if marrow.Data.tag_has(id_hash("needs_stone_tool"), key) { return 1u32 }
+    0u32
+}
+
+priv fn break_ticks(slot: u64, state: u32) -> i32 needs { marrow.WorldRead } {
+    let states: [u32; 1] = [state; 1]
+    let out: [i32; 1] = [-1i32; 1]
+    let _ = marrow.WorldRead.block_break_ticks(marrow.LOCAL_PLAYER_ID, slot.to_u32(), states, mut out)
+    out[0u64]
+}
+
+/// The slot that breaks a block soonest, the hand's when nothing is better. `.None` when nothing gets the drop asked for.
+/// Marrow tells no damage, so a tool that is about to break is not spared.
+priv fn best_tool(c: Calls, state: u32, f: marrow.BlockFacts, block: str, must_drop: bool, creative: bool) -> Option<u64>
+    needs { marrow.Data, marrow.WorldRead }
+{
+    let selected: u64 = marrow.WorldRead.player_selected_slot(0u64).to_u64()
+    if f.hardness == 0.0f32 || creative { return .Some(selected) }
+    let needs_tool: bool = (f.flags & marrow.BLOCK_NEEDS_TOOL) != 0u32
+    // With nothing that helps, a block that asks for a tool takes this long.
+    let bare: f64 = std.f64.floor(f.hardness.to_f64() * 100.0 - 0.001) + 1.0
+    let needed: u32 = if needs_tool { tier_needed(block) } else { 0u32 }
+    let best: Option<u64> = .None
+    let least: i32 = 0i32
+    for k in 0u64..CARRIED_SLOTS + 1u64 {
+        let slot: u64 = if k == 0u64 { selected } else { k - 1u64 }
+        if k > 0u64 && held(slot).hash == 0u64 { continue }
+        let ticks: i32 = break_ticks(slot, state)
+        if ticks < 0i32 { continue }
+        if must_drop && needs_tool {
+            let item: str = match c.catalog.items.get_view(held(slot).hash) {
+                .Some(known) => known.id.clone(),
+                .None => "".clone(),
+            }
+            if !(ticks.to_f64() < bare - 0.5 && tier_of(item) >= needed) { continue }
+        }
+        if best is .None || ticks < least {
+            best = .Some(slot)
+            least = ticks
+        }
+    }
+    best
+}
+
+priv fn take_up(mut c: Calls, what: pm_host.Value) needs { Game } fails { Wrong } {
+    let answer: pm_host.Answer = hold_call(mut c, what)
+    if answer is .Done(v) && v is .Error { name, message } {
+        fail Wrong { name: name.clone(), message: message.clone() }
+    }
+}
+
+// ---------- mine ----------
+
+priv fn under_of(dim: i32, x: i32, y: i32, z: i32) -> pm_act.Under needs { marrow.WorldRead } {
+    let f = facts_of(marrow.WorldRead.get_block(dim, x, y, z))
+    if (f.flags & marrow.BLOCK_FLUID_LAVA) != 0u32 { return .Lava }
+    if (f.flags & marrow.BLOCK_FLUID_WATER) != 0u32 && (f.flags & marrow.BLOCK_FLUID_SOURCE) != 0u32 { return .Holds }
+    if f.box_count > 0u32 { .Holds } else { .Open }
+}
+
+priv fn mine_step(mut c: Calls, mut r: Reach) -> Option<pm_host.Value> needs { Game } fails { Wrong } {
+    let .Some(me) = body_now() else { fail Wrong { name: "NoWorld".clone(), message: "there is no world".clone() } }
+    if !marrow.WorldRead.is_loaded(me.dim, r.bx >> 4i32, r.bz >> 4i32) {
+        fail Wrong { name: "Unreachable".clone(), message: "the block at ${r.bx} ${r.by} ${r.bz} is in no loaded chunk".clone() }
+    }
+    // A menu the player opened, or a hand on its way to the tool.
+    if marrow.Ui.gui_screen_open() || hands_busy(c) { return .None }
+    let state: u32 = marrow.WorldRead.get_block(me.dim, r.bx, r.by, r.bz)
+    let name: str = kind_of(state)
+    if r.before == "" { r.before = name.clone() }
+    // What the world says counts, not the click.
+    if air(name) || name != r.before { return .Some(pm_host.Value.Text(r.before.clone())) }
+    let f = facts_of(state)
+    let here: str = called(name, r.bx, r.by, r.bz)
+    if r.age == 0u64 {
+        if f.hardness < 0.0f32 && !me.creative { fail Wrong { name: "Error".clone(), message: "${here} can't be broken" } }
+        match r.tool {
+            .Text(item) => take_up(mut c, pm_host.Value.Text(item.clone()))?,
+            .Bool(pick) => {
+                if pick {
+                    load_catalog(mut c)
+                    let .Some(slot) = best_tool(c, state, f, name, r.must_drop, me.creative) else {
+                        fail Wrong { name: "NoTool".clone(), message: "no tool here gets a drop from ${here}" }
+                    }
+                    take_up(mut c, pm_host.Value.Number(slot.to_f64()))?
+                }
+            }
+            _ => {}
+        }
+        r.age = 1u64
+        if hands_busy(c) { return .None }
+    }
+    let there: bool = aim_at_block(mut c, mut r, me, state)?
+    r.age += 1u64
+    if !there {
+        r.clicked = false
+        r.since += 1u64
+        if r.since > AIM_TICKS { fail Wrong { name: "Unreachable".clone(), message: "could not get the crosshair on ${here}" } }
+        return .None
+    }
+    r.since = 0u64
+    let dim: i32 = me.dim
+    let on_ground: bool = (me.flags & marrow.PLAYER_FLAG_ON_GROUND) != 0u32 && (me.flags & marrow.PLAYER_FLAG_FLYING) == 0u32
+    let fall: i32 = pm_act.drop_below(me.feet.x, me.feet.y, me.feet.z, on_ground, (r.bx, r.by, r.bz),
+        |x: i32, y: i32, z: i32| -> pm_act.Under { under_of(dim, x, y, z) })
+    if fall > 3i32 {
+        let how: str = if fall > 60i32 { "a deadly".clone() } else { "a ${fall} block" }
+        fail Wrong { name: "Unsafe".clone(), message: "${here} holds you up, and it is ${how} fall below" }
+    }
+    press_keys(mut c, 1u32 << marrow.ACTION_ATTACK)
+    if !r.clicked {
+        marrow.InputWrite.action_click(marrow.ACTION_ATTACK)
+        r.clicked = true
+    }
+    if r.age > 1200u64 { fail Wrong { name: "Timeout".clone(), message: "breaking ${here} took over a minute" } }
+    .None
+}
+
 // ---------- look ----------
 
 /// The point that `look` turns to, or `.None` when its entity is gone.
@@ -166,13 +517,26 @@ pub fn look_call(mut c: Calls, at: pm_host.Value) -> pm_host.Answer needs { Game
     act(mut c, USES_HEAD, pm_host.Value.Null, 0u64)
 }
 
-/// One tick of `look`.
+pub fn mine_call(mut c: Calls, at: pm_host.Value, options: pm_host.Value) -> pm_host.Answer needs { Game, pm_host.Engine } {
+    let .Some((x, y, z)) = position(at) else { return fails_with("TypeError", "player.mine takes a position") }
+    let r: Reach = Reach.new(c.call)
+    r.bx = std.f64.floor(x).to_i32()
+    r.by = std.f64.floor(y).to_i32()
+    r.bz = std.f64.floor(z).to_i32()
+    let tool: pm_host.Value = get(options, "tool")
+    if tool is .Text(_) || tool is .Bool(_) { r.tool = tool.clone() }
+    if get(options, "drop") is .Bool(b) { r.must_drop = b }
+    c.arms.reaches.push(move r)
+    act(mut c, USES_HANDS, pm_host.Value.Null, 0u64)
+}
+
+/// One tick of `look` or `mine`.
 pub fn reach_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
     let i: u64 = 0u64
     while i < c.arms.reaches.len() && c.arms.reaches[i].call != j.call { i += 1u64 }
     let .Some(r) = c.arms.reaches.try_remove(i) else { return .Some(pm_host.Value.Undefined) }
     let out: Option<pm_host.Value> = try {
-        look_step(mut c, mut r)?
+        if j.name == "player.mine" { mine_step(mut c, mut r)? } else { look_step(mut c, mut r)? }
     } catch {
         Wrong { name, message } => .Some(pm_host.Value.Error { name: name, message: message }),
     }
@@ -193,18 +557,6 @@ pub fn reach_drop(mut c: Calls, j: Job) {
 }
 
 // ---------- target ----------
-
-priv fn face_name(face: u8) -> str {
-    let name: str = match face {
-        0u8 => "down",
-        1u8 => "up",
-        2u8 => "north",
-        3u8 => "south",
-        4u8 => "west",
-        _ => "east",
-    }
-    name.clone()
-}
 
 /// `player.target`: what the crosshair is on.
 pub fn target_call(mut c: Calls) -> pm_host.Answer needs { Game } {
@@ -227,6 +579,6 @@ pub fn target_call(mut c: Calls) -> pm_host.Answer needs { Game } {
     put(mut out, "z", num(v.target_bz.to_f64()))
     put(mut out, "block", text(shortened(full, false)))
     put(mut out, "state", text(shortened(full, true)))
-    put(mut out, "face", text(face_name(v.target_face)))
+    put(mut out, "face", text(pm_act.face_name(v.target_face)))
     done(record(move out))
 }

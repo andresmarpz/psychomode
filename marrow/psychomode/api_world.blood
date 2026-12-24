@@ -12,6 +12,7 @@ pub fn world_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_h
         "world.loaded" => .Some(loaded(arg(args, 0u64))),
         "world.light" => .Some(light(arg(args, 0u64))),
         "world.entities" => .Some(entities(mut c, arg(args, 0u64))),
+        "world.sees" => .Some(sees_call(arg(args, 0u64))),
         "world.entity" => .Some(entity(mut c, arg(args, 0u64))),
         "world.biome" => .Some(fails_with("NotThere", "world.biome: Marrow gives no names of biomes")),
         "world.time" => .Some(fails_with("NotThere", "world.time: Marrow is not told the time or the weather")),

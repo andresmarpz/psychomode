@@ -154,6 +154,19 @@ priv fn cell_at(x: f64, y: f64, z: f64) -> pm_host.Value {
     record(move at)
 }
 
+priv fn these(move a: pm_host.Value, move b: pm_host.Value) -> Vec<pm_host.Value> {
+    let out = Vec.new<pm_host.Value>()
+    out.push(move a)
+    out.push(move b)
+    out
+}
+
+priv fn without_tools() -> pm_host.Value {
+    let options = object()
+    put(mut options, "tool", flag(false))
+    record(move options)
+}
+
 test "the view turns to a block smoothly and the call ends when it is there" {
     let game = carrying()
     provide { marrow.SimHost(game) } {
@@ -169,6 +182,79 @@ test "the view turns to a block smoothly and the call ends when it is there" {
     }
     marrow.sim_close(move game)
 }
+test "a block is mined by looking at it and holding attack, and nothing else is hit" {
+    let game = carrying()
+    provide { marrow.SimHost(game) } {
+        let w = terrain()
+        standing(game, mut w)
+        lay(game, mut w, 4i32, 65i32, -3i32, STONE)
+        let h = Host.new("")
+        {
+            let said = does(game, mut w, mut h, "player.mine", these(cell_at(4.0, 65.0, -3.0), without_tools()))
+            assert said == "stone"
+        }
+        assert w.hit.len() > 0u64
+        for on in w.hit { assert on.0 == 4i32 && on.1 == 65i32 && on.2 == -3i32 }
+        assert w.fastest < 12.0
+    }
+    marrow.sim_close(move game)
+}
+
+test "the quickest tool is taken into the hand first" {
+    let game = carrying()
+    provide { marrow.SimHost(game) } {
+        let w = terrain()
+        standing(game, mut w)
+        lay(game, mut w, 4i32, 65i32, -3i32, STONE)
+        give(game, 3u64, stack("iron_pickaxe", 1i64, 0u64))
+        for slot in 0u32..36u32 { marrow.sim_set_block_break_ticks(game, 0u32, slot, STONE, 150i32) }
+        marrow.sim_set_block_break_ticks(game, 0u32, 3u32, STONE, 8i32)
+        let h = Host.new("")
+        // The hands wait a few ticks after a menu, also at the start.
+        h.calls.tick = 10u64
+        let pressed: u32 = 0u32
+        {
+            let state = calling("player.mine", 5u64, one(cell_at(4.0, 65.0, -3.0)))
+            drive_scripted(state, mut h)
+            let progress: u32 = 0u32
+            for _ in 0u32..100u32 {
+                if h.calls.jobs.len() == 0u64 { break }
+                pass(game, mut w, state, mut h, mut progress)
+                pressed = pressed | marrow.sim_action_clicks(game)
+            }
+            assert h.calls.jobs.len() == 0u64
+            let _ = std.sync.Mutex.into_inner(move state)
+        }
+        assert (pressed & (1u32 << (marrow.ACTION_HOTBAR_1 + 3u32))) != 0u32
+    }
+    marrow.sim_close(move game)
+}
+
+test "what can't be broken, seen or stood on without a fall fails and is not hit" {
+    let game = carrying()
+    provide { marrow.SimHost(game) } {
+        let w = terrain()
+        standing(game, mut w)
+        lay(game, mut w, 4i32, 65i32, -3i32, BEDROCK)
+        let h = Host.new("")
+        {
+            assert does(game, mut w, mut h, "player.mine", one(cell_at(4.0, 65.0, -3.0))) == "Error: bedrock at 4 65 -3 can't be broken"
+            // Behind a wall.
+            lay(game, mut w, 4i32, 65i32, -3i32, STONE)
+            for y in 64i32..68i32 {
+                for z in -5i32..0i32 { lay(game, mut w, 3i32, y, z, STONE) }
+            }
+            assert does(game, mut w, mut h, "player.mine", these(cell_at(4.0, 65.0, -3.0), without_tools()))
+                == "Unreachable: stone at 4 65 -3 can't be seen or reached from here"
+            // The only block under the feet, with nothing for a long way below.
+            assert does(game, mut w, mut h, "player.mine", these(cell_at(1.0, 63.0, -3.0), without_tools()))
+                == "Unsafe: stone at 1 63 -3 holds you up, and it is a deadly fall below"
+        }
+        assert w.hit.len() == 0u64
+    }
+    marrow.sim_close(move game)
+}
+
 test "the target is what the crosshair is on" {
     let game = carrying()
     provide { marrow.SimHost(game) } {
@@ -183,6 +269,35 @@ test "the target is what the crosshair is on" {
             see(game, w)
             assert asks(game, mut h, "player.target", none()) == "null"
         }
+    }
+    marrow.sim_close(move game)
+}
+
+test "sight goes through glass and not through stone, and a hand gets only what is near and clear" {
+    let game = carrying()
+    provide { marrow.SimHost(game) } {
+        let w = terrain()
+        standing(game, mut w)
+        let full: [f32; 6] = [0.0f32, 0.0f32, 0.0f32, 1.0f32, 1.0f32, 1.0f32]
+        marrow.sim_register_block_state(game, 4u32, "minecraft:glass", true, 0u32, 0.3f32, full)
+        lay(game, mut w, 4i32, 65i32, -3i32, STONE)
+        let h = Host.new("")
+        let eye = eye_over(1.5, 64.0, -2.5)
+        assert asks(game, mut h, "world.sees", one(cell_at(4.0, 65.0, -3.0))) == "true"
+        assert reach_point(0i32, eye, 4i32, 65i32, -3i32, false) is .Some(_)
+        for y in 64i32..68i32 {
+            for z in -5i32..0i32 { lay(game, mut w, 3i32, y, z, 4u32) }
+        }
+        assert asks(game, mut h, "world.sees", one(cell_at(4.0, 65.0, -3.0))) == "true"
+        assert reach_point(0i32, eye, 4i32, 65i32, -3i32, false) is .None
+        for y in 64i32..68i32 {
+            for z in -5i32..0i32 { lay(game, mut w, 3i32, y, z, STONE) }
+        }
+        assert asks(game, mut h, "world.sees", one(cell_at(4.0, 65.0, -3.0))) == "false"
+        lay(game, mut w, 1i32, 65i32, 4i32, STONE)
+        // Seen from six blocks, but no hand is that long.
+        assert asks(game, mut h, "world.sees", one(cell_at(1.0, 65.0, 4.0))) == "true"
+        assert reach_point(0i32, eye, 1i32, 65i32, 4i32, false) is .None
     }
     marrow.sim_close(move game)
 }

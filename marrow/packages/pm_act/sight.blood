@@ -39,9 +39,24 @@ const ACROSS: [f64; 5] = [0.5, 0.25, 0.75, 0.06, 0.94]
 
 priv fn part(low: f64, high: f64, at: f64) -> f64 { low + (high - low) * at }
 
-/// How far along the way from `a` to `b` it enters the box, from 0 to 1, and by which face. `.None` when it misses.
-pub fn ray_box(a: Point, b: Point, box: Aabb) -> Option<(f64, u8)> {
-    let enter: f64 = -1.0
+/// A face as scripts name it.
+pub fn face_name(face: u8) -> str {
+    let name: str = match face {
+        0u8 => "down",
+        1u8 => "up",
+        2u8 => "north",
+        3u8 => "south",
+        4u8 => "west",
+        5u8 => "east",
+        _ => "up",
+    }
+    name.clone()
+}
+
+/// How far along the way from `a` to `b` it comes into the box, from 0 to 1, and by which face: 0 and `ANY_FACE` when
+/// it begins inside. `.None` when it misses.
+pub fn entry(a: Point, b: Point, box: Aabb) -> Option<(f64, u8)> {
+    let enter: f64 = 0.0
     let leave: f64 = 1.0
     let face: u8 = ANY_FACE
     for axis in 0u32..3u32 {
@@ -59,17 +74,74 @@ pub fn ray_box(a: Point, b: Point, box: Aabb) -> Option<(f64, u8)> {
         }
         let first = ((if step > 0.0 { low } else { high }) - from) / step
         let last = ((if step > 0.0 { high } else { low }) - from) / step
-        if first > enter {
+        // On the face itself counts as coming in by it.
+        if first > enter || (first == enter && face == ANY_FACE) {
             enter = first
             face = if step > 0.0 { near } else { far }
         }
         if last < leave { leave = last }
+        if enter > leave { return .None }
     }
-    // Starting inside counts as no hit: there is no face to click.
-    if enter < 0.0 || enter > leave { return .None }
     .Some((enter, face))
 }
 
+/// The same for what one clicks: a way that begins inside has no face to click, so it is no hit.
+pub fn ray_box(a: Point, b: Point, box: Aabb) -> Option<(f64, u8)> {
+    let .Some((t, face)) = entry(a, b, box) else { return .None }
+    if face == ANY_FACE { return .None }
+    .Some((t, face))
+}
+
+/// The cells that a line goes through, the nearest first.
+pub struct Cells {
+    at: [i32; 3]
+    step: [i32; 3]
+    /// How far along the line the next cell begins on each axis, and how far one cell is.
+    edge: [f64; 3]
+    width: [f64; 3]
+    more: bool
+}
+
+pub fn Cells.new(from: Point, to: Point) -> Cells {
+    let o: [f64; 3] = [from.x, from.y, from.z]
+    let d: [f64; 3] = [to.x - from.x, to.y - from.y, to.z - from.z]
+    let at: [i32; 3] = [0i32; 3]
+    let step: [i32; 3] = [0i32; 3]
+    let edge: [f64; 3] = [2.0; 3]
+    let width: [f64; 3] = [0.0; 3]
+    for i in 0u64..3u64 {
+        at[i] = std.f64.floor(o[i]).to_i32()
+        if d[i] > 0.0 {
+            step[i] = 1i32
+            width[i] = 1.0 / d[i]
+            edge[i] = (at[i].to_f64() + 1.0 - o[i]) * width[i]
+        } else if d[i] < 0.0 {
+            step[i] = -1i32
+            width[i] = -1.0 / d[i]
+            edge[i] = (o[i] - at[i].to_f64()) * width[i]
+        }
+    }
+    Cells { at: at, step: step, edge: edge, width: width, more: true }
+}
+
+pub fn Cells.following(mut c: Cells) -> Option<(i32, i32, i32)> {
+    if !c.more { return .None }
+    let here: (i32, i32, i32) = (c.at[0u64], c.at[1u64], c.at[2u64])
+    let axis: u64 = if c.edge[0u64] <= c.edge[1u64] && c.edge[0u64] <= c.edge[2u64] {
+        0u64
+    } else if c.edge[1u64] <= c.edge[2u64] {
+        1u64
+    } else {
+        2u64
+    }
+    if c.edge[axis] > 1.0 {
+        c.more = false
+    } else {
+        c.at[axis] += c.step[axis]
+        c.edge[axis] += c.width[axis]
+    }
+    .Some(here)
+}
 /// The nearest of the boxes that the way enters: how far along, and by which face.
 priv fn nearest(a: Point, b: Point, boxes: [Aabb]) -> Option<(f64, u8)> {
     let best: f64 = 2.0

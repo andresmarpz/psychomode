@@ -42,49 +42,6 @@ pub fn is_cube(f: marrow.BlockFacts) -> bool needs { marrow.WorldRead } {
     b[0u64] <= 0.0f32 && b[1u64] <= 0.0f32 && b[2u64] <= 0.0f32 && b[3u64] >= 1.0f32 && b[4u64] >= 1.0f32 && b[5u64] >= 1.0f32
 }
 
-/// The line `o + t * d` against one box, `t` from 0 to 1: where it enters, and by which side.
-struct Entry {
-    t: f64
-    face: u32
-}
-
-fn enters(o: [f64], d: [f64], low: [f64], high: [f64]) -> Option<Entry> {
-    let near: f64 = 0.0
-    let far: f64 = 1.0
-    // 6 while the line began inside.
-    let face: u32 = 6u32
-    for axis in 0u64..3u64 {
-        if std.f64.abs(d[axis]) < 0.000000000001 {
-            if o[axis] < low[axis] || o[axis] > high[axis] { return .None }
-            continue
-        }
-        let a: f64 = (low[axis] - o[axis]) / d[axis]
-        let b: f64 = (high[axis] - o[axis]) / d[axis]
-        let first: f64 = std.f64.min(a, b)
-        let last: f64 = std.f64.max(a, b)
-        if first > near {
-            near = first
-            face = axis.to_u32() * 2u32 + if d[axis] > 0.0 { 0u32 } else { 1u32 }
-        }
-        if last < far { far = last }
-        if near > far { return .None }
-    }
-    .Some(Entry { t: near, face: face })
-}
-
-/// The faces of a `Cast`, which are not numbered as the game's are.
-fn entered_face(face: u32) -> str {
-    match face {
-        0u32 => "west".clone(),
-        1u32 => "east".clone(),
-        2u32 => "down".clone(),
-        3u32 => "up".clone(),
-        4u32 => "north".clone(),
-        5u32 => "south".clone(),
-        _ => "up".clone(),
-    }
-}
-
 /// How high the fluid of a state stands in its cube.
 fn fluid_height(state: u32) -> f64 needs { marrow.WorldRead } {
     let .Some(text) = state_text(state) else { return 1.0 }
@@ -106,68 +63,45 @@ fn fluid_height(state: u32) -> f64 needs { marrow.WorldRead } {
 pub fn cast(dim: i32, from: (f64, f64, f64), to: (f64, f64, f64), sight: bool, fluids: bool) -> Cast
     needs { marrow.WorldRead }
 {
-    let o: [f64; 3] = [from.0, from.1, from.2]
+    let a = pm_act.Point { x: from.0, y: from.1, z: from.2 }
+    let b = pm_act.Point { x: to.0, y: to.1, z: to.2 }
     let d: [f64; 3] = [to.0 - from.0, to.1 - from.1, to.2 - from.2]
     let length: f64 = std.f64.sqrt(d[0u64] * d[0u64] + d[1u64] * d[1u64] + d[2u64] * d[2u64])
     if !(length <= MOST_RAY) { return .Unloaded }
-    let cell: [i32; 3] = [0i32; 3]
-    let step: [i32; 3] = [0i32; 3]
-    let next: [f64; 3] = [2.0; 3]
-    let delta: [f64; 3] = [0.0; 3]
-    for i in 0u64..3u64 {
-        cell[i] = std.f64.floor(o[i]).to_i32()
-        if d[i] > 0.0 {
-            step[i] = 1i32
-            delta[i] = 1.0 / d[i]
-            next[i] = (cell[i].to_f64() + 1.0 - o[i]) * delta[i]
-        } else if d[i] < 0.0 {
-            step[i] = -1i32
-            delta[i] = -1.0 / d[i]
-            next[i] = (o[i] - cell[i].to_f64()) * delta[i]
-        }
-    }
-    loop {
-        let state: u32 = state_at(dim, cell[0u64], cell[1u64], cell[2u64])
+    let line = pm_act.Cells.new(a, b)
+    while line.following() is .Some(cell) {
+        let (x, y, z) = cell
+        let state: u32 = state_at(dim, x, y, z)
         if state == marrow.BLOCK_UNLOADED {
-            if !marrow.WorldRead.is_loaded(dim, cell[0u64] >> 4i32, cell[2u64] >> 4i32) { return .Unloaded }
+            if !marrow.WorldRead.is_loaded(dim, x >> 4i32, z >> 4i32) { return .Unloaded }
             // Above or below the world there is nothing.
         } else if state != 0u32 {
-            if meets(state, o, d, cell, sight, fluids) is .Some(e) {
+            if meets(state, a, b, x, y, z, sight, fluids) is .Some(e) {
                 return .Hit(Hit {
-                    x: cell[0u64],
-                    y: cell[1u64],
-                    z: cell[2u64],
+                    x: x,
+                    y: y,
+                    z: z,
                     state: state,
-                    face: entered_face(e.face),
-                    px: o[0u64] + d[0u64] * e.t,
-                    py: o[1u64] + d[1u64] * e.t,
-                    pz: o[2u64] + d[2u64] * e.t,
+                    face: pm_act.face_name(e.1),
+                    px: a.x + d[0u64] * e.0,
+                    py: a.y + d[1u64] * e.0,
+                    pz: a.z + d[2u64] * e.0,
                 })
             }
         }
-        let axis: u64 = if next[0u64] <= next[1u64] && next[0u64] <= next[2u64] {
-            0u64
-        } else if next[1u64] <= next[2u64] {
-            1u64
-        } else {
-            2u64
-        }
-        if next[axis] > 1.0 { return .Clear }
-        cell[axis] += step[axis]
-        next[axis] += delta[axis]
     }
+    .Clear
 }
-
 /// Where the line enters what is in one cube.
-fn meets(state: u32, o: [f64], d: [f64], cell: [i32], sight: bool, fluids: bool) -> Option<Entry>
+fn meets(state: u32, a: pm_act.Point, b: pm_act.Point, cx: i32, cy: i32, cz: i32, sight: bool, fluids: bool) -> Option<(f64, u8)>
     needs { marrow.WorldRead }
 {
     let f: marrow.BlockFacts = facts_of(state)
     let fluid: bool = (f.flags & (marrow.BLOCK_FLUID_WATER | marrow.BLOCK_FLUID_LAVA)) != 0u32
-    let x: f64 = cell[0u64].to_f64()
-    let y: f64 = cell[1u64].to_f64()
-    let z: f64 = cell[2u64].to_f64()
-    let best: Option<Entry> = .None
+    let x: f64 = cx.to_f64()
+    let y: f64 = cy.to_f64()
+    let z: f64 = cz.to_f64()
+    let best: Option<(f64, u8)> = .None
     if sight && f.box_count > 0u32 {
         if state_text(state) is .Some(text) {
             if see_through(text) { return .None }
@@ -176,25 +110,25 @@ fn meets(state: u32, o: [f64], d: [f64], cell: [i32], sight: bool, fluids: bool)
     let boxes: Vec<f32> = shape_of(f)
     let whole: bool = !sight && f.box_count == 0u32 && !fluid
     for i in 0u64..f.box_count.to_u64() {
-        let low: [f64; 3] = [x + boxes[i * 6u64].to_f64(), y + boxes[i * 6u64 + 1u64].to_f64(), z + boxes[i * 6u64 + 2u64].to_f64()]
-        let high: [f64; 3] = [x + boxes[i * 6u64 + 3u64].to_f64(), y + boxes[i * 6u64 + 4u64].to_f64(), z + boxes[i * 6u64 + 5u64].to_f64()]
-        best = nearer_entry(best, enters(o, d, low, high))
+        let part = pm_act.Aabb {
+            x0: x + boxes[i * 6u64].to_f64(), y0: y + boxes[i * 6u64 + 1u64].to_f64(), z0: z + boxes[i * 6u64 + 2u64].to_f64(),
+            x1: x + boxes[i * 6u64 + 3u64].to_f64(), y1: y + boxes[i * 6u64 + 4u64].to_f64(), z1: z + boxes[i * 6u64 + 5u64].to_f64(),
+        }
+        best = nearer_entry(best, pm_act.entry(a, b, part))
     }
     if whole || (fluids && fluid) {
         let high_y: f64 = if whole { 1.0 } else { fluid_height(state) }
-        let low: [f64; 3] = [x, y, z]
-        let high: [f64; 3] = [x + 1.0, y + high_y, z + 1.0]
-        best = nearer_entry(best, enters(o, d, low, high))
+        let cube = pm_act.Aabb { x0: x, y0: y, z0: z, x1: x + 1.0, y1: y + high_y, z1: z + 1.0 }
+        best = nearer_entry(best, pm_act.entry(a, b, cube))
     }
     best
 }
 
-fn nearer_entry(a: Option<Entry>, b: Option<Entry>) -> Option<Entry> {
+fn nearer_entry(a: Option<(f64, u8)>, b: Option<(f64, u8)>) -> Option<(f64, u8)> {
     let .Some(x) = a else { return b }
     let .Some(y) = b else { return .Some(x) }
-    if y.t < x.t { .Some(y) } else { .Some(x) }
+    if y.0 < x.0 { .Some(y) } else { .Some(x) }
 }
-
 /// Where the eyes are.
 pub fn eyes() -> Option<(f64, f64, f64)> needs { marrow.WorldRead } {
     let .Some(pose) = marrow.WorldRead.player_pose(marrow.LOCAL_PLAYER_ID) else {

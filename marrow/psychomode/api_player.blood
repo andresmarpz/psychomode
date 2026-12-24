@@ -19,6 +19,7 @@ pub fn player_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_
         // Nothing is placed to stand on yet.
         "player.scaffolding" => .Some(done(pm_host.Value.List(Vec.new<pm_host.Value>()))),
         "player.look" => .Some(look_call(mut c, arg(args, 0u64))),
+        "player.mine" => .Some(mine_call(mut c, arg(args, 0u64), arg(args, 1u64))),
         "player.target" => .Some(target_call(mut c)),
         _ => .None,
     }
