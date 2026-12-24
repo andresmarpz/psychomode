@@ -51,7 +51,8 @@ coordinating thread sends them, after a look for one that is there already, and 
 
 Each needs the one before it. What is not proven here is not begun by many at once.
 
-1. Unmodified Marrow builds on Windows with Blood 0.0.22.
+1. Unmodified Marrow builds on Windows with Blood 0.0.22. Done at `f6d09f33`: runtime 163 s, command line 127 s, at the
+   lowest priority. Its Java host and a start of the game are not part of that.
 2. The test game starts hidden. **Marrow's `headless` hides only GLFW windows, and 26.4 uses SDL**: until our own patch
    for it is there and was proven, nobody starts a game with Marrow. It runs as `java.exe`, as `javaw.exe` means the player.
 3. One script from `native/` runs in it, presses forward through the game's own key, and the character walks.
