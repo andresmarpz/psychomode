@@ -1,0 +1,547 @@
+namespace pm_text
+
+// JavaScript's strings. Their indices and lengths count UTF-16 code units, and a string may hold half of a pair. One
+// that is all ASCII is kept as bytes, where an index is an index; any other as code units. See the README.
+
+/// As long as a string that one call builds may be, in code units.
+pub const LONGEST: u64 = 134_217_728
+
+/// A JavaScript string. `Wide` holds at least one unit past 127: make one with `Text.from_units`.
+pub enum Text {
+    Ascii(str)
+    Wide(Vec<u16>)
+}
+
+// ---------- making ----------
+
+pub fn Text.new() -> Text { Text.Ascii("") }
+
+priv fn all_ascii(s: str) -> bool {
+    let bytes: [u8] = s
+    for b in bytes {
+        if b >= 128 { return false }
+    }
+    true
+}
+
+/// From UTF-8, as text comes from the game.
+pub fn Text.from_str(s: str) -> Text {
+    if all_ascii(s) { return Text.Ascii(s.clone()) }
+    Text.Wide(std.utf16.utf8_to_utf16(s))
+}
+
+pub fn Text.from_units(move units: Vec<u16>) -> Text {
+    for u in units {
+        if u >= 128 { return Text.Wide(move units) }
+    }
+    let s = std.text.with_capacity(units.len())
+    for u in units { s.push_byte(u.to_u8() & 127) }
+    Text.Ascii(s)
+}
+
+/// `String.fromCharCode` of one unit.
+pub fn Text.from_unit(u: u32) -> Text {
+    if u < 128 {
+        let s = ""
+        s.push_byte(u.to_u8())
+        return Text.Ascii(s)
+    }
+    Text.Wide([u.to_u16()])
+}
+
+priv fn put_point(mut out: Vec<u16>, c: u32) {
+    if c < 0x10000 {
+        out.push(c.to_u16())
+    } else {
+        out.push((0xD800 + ((c - 0x10000) >> 10)).to_u16())
+        out.push((0xDC00 + ((c - 0x10000) & 0x3FF)).to_u16())
+    }
+}
+
+/// `String.fromCodePoint` of one code point; `c` is at most 0x10FFFF.
+pub fn Text.from_code_point(c: u32) -> Text {
+    if c < 128 { return Text.from_unit(c) }
+    let out: Vec<u16> = []
+    put_point(mut out, c)
+    Text.Wide(move out)
+}
+
+// ---------- reading ----------
+
+/// `length`.
+pub fn Text.len(t: Text) -> u64 {
+    match t {
+        .Ascii(s) => s.len(),
+        .Wide(u) => u.len(),
+    }
+}
+
+/// The code unit at `i`, which is inside.
+pub fn Text.unit(t: Text, i: u64) -> u32 {
+    match t {
+        .Ascii(s) => s.byte(i).to_u32(),
+        .Wide(u) => u[i].to_u32(),
+    }
+}
+
+/// The code point that begins at `i`, which is inside; half a pair by itself is its own.
+pub fn Text.point(t: Text, i: u64) -> u32 {
+    let a = t.unit(i)
+    if a >= 0xD800 && a <= 0xDBFF && i + 1 < t.len() {
+        let b = t.unit(i + 1)
+        if b >= 0xDC00 && b <= 0xDFFF { return 0x10000 + ((a - 0xD800) << 10) + (b - 0xDC00) }
+    }
+    a
+}
+
+/// As UTF-8, as text goes to the game; half a pair by itself becomes U+FFFD.
+pub fn Text.to_str(t: Text) -> str {
+    match t {
+        .Ascii(s) => s.clone(),
+        .Wide(u) => {
+            let out = std.text.with_capacity(u.len() * 2)
+            let i: u64 = 0
+            while i < u.len() {
+                let c = t.point(i)
+                i += if c > 0xFFFF { 2 } else { 1 }
+                out.push_scalar(if c >= 0xD800 && c <= 0xDFFF { 0xFFFD } else { c })
+            }
+            out
+        }
+    }
+}
+
+/// `charCodeAt(i)`.
+pub fn Text.char_code_at(t: Text, i: i64) -> f64 {
+    if i < 0 || i.to_u64() >= t.len() { return std.f64.NAN }
+    t.unit(i.to_u64()).to_f64()
+}
+
+/// `codePointAt(i)`; `None` is `undefined`.
+pub fn Text.code_point_at(t: Text, i: i64) -> Option<u32> {
+    if i < 0 || i.to_u64() >= t.len() { return .None }
+    .Some(t.point(i.to_u64()))
+}
+
+/// The units from `a` to `b`, both inside and in this order.
+pub fn Text.part(t: Text, a: u64, b: u64) -> Text {
+    match t {
+        .Ascii(s) => Text.Ascii(s[a..b].clone()),
+        .Wide(u) => {
+            let out: Vec<u16> = Vec.with_capacity<u16>(b - a)
+            for i in a..b { out.push(u[i]) }
+            Text.from_units(move out)
+        }
+    }
+}
+
+/// `charAt(i)`.
+pub fn Text.char_at(t: Text, i: i64) -> Text {
+    if i < 0 || i.to_u64() >= t.len() { return Text.new() }
+    t.part(i.to_u64(), i.to_u64() + 1)
+}
+
+/// `at(i)`, from the end when negative; `None` is `undefined`.
+pub fn Text.at(t: Text, i: i64) -> Option<Text> {
+    let n = t.len().to_i64()
+    let k = if i < 0 { i.saturating_add(n) } else { i }
+    if k < 0 || k >= n { return .None }
+    .Some(t.part(k.to_u64(), k.to_u64() + 1))
+}
+
+/// Where `slice` and `substring` cut: `i` from the start, or from the end when negative.
+priv fn from_either_end(i: i64, len: u64) -> u64 {
+    let n = len.to_i64()
+    if i < 0 { std.num.max(i.saturating_add(n), 0).to_u64() } else { std.num.min(i, n).to_u64() }
+}
+
+/// `slice(start, end)`. An end that was not given is `std.i64.MAX`; the numbers are the script's, through `to_i64()`.
+pub fn Text.slice(t: Text, start: i64, end: i64) -> Text {
+    let a = from_either_end(start, t.len())
+    let b = from_either_end(end, t.len())
+    t.part(a, std.num.max(a, b))
+}
+
+/// `substring(start, end)`, which swaps them when the start is after the end.
+pub fn Text.substring(t: Text, start: i64, end: i64) -> Text {
+    let n = t.len().to_i64()
+    let a = std.num.clamp(start, 0, n).to_u64()
+    let b = std.num.clamp(end, 0, n).to_u64()
+    t.part(std.num.min(a, b), std.num.max(a, b))
+}
+
+// ---------- comparing and searching ----------
+
+pub fn Text.equals(a: Text, b: Text) -> bool {
+    match a {
+        .Ascii(x) => match b {
+            .Ascii(y) => x == y,
+            .Wide(_) => false,
+        },
+        .Wide(x) => match b {
+            .Ascii(_) => false,
+            .Wide(y) => {
+                if x.len() != y.len() { return false }
+                for i in 0..x.len() {
+                    if x[i] != y[i] { return false }
+                }
+                true
+            }
+        },
+    }
+}
+
+/// The order of `<` and of `sort()` without a function: by code units.
+pub fn Text.compare(a: Text, b: Text) -> Ordering {
+    if a is .Ascii(x) && b is .Ascii(y) { return std.text.cmp(x, y) }
+    let n = std.num.min(a.len(), b.len())
+    for i in 0..n {
+        let x = a.unit(i)
+        let y = b.unit(i)
+        if x != y { return if x < y { Ordering.Less } else { Ordering.Greater } }
+    }
+    if a.len() < b.len() { Ordering.Less } else if a.len() > b.len() { Ordering.Greater } else { Ordering.Equal }
+}
+
+priv fn holds_at(t: Text, needle: Text, at: u64) -> bool {
+    if at + needle.len() > t.len() { return false }
+    for i in 0..needle.len() {
+        if t.unit(at + i) != needle.unit(i) { return false }
+    }
+    true
+}
+
+/// The first place at or after `from` where `needle` is.
+priv fn found(t: Text, needle: Text, from: u64) -> Option<u64> {
+    if t is .Ascii(s) {
+        let .Ascii(n) = needle else { return .None }
+        if from > s.len() { return .None }
+        return try { Option.Some(s.find_from(n, from)?) } catch { std.NotFound => Option<u64>.None }
+    }
+    let n = needle.len()
+    if n > t.len() { return .None }
+    for i in from..t.len() - n + 1 {
+        if holds_at(t, needle, i) { return .Some(i) }
+    }
+    .None
+}
+
+/// `indexOf(needle, from)`: -1 when it is not there.
+pub fn Text.index_of(t: Text, needle: Text, from: i64) -> i64 {
+    let at = std.num.clamp(from, 0, t.len().to_i64()).to_u64()
+    if found(t, needle, at) is .Some(i) { i.to_i64() } else { -1 }
+}
+
+/// `lastIndexOf(needle, from)`; a `from` that was not given, or is NaN, is `std.i64.MAX`.
+pub fn Text.last_index_of(t: Text, needle: Text, from: i64) -> i64 {
+    if needle.len() > t.len() { return -1 }
+    let i = std.num.min(std.num.clamp(from, 0, t.len().to_i64()).to_u64(), t.len() - needle.len())
+    loop {
+        if holds_at(t, needle, i) { return i.to_i64() }
+        if i == 0 { return -1 }
+        i -= 1
+    }
+}
+
+/// `includes(needle, from)`.
+pub fn Text.includes(t: Text, needle: Text, from: i64) -> bool {
+    t.index_of(needle, from) >= 0
+}
+
+/// `startsWith(needle, from)`.
+pub fn Text.starts_with(t: Text, needle: Text, from: i64) -> bool {
+    holds_at(t, needle, std.num.clamp(from, 0, t.len().to_i64()).to_u64())
+}
+
+/// `endsWith(needle, end)`; an end that was not given is `std.i64.MAX`.
+pub fn Text.ends_with(t: Text, needle: Text, end: i64) -> bool {
+    let e = std.num.clamp(end, 0, t.len().to_i64()).to_u64()
+    needle.len() <= e && holds_at(t, needle, e - needle.len())
+}
+
+// ---------- making another ----------
+
+/// Appends, as `+=` does.
+pub fn Text.push(mut t: Text, more: Text) {
+    let old = std.mem.replace(mut t, Text.new())
+    t = match move old {
+        .Ascii(own) => {
+            if more is .Ascii(m) {
+                let grown = own
+                grown.push(m)
+                Text.Ascii(grown)
+            } else {
+                let units: Vec<u16> = Vec.with_capacity<u16>(own.len() + more.len())
+                for i in 0..own.len() { units.push(own.byte(i).to_u16()) }
+                for i in 0..more.len() { units.push(more.unit(i).to_u16()) }
+                Text.Wide(units)
+            }
+        }
+        .Wide(own) => {
+            let grown = own
+            for i in 0..more.len() { grown.push(more.unit(i).to_u16()) }
+            Text.Wide(grown)
+        }
+    }
+}
+/// `concat` and `+`.
+pub fn Text.concat(a: Text, b: Text) -> Text {
+    let out = a.clone()
+    out.push(b)
+    out
+}
+
+/// `repeat(n)`.
+pub fn Text.repeat(t: Text, n: i64) -> Text fails { RangeError } {
+    if n < 0 { fail .Length }
+    if t.len() == 0 { return Text.new() }
+    if n.to_u64() > LONGEST / t.len() { fail .Length }
+    let out = Text.new()
+    for _ in 0..n.to_u64() { out.push(t) }
+    out
+}
+
+priv fn padding(t: Text, width: i64, filler: Text) -> Text fails { RangeError } {
+    if width <= t.len().to_i64() || filler.len() == 0 { return Text.new() }
+    if width.to_u64() > LONGEST { fail .Length }
+    let want = width.to_u64() - t.len()
+    let out = Text.new()
+    while out.len() + filler.len() <= want { out.push(filler) }
+    if out.len() < want { out.push(filler.part(0, want - out.len())) }
+    out
+}
+
+/// `padStart(width, filler)`; the filler is " " when the script gave none.
+pub fn Text.pad_start(t: Text, width: i64, filler: Text) -> Text fails { RangeError } {
+    let out = padding(t, width, filler)?
+    out.push(t)
+    out
+}
+
+/// `padEnd(width, filler)`.
+pub fn Text.pad_end(t: Text, width: i64, filler: Text) -> Text fails { RangeError } {
+    let out = t.clone()
+    out.push(padding(t, width, filler)?)
+    out
+}
+
+priv fn cut(t: Text, start: bool, end: bool) -> Text {
+    let a: u64 = 0
+    let b = t.len()
+    if start {
+        while a < b && is_space(t.unit(a)) { a += 1 }
+    }
+    if end {
+        while b > a && is_space(t.unit(b - 1)) { b -= 1 }
+    }
+    t.part(a, b)
+}
+
+pub fn Text.trim(t: Text) -> Text { cut(t, true, true) }
+
+pub fn Text.trim_start(t: Text) -> Text { cut(t, true, false) }
+
+pub fn Text.trim_end(t: Text) -> Text { cut(t, false, true) }
+
+/// Whether the Σ at `i` ends a word: a letter with a case before it and none after it.
+priv fn ends_word(t: Text, i: u64) -> bool {
+    let at = i
+    let before = false
+    while at > 0 {
+        let c = t.point(at - 1)
+        at -= 1
+        if c >= 0xDC00 && c <= 0xDFFF && at > 0 && t.point(at - 1) > 0xFFFF {
+            c = t.point(at - 1)
+            at -= 1
+        }
+        if among(IGNORABLE, c) { continue }
+        before = among(CASED, c)
+        break
+    }
+    if !before { return false }
+    let j = i + 1
+    while j < t.len() {
+        let c = t.point(j)
+        j += if c > 0xFFFF { 2 } else { 1 }
+        if among(IGNORABLE, c) { continue }
+        return !among(CASED, c)
+    }
+    true
+}
+
+/// `toLowerCase()`.
+pub fn Text.to_lower(t: Text) -> Text {
+    match t {
+        .Ascii(s) => {
+            let out = std.text.with_capacity(s.len())
+            for i in 0..s.len() {
+                let b = s.byte(i)
+                out.push_byte((if b >= 'A' && b <= 'Z' { b + 32 } else { b }) & 127)
+            }
+            Text.Ascii(out)
+        }
+        .Wide(u) => {
+            let out: Vec<u16> = Vec.with_capacity<u16>(u.len())
+            let i: u64 = 0
+            while i < u.len() {
+                let c = t.point(i)
+                if c == 0x130 {
+                    out.push('i')
+                    out.push(0x307)
+                } else if c == 0x3A3 {
+                    out.push(if ends_word(t, i) { 0x3C2 } else { 0x3C3 })
+                } else {
+                    put_point(mut out, lower_of(c))
+                }
+                i += if c > 0xFFFF { 2 } else { 1 }
+            }
+            Text.from_units(move out)
+        }
+    }
+}
+
+/// `toUpperCase()`.
+pub fn Text.to_upper(t: Text) -> Text {
+    match t {
+        .Ascii(s) => {
+            let out = std.text.with_capacity(s.len())
+            for i in 0..s.len() {
+                let b = s.byte(i)
+                out.push_byte((if b >= 'a' && b <= 'z' { b - 32 } else { b }) & 127)
+            }
+            Text.Ascii(out)
+        }
+        .Wide(u) => {
+            let out: Vec<u16> = Vec.with_capacity<u16>(u.len())
+            let i: u64 = 0
+            while i < u.len() {
+                let c = t.point(i)
+                i += if c > 0xFFFF { 2 } else { 1 }
+                let row = if c < 128 { UPPER_MANY.len() } else { many_upper(c) }
+                if row == UPPER_MANY.len() {
+                    put_point(mut out, upper_of(c))
+                } else {
+                    for k in 1..4 {
+                        let to = UPPER_MANY[row + k]
+                        if to != 0 { put_point(mut out, to.to_u32()) }
+                    }
+                }
+            }
+            Text.from_units(move out)
+        }
+    }
+}
+
+// ---------- splitting and replacing by a string ----------
+
+/// `split(separator, limit)` with a string; a limit that was not given is `std.u32.MAX`. Without a separator the
+/// script gets `[t]`, which is the engine's to answer.
+pub fn Text.split(t: Text, separator: Text, limit: u64) -> Vec<Text> {
+    let out: Vec<Text> = []
+    if limit == 0 { return out }
+    if separator.len() == 0 {
+        for i in 0..std.num.min(t.len(), limit) { out.push(t.part(i, i + 1)) }
+        return out
+    }
+    let from: u64 = 0
+    while found(t, separator, from) is .Some(at) {
+        out.push(t.part(from, at))
+        if out.len() == limit { return out }
+        from = at + separator.len()
+    }
+    out.push(t.part(from, t.len()))
+    out
+}
+
+/// Where a group of a match begins and ends; `from` is -1 when it took no part.
+@derive(Copy, Eq)
+pub struct Range { pub from: i64, pub to: i64 }
+
+/// A group of a regular expression that has a name.
+pub struct Named { pub name: Text, pub group: u64 }
+
+/// Appends what `template` stands for in `replace`: `$$`, `$&`, `` $` ``, `$'`, `$1` to `$99` and `$<name>`.
+/// `groups[0]` is the match, the others its groups.
+pub fn substitute(mut out: Text, template: Text, input: Text, groups: [Range], names: [Named]) fails { RangeError } {
+    let n = template.len()
+    let count = groups.len() - 1
+    let from = groups[0].from.to_u64()
+    let to = groups[0].to.to_u64()
+    let i: u64 = 0
+    let plain: u64 = 0
+    while i < n {
+        if template.unit(i) != '$' || i + 1 == n {
+            i += 1
+            continue
+        }
+        let c = template.unit(i + 1)
+        let taken: u64 = 2
+        let put: Text = Text.new()
+        if c == '$' {
+            put = Text.from_unit('$')
+        } else if c == '&' {
+            put = input.part(from, to)
+        } else if c == '`' {
+            put = input.part(0, from)
+        } else if c == '\'' {
+            put = input.part(std.num.min(to, input.len()), input.len())
+        } else if c >= '0' && c <= '9' {
+            let group = (c - '0').to_u64()
+            let second = if i + 2 < n { template.unit(i + 2) } else { 0 }
+            if second >= '0' && second <= '9' {
+                let both = group * 10 + (second - '0').to_u64()
+                if both >= 1 && both <= count {
+                    group = both
+                    taken = 3
+                }
+            }
+            if group < 1 || group > count {
+                i += 1
+                continue
+            }
+            let g = groups[group]
+            if g.from >= 0 { put = input.part(g.from.to_u64(), g.to.to_u64()) }
+        } else if c == '<' && !names.is_empty() {
+            let close = template.index_of(Text.from_unit('>'), (i + 2).to_i64())
+            if close < 0 {
+                i += 1
+                continue
+            }
+            let name = template.part(i + 2, close.to_u64())
+            taken = close.to_u64() + 1 - i
+            for named in names {
+                if named.name.equals(name) && groups[named.group].from >= 0 {
+                    put = input.part(groups[named.group].from.to_u64(), groups[named.group].to.to_u64())
+                }
+            }
+        } else {
+            i += 1
+            continue
+        }
+        if out.len() + (i - plain) + put.len() > LONGEST { fail .Length }
+        out.push(template.part(plain, i))
+        out.push(put)
+        i += taken
+        plain = i
+    }
+    out.push(template.part(plain, n))
+}
+
+/// `replace` and, with `all`, `replaceAll` of a string by a string.
+pub fn Text.replace(t: Text, needle: Text, template: Text, all: bool) -> Text fails { RangeError } {
+    let out = Text.new()
+    let done: u64 = 0
+    let from: u64 = 0
+    while found(t, needle, from) is .Some(at) {
+        out.push(t.part(done, at))
+        let match_at = [Range { from: at.to_i64(), to: (at + needle.len()).to_i64() }]
+        substitute(mut out, template, t, match_at, [])?
+        done = at + needle.len()
+        // An empty needle is found again at the same place.
+        from = if needle.len() == 0 { at + 1 } else { done }
+        if !all || from > t.len() { break }
+        if out.len() > LONGEST { fail .Length }
+    }
+    out.push(t.part(done, t.len()))
+    out
+}

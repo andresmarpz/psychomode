@@ -1,0 +1,381 @@
+namespace pm_text
+
+// Numbers as JavaScript writes and reads them: `String(n)`, `toFixed`, `toString(radix)`, `Number(s)`, `parseFloat`
+// and `parseInt`.
+
+/// What JavaScript throws a `RangeError` for.
+@derive(Copy)
+pub enum RangeError {
+    /// `toFixed` takes 0 to 100 digits.
+    Digits
+    /// A radix is 2 to 36.
+    Radix
+    /// A string would get longer than `LONGEST`.
+    Length
+}
+
+priv const RADIX_CHARS: str = "0123456789abcdefghijklmnopqrstuvwxyz"
+
+// ---------- writing ----------
+
+/// Appends what `String(x)` gives.
+pub fn push_number(mut out: str, x: f64) {
+    if std.f64.is_nan(x) {
+        out.push("NaN")
+        return
+    }
+    if x == 0.0 {
+        out.push("0")
+        return
+    }
+    if std.f64.is_infinite(x) {
+        out.push(if x > 0.0 { "Infinity" } else { "-Infinity" })
+        return
+    }
+    // The shortest digits that read back as `x` are the standard library's; only their layout differs.
+    let raw = ""
+    std.text.push_f64_shortest_compact(mut raw, x)
+    // Whole numbers below 10^15 are already as JavaScript writes them.
+    if x == std.f64.trunc(x) && std.f64.abs(x) < 1e15 {
+        let e = false
+        for i in 0..raw.len() {
+            if raw.byte(i) == 'e' { e = true }
+        }
+        if !e {
+            out.push(raw)
+            return
+        }
+    }
+    let digits = ""
+    // The value is 0.`digits` times ten to the `point`.
+    let point: i64 = 0
+    let exponent: i64 = 0
+    let dotted = false
+    let i: u64 = 0
+    if raw.byte(0) == '-' {
+        out.push("-")
+        i = 1
+    }
+    while i < raw.len() {
+        let c = raw.byte(i)
+        if c == 'e' {
+            let j = i + 1
+            let negative = raw.byte(j) == '-'
+            if raw.byte(j) == '-' || raw.byte(j) == '+' { j += 1 }
+            while j < raw.len() {
+                exponent = exponent * 10 + (raw.byte(j) - '0').to_i64()
+                j += 1
+            }
+            if negative { exponent = -exponent }
+            break
+        }
+        if c == '.' {
+            dotted = true
+        } else if c == '0' && digits.is_empty() {
+            if dotted { point -= 1 }
+        } else {
+            digits.push_byte(c & 127)
+            if !dotted { point += 1 }
+        }
+        i += 1
+    }
+    point += exponent
+    let k = digits.len()
+    while k > 1 && digits.byte(k - 1) == '0' { k -= 1 }
+    let n = point
+    if k.to_i64() <= n && n <= 21 {
+        out.push(digits[0..k])
+        for _ in k.to_i64()..n { out.push("0") }
+    } else if 0 < n && n <= 21 {
+        out.push(digits[0..n.to_u64()])
+        out.push(".")
+        out.push(digits[n.to_u64()..k])
+    } else if -6 < n && n <= 0 {
+        out.push("0.")
+        for _ in n..0 { out.push("0") }
+        out.push(digits[0..k])
+    } else {
+        out.push(digits[0..1])
+        if k > 1 {
+            out.push(".")
+            out.push(digits[1..k])
+        }
+        out.push(if n > 0 { "e+" } else { "e-" })
+        std.text.push_i64(mut out, (n - 1).abs())
+    }
+}
+
+/// `String(x)`.
+pub fn number_to_str(x: f64) -> str {
+    let out = ""
+    push_number(mut out, x)
+    out
+}
+
+/// `x.toFixed(digits)`: exact, halves away from zero.
+pub fn to_fixed(x: f64, digits: i64) -> str fails { RangeError } {
+    if digits < 0 || digits > 100 { fail .Digits }
+    if !std.f64.is_finite(x) || std.f64.abs(x) >= 1e21 { return number_to_str(x) }
+    let f = digits.to_u64()
+    let bits = x.to_bits()
+    let biased = (bits >> 52) & 0x7FF
+    let m = bits & 0x000F_FFFF_FFFF_FFFF
+    if biased > 0 { m |= 1 << 52 }
+    // |x| is m * 2^e.
+    let e = std.num.max(biased, 1).to_i64() - 1075
+    let whole = ""
+    if e < 0 && f <= 3 {
+        let scale: u64 = if f == 0 { 1 } else if f == 1 { 10 } else if f == 2 { 100 } else { 1000 }
+        let by = (-e).to_u64()
+        let scaled = m * scale
+        let r: u64 = if by >= 64 { 0 } else { (scaled >> by) + ((scaled >> (by - 1)) & 1) }
+        std.text.push_u64(mut whole, r)
+    } else {
+        let b = big(m)
+        for _ in 0..f { mul_add(mut b, 10, 0) }
+        if e >= 0 {
+            shift_left(mut b, e.to_u64())
+            whole = decimal(mut b)
+        } else {
+            let r = shift_right_rounded(b, (-e).to_u64())
+            whole = decimal(mut r)
+        }
+    }
+    let out = ""
+    if x < 0.0 { out.push("-") }
+    if f == 0 {
+        out.push(whole)
+        return out
+    }
+    if whole.len() <= f {
+        out.push("0.")
+        for _ in whole.len()..f { out.push("0") }
+        out.push(whole)
+    } else {
+        out.push(whole[0..whole.len() - f])
+        out.push(".")
+        out.push(whole[whole.len() - f..])
+    }
+    out
+}
+
+/// `x.toString(radix)`, digit for digit as V8 writes it.
+pub fn to_radix(x: f64, radix: i64) -> str fails { RangeError } {
+    if radix < 2 || radix > 36 { fail .Radix }
+    if radix == 10 || !std.f64.is_finite(x) { return number_to_str(x) }
+    let base = radix.to_f64()
+    let value = std.f64.abs(x)
+    let integer = std.f64.floor(value)
+    let fraction = value - integer
+    // Half the way to the next number: digits beyond it say nothing.
+    let delta = std.f64.max(std.f64.from_bits(1), 0.5 * (std.f64.from_bits(value.to_bits() + 1) - value))
+    let after: Vec<u8> = []
+    if fraction >= delta {
+        loop {
+            fraction *= base
+            delta *= base
+            let digit = fraction.to_u64()
+            after.push(RADIX_CHARS.byte(digit))
+            fraction -= digit.to_f64()
+            if (fraction > 0.5 || (fraction == 0.5 && digit & 1 == 1)) && fraction + delta > 1.0 {
+                // Round up, and carry as far as it goes.
+                loop {
+                    if after.is_empty() {
+                        integer += 1.0
+                        break
+                    }
+                    let c = after[after.len() - 1]
+                    after.truncate(after.len() - 1)
+                    let d = std.num.digit_value(c).to_i64()
+                    if d + 1 < radix {
+                        after.push(RADIX_CHARS.byte(d.to_u64() + 1))
+                        break
+                    }
+                }
+                break
+            }
+            if fraction < delta { break }
+        }
+    }
+    let before: Vec<u8> = []
+    // Digits that the number is too coarse to have are zeros.
+    while integer / base >= 9007199254740992.0 {
+        integer /= base
+        before.push('0')
+    }
+    loop {
+        let rest = integer % base
+        before.push(RADIX_CHARS.byte(rest.to_u64()))
+        integer = (integer - rest) / base
+        if integer <= 0.0 { break }
+    }
+    let out = ""
+    if x < 0.0 { out.push("-") }
+    for i in 0..before.len() { out.push_byte(before[before.len() - 1 - i] & 127) }
+    if !after.is_empty() {
+        out.push(".")
+        for c in after { out.push_byte(c & 127) }
+    }
+    out
+}
+
+// ---------- reading ----------
+
+/// What JavaScript counts as space or as the end of a line.
+pub fn is_space(c: u32) -> bool {
+    if c < 128 { return c == 32 || c >= 9 && c <= 13 }
+    c == 0xA0 || c == 0x1680 || c >= 0x2000 && c <= 0x200A || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF
+}
+
+/// Where the text after the leading space begins.
+priv fn space_before(s: str) -> u64 {
+    let i: u64 = 0
+    while i < s.len() {
+        let c = std.text.decode_char(s, i)
+        if !is_space(c.c) { break }
+        i += c.len
+    }
+    i
+}
+
+/// Where the trailing space begins.
+priv fn space_after(s: str, from: u64) -> u64 {
+    let end = s.len()
+    while end > from {
+        let at = s.floor_char_boundary(end - 1)
+        if !is_space(std.text.decode_char(s, at).c) { break }
+        end = at
+    }
+    end
+}
+
+priv fn digits_end(s: str, from: u64, to: u64) -> u64 {
+    let i = from
+    while i < to && s.byte(i) >= '0' && s.byte(i) <= '9' { i += 1 }
+    i
+}
+
+/// Where the longest decimal literal that starts at `from` ends, with its sign; `from` when there is none.
+priv fn decimal_end(s: str, from: u64, to: u64) -> u64 {
+    let i = from
+    if i < to && (s.byte(i) == '+' || s.byte(i) == '-') { i += 1 }
+    if i + 8 <= to && s.byte(i) == 'I' && s[i..].starts_with("Infinity") { return i + 8 }
+    let whole = digits_end(s, i, to)
+    let had = whole > i
+    let end = whole
+    if end < to && s.byte(end) == '.' {
+        let part = digits_end(s, end + 1, to)
+        if had || part > end + 1 {
+            had = true
+            end = part
+        }
+    }
+    if !had { return from }
+    if end < to && (s.byte(end) == 'e' || s.byte(end) == 'E') {
+        let j = end + 1
+        if j < to && (s.byte(j) == '+' || s.byte(j) == '-') { j += 1 }
+        let power = digits_end(s, j, to)
+        if power > j { end = power }
+    }
+    end
+}
+
+/// The value of what `decimal_end` found.
+priv fn decimal_value(s: str, from: u64, to: u64) -> f64 {
+    let i = from
+    let negative = s.byte(i) == '-'
+    if s.byte(i) == '+' || s.byte(i) == '-' { i += 1 }
+    if s.byte(i) == 'I' { return if negative { std.f64.NEG_INFINITY } else { std.f64.INFINITY } }
+    let bytes: [u8] = s
+    let v = try { std.num.parse_f64_bytes(bytes[i..to])? } catch { std.Malformed { .. } => std.f64.NAN }
+    if negative { -v } else { v }
+}
+
+/// The digits of `radix` from `from`, and where they end.
+priv fn whole_number(s: str, from: u64, to: u64, radix: u64) -> (f64, u64) {
+    let end = from
+    while end < to && std.num.digit_value(s.byte(end)).to_u64() < radix { end += 1 }
+    if end == from { return (std.f64.NAN, end) }
+    if radix == 10 {
+        let bytes: [u8] = s
+        return (try { std.num.parse_f64_bytes(bytes[from..end])? } catch { std.Malformed { .. } => std.f64.NAN }, end)
+    }
+    if radix & (radix - 1) != 0 { return (in_parts(s, from, end, radix), end) }
+    // A power of two is rounded exactly.
+    let small: u64 = 0
+    let i = from
+    while i < end && small < 0x40_0000_0000_0000 {
+        small = small * radix + std.num.digit_value(s.byte(i)).to_u64()
+        i += 1
+    }
+    if i == end { return (small.to_f64(), end) }
+    let b = big(small)
+    while i < end {
+        mul_add(mut b, radix, std.num.digit_value(s.byte(i)).to_u64())
+        i += 1
+        // Past the largest number there is.
+        if b.limbs.len() > 33 { return (std.f64.INFINITY, end) }
+    }
+    (nearest(b), end)
+}
+
+/// As V8 reads other radices: as many digits as fit in 32 bits at a time, each part rounded into the sum.
+priv fn in_parts(s: str, from: u64, to: u64, radix: u64) -> f64 {
+    let value = 0.0
+    let i = from
+    // Leading zeros do not count towards a part.
+    while i < to && s.byte(i) == '0' { i += 1 }
+    while i < to {
+        let part: u64 = 0
+        let multiplier: u64 = 1
+        while i < to && multiplier * radix <= 0xFFFF_FFFF / 36 {
+            part = part * radix + std.num.digit_value(s.byte(i)).to_u64()
+            multiplier *= radix
+            i += 1
+        }
+        value = value * multiplier.to_f64() + part.to_f64()
+    }
+    value
+}
+
+/// `Number(s)`.
+pub fn to_number(s: str) -> f64 {
+    let from = space_before(s)
+    let to = space_after(s, from)
+    if from == to { return 0.0 }
+    if to - from >= 2 && s.byte(from) == '0' {
+        let c = s.byte(from + 1) | 32
+        let radix: u64 = if c == 'x' { 16 } else if c == 'o' { 8 } else if c == 'b' { 2 } else { 0 }
+        if radix > 0 {
+            let (v, end) = whole_number(s, from + 2, to, radix)
+            return if end == to { v } else { std.f64.NAN }
+        }
+    }
+    if decimal_end(s, from, to) != to { return std.f64.NAN }
+    decimal_value(s, from, to)
+}
+
+/// `parseFloat(s)`.
+pub fn parse_float(s: str) -> f64 {
+    let from = space_before(s)
+    let end = decimal_end(s, from, s.len())
+    if end == from { return std.f64.NAN }
+    decimal_value(s, from, end)
+}
+
+/// `parseInt(s, radix)`; a radix of 0 is none given. The engine passes `ToInt32` of the script's argument.
+pub fn parse_int(s: str, radix: i64) -> f64 {
+    let i = space_before(s)
+    let to = s.len()
+    let negative = i < to && s.byte(i) == '-'
+    if i < to && (s.byte(i) == '+' || s.byte(i) == '-') { i += 1 }
+    let r = radix
+    if r != 0 && (r < 2 || r > 36) { return std.f64.NAN }
+    if (r == 0 || r == 16) && i + 2 <= to && s.byte(i) == '0' && s.byte(i + 1) | 32 == 'x' {
+        i += 2
+        r = 16
+    }
+    if r == 0 { r = 10 }
+    let (v, _) = whole_number(s, i, to, r.to_u64())
+    if negative { -v } else { v }
+}

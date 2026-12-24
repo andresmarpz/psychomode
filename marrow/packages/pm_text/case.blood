@@ -1,0 +1,60 @@
+namespace pm_text
+
+// Upper and lower case of one code point, out of the tables in case_tables.blood.
+
+/// The row of a table of first, last, step, distance that holds `c`, applied to it.
+priv fn mapped(table: [i32], c: u32) -> u32 {
+    let at = c.to_i32()
+    let lo: u64 = 0
+    let hi: u64 = table.len() / 4
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if table[mid * 4 + 1] < at { lo = mid + 1 } else { hi = mid }
+    }
+    if lo * 4 < table.len() && table[lo * 4] <= at && (at - table[lo * 4]) % table[lo * 4 + 2] == 0 {
+        return (at + table[lo * 4 + 3]).to_u32()
+    }
+    c
+}
+
+/// Whether a table of first, last pairs holds `c`.
+priv fn among(table: [i32], c: u32) -> bool {
+    let at = c.to_i32()
+    let lo: u64 = 0
+    let hi: u64 = table.len() / 2
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if table[mid * 2 + 1] < at { lo = mid + 1 } else { hi = mid }
+    }
+    lo * 2 < table.len() && table[lo * 2] <= at
+}
+
+/// Lower case where it is one character. U+0130, the one that is two, stays.
+pub fn lower_of(c: u32) -> u32 {
+    if c < 128 { return if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+    mapped(LOWER, c)
+}
+
+/// Upper case where it is one character; those that become more stay.
+pub fn upper_of(c: u32) -> u32 {
+    if c < 128 { return if c >= 'a' && c <= 'z' { c - 32 } else { c } }
+    mapped(UPPER, c)
+}
+
+/// What `c` is compared as by `/i` together with `u`: simple case folding.
+pub fn fold_of(c: u32) -> u32 {
+    if c < 128 { return if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+    mapped(FOLD, c)
+}
+
+/// The row of `UPPER_MANY` for `c`, or its length.
+priv fn many_upper(c: u32) -> u64 {
+    let at = c.to_i32()
+    let lo: u64 = 0
+    let hi: u64 = UPPER_MANY.len() / 4
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if UPPER_MANY[mid * 4] < at { lo = mid + 1 } else { hi = mid }
+    }
+    if lo * 4 < UPPER_MANY.len() && UPPER_MANY[lo * 4] == at { lo * 4 } else { UPPER_MANY.len() }
+}

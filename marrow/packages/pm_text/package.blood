@@ -1,0 +1,7 @@
+Package {
+    name: "pm_text"
+    version: "0.1.0"
+    caps: []
+    // Only the tests read files: the golden answers of Node.
+    test_caps: [.Fs, .Stdio, .Clock]
+}

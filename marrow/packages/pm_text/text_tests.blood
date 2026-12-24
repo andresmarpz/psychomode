@@ -1,0 +1,42 @@
+namespace pm_text
+
+// What the golden files do not ask: what is refused, and in which of the two forms a string is kept.
+
+priv fn narrow(t: Text) -> bool {
+    match t {
+        .Ascii(_) => true,
+        .Wide(_) => false,
+    }
+}
+
+test "a string is kept as bytes exactly when it is all ASCII" {
+    let t = Text.from_str("aé😀")
+    assert !narrow(t)
+    assert t.len() == 4
+    assert narrow(t.slice(0, 1))
+    assert narrow(Text.from_units(['a', 'b']))
+    let grown = Text.from_str("a")
+    grown.push(Text.from_str("é"))
+    assert !narrow(grown)
+    grown.push(Text.from_str("b"))
+    assert grown.to_str() == "aéb"
+    // Half a pair has no UTF-8.
+    assert t.slice(2, 3).to_str() == "\u{fffd}"
+}
+
+test "what JavaScript throws for is refused" {
+    assert (try to_fixed(1.0, 101)).is_err()
+    assert (try to_fixed(1.0, -1)).is_err()
+    assert (try to_radix(1.0, 1)).is_err()
+    assert (try to_radix(1.0, 37)).is_err()
+    let t = Text.from_str("ab")
+    assert (try t.repeat(-1)).is_err()
+    assert (try t.repeat(std.i64.MAX)).is_err()
+    assert (try t.pad_start(std.i64.MAX, t)).is_err()
+}
+
+test "a replacement cannot grow without bound" {
+    let many = Text.from_str("aaaaaaaaaaaaaaaa").repeat(1024) ?? Text.new()
+    let long = Text.from_str("x").repeat(100_000) ?? Text.new()
+    assert (try many.replace(Text.from_str("a"), long, true)).is_err()
+}

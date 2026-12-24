@@ -1,0 +1,72 @@
+namespace pm_text
+
+// Speed. The times are of a release build (`--release -k speed --show-output`); only the results are checked.
+
+priv fn mixed(i: u64) -> f64 {
+    let h = i.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+    match i % 4 {
+        0 => i.to_f64(),
+        1 => (h >> 40).to_f64() / 100.0,
+        2 => std.f64.from_bits(0x3FF0_0000_0000_0000 | (h >> 12)) * 1000.0 - 1500.0,
+        _ => std.f64.from_bits(h >> 2),
+    }
+}
+
+priv fn took(what: str, since: u64) needs { std.sys.Clock, std.sys.Stdio } {
+    std.sys.Stdio.eprintln("$what: ${(std.sys.Clock.now() - since) / 1_000_000} ms")
+}
+
+test "speed of numbers" {
+    provide { std.sys.Host } {
+        let out = ""
+        let length: u64 = 0
+        let start = std.sys.Clock.now()
+        for i in 0..1_000_000 {
+            out = ""
+            push_number(mut out, mixed(i))
+            length += out.len()
+        }
+        took("a million String(n), mixed", start)
+        start = std.sys.Clock.now()
+        for i in 0..1_000_000 {
+            out = ""
+            push_number(mut out, i.to_f64())
+            length += out.len()
+        }
+        took("a million String(n), whole", start)
+        start = std.sys.Clock.now()
+        for i in 0..1_000_000 {
+            length += (to_fixed((i % 100_000).to_f64() / 7.0, 1) ?? "").len()
+        }
+        took("a million toFixed(1)", start)
+        start = std.sys.Clock.now()
+        let sum = 0.0
+        for i in 0..1_000_000 { sum += to_number(if i % 2 == 0 { "1234.5" } else { "-7" }) }
+        took("a million Number(s)", start)
+        assert length > 3_000_000
+        assert sum == 500000.0 * 1227.5
+    }
+}
+
+test "speed of strings" {
+    provide { std.sys.Host } {
+        let raw = ""
+        while raw.len() < 100_000 { raw.push("minecraft:oak_log x 64, ") }
+        let t = Text.from_str(raw)
+        let n: u64 = 0
+        let start = std.sys.Clock.now()
+        for _ in 0..1000 { n += t.to_upper().to_lower().len() }
+        took("100 KB of ASCII to upper and lower case, a thousand times", start)
+        start = std.sys.Clock.now()
+        for _ in 0..100 { n += t.split(Text.from_str(", "), 1_000_000).len() }
+        took("100 KB split at commas, a hundred times", start)
+        let wide = t.concat(Text.from_str("é"))
+        start = std.sys.Clock.now()
+        for _ in 0..100 { n += wide.to_upper().len() }
+        took("100 KB past ASCII to upper case, a hundred times", start)
+        start = std.sys.Clock.now()
+        for _ in 0..100 { n += wide.index_of(Text.from_str("oak_logs"), 0).saturating_add(2).to_u64() }
+        took("100 KB past ASCII searched in vain, a hundred times", start)
+        assert n > 0
+    }
+}

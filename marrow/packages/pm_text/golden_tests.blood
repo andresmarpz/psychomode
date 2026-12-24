@@ -1,0 +1,191 @@
+namespace pm_text
+
+// The answers of Node: marrow/golden/TextGolden.mjs wrote them.
+
+/// The lines of a golden file.
+priv fn golden(name: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, Malformed } {
+    let text = std.sys.Fs.read_text("golden/$name") ?? std.sys.Fs.read_text("../../golden/$name")?
+    text.split("\n").map { l => l.clone() }.filter { l => !l.is_empty() }
+}
+
+priv fn fields(line: str) -> Vec<str> { line.split("\t").map { f => f.clone() } }
+
+/// The string that four hex digits a unit stand for.
+priv fn from_hex(s: str) -> Text {
+    let out: Vec<u16> = []
+    if s != "-" {
+        let i: u64 = 0
+        while i < s.len() {
+            let u: u64 = 0
+            for k in 0..4 { u = u * 16 + std.num.digit_value(s.byte(i + k)).to_u64() }
+            out.push(u.to_u16())
+            i += 4
+        }
+    }
+    Text.from_units(move out)
+}
+
+priv fn to_hex(t: Text) -> str {
+    if t.len() == 0 { return "-" }
+    let out = ""
+    for i in 0..t.len() {
+        let u = t.unit(i).to_u64()
+        for k in 0..4 { out.push_byte("0123456789abcdef".byte((u >> (12 - 4 * k)) & 15) & 127) }
+    }
+    out
+}
+
+priv fn bits_hex(x: f64) -> str {
+    if std.f64.is_nan(x) { return "nan" }
+    let u = x.to_bits()
+    let out = ""
+    let shift: u64 = 60
+    while shift > 0 && (u >> shift) & 15 == 0 { shift -= 4 }
+    loop {
+        out.push_byte("0123456789abcdef".byte((u >> shift) & 15) & 127)
+        if shift == 0 { break }
+        shift -= 4
+    }
+    out
+}
+
+priv fn number_of_hex(s: str) -> f64 {
+    if s == "nan" { return std.f64.NAN }
+    let u: u64 = 0
+    for i in 0..s.len() { u = u * 16 + std.num.digit_value(s.byte(i)).to_u64() }
+    std.f64.from_bits(u)
+}
+
+/// Counts what differs and says the first of it.
+@derive(Copy)
+priv struct Tally { seen: u64 = 0, wrong: u64 = 0 }
+
+priv fn want(mut t: Tally, what: str, got: str, expected: str, line: u64) needs { std.sys.Stdio } {
+    t.seen += 1
+    if got != expected {
+        t.wrong += 1
+        if t.wrong <= 8 { std.sys.Stdio.eprintln("line $line, $what: want $expected, got $got") }
+    }
+}
+
+priv fn count(s: str) -> i64 {
+    try { std.num.parse_i64(s)? } catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+}
+
+test "writes numbers as Node does" {
+    provide { std.sys.Host } {
+        let t = Tally {}
+        let n: u64 = 0
+        for line in golden("text_numbers.txt")? {
+            n += 1
+            let f = fields(line)
+            let x = number_of_hex(f[0])
+            want(mut t, "String of ${f[0]}", number_to_str(x), f[1], n)
+            want(mut t, "toFixed(${f[2]}) of ${f[1]}", to_fixed(x, count(f[2])) ?? "threw", f[3], n)
+            want(mut t, "toFixed of ${f[1]}", to_fixed(x, ((n - 1) % 4).to_i64()) ?? "threw", f[5], n)
+            want(mut t, "toString(${f[6]}) of ${f[1]}", to_radix(x, count(f[6])) ?? "threw", f[7], n)
+        }
+        std.sys.Stdio.eprintln("numbers: ${t.seen} answers, ${t.wrong} differ")
+        assert n == 6000
+        assert t.wrong == 0
+    }
+}
+
+test "reads numbers as Node does" {
+    provide { std.sys.Host } {
+        let t = Tally {}
+        let n: u64 = 0
+        for line in golden("text_parse.txt")? {
+            n += 1
+            let f = fields(line)
+            let s = from_hex(f[0]).to_str()
+            want(mut t, "Number(${f[0]})", bits_hex(to_number(s)), f[1], n)
+            want(mut t, "parseFloat(${f[0]})", bits_hex(parse_float(s)), f[2], n)
+            want(mut t, "parseInt(${f[0]}, ${f[3]})", bits_hex(parse_int(s, count(f[3]))), f[4], n)
+        }
+        std.sys.Stdio.eprintln("parsing: ${t.seen} answers, ${t.wrong} differ")
+        assert n == 6000
+        assert t.wrong == 0
+    }
+}
+
+priv fn yes(b: bool) -> str { if b { "true" } else { "false" } }
+
+priv fn joined(all: Vec<Text>) -> str {
+    let out = ""
+    for i in 0..all.len() {
+        if i > 0 { out.push(",") }
+        out.push(to_hex(all[i]))
+    }
+    out
+}
+
+test "treats strings as Node does" {
+    provide { std.sys.Host } {
+        let t = Tally {}
+        let n: u64 = 0
+        for line in golden("text_strings.txt")? {
+            n += 1
+            let f = fields(line)
+            let s = from_hex(f[0])
+            let needle = from_hex(f[1])
+            let other = from_hex(f[2])
+            let width = count(f[3])
+            let filler = from_hex(f[4])
+            let template = from_hex(f[5])
+            let a = count(f[7])
+            let b = count(f[8])
+            let got: Vec<str> = []
+            got.push("${s.len()}")
+            got.push("$a")
+            got.push("$b")
+            got.push(number_to_str(s.char_code_at(a)))
+            got.push(if s.code_point_at(a) is .Some(c) { "$c" } else { "u" })
+            got.push(to_hex(s.char_at(a)))
+            got.push(if s.at(a) is .Some(c) { to_hex(c) } else { "u" })
+            got.push(to_hex(s.slice(a, b)))
+            got.push(to_hex(s.substring(a, b)))
+            got.push(to_hex(s.slice(a, std.i64.MAX)))
+            got.push("${s.index_of(needle, a)}")
+            got.push("${s.last_index_of(needle, a)}")
+            got.push(yes(s.includes(needle, 0)))
+            got.push(yes(s.starts_with(needle, a)))
+            got.push(yes(s.ends_with(needle, b)))
+            got.push(to_hex(s.to_lower()))
+            got.push(to_hex(s.to_upper()))
+            got.push(to_hex(s.trim()))
+            got.push(to_hex(s.trim_start()))
+            got.push(to_hex(s.trim_end()))
+            got.push(to_hex(s.pad_start(width, filler) ?? Text.new()))
+            got.push(to_hex(s.pad_end(width, filler) ?? Text.new()))
+            got.push(match s.compare(other) { .Less => "-1", .Equal => "0", .Greater => "1" })
+            got.push(to_hex(s.replace(needle, template, false) ?? Text.new()))
+            got.push(to_hex(s.replace(needle, template, true) ?? Text.new()))
+            got.push(joined(s.split(needle, if b < 0 { std.u32.MAX.to_u64() } else { b.to_u64() })))
+            got.push(to_hex(s.concat(other)))
+            got.push(to_hex(s.repeat(if b > 0 && b < 9 { b } else { 2 }) ?? Text.new()))
+            for i in 0..got.len() { want(mut t, "column ${i + 6} of ${f[0]} with ${f[1]}", got[i], f[6 + i], n) }
+            assert f.len() == 6 + got.len()
+        }
+        std.sys.Stdio.eprintln("strings: ${t.seen} answers, ${t.wrong} differ")
+        assert n == 1500
+        assert t.wrong == 0
+    }
+}
+
+test "changes the case of every code point as Node does" {
+    provide { std.sys.Host } {
+        let t = Tally {}
+        let n: u64 = 0
+        for line in golden("text_case.txt")? {
+            n += 1
+            let f = fields(line)
+            let s = from_hex(f[0])
+            want(mut t, "lower of ${f[0]}", to_hex(s.to_lower()), f[1], n)
+            want(mut t, "upper of ${f[0]}", to_hex(s.to_upper()), f[2], n)
+        }
+        std.sys.Stdio.eprintln("case: ${t.seen} answers, ${t.wrong} differ")
+        assert n > 2500
+        assert t.wrong == 0
+    }
+}
