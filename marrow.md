@@ -1,0 +1,34 @@
+# Marrow
+
+24 December 2026, branch `marrow` at `bf1d3e4`, Marrow `21a9efbe`. Live tests that pass whole: 8 of 27 (`calls`,
+`furnaces`, `smelting`, `plugin`, `menus`, `sorting`, `takeover`, `storing`). Runs on a stand-in for the script engine
+that needs a patched Marrow, so nothing can be released yet; the official Psychoscript has to be able to pause a run.
+
+| What | State | Shown by, or what is missing |
+|---|---|---|
+| Walking, with bridges and pillars | partly | `ways` 20 of 21, `edges` 20 of 22 |
+| Placing and building | partly | `storing` whole; the wall of `bundled` places nothing; no placing in passing |
+| Chests and storing | works | `storing`, `sorting`; `chests` 11 of 14: what the player opens by hand is not noted |
+| Crafting | partly | merged, not in the live tests yet; tried at a real table |
+| Smelting | works | `smelting`, `furnaces` |
+| Eating, using, attacking | partly | written, only simulated tests |
+| Fights (guard) | partly | wins its fight in `bundled`; how it looks is not measured |
+| Taking over the controls | works | `takeover` 28 of 28, three times; only simulated keys |
+| Things: anvil, signs, books, brewing, fishing, boats | partly | `things` 6 of 19 |
+| Schematics | partly | reading files is done; no builder yet, no saving |
+| Whole jobs: keeper, autopilot, bundled | missing | stopped at crafting |
+| Agents: tools, events, questions | partly | scripts can be run and read; no `agent.ask`, no `agent.tell`, no events |
+| Time per tick | not checked | ticks of up to 7.7 s inside the engine beside builds; cause not proven |
+| On a server | not checked | |
+| How it looks | not checked | no motion measurements yet |
+
+## For the other version
+
+- M2: coming up for air. Letting go at half a breath left it to the bob of the water whether the character floated or
+  sank; up until the lungs are full passes each time (`60fc418`). Java still lets go at half a breath.
+- M1: crafting by the recipe book's click may let the server use a filled box, or a stack with a name or
+  enchantments, as an ingredient. Read, not tried. We lay each item by hand. If true, items can be lost on Fabric.
+
+## Taken over
+
+Nothing yet.
