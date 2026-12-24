@@ -12,9 +12,12 @@ the Fabric version stays, builds, and is the one to play with until the score be
 
 Not the script engine. Marrow takes no native code in a mod, not even behind a flag
 ([#212](https://github.com/MarrowMC/marrow/issues/212), closed as not planned), so the Rust engine of `native/` can't come
-along. `pm_script` becomes an engine in pure Blood that runs the same scripts. Until it does, `pm_engine` calls the Rust
-one in test games on this computer, by a patch that is never released, and is what the new one is compared with. Both
-stand behind the service in `pm_host`. Scripts are not type-checked on Marrow: the checker is Rust too.
+along. Its place goes to the official [Psychoscript in Blood](https://github.com/anomalyco/psychoscript/tree/main/blood),
+whose core has no native code. Whether it fits is being tried (compiles with our Blood, can be driven over ticks, runs
+our scripts); if something is missing, we wait for it or ask for it there and don't write our own. `pm_script`, an engine
+of ours in Blood, is a throwaway: nothing is added to it. Until the official one is in, `pm_engine` calls the Rust one in
+test games on this computer, by a patch that is never released, and is what the new one is compared with. All stand
+behind the service in `pm_host`. Scripts are not type-checked on Marrow: the checker is Rust too.
 
 ## The score
 
@@ -44,8 +47,8 @@ same thing before you begin and again before you send.
 
 1. **Host** (Java, in the fork): the smallest set of operations that press the game's own inputs and read what the client
    knows. No planning and no policy there. Reads are handed over in batches, not one call for each block.
-2. **`marrow/packages/pm_*`** (Blood): `pm_host` what a script engine is to the mod, `pm_script` the engine with
-   `pm_text` for its text and numbers, `pm_engine` and `pm_wire` the Rust one until then, `pm_nav` the planner,
+2. **`marrow/packages/pm_*`** (Blood): `pm_host` what a script engine is to the mod, `pm_engine` and `pm_wire` the
+   Rust one until Psychoscript in Blood is in, `pm_script` and `pm_text` the throwaway one, `pm_nav` the planner,
    `pm_act` body, hands and menus. What knows nothing of the game has no service in its `needs`.
 3. **`marrow/psychomode`** (Blood): the mod: API functions, scripts, agents, screens.
 
@@ -62,7 +65,8 @@ Each needs the one before it. What is not proven here is not begun by many at on
 3. One script runs in it, presses forward through the game's own key, and the character walks.
 4. The rest of the API, by the tests it makes pass: walking, digging and placing, menus, world, screens, agents.
 5. The bundled scripts and the whole suite.
-6. All of that again on `pm_script`, without the Rust engine and its patch. Only that can be released.
+6. All of that again on the official Psychoscript in Blood, without the Rust engine and its patch. Only that can be
+   released.
 
 ## Working on it
 
