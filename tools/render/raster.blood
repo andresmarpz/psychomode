@@ -272,7 +272,7 @@ priv fn step_of(way: f32) -> u64 {
 
 /// `keep` of 256 parts of `under`, the rest of `over`. The numbers of the file are mixed, not light, as in the game.
 @inline
-priv fn mix(under: u32, over: u32, keep: u32) -> u32 {
+pub fn mix(under: u32, over: u32, keep: u32) -> u32 {
     let rest = 256 - keep
     let rb = ((under & 0xff00ff) * keep + (over & 0xff00ff) * rest) >> 8 & 0xff00ff
     let g = ((under & 0xff00) * keep + (over & 0xff00) * rest) >> 8 & 0xff00

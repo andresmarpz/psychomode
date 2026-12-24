@@ -5,7 +5,8 @@ what it designs. It draws on the processor: no GPU, browser or window. It is wri
 [Blood](https://github.com/anomalyco/blood) and takes blockstates, models and textures from the player's own Minecraft jar.
 
     render draw GAME.jar FILE.litematic OUT.png                       from above the south-east corner, all of it
-    render draw GAME.jar FILE.litematic OUT.png --view top --cut 3    as a map, without what is above layer 3
+    render draw GAME.jar FILE.litematic OUT.png --view top --cut 3 --grid    as a map with coordinates, without what is
+                                                                      above layer 3
     render draw GAME.jar FILE.litematic OUT.png --from 2.5,2.6,9.5 --to 8,2,3    from a point to a point
 
 `render help` has the rest: sides and corners, the angle, the size, and commands to look into files.
@@ -50,6 +51,8 @@ east, two blue ones south and two green ones up, so a mirrored picture shows at 
 | `bake.blood` | A block state as faces: elements, turns, `uvlock`, tints, and the sides that it covers |
 | `scene.blood` | All regions at their places, without the faces that nobody can see; water; the cut |
 | `camera.blood`, `draw.blood` | Views, and the `draw` command with its options and what it says |
-| `raster.blood` | Clipping, depth buffer, perspective-correct textures, shrinking for smooth edges |
+| `raster.blood` | Clipping, depth buffer, perspective-correct textures, glass and water, shrinking for smooth edges |
+| `font.blood` | The game's own letters from the jar, each with its width, and rectangles painted over a picture |
+| `grid.blood`, `label.blood` | Lines and rulers on a map; names at blocks, and whether a block can be seen |
 | `sample.blood`, `bench.blood` | The schematic to look at, and the invented landscape that the drawing is measured with |
 | `*_tests.blood` | Tests, on schematics and a jar that they make themselves |
