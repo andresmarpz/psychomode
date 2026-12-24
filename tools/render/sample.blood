@@ -65,8 +65,81 @@ priv fn three(mut b: std.bytes.Bytes, name: str, v: [i64; 3]) {
     b.push_byte(0)
 }
 
+/// What a region holds beside its cells, each as JSON: the data of blocks with their `x`, `y`, `z`, and entities with their
+/// `id` and `Pos`.
+pub struct Extras {
+    pub tiles: Vec<str> = Vec.new()
+    pub entities: Vec<str> = Vec.new()
+}
+
+/// Writes a value of JSON as NBT and says of which kind: numbers with a point are doubles, all others ints.
+priv fn value(mut b: std.bytes.Bytes, c: std.json.Cursor) -> u8 fails { std.json.Bad } {
+    match c.kind()? {
+        .Str => {
+            let s = c.as_str()?
+            b.push_u16_be(s.len().to_u16())
+            b.push_str(s)
+            8
+        }
+        .Object => {
+            let at = c
+            while at.next_field()? is .Some(f) {
+                let inner = std.bytes.Bytes.new()
+                head(mut b, value(mut inner, f.value)?, f.key_str()?)
+                b.push_bytes(inner)
+            }
+            b.push_byte(0)
+            10
+        }
+        .Array => {
+            let inner = std.bytes.Bytes.new()
+            let kind: u8 = 0
+            let n: u32 = 0
+            let at = c
+            while at.next_elem()? is .Some(e) {
+                kind = value(mut inner, e)?
+                n += 1
+            }
+            b.push_byte(kind)
+            b.push_u32_be(n)
+            b.push_bytes(inner)
+            9
+        }
+        .Bool => {
+            b.push_byte(if c.as_bool()? { 1 } else { 0 })
+            1
+        }
+        _ => {
+            let raw = std.text.from_utf8_lossy(c.raw()?)
+            if raw.contains(".") {
+                b.push_u64_be(std.f64.to_bits(c.as_f64()?))
+                6
+            } else {
+                b.push_u32_be((std.num.parse_i64(raw.trim()) ?? 0).to_u32())
+                3
+            }
+        }
+    }
+}
+
+/// A list of compounds. They are written here in the code; a mistake in one leaves a file that nothing can read.
+priv fn compounds(mut b: std.bytes.Bytes, name: str, list: Vec<str>) {
+    if list.len() == 0 { return }
+    head(mut b, 9, name)
+    b.push_byte(10)
+    b.push_u32_be(list.len().to_u32())
+    for text in list {
+        // With ' in place of ", which keeps them readable.
+        let _ = value(mut b, std.json.Cursor.new(std.bytes.of_str(text.replace("'", "\"")))) catch { _ => 0 }
+    }
+}
+
 /// Writes a region: its size may be negative, its cells are given from the lowest corner, along x, then z, then y.
 pub fn put_region(mut b: std.bytes.Bytes, name: str, at: [i64; 3], size: [i64; 3], cells: Vec<str>) {
+    put_region_with(mut b, name, at, size, cells, Extras {})
+}
+
+pub fn put_region_with(mut b: std.bytes.Bytes, name: str, at: [i64; 3], size: [i64; 3], cells: Vec<str>, extras: Extras) {
     let palette: Vec<str> = ["minecraft:air"]
     let known: Map<str, u64> = Map.new()
     known.insert("minecraft:air", 0)
@@ -105,6 +178,8 @@ pub fn put_region(mut b: std.bytes.Bytes, name: str, at: [i64; 3], size: [i64; 3
     head(mut b, 12, "BlockStates")
     b.push_u32_be(longs.len().to_u32())
     for v in longs { b.push_u64_be(v) }
+    compounds(mut b, "TileEntities", extras.tiles)
+    compounds(mut b, "Entities", extras.entities)
     b.push_byte(0)
 }
 
@@ -122,6 +197,89 @@ pub fn close(mut b: std.bytes.Bytes) -> Vec<u8> {
     b.push_byte(0)
     b.push_byte(0)
     std.compress.gzip.compress(b)
+}
+
+const COLOURS: [str; 16] = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"]
+const AROUND: [str; 4] = ["north", "east", "south", "west"]
+/// The size of the floor with what the game draws in code.
+const DRAWN: [u64; 3] = [34, 4, 26]
+
+/// Cells that are filled one by one.
+struct Stage {
+    size: [u64; 3]
+    cells: Vec<str>
+    extras: Extras
+}
+
+priv fn Stage.new(size: [u64; 3]) -> Stage {
+    let s = Stage { size, cells: Vec.filled(size[0] * size[1] * size[2], "minecraft:air"), extras: Extras {} }
+    for i in 0..size[0] * size[2] { s.cells[i] = "minecraft:smooth_stone" }
+    s
+}
+
+priv fn Stage.put(mut s: Stage, x: u64, y: u64, z: u64, state: str) {
+    s.cells[(y * s.size[2] + z) * s.size[0] + x] = if state.contains(":") { state.clone() } else { "minecraft:$state" }
+}
+
+/// The same with data: the fields of its compound.
+priv fn Stage.put_with(mut s: Stage, x: u64, y: u64, z: u64, state: str, data: str) {
+    s.put(x, y, z, state)
+    s.extras.tiles.push("{'x':$x,'y':$y,'z':$z,$data}")
+}
+
+/// Something on each side of a pillar, looking away from it: north, east, south, west.
+priv fn Stage.round(mut s: Stage, x: u64, z: u64, state: str, data: str) {
+    for y in 1u64..3 { s.put(x, y, z, "stone_bricks") }
+    let places: [(u64, u64); 4] = [(x, z - 1), (x + 1, z), (x, z + 1), (x - 1, z)]
+    for i in 0u64..4 {
+        let name = "$state[facing=${AROUND[i]}]"
+        if data.len() > 0 { s.put_with(places[i].0, 2, places[i].1, name, data) } else { s.put(places[i].0, 2, places[i].1, name) }
+    }
+}
+
+/// What the game draws in code. Rows from north to south, each from west to east; where a block can look in four
+/// directions, they are north, east, south and west.
+pub fn drawn() -> Vec<u8> {
+    let s = Stage.new(DRAWN)
+    // Chests one by one, then double ones: in each the left half is copper and the right one is wood, which no game has.
+    for i in 0u64..4 { s.put(1 + i * 2, 1, 1, "chest[facing=${AROUND[i]},type=single]") }
+    for i in 0u64..6 { s.put(10 + i * 2, 1, 1, "${["trapped_chest", "ender_chest", "copper_chest", "exposed_copper_chest", "waxed_weathered_copper_chest", "oxidized_copper_chest"][i]}[facing=south,type=single]") }
+    let halves: [(u64, u64, u64, u64, str); 5] = [(1, 4, 2, 4, "north"), (5, 4, 5, 5, "east"), (8, 4, 7, 4, "south"), (10, 5, 10, 4, "west"), (13, 4, 12, 4, "south")]
+    for i in 0u64..5 {
+        let h = halves[i]
+        s.put(h.0, 1, h.1, "chest[facing=${h.4},type=left]")
+        s.put(h.2, 1, h.3, "chest[facing=${h.4},type=right]")
+    }
+    s.put(16, 1, 4, "copper_chest[facing=south,type=left]")
+    s.put(15, 1, 4, "copper_chest[facing=south,type=right]")
+    for i in 0u64..6 { s.put(19 + i * 2, 1, 4, "white_shulker_box[facing=${["north", "east", "south", "west", "up", "down"][i]}]") }
+    for i in 0u64..16 { s.put(1 + i, 1, 7, "${COLOURS[i]}_shulker_box[facing=up]") }
+    s.put(18, 1, 7, "shulker_box[facing=up]")
+    // The upper left of each has a square, and the lower end a stripe.
+    let patterns = "'patterns':[{'pattern':'minecraft:square_top_left','color':'red'},{'pattern':'minecraft:stripe_bottom','color':'blue'},{'pattern':'minecraft:creeper','color':'black'}]"
+    for i in 0u64..4 { s.put_with(1 + i * 2, 1, 10, "yellow_banner[rotation=${[8u64, 12, 0, 4][i]}]", patterns) }
+    s.put(9, 1, 10, "white_banner[rotation=2]")
+    for i in 0u64..16 { s.put(11 + i, 1, 10, "${COLOURS[i]}_banner[rotation=0]") }
+    s.round(2, 14, "yellow_wall_banner", patterns)
+    s.round(6, 14, "skeleton_wall_skull", "")
+    s.round(10, 14, "creeper_wall_head", "")
+    s.round(14, 14, "dragon_wall_head", "")
+    s.round(18, 14, "piglin_wall_head", "")
+    let heads: [str; 7] = ["skeleton_skull", "wither_skeleton_skull", "zombie_head", "player_head", "creeper_head", "piglin_head", "dragon_head"]
+    for i in 0u64..7 { s.put(1 + i * 2, 1, 18, "${heads[i]}[rotation=0]") }
+    for i in 0u64..4 { s.put(17 + i * 2, 1, 18, "player_head[rotation=${[0u64, 4, 8, 12][i]}]") }
+    // Sherds by name in the order back, left, right, front, as older files have them, and by side.
+    let old = "'sherds':['minecraft:skull_pottery_sherd','minecraft:heart_pottery_sherd','minecraft:arms_up_pottery_sherd','minecraft:angler_pottery_sherd']"
+    for i in 0u64..4 { s.put_with(1 + i * 2, 1, 21, "decorated_pot[facing=${AROUND[i]}]", old) }
+    s.put_with(9, 1, 21, "decorated_pot[facing=south]", "'sherds':{'front':'minecraft:skull_pottery_sherd','left':{'id':'minecraft:heart_pottery_sherd','count':1}}")
+    s.put(11, 1, 21, "conduit")
+    s.put(13, 1, 21, "bell[attachment=floor,facing=north]")
+    s.put(15, 1, 21, "bell[attachment=floor,facing=east]")
+    for i in 0u64..4 { s.put(1 + i * 2, 1, 24, "copper_golem_statue[facing=${AROUND[i]},copper_golem_pose=standing]") }
+    for i in 0u64..3 { s.put(9 + i * 2, 1, 24, "${["exposed", "weathered", "oxidized"][i]}_copper_golem_statue[facing=south,copper_golem_pose=${["sitting", "running", "star"][i]}]") }
+    let b = begin()
+    put_region_with(mut b, "drawn", [0, 0, 0], [DRAWN[0].to_i64(), DRAWN[1].to_i64(), DRAWN[2].to_i64()], s.cells, s.extras)
+    close(mut b)
 }
 
 /// The rows on a floor, and in their north-west corner a mark in a region of its own, with negative sizes: five red
