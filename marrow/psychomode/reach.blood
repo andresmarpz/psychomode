@@ -14,6 +14,8 @@ const TRY_TICKS: u64 = 3u64
 /// Who keeps the view when two ask: hands before a mere look.
 const LOOKS: u32 = 5u32
 const HANDLES: u32 = 10u32
+/// Ticks `interact` waits for a menu before it clicks again: longer than a slow server takes, or two would open.
+const AGAIN: u64 = 40u64
 
 const EYE_STANDING: f64 = 1.62
 const EYE_SNEAKS: f64 = 1.27
@@ -44,6 +46,12 @@ pub struct Reach {
     /// Ticks without the crosshair on the block.
     since: u64 = 0u64
     clicked: bool = false
+    /// Of `interact`: whether a menu is waited for, when the click was, how often it was repeated, and since when the
+    /// menu is open.
+    menu: bool = false
+    clicked_at: u64 = 0u64
+    tries: u64 = 0u64
+    filled: Option<u64> = .None
 }
 
 pub fn Reach.new(call: u64) -> Reach {
@@ -215,6 +223,11 @@ pub fn hand_reach(creative: bool) -> f64 { (if creative { 5.0 } else { 4.5 }) - 
 /// Where the eyes of one are who stands with the feet there.
 pub fn eye_over(x: f64, y: f64, z: f64) -> pm_act.Point { pm_act.Point { x: x, y: y + EYE_STANDING, z: z } }
 
+/// Whether a state is a fluid's source, which the crosshair goes through.
+priv fn is_source(f: marrow.BlockFacts) -> bool {
+    (f.flags & marrow.BLOCK_FLUID_SOURCE) != 0u32 && f.box_count == 0u32
+}
+
 /// A block and what stands before it, seen from `eye`.
 priv fn block_scene(dim: i32, eye: pm_act.Point, x: i32, y: i32, z: i32, state: u32) -> pm_act.Scene
     needs { marrow.WorldRead }
@@ -223,7 +236,12 @@ priv fn block_scene(dim: i32, eye: pm_act.Point, x: i32, y: i32, z: i32, state: 
     let middle = pm_act.Point { x: ox + 0.5, y: oy + 0.5, z: oz + 0.5 }
     let scene = pm_act.Scene.new()
     scene.others = blocks_between(dim, eye, middle, (x, y, z))
-    add_boxes(mut scene.target, facts_of(state), x, y, z)
+    let f = facts_of(state)
+    add_boxes(mut scene.target, f, x, y, z)
+    if is_source(f) {
+        // As high as a fluid stands: only a bucket touches it.
+        scene.target.push(pm_act.Aabb { x0: ox, y0: oy, z0: oz, x1: ox + 1.0, y1: oy + 0.88, z1: oz + 1.0 })
+    }
     if scene.target.len() == 0u64 {
         // A flower, a torch or a lever: Marrow gives no shape to look at, so the lower middle and then the whole cell.
         scene.target.push(pm_act.Aabb { x0: ox + 0.3, y0: oy, z0: oz + 0.3, x1: ox + 0.7, y1: oy + 0.5, z1: oz + 0.7 })
@@ -286,7 +304,11 @@ priv fn far_apart(a: pm_act.Point, b: pm_act.Point) -> f64 {
 }
 /// Turns towards the block of `r`. True once the game's crosshair is on it.
 priv fn aim_at_block(mut c: Calls, mut r: Reach, me: Stance, state: u32) -> bool needs { marrow.WorldRead } fails { Wrong } {
-    let there: bool = on_block(me, r.bx, r.by, r.bz)
+    // The game says nothing of a fluid under the crosshair: there, the view has to have arrived.
+    let fluid: bool = is_source(facts_of(state))
+    let arrived: bool = r.at is .Some(_) && c.arms.owner == r.call
+        && c.arms.camera.error(me.eye.x, me.eye.y, me.eye.z, me.yaw, me.pitch) < 0.5
+    let there: bool = if fluid { arrived } else { on_block(me, r.bx, r.by, r.bz) }
     if there && r.age > 0u64 { return true }
     // One point is kept, so that the view does not flicker between two; another when the body moved or it did not do.
     if r.at is .Some(at) && far_apart(me.eye, r.from) > 0.1 { r.at = .None }
@@ -355,8 +377,14 @@ priv fn break_ticks(slot: u64, state: u32) -> i32 needs { marrow.WorldRead } {
     out[0u64]
 }
 
+/// Two uses or fewer left, as Java's Items has it: such a tool is not mined with, so that it is never lost.
+priv fn about_to_break(slot: u64) -> bool needs { marrow.WorldRead } {
+    if held(slot).hash == 0u64 { return false }
+    let about: About = own_about(slot)
+    about.max > 0u32 && about.damage is .Some(d) && d + 2u32 >= about.max
+}
+
 /// The slot that breaks a block soonest, the hand's when nothing is better. `.None` when nothing gets the drop asked for.
-/// Marrow tells no damage, so a tool that is about to break is not spared.
 priv fn best_tool(c: Calls, state: u32, f: marrow.BlockFacts, block: str, must_drop: bool, creative: bool) -> Option<u64>
     needs { marrow.Data, marrow.WorldRead }
 {
@@ -371,6 +399,7 @@ priv fn best_tool(c: Calls, state: u32, f: marrow.BlockFacts, block: str, must_d
     for k in 0u64..CARRIED_SLOTS + 1u64 {
         let slot: u64 = if k == 0u64 { selected } else { k - 1u64 }
         if k > 0u64 && held(slot).hash == 0u64 { continue }
+        if about_to_break(slot) { continue }
         let ticks: i32 = break_ticks(slot, state)
         if ticks < 0i32 { continue }
         if must_drop && needs_tool {
@@ -453,12 +482,82 @@ priv fn mine_step(mut c: Calls, mut r: Reach) -> Option<pm_host.Value> needs { G
         let how: str = if fall > 60i32 { "a deadly".clone() } else { "a ${fall} block" }
         fail Wrong { name: "Unsafe".clone(), message: "${here} holds you up, and it is ${how} fall below" }
     }
+    // Also when the hand did not get to the tool that was chosen.
+    let chosen: bool = r.tool is .Bool(true)
+    if chosen && f.hardness > 0.0f32 && !me.creative && about_to_break(marrow.WorldRead.player_selected_slot(0u64).to_u64()) {
+        fail Wrong { name: "NoTool".clone(), message: "the tool in hand is about to break, and ${here} is left".clone() }
+    }
     press_keys(mut c, 1u32 << marrow.ACTION_ATTACK)
     if !r.clicked {
         marrow.InputWrite.action_click(marrow.ACTION_ATTACK)
         r.clicked = true
     }
     if r.age > 1200u64 { fail Wrong { name: "Timeout".clone(), message: "breaking ${here} took over a minute" } }
+    .None
+}
+
+// ---------- interact ----------
+
+/// Turns towards the entity of `r`. True once the game's crosshair is on it.
+priv fn aim_at_entity(mut c: Calls, r: Reach, me: Stance, id: u64) -> bool needs { marrow.WorldRead } fails { Wrong } {
+    let .Some(e) = marrow.WorldRead.entity_get(ai.EntityId { bits: id }) else {
+        fail Wrong { name: "Gone".clone(), message: "that entity is gone".clone() }
+    }
+    let box: pm_act.Aabb = box_of(e)
+    let middle = pm_act.Point { x: (box.x0 + box.x1) / 2.0, y: (box.y0 + box.y1) / 2.0, z: (box.z0 + box.z1) / 2.0 }
+    let blocks = blocks_between(me.dim, me.eye, middle, (0i32, -100000i32, 0i32))
+    let .Some(at) = pm_act.point_on_entity(blocks.view_of(), me.eye, box) else { return false }
+    if far_apart(me.eye, at) > (if me.creative { 5.0 } else { 3.0 }) + 3.0 { return false }
+    aim(mut c, r.call, HANDLES, at)
+    me.vitals.target_kind == marrow.TARGET_ENTITY && me.vitals.target_entity.bits == id
+}
+
+priv fn interact_step(mut c: Calls, mut r: Reach) -> Option<pm_host.Value> needs { Game } fails { Wrong } {
+    let .Some(me) = body_now() else { fail Wrong { name: "NoWorld".clone(), message: "there is no world".clone() } }
+    if r.clicked {
+        r.age += 1u64
+        let waited: u64 = r.age - r.clicked_at
+        if !r.menu { return if waited > 1u64 { .Some(pm_host.Value.Bool(true)) } else { .None } }
+        if marrow.Ui.menu_info().is_some() {
+            // The server fills a menu just after it opens it.
+            if r.filled is .None { r.filled = .Some(r.age) }
+            let filled: u64 = r.filled ?? r.age
+            return if r.age >= filled + 2u64 || waited > 60u64 { .Some(pm_host.Value.Bool(true)) } else { .None }
+        }
+        if waited < AGAIN { return .None }
+        r.tries += 1u64
+        if r.tries >= 3u64 { fail Wrong { name: "NoMenu".clone(), message: "no menu opened".clone() } }
+        r.clicked = false
+        return .None
+    }
+    // A menu the player opened, or a hand on its way to the item.
+    if marrow.Ui.gui_screen_open() || hands_busy(c) { return .None }
+    if r.age == 0u64 && r.tool is .Text(item) {
+        take_up(mut c, pm_host.Value.Text(item.clone()))?
+        r.age = 1u64
+        if hands_busy(c) { return .None }
+    }
+    let there: bool = if r.entity is .Some(id) {
+        aim_at_entity(mut c, r, me, id)?
+    } else {
+        if !marrow.WorldRead.is_loaded(me.dim, r.bx >> 4i32, r.bz >> 4i32) {
+            fail Wrong { name: "Unreachable".clone(), message: "the block at ${r.bx} ${r.by} ${r.bz} is in no loaded chunk".clone() }
+        }
+        aim_at_block(mut c, mut r, me, marrow.WorldRead.get_block(me.dim, r.bx, r.by, r.bz))?
+    }
+    r.age += 1u64
+    if there {
+        marrow.InputWrite.action_click(marrow.ACTION_USE)
+        r.clicked = true
+        r.clicked_at = r.age
+    } else if r.age > AIM_TICKS * (r.tries + 1u64) {
+        let what: str = if r.entity is .Some(_) {
+            "that entity".clone()
+        } else {
+            called(kind_of(marrow.WorldRead.get_block(me.dim, r.bx, r.by, r.bz)), r.bx, r.by, r.bz)
+        }
+        fail Wrong { name: "Unreachable".clone(), message: "could not get the crosshair on ${what}" }
+    }
     .None
 }
 
@@ -530,13 +629,35 @@ pub fn mine_call(mut c: Calls, at: pm_host.Value, options: pm_host.Value) -> pm_
     act(mut c, USES_HANDS, pm_host.Value.Null, 0u64)
 }
 
-/// One tick of `look` or `mine`.
+pub fn interact_call(mut c: Calls, at: pm_host.Value, options: pm_host.Value) -> pm_host.Answer needs { Game, pm_host.Engine } {
+    let r: Reach = Reach.new(c.call)
+    r.tool = get(options, "item")
+    if get(options, "menu") is .Bool(b) { r.menu = b }
+    let id: pm_host.Value = if at is .Number(_) { at.clone() } else { get(at, "id") }
+    if id is .Number(n) {
+        if n < 0.0 || n != std.f64.floor(n) { return fails_with("TypeError", "player.interact: that is no entity") }
+        r.entity = .Some(n.to_i64().to_u64())
+    } else {
+        let .Some((x, y, z)) = position(at) else { return fails_with("TypeError", "player.interact takes a position or an entity") }
+        r.bx = std.f64.floor(x).to_i32()
+        r.by = std.f64.floor(y).to_i32()
+        r.bz = std.f64.floor(z).to_i32()
+    }
+    c.arms.reaches.push(move r)
+    act(mut c, USES_HANDS, pm_host.Value.Null, 0u64)
+}
+
+/// One tick of `look`, `mine` or `interact`.
 pub fn reach_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
     let i: u64 = 0u64
     while i < c.arms.reaches.len() && c.arms.reaches[i].call != j.call { i += 1u64 }
     let .Some(r) = c.arms.reaches.try_remove(i) else { return .Some(pm_host.Value.Undefined) }
     let out: Option<pm_host.Value> = try {
-        if j.name == "player.mine" { mine_step(mut c, mut r)? } else { look_step(mut c, mut r)? }
+        match j.name {
+            "player.mine" => mine_step(mut c, mut r)?,
+            "player.interact" => interact_step(mut c, mut r)?,
+            _ => look_step(mut c, mut r)?,
+        }
     } catch {
         Wrong { name, message } => .Some(pm_host.Value.Error { name: name, message: message }),
     }
@@ -544,10 +665,13 @@ pub fn reach_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
     out
 }
 
-pub fn reach_drop(mut c: Calls, j: Job) {
+pub fn reach_drop(mut c: Calls, j: Job) needs { marrow.Ui } {
     let i: u64 = 0u64
     while i < c.arms.reaches.len() {
         if c.arms.reaches[i].call == j.call {
+            // Given up while its menu was on the way: what is open already is closed again.
+            let r_menu: bool = c.arms.reaches[i].menu && c.arms.reaches[i].clicked && c.arms.reaches[i].filled is .None
+            if r_menu && marrow.Ui.menu_info().is_some() { let _ = marrow.Ui.close_local_screen() }
             let _ = c.arms.reaches.try_remove(i)
         } else {
             i += 1u64

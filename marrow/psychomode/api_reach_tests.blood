@@ -301,3 +301,108 @@ test "sight goes through glass and not through stone, and a hand gets only what 
     }
     marrow.sim_close(move game)
 }
+
+/// As `pass`, and the game opens a chest's menu for a click of use on it.
+priv fn opens(move options: pm_host.Value) -> (str, u64) {
+    let game = carrying()
+    let said: str = "".clone()
+    let clicks: u64 = 0u64
+    provide { marrow.SimHost(game) } {
+        let w = terrain()
+        standing(game, mut w)
+        lay(game, mut w, 4i32, 65i32, -3i32, STONE)
+        let h = Host.new("")
+        h.calls.tick = 10u64
+        let state = calling("player.interact", 5u64, these(cell_at(4.0, 65.0, -3.0), move options))
+        drive_scripted(state, mut h)
+        let progress: u32 = 0u32
+        for _ in 0u32..300u32 {
+            if h.calls.jobs.len() == 0u64 { break }
+            pass(game, mut w, state, mut h, mut progress)
+            if (marrow.sim_action_clicks(game) & (1u32 << marrow.ACTION_USE)) != 0u32 {
+                // Only a click on the block itself counts.
+                let seen = std.sync.Shared.with_mutex<marrow.SimState, Option<marrow.PlayerVitals>>(game,
+                    |mut st: marrow.SimState| -> Option<marrow.PlayerVitals> { st.local_player_vitals })
+                assert seen is .Some(v) && v.target_bx == 4i32 && v.target_by == 65i32
+                clicks += 1u64
+                std.sync.Shared.with_mutex<marrow.SimState, ()>(game, |mut st: marrow.SimState| { st.action_clicks = 0u32 })
+            }
+        }
+        assert h.calls.jobs.len() == 0u64
+        let after = std.sync.Mutex.into_inner(move state)
+        said = shown(after.given[after.given.len() - 1u64], 0u64)
+    }
+    marrow.sim_close(move game)
+    (said, clicks)
+}
+
+priv fn wanting_a_menu() -> pm_host.Value {
+    let options = object()
+    put(mut options, "menu", flag(true))
+    record(move options)
+}
+
+test "a block is clicked once, when the crosshair is on it" {
+    let (said, clicks) = opens(pm_host.Value.Undefined)
+    assert said == "true" && clicks == 1u64
+}
+
+test "a menu that does not come is asked for three times, and then it fails" {
+    let (said, clicks) = opens(wanting_a_menu())
+    assert said == "NoMenu: no menu opened" && clicks == 3u64
+}
+/// Mines a stone with these pickaxes, each a slot and its damage; gives the answer, the hotbar keys and the ticks hit.
+priv fn mined_with(move tools: Vec<(u64, u64)>) -> (str, u32, u64) {
+    let game = carrying()
+    let said: str = "".clone()
+    let pressed: u32 = 0u32
+    let hits: u64 = 0u64
+    provide { marrow.SimHost(game) } {
+        let w = terrain()
+        standing(game, mut w)
+        lay(game, mut w, 4i32, 65i32, -3i32, STONE)
+        for slot in 0u32..36u32 { marrow.sim_set_block_break_ticks(game, 0u32, slot, STONE, 150i32) }
+        for t in tools {
+            give(game, t.0, stack("iron_pickaxe", 1i64, t.1))
+            marrow.sim_set_block_break_ticks(game, 0u32, t.0.to_u32(), STONE, 8i32)
+        }
+        tell(game)
+        let h = Host.new("")
+        h.calls.tick = 10u64
+        let state = calling("player.mine", 5u64, one(cell_at(4.0, 65.0, -3.0)))
+        drive_scripted(state, mut h)
+        let progress: u32 = 0u32
+        for _ in 0u32..100u32 {
+            if h.calls.jobs.len() == 0u64 { break }
+            pass(game, mut w, state, mut h, mut progress)
+            pressed = pressed | marrow.sim_action_clicks(game)
+        }
+        assert h.calls.jobs.len() == 0u64
+        let after = std.sync.Mutex.into_inner(move state)
+        said = shown(after.given[after.given.len() - 1u64], 0u64)
+        hits = w.hit.len()
+    }
+    marrow.sim_close(move game)
+    (said, pressed & (511u32 << marrow.ACTION_HOTBAR_1), hits)
+}
+
+priv fn pickaxes(a: u64, a_damage: u64, b: u64, b_damage: u64) -> Vec<(u64, u64)> {
+    let out = Vec.new<(u64, u64)>()
+    out.push((a, a_damage))
+    if b != a { out.push((b, b_damage)) }
+    out
+}
+
+test "a tool with two uses left is spared and the other one taken" {
+    // An iron pickaxe breaks at 250: 248 leaves two.
+    let (said, keys, _) = mined_with(pickaxes(3u64, 248u64, 4u64, 0u64))
+    assert said == "stone" && keys == (1u32 << (marrow.ACTION_HOTBAR_1 + 4u32))
+    let (again, with_three, _) = mined_with(pickaxes(3u64, 247u64, 3u64, 0u64))
+    assert again == "stone" && with_three == (1u32 << (marrow.ACTION_HOTBAR_1 + 3u32))
+}
+
+test "with no other tool a worn one is not used, and nothing is broken" {
+    // In the hand, which is slot 0.
+    let (said, _, hits) = mined_with(pickaxes(0u64, 249u64, 0u64, 0u64))
+    assert said == "NoTool: no tool here gets a drop from stone at 4 65 -3" && hits == 0u64
+}
