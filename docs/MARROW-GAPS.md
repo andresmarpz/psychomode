@@ -11,7 +11,7 @@ entity ids on a server (#188), chat and clipboard (#177), `cfg_set` on disk and 
 
 | | Change | Tests | A mod sees today | Where in the 26.4.1 client | Their `plan.md` | Kind | Text |
 |---|---|---|---|---|---|---|---|
-| N | A mod may carry native code: `allow_ffi` in the fused pack, the mod's extern services, C callbacks. No script runs without it | 25 | The build is refused | no game part; `cli` pack generator | nothing | design | `native-code.md` |
+| N | The script engine. Marrow allows no native code in a mod (#212), so this is ours: `pm_script` | 25 | - | no game part | - | our work | - |
 | P | Health, food, air, armour, flags, velocity, mode, effects, vehicle, crosshair target of the local player | 24 | None of it | `LocalPlayer`: `getHealth`, `getFoodData`, `getAirSupply`, `getArmorValue`, `onGround`, `getDeltaMovement`, `getActiveEffects`, `getVehicle`; `Minecraft.hitResult` | M2.3 names `on_ground`, `entity_health`, for the server | design | `player-vitals.md` |
 | B | Block state to name and properties, shapes, hardness, fluids, vanilla tags on a server, bulk reads | 23 | A number; water stops a ray; no vanilla tags | `Block.BLOCK_STATE_REGISTRY`, `BlockStateBase`: `getCollisionShape`, `getDestroySpeed`, `getFluidState`; the adapter already has `blockNameForStateId` | M2.3 names `block_state_id/name` | design; tags and fluid bits are faults | `block-facts.md` |
 | A | Press Respawn and Leave Bed; type a sign or book; set a creative slot | 23 | Nothing: these screens are no containers | `LocalPlayer.respawn()`; `InBedChatScreen`; `LocalPlayer.openTextEdit` | nothing | design | - |

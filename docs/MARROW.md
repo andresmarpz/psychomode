@@ -8,8 +8,13 @@ the Fabric version stays, builds, and is the one to play with until the score be
 
 - `api.d.ts`, the bundled scripts, `agent-tools.json` and the live tests in `dev/tests`. They are not copied and not
   changed to make a port pass.
-- The Rust engine and type checker in `native/`, by its `ps_*` C ABI. Blood has no TypeScript compiler to replace it with.
 - `psychomode-mcp`, the agent proxy.
+
+Not the script engine. Marrow takes no native code in a mod, not even behind a flag
+([#212](https://github.com/MarrowMC/marrow/issues/212), closed as not planned), so the Rust engine of `native/` can't come
+along. `pm_script` becomes an engine in pure Blood that runs the same scripts. Until it does, `pm_engine` calls the Rust
+one in test games on this computer, by a patch that is never released, and is what the new one is compared with. Both
+stand behind the service in `pm_host`. Scripts are not type-checked on Marrow: the checker is Rust too.
 
 ## The score
 
@@ -22,32 +27,24 @@ with the reason, not left out silently.
 
 ## What Marrow lacks
 
-`docs/MARROW-GAPS.md` has it call by call, at `2f062542`. In short, read at `76347e50` (v0.3.2). A mod sees the game through 11 services with 153 operations. Mixins and Java are closed to
-it, and the documentation asks for missing hooks to be added to Marrow's own host. We keep a pinned fork for that, as
-patches in `marrow/patches` on the commit in `marrow/UPSTREAM`. They name nothing of Psychomode and go
-upstream as pull requests once they are proven; faults and gaps we meet there become issues. The user wants both. The
-coordinating thread sends them, after a look for one that is there already, and without names or paths of this computer.
+`docs/MARROW-GAPS.md` has it call by call, with what each gap blocks. Mixins and Java are closed to a mod, and the
+documentation asks for missing hooks to be added to Marrow's own host. So what we need goes upstream: a small fault as a
+pull request, a gap that needs a design as an issue. The coordinating thread sends them, after a look for one that is there
+already, and without names or paths of this computer. `marrow/UPSTREAM` pins the commit we build on; a patch in
+`marrow/patches` is for the time until they merge it, but for the one of the Rust engine, which goes away with it.
+
+Read whether a mod can reach a call before you report it: #199 named one that only the runtime can use.
 
 Their side repairs most issues within the hour, so an issue for something small comes together with its pull request, or
 after it is ready. What needs a design first, such as a new service, begins as an issue. Look for work of theirs on the
 same thing before you begin and again before you send.
 
-| Psychomode needs | Marrow has |
-|---|---|
-| Holding and clicking the game's keys, turning the view | `Input` only reads |
-| Clicking slots, what is in an open menu, crafting, trades, signs, books | Nothing |
-| Block states by name with their properties, shapes, tags | Numbers of states |
-| Entities with kind, health, look, equipment | A box query that gives ids; reading one is planned |
-| What the player would do on a server | `WorldWrite` acts on the server's side, which only single-player has. Never use it |
-| Chat, sounds, block changes, server answers as events | Some hooks |
-| The engine's library | A mod has no native code of its own |
-| `java`, the internals for scripts | Nothing, and against its design. Left out: only Fabric has them |
-
 ## Layers
 
 1. **Host** (Java, in the fork): the smallest set of operations that press the game's own inputs and read what the client
    knows. No planning and no policy there. Reads are handed over in batches, not one call for each block.
-2. **`marrow/packages/pm_*`** (Blood): `pm_wire` the format of the engine, `pm_engine` its calls, `pm_nav` the planner,
+2. **`marrow/packages/pm_*`** (Blood): `pm_host` what a script engine is to the mod, `pm_script` the engine with
+   `pm_text` for its text and numbers, `pm_engine` and `pm_wire` the Rust one until then, `pm_nav` the planner,
    `pm_act` body, hands and menus. What knows nothing of the game has no service in its `needs`.
 3. **`marrow/psychomode`** (Blood): the mod: API functions, scripts, agents, screens.
 
@@ -61,9 +58,10 @@ Each needs the one before it. What is not proven here is not begun by many at on
    for the whole run (a watchdog looked every 50 ms), it never had the focus and never held the mouse. The walking mod
    reached two of three targets. It runs as `java.exe`, as `javaw.exe` means the player. `marrow up` refuses a host
    that does not hide its window.
-3. One script from `native/` runs in it, presses forward through the game's own key, and the character walks.
+3. One script runs in it, presses forward through the game's own key, and the character walks.
 4. The rest of the API, by the tests it makes pass: walking, digging and placing, menus, world, screens, agents.
 5. The bundled scripts and the whole suite.
+6. All of that again on `pm_script`, without the Rust engine and its patch. Only that can be released.
 
 ## Working on it
 
@@ -105,20 +103,6 @@ server apart, reading and acting under separate capabilities, a test with `SimHo
 - One proposal at a time, with the mods it serves, the game's own calls behind it, and what happens when it goes wrong.
 - Say in the issue that we are writing it, so that both sides don't.
 
-Missing in `services_v2.blood` at `f51f024d`, in the order to offer it; `docs/MARROW-GAPS.md` has every call. Their `plan.md` names some of
-these already (`entity_get`, `block_state_name`, `on_ground`): use its names.
-
-| Piece | Today | What we know about it |
-|---|---|---|
-| Blocks reach no mod | `ChunkIngestBridge` has no caller on 26.4.1, so every read of `WorldRead` is empty | 24 of 25 tests need it |
-| Chat a mod sends | `Ui.send_chat` says true and the client drops it | a plain fault, small |
-| Villager offers | menus are merged (#139), offers were left for later | `api/` container trades; they asked for it |
-| The player's own state: health, food, air, effects, on the ground | position, view, XP and selected slot | when to eat, flee, surface |
-| Entities: type, place, motion, health | `entity_query_box` gives ids and nothing reads one | fights, and never hitting pets or villagers |
-| Blocks: name and properties of a state, collision shape, time to break | `get_block` gives a number | what the planner's terrain asks for |
-| Chat and system messages a client receives | `send_chat` only | |
-| Selecting a hotbar slot | nine actions, none of them this | |
-| Recipes a client knows | `recipe_count` only | `CraftPlan` |
-| Better paths: digging, bridging, doors, water | `ai.AStar3D`, not compared yet | `pm_nav`, equal to Java on 460 worlds |
-| A view that moves like a hand | `turn_view` takes a step, bots turn at a fixed rate | `Wrist` |
-| Who holds the controls when two mods want them | holds of all mods are joined | `Turns` |
+What to offer next is the list on top of `docs/MARROW-GAPS.md`, in its order, with the names of their `plan.md`. Later, as
+offers and not as gaps: paths that dig, bridge and swim (`pm_nav`, equal to Java on 460 worlds), a view that moves like a
+hand (`Wrist`), and whose turn it is when two mods want the controls (`Turns`).
