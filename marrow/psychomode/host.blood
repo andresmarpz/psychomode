@@ -191,6 +191,7 @@ pub fn shown(v: pm_host.Value, depth: u64) -> str {
 /// Ends the jobs that are over, so that their scripts go on in this tick, and holds the keys that actions ask for.
 fn finish_jobs(mut h: Host) needs { Game, pm_host.Engine } {
     h.calls.keys = 0u32
+    body_note(mut h.calls)
     let calls: Vec<u64> = Vec.new<u64>()
     for j in h.calls.jobs { calls.push(j.call) }
     for call in calls {
@@ -223,6 +224,7 @@ fn finish_jobs(mut h: Host) needs { Game, pm_host.Engine } {
     }
     body_settle(mut h.calls)
     walk_coast(mut h.calls)
+    body_care(mut h.calls)
     apply_keys(mut h.calls)
 }
 

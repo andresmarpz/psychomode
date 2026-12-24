@@ -233,6 +233,49 @@ pub fn hands_release(mut c: Calls) needs { Game, pm_host.Engine } {
     body_settle(mut c)
 }
 
+// ---------- the body of a script that waits ----------
+
+/// The keys that move the body over the ground.
+const WALKS: u32 = (1u32 << marrow.ACTION_FORWARD) | (1u32 << marrow.ACTION_BACK) | (1u32 << marrow.ACTION_LEFT)
+    | (1u32 << marrow.ACTION_RIGHT)
+
+/// Notes who has the character before the actions of a tick run, as one may end in it.
+pub fn body_note(mut c: Calls) {
+    let .Some(run) = c.turns.holder() else { return }
+    for r in c.runs {
+        // One in the background only borrows the character: in between it is the player's.
+        if r.id == run && !r.background { c.recent = run }
+    }
+}
+
+/// Looks after the body between the actions of a script, as long as it lives and the player presses nothing: not over
+/// an edge, out of a waterfall, and up for air (Java's act/Body.reflexes). A walk does this for itself.
+pub fn body_care(mut c: Calls) needs { Game } {
+    // A walk had this tick, or still has its last steps.
+    if c.paused || c.legs.ran_at == c.tick || c.legs.walker.walking || c.legs.walker.coasting != 0i32 { return }
+    let alive: bool = c.turns.holder() is .Some(_)
+    for r in c.runs {
+        if r.id == c.recent && r.state == RunState.Alive { alive = true }
+    }
+    if !alive || marrow.Ui.gui_screen_open() || player_moves() { return }
+    let .Some(felt) = sense() else { return }
+    let s = felt
+    if s.dead { return }
+    // Nothing can happen to one who stands still on dry ground.
+    if !s.in_water && s.vx == 0.0 && s.vz == 0.0 { return }
+    let at = pm_walk.feet_cell(s)
+    c.care.blocks.clear(s.dim)
+    c.care.blocks.need(at.x - 2i32, at.y - 4i32, at.z - 2i32, at.x + 2i32, at.y + 3i32, at.z + 2i32, true)
+    // Under a waterfall the question is what it would carry the body down to.
+    if s.in_water { c.care.blocks.need(at.x, at.y - 64i32, at.z, at.x, at.y, at.z, false) }
+    if pm_walk.Blocks.block(mut c.care.blocks, at.x, (s.y + s.eye).floor().to_i64().to_i32(), at.z) is .Some(b) {
+        s.under_water = b.fluid == .Water
+    }
+    // Out of a waterfall nothing else that is held counts.
+    if pm_walk.in_waterfall(mut c.care, s) { c.keys = 0u32 }
+    press_keys(mut c, bits(pm_walk.reflexes(mut c.care, s, pm_walk.Keys.none(), (c.keys & WALKS) == 0u32)))
+}
+
 // ---------- the player ----------
 
 /// Whether the player is at a key that means the character is theirs.

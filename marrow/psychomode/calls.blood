@@ -54,6 +54,10 @@ pub struct Calls {
     pub files: Vec<ScriptFile>
     /// Whose turn the character is.
     pub turns: pm_act.Turns
+    /// The script that moved last, which is looked after while it waits.
+    pub recent: u64 = 0u64
+    /// The blocks around a body that nothing moves.
+    care: pm_walk.LevelTerrain<Cache>
     /// The walks of `player.goTo`.
     pub legs: Legs
     /// The keys that actions ask for in this tick, and those that are held.
@@ -97,6 +101,7 @@ pub fn Calls.new() -> Calls {
         runs: Vec.new<Run>(),
         files: Vec.new<ScriptFile>(),
         turns: pm_act.Turns.new(),
+        care: pm_walk.LevelTerrain.new(Cache.new()),
         mem: Memory.new(),
         hud: HudSeen.new(),
         legs: Legs.new(),

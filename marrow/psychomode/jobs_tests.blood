@@ -299,3 +299,49 @@ test "the player who takes the controls stops the keys and the scripts, but not 
     marrow.sim_close(move sim)
     spent(move state)
 }
+
+/// The head under water, with so much air left.
+priv fn dive(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, air: i32) {
+    for cz in -2i32..1i32 {
+        for cx in -1i32..2i32 { marrow.sim_set_chunk_loaded(sim, 0i32, cx, cz, true) }
+    }
+    let none: [f32; 0] = []
+    marrow.sim_register_block_state(sim, 2u32, "minecraft:water", true,
+        marrow.BLOCK_FLUID_WATER | marrow.BLOCK_FLUID_SOURCE, 0.0f32, none)
+    provide { marrow.SimHost(sim) } {
+        for y in 60i32..70i32 { let _set = marrow.WorldWrite.set_block(0i32, 1i32, y, -3i32, 2u32) }
+    }
+    let v = marrow.player_vitals_empty()
+    v.health = 20.0f32
+    v.air = air
+    v.flags = marrow.PLAYER_FLAG_IN_WATER
+    marrow.sim_set_player_vitals(sim, marrow.LOCAL_PLAYER_ID, .Some(v))
+}
+
+test "a script that waits after it has moved is brought up for air, not against the player" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = Host.new("")
+    let jump: u32 = 1u32 << marrow.ACTION_JUMP
+    let _body = marrow.sim_add_player(sim, marrow.LOCAL_PLAYER_ID, 0i32, marrow.Vec3d { x: 1.5, y: 64.0, z: -2.5 })
+    dive(sim, 100i32)
+    make_call(state, sim, mut h, 0u64, "scripts.run", 0u64, words("job"))
+    // One that has not moved leaves the body to the player.
+    tick_scripted(state, sim, mut h)
+    assert marrow.sim_mod_held_actions(sim) == 0u32
+    make_call(state, sim, mut h, 1u64, "player.press", 3u64, pressed("forward", 2.0))
+    for _ in 0i32..6i32 {
+        h.calls.tick += 1u64
+        tick_scripted(state, sim, mut h)
+    }
+    assert was_asked(state, "resolve 3") == 1u64 && marrow.sim_mod_held_actions(sim) == jump
+    marrow.sim_set_raw_action(sim, marrow.ACTION_SNEAK, true)
+    tick_scripted(state, sim, mut h)
+    assert marrow.sim_mod_held_actions(sim) == 0u32
+    marrow.sim_set_raw_action(sim, marrow.ACTION_SNEAK, false)
+    dive(sim, 300i32)
+    tick_scripted(state, sim, mut h)
+    assert marrow.sim_mod_held_actions(sim) == 0u32
+    marrow.sim_close(move sim)
+    spent(move state)
+}
