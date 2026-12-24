@@ -12,7 +12,8 @@ import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..'), run = join(root, 'run/installed')
 const older = process.argv[2] && resolve(process.argv[2])
-const env = { ...process.env, PSYCHOMODE_RUN: 'run/installed' }
+// Else each start would clear the scripts and settings away, as other tests want it.
+const env = { ...process.env, PSYCHOMODE_RUN: 'run/installed', PSYCHOMODE_KEEP: '1' }
 const game = (what, more) => execFileSync(process.execPath, [join(root, 'dev/game.mjs'), what], { stdio: 'inherit', env: { ...env, ...more } })
 const say = (code) => { const f = join(run, 'say.ts'); writeFileSync(f, code); return execFileSync(process.execPath, [join(root, 'dev/game.mjs'), 'run', f], { encoding: 'utf8', env }) }
 const mod = (...f) => join(run, 'psychomode', ...f), script = (name) => mod('scripts', name), settings = join(run, 'config/psychomode.json')
