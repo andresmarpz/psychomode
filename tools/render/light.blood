@@ -1,0 +1,261 @@
+/// The light of the game: 0 to 15 for each cell, from the sky and from lamps; what of it falls on the corners of a face.
+/// Nothing is known of what lies outside of the file, so there is open air.
+namespace render.light
+
+/// Cells of air around the build, and around those a wall that ends every way.
+const RIM: u64 = 3
+/// Above so many cells there is no light: each takes 6 bytes.
+const MOST: u64 = 134_217_728
+/// How bright the game leaves the corner of a face beside a full block.
+const CORNER: f32 = 0.2
+
+pub struct Field {
+    priv bodies: Vec<render.glow.Body>
+    /// The sizes with the rim, along x, y and z.
+    priv size: [u64; 3]
+    /// The number of a shape in each cell, as in the scene. The one after the last is the wall.
+    priv cells: Vec<u32>
+    priv lamp: Vec<u8>
+    priv sky: Vec<u8>
+}
+
+/// Light at a point: `shade` from 0 to 1 is what its corner leaves of it, the others are levels from 0 to 15.
+@derive(Copy)
+pub struct Sample {
+    pub shade: f32
+    pub lamp: f32
+    pub sky: f32
+}
+
+/// Whether there is room to work out the light of a build of this size.
+pub fn fits(size: [u64; 3]) -> bool {
+    let left = MOST
+    for n in size { left = left / (n + 2 * RIM) }
+    left > 0
+}
+
+/// No light at all, for flat pictures.
+pub fn none() -> Field { Field { bodies: [], size: [0, 0, 0], cells: [], lamp: [], sky: [] } }
+
+/// Puts all blocks of a scene in one grid, also those above its cut, and lets its lamps shine. The sky comes with `open`.
+pub fn lamps(s: render.scene.Scene) -> Field {
+    let f = none()
+    for shape in s.shapes { f.bodies.push(shape.body) }
+    let wall = render.glow.nothing()
+    wall.stops = 15
+    f.bodies.push(wall)
+    f.size = [s.size[0] + 2 * RIM, s.size[1] + 2 * RIM, s.size[2] + 2 * RIM]
+    let n = f.size[0] * f.size[1] * f.size[2]
+    f.cells = Vec.filled(n, 0)
+    s.pour_into(mut f.cells, f.size, RIM)
+    let last = s.shapes.len().to_u32()
+    for y in 0..f.size[1] {
+        for z in 0..f.size[2] {
+            let row = (y * f.size[2] + z) * f.size[0]
+            if y == 0 || z == 0 || y + 1 == f.size[1] || z + 1 == f.size[2] {
+                for x in 0..f.size[0] { f.cells[row + x] = last }
+            } else {
+                f.cells[row] = last
+                f.cells[row + f.size[0] - 1] = last
+            }
+        }
+    }
+    let level: Vec<u8> = Vec.filled(n, 0)
+    let queue: Vec<u32> = []
+    for i in 0..n {
+        let gives = f.bodies[f.cells[i].to_u64()].gives
+        if gives > 0 {
+            level[i] = gives.to_u8()
+            queue.push(i.to_u32())
+        }
+    }
+    f.spread(mut level, mut queue)
+    f.lamp = move level
+    f
+}
+
+/// Takes away all above a height, as the cut of a picture does, and lets the sky shine in: at full strength down to the
+/// first block that weakens it, and from there on like a lamp.
+pub fn Field.open(mut f: Field, cut: i64) {
+    let layer = f.size[0] * f.size[2]
+    let wall = (f.bodies.len() - 1).to_u32()
+    if cut < f.size[1].to_i64() - 2 * RIM.to_i64() - 1 {
+        for i in ((cut + 1).to_u64() + RIM) * layer..f.cells.len() {
+            if f.cells[i] != wall { f.cells[i] = 0 }
+        }
+    }
+    let level: Vec<u8> = Vec.filled(f.cells.len(), 0)
+    // The lowest cell of each column that has the whole light of the sky.
+    let foot: Vec<u64> = Vec.filled(layer, f.size[1])
+    for c in 0..layer {
+        let y = f.size[1] - 2
+        while y > 0 {
+            let i = y * layer + c
+            let me = f.cells[i]
+            if me == wall || f.bodies[me.to_u64()].stops > 0 { break }
+            if y + 2 < f.size[1] && render.glow.between(f.bodies[f.cells[i + layer].to_u64()], f.bodies[me.to_u64()], 0) { break }
+            level[i] = 15
+            foot[c] = y
+            y -= 1
+        }
+    }
+    let queue: Vec<u32> = []
+    for z in 1..f.size[2] - 1 {
+        for x in 1..f.size[0] - 1 {
+            let c = z * f.size[0] + x
+            if foot[c] == f.size[1] { continue }
+            // Only from where a neighbour has less there is a way to go.
+            let high = foot[c]
+            for next in [c - 1, c + 1, c - f.size[0], c + f.size[0]] {
+                if foot[next] < f.size[1] { high = std.num.max(high, foot[next]) }
+            }
+            for y in foot[c]..high + 1 { queue.push((y * layer + c).to_u32()) }
+        }
+    }
+    f.spread(mut level, mut queue)
+    f.sky = move level
+}
+
+/// The cell beside another, on its side `side`.
+@inline
+priv fn Field.beside(f: Field, i: u64, side: u64) -> u64 {
+    match side {
+        0 => i - f.size[0] * f.size[2]
+        1 => i + f.size[0] * f.size[2]
+        2 => i - f.size[0]
+        3 => i + f.size[0]
+        4 => i - 1
+        _ => i + 1
+    }
+}
+
+/// Carries light on from the cells of the queue. A step takes 1 from it, or more if the next block stops more, and none is
+/// left if the shapes of both blocks close the side between them.
+priv fn Field.spread(f: Field, mut level: Vec<u8>, mut queue: Vec<u32>) {
+    let at: u64 = 0
+    while at < queue.len() {
+        let i = queue[at].to_u64()
+        at += 1
+        let have = level[i].to_u64()
+        if have < 2 { continue }
+        for side in 0u64..6 {
+            let j = f.beside(i, side)
+            let there = level[j].to_u64()
+            if there + 1 >= have { continue }
+            let next = f.cells[j].to_u64()
+            let loss = std.num.max(f.bodies[next].stops, 1)
+            if there + loss >= have { continue }
+            if render.glow.between(f.bodies[f.cells[i].to_u64()], f.bodies[next], side) { continue }
+            level[j] = (have - loss).to_u8()
+            queue.push(j.to_u32())
+        }
+    }
+}
+
+/// The number of a cell in the grid.
+@inline
+priv fn Field.place(f: Field, x: i64, y: i64, z: i64) -> u64 {
+    let r = RIM.to_i64()
+    (((y + r).to_u64() * f.size[2]) + (z + r).to_u64()) * f.size[0] + (x + r).to_u64()
+}
+
+/// The levels in a cell of the build or up to two beside it: of lamps, and of the sky.
+pub fn Field.levels(f: Field, x: i64, y: i64, z: i64) -> (u64, u64) {
+    let i = f.place(x, y, z)
+    (f.lamp[i].to_u64(), f.sky[i].to_u64())
+}
+
+@inline
+priv fn Field.sample(f: Field, i: u64) -> Sample {
+    let b = f.bodies[f.cells[i].to_u64()]
+    if b.burns { return Sample { shade: if b.dims { CORNER } else { 1.0 }, lamp: 15.0, sky: 15.0 } }
+    Sample { shade: if b.dims { CORNER } else { 1.0 }, lamp: f.lamp[i].to_f32(), sky: f.sky[i].to_f32() }
+}
+
+/// The mean of four cells around a corner. Those without light, as full blocks are, count as the middle one does, unless
+/// that one is dark itself.
+priv fn blend(a: Sample, b: Sample, c: Sample, middle: Sample) -> Sample {
+    let out = middle
+    for s in [a, b, c] {
+        let lamp = s.lamp
+        let sky = s.sky
+        if middle.sky > 2.0 || middle.lamp > 2.0 {
+            if sky == 0.0 {
+                if lamp == 0.0 { lamp = middle.lamp }
+                sky = middle.sky
+            }
+        }
+        out.lamp += lamp
+        out.sky += sky
+        out.shade += s.shade
+    }
+    Sample { shade: out.shade * 0.25, lamp: out.lamp * 0.25, sky: out.sky * 0.25 }
+}
+
+priv fn mixed(a: Sample, b: Sample, t: f32) -> Sample {
+    Sample { shade: a.shade + (b.shade - a.shade) * t, lamp: a.lamp + (b.lamp - a.lamp) * t, sky: a.sky + (b.sky - a.sky) * t }
+}
+
+/// Where a point of a block lies on a face that looks to `side`, along its two axes: x or z first, then z or y.
+@inline
+priv fn along(p: math.Vec3, side: u64) -> (f32, f32) {
+    if side < 2 { (p.x, p.z) } else if side < 4 { (p.x, p.y) } else { (p.z, p.y) }
+}
+
+/// Whether light passes the cell, as the game asks it for corners.
+@inline
+priv fn Field.passes(f: Field, i: u64) -> bool { !f.bodies[f.cells[i].to_u64()].closed }
+
+/// The light at the four corners of a face of the block at a place, as the game has it with smooth lighting. A face at the
+/// side of its block has the light of the cell before it, one inside that of its own.
+pub fn Field.on(f: Field, x: i64, y: i64, z: i64, face: render.bake.Face) -> [Sample; 4] {
+    let me = f.place(x, y, z)
+    let body = f.bodies[f.cells[me].to_u64()]
+    let k = face.corners
+    let outer = face.edge != render.bake.INSIDE
+    if !outer && body.cube {
+        let deep: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+        for i in 0u64..4 { deep[i] = if face.side < 2 { k[i].at.y } else if face.side < 4 { k[i].at.z } else { k[i].at.x } }
+        outer = (deep[0] - deep[1]).abs() + (deep[0] - deep[2]).abs() + (deep[0] - deep[3]).abs() < 0.001
+    }
+    let front = f.beside(me, face.side)
+    let base = if outer { front } else { me }
+    let glow = face.glow.to_f32()
+    if !face.soft || body.gives > 0 {
+        let s = f.sample(base)
+        let one = Sample { shade: 1.0, lamp: std.f32.max(s.lamp, glow), sky: s.sky }
+        return [one, one, one, one]
+    }
+    // The sides before and after, along the first axis and along the second.
+    let first: u64 = if face.side < 4 { 4 } else { 2 }
+    let second: u64 = if face.side < 2 { 2 } else { 0 }
+    let near: [u64; 4] = [f.beside(base, first), f.beside(base, first + 1), f.beside(base, second), f.beside(base, second + 1)]
+    let middle = f.sample(if outer || f.passes(front) { front } else { me })
+    middle.shade = f.sample(base).shade
+    let grid: [Sample; 4] = [middle, middle, middle, middle]
+    for i in 0u64..4 {
+        let a = near[i & 1]
+        let b = near[2 + (i >> 1)]
+        // Behind two blocks that meet nobody sees the one at the corner.
+        let open = f.passes(f.beside(a, face.side)) || f.passes(f.beside(b, face.side))
+        let far = if open { f.beside(a, second + (i >> 1)) } else { a }
+        grid[i] = blend(f.sample(a), f.sample(b), f.sample(far), middle)
+    }
+    let out = grid
+    for i in 0u64..4 {
+        let (u, v) = along(k[i].at, face.side)
+        let s = std.f32.clamp(u, 0.0, 1.0)
+        let c = mixed(mixed(grid[0], grid[1], s), mixed(grid[2], grid[3], s), std.f32.clamp(v, 0.0, 1.0))
+        c.lamp = std.f32.max(c.lamp, glow)
+        out[i] = c
+    }
+    out
+}
+
+/// The light on water or lava at a place: that of its cell or of the one above, whichever is brighter.
+pub fn Field.on_fluid(f: Field, x: i64, y: i64, z: i64) -> Sample {
+    let me = f.place(x, y, z)
+    let a = f.sample(me)
+    let b = f.sample(f.beside(me, 1))
+    Sample { shade: 1.0, lamp: std.f32.max(a.lamp, b.lamp), sky: std.f32.max(a.sky, b.sky) }
+}

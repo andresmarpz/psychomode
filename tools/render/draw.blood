@@ -1,7 +1,6 @@
 /// `render draw`: its options, the picture, and what it says about it.
 namespace render.draw
 
-const SKY: u32 = 0xfff0c99c
 /// Drawn at this many times the size and then shrunk, for smooth edges.
 const FINE: u64 = 2
 const MAX_SIDE: u64 = 4096
@@ -9,6 +8,8 @@ const MAX_SIDE: u64 = 4096
 const WORLD: i64 = 30_000_000
 /// The longest name of a label, in bytes.
 const LONGEST: u64 = 60
+/// Pixels of the picture from the sun, each way.
+const SUN: u64 = 2048
 
 pub struct Options {
     pub jar: str
@@ -23,6 +24,8 @@ pub struct Options {
     pub fov: Option<f32> = Option.None
     pub pitch: Option<f32> = Option.None
     pub grid: bool = false
+    /// No light, only the fixed shade of each direction.
+    pub flat: bool = false
     /// Blocks between two lines of the grid, if not chosen by the size.
     pub step: Option<i64> = Option.None
     /// Where the lowest north-west corner of the build is in the world. All coordinates then are those of the world.
@@ -116,6 +119,10 @@ pub fn options(args: Vec<str>) -> Options fails { render.Bad } {
                     i += 1
                 }
             }
+            continue
+        }
+        if a == "--flat" {
+            o.flat = true
             continue
         }
         if !(a is "--view" | "--from" | "--to" | "--size" | "--cut" | "--fov" | "--pitch" | "--origin" | "--label" | "--labels") {
@@ -249,7 +256,7 @@ priv fn list(s: render.scene.Scene, known: render.bake.Known) -> str {
 }
 
 /// What was not drawn as it is, or had to be assumed. Counted over the whole file, with or without a cut.
-priv fn doubts(s: render.scene.Scene, l: render.bake.Library) -> str {
+priv fn doubts(s: render.scene.Scene, l: render.bake.Library, lit: bool) -> str {
     let out = ""
     let boxes = list(s, .NoModel)
     if boxes.len() > 0 { out.push("plain boxes, as the jar has no model for them: $boxes\n") }
@@ -268,6 +275,11 @@ priv fn doubts(s: render.scene.Scene, l: render.bake.Library) -> str {
     let guesses: Vec<str> = []
     for key in taken.keys() { guesses.push("$key ${std.text.join(taken.lookup(key) ?? [], " ")}") }
     if guesses.len() > 0 { out.push("the file leaves out properties, taken as: ${std.text.join(guesses, ", ")}\n") }
+    let strange: Vec<str> = []
+    for shape in s.shapes {
+        if (shape.known is .Unknown || shape.id.contains(":")) && !strange.contains(shape.id) { strange.push(shape.id.clone()) }
+    }
+    if lit && strange.len() > 0 { out.push("light: nobody knows here how much these give or stop, so they count as full blocks that give none: ${std.text.join(strange, ", ")}\n") }
     if l.missing.len() > 0 { out.push("the jar lacks: ${std.text.join(l.missing, ", ")}\n") }
     out
 }
@@ -304,6 +316,15 @@ priv fn map_box(c: render.camera.Camera, d: render.scene.Drawing, o: Options) ->
     render.font.Box { x, y, w: (b.x * o.w.to_f32()).round().to_i64() - x, h: (b.y * o.h.to_f32()).round().to_i64() - y }
 }
 
+/// The sun with what it sees of a drawing.
+priv fn shine(d: render.scene.Drawing, textures: Vec<render.raster.Texture>, hour: render.hour.Hour) -> render.raster.Sun {
+    if !hour.sunny() { return render.raster.no_sun() }
+    let (c, wide, deep) = render.camera.from_sun(vec(d.low), vec(d.high), hour.sun)
+    let seen = render.raster.Canvas.new(SUN, SUN, 0)
+    render.raster.draw(mut seen, d.quads, textures, c.matrix)
+    render.raster.Sun { seen: move seen, matrix: c.matrix, beam: hour.beam, span: deep, grain: wide / SUN.to_f32() }
+}
+
 /// Everything from the bytes of the files to the picture, with what there is to say about it.
 pub fn picture(o: Options, jar: [u8], file: [u8]) -> (render.raster.Canvas, str) fails { render.Bad, render.assets.Error } {
     let regions = render.litematic.read(file) catch { e => fail bad("${o.file}: ${render.litematic_error(e)}") }
@@ -313,7 +334,14 @@ pub fn picture(o: Options, jar: [u8], file: [u8]) -> (render.raster.Canvas, str)
     let l = render.bake.Library.new(move files)
     let b = base(o)
     let s = render.scene.build(mut l, move regions, if o.cut is .Some(y) { y - b[1] } else { std.i64.MAX })?
-    let d = s.draw(mut l)?
+    let hour = if o.flat { render.hour.flat() } else { render.hour.named("day") ?? render.hour.flat() }
+    let light = render.light.none()
+    if !hour.flat {
+        if !render.light.fits(s.size) { fail bad("a build of ${s.size[0]} x ${s.size[1]} x ${s.size[2]} is too large to work out its light; --flat draws it without") }
+        light = render.light.lamps(s)
+        light.open(s.cut)
+    }
+    let d = s.draw_at(mut l, light, hour)?
     if d.quads.len() + d.panes.len() == 0 {
         fail bad(if o.cut is .Some(y) { "there is nothing at or below layer $y; the build has layers ${b[1]} to ${b[1] + s.size[1].to_i64() - 1}" } else { "${o.file} has no block that can be seen" })
     }
@@ -327,8 +355,9 @@ pub fn picture(o: Options, jar: [u8], file: [u8]) -> (render.raster.Canvas, str)
         rim = (beside.to_f32() / o.w.to_f32(), over.to_f32() / o.h.to_f32())
     }
     let (c, line) = camera(o, d, rim)?
-    let big = render.raster.Canvas.new(o.w * FINE, o.h * FINE, SKY)
-    render.raster.draw(mut big, d.quads, l.textures, c.matrix)
+    let big = render.raster.Canvas.new(o.w * FINE, o.h * FINE, hour.backdrop)
+    let sun = shine(d, l.textures, hour)
+    if hour.flat { render.raster.draw(mut big, d.quads, l.textures, c.matrix) } else { render.raster.draw_lit(mut big, d.quads, l.textures, c.matrix, sun) }
     let spots: Vec<render.label.Spot> = []
     let outside: Vec<str> = []
     let covered: Vec<str> = []
@@ -353,9 +382,10 @@ pub fn picture(o: Options, jar: [u8], file: [u8]) -> (render.raster.Canvas, str)
             if render.label.find(big, c, name) is .Some(at) { spots.push(move at) } else { outside.push(name.text.clone()) }
         }
     }
-    render.raster.draw(mut big, d.far_first(c), l.textures, c.matrix)
+    let panes = d.far_first(c)
+    if hour.flat { render.raster.draw(mut big, panes, l.textures, c.matrix) } else { render.raster.draw_lit(mut big, panes, l.textures, c.matrix, sun) }
     if d.water is .Some(t) {
-        if s.wet(c.eye) { render.raster.dive(mut big, render.raster.Lens.of(c.matrix), render.bake.mean(l.textures[t])) }
+        if s.wet(c.eye) { render.raster.dive(mut big, render.raster.Lens.of(c.matrix, !hour.flat), render.bake.mean(l.textures[t])) }
     }
     let last = outer(o, [s.size[0].to_i64() - 1, s.size[1].to_i64() - 1, s.size[2].to_i64() - 1])
     let out = "build: ${s.size[0]} x ${s.size[1]} x ${s.size[2]}; its blocks are x ${b[0]} to ${last[0]} (east), y ${b[1]} to ${last[1]} (up), z ${b[2]} to ${last[2]} (south)\n"
@@ -390,6 +420,6 @@ pub fn picture(o: Options, jar: [u8], file: [u8]) -> (render.raster.Canvas, str)
     if covered.len() > 0 { out.push("hidden behind other blocks, and marked so: ${std.text.join(covered, "; ")}\n") }
     if strange.len() > 0 { out.push("careful: labels outside of the build: ${std.text.join(strange, "; ")}\n") }
     if outside.len() > 0 { out.push("not in this picture: ${std.text.join(outside, "; ")}\n") }
-    out.push(doubts(s, l))
+    out.push(doubts(s, l, !hour.flat))
     (move small, move out)
 }

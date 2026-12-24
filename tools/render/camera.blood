@@ -102,6 +102,23 @@ pub fn above(low: math.Vec3, high: math.Vec3, aspect: f32, beside: f32, over: f3
     Camera { matrix: lens.mul(math.Mat4.look_to_rh(eye, math.Vec3.NEG_Y, up)), eye, right, up, ahead: math.Vec3.NEG_Y, flat: true }
 }
 
+/// What the sun sees of a box, without perspective, from the direction `to_sun`. Behind the camera: how many blocks its view
+/// is wide or high, whichever is more, and how many deep.
+pub fn from_sun(low: math.Vec3, high: math.Vec3, to_sun: math.Vec3) -> (Camera, f32, f32) {
+    let ahead = to_sun.scale(-1.0)
+    let (right, up) = basis(ahead)
+    let middle = low.add(high).scale(0.5)
+    let half = high.sub(low).scale(0.5)
+    let side = half.dot(right.abs())
+    let tall = half.dot(up.abs())
+    // One pixel aside is enough for the rim; a block is on the safe side.
+    let wide = std.f32.max(side, tall) + 1.0
+    let deep = half.dot(ahead.abs()) + 1.0
+    let eye = middle.sub(ahead.scale(deep))
+    let lens = math.Mat4.orthographic_rh_zo(-wide, wide, -wide, wide, 0.0, 2.0 * deep)
+    (Camera { matrix: lens.mul(math.Mat4.look_to_rh(eye, ahead, up)), eye, right, up, ahead, flat: true }, 2.0 * wide, 2.0 * deep)
+}
+
 /// Where a point is in the picture: x from 0 at the left to 1 at the right, y from 0 at the top to 1 at the bottom, and
 /// in z what the depth buffer would hold. None if it is behind the eye.
 pub fn Camera.project(c: Camera, p: math.Vec3) -> Option<math.Vec3> {

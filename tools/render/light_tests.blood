@@ -1,0 +1,201 @@
+/// Light in small builds. Every level that is expected here was reckoned by hand from the rules of the game: a torch gives 14,
+/// glowstone 15, a step takes 1, and nothing passes where the facing sides of two blocks close the border together.
+namespace render.light
+
+priv fn json(mut jar: zip.Archive, path: str, text: str) fails { zip.Error } {
+    jar.put("assets/minecraft/$path.json", std.bytes.of_str(text.replace("'", "\"")), .Deflated)?
+}
+
+/// An element from one corner to the other, white on all sides.
+priv fn element(from: str, to: str) -> str {
+    let f = "{'texture':'#all'}"
+    "{'from':[$from],'to':[$to],'faces':{'down':$f,'up':$f,'north':$f,'south':$f,'west':$f,'east':$f}}"
+}
+
+priv fn jar() -> Vec<u8> fails { zip.Error, image.Error } {
+    let out = zip.Archive.new()
+    for name in ["white", "water_still"] {
+        out.put("assets/minecraft/textures/block/$name.png", image.png_encode(image.Image { w: 1, h: 1, pixels: [255, 255, 255, if name == "white" { 255 } else { 180 }] })?, .Stored)?
+    }
+    // Glass is what has holes.
+    out.put("assets/minecraft/textures/block/hole.png", image.png_encode(image.Image { w: 1, h: 1, pixels: [255, 255, 255, 0] })?, .Stored)?
+    json(mut out, "models/block/holes", "{'parent':'block/full','textures':{'all':'block/hole'}}")?
+    let shapes: [(str, str); 5] = [
+        ("full", element("0,0,0", "16,16,16"))
+        ("low", element("0,0,0", "16,8,16"))
+        ("high", element("0,8,0", "16,16,16"))
+        ("steps", "${element("0,0,0", "16,8,16")},${element("8,8,0", "16,16,16")}")
+        ("stick", element("7,0,7", "9,10,9"))
+    ]
+    for s in shapes { json(mut out, "models/block/${s.0}", "{'textures':{'all':'block/white'},'elements':[${s.1}]}")? }
+    let blocks: [(str, str); 5] = [("stone", "full"), ("glowstone", "full"), ("oak_leaves", "full"), ("glass", "holes"), ("torch", "stick")]
+    for b in blocks { json(mut out, "blockstates/${b.0}", "{'variants':{'':{'model':'block/${b.1}'}}}")? }
+    json(mut out, "blockstates/oak_slab", "{'variants':{'type=bottom':{'model':'block/low'},'type=top':{'model':'block/high'},'type=double':{'model':'block/full'}}}")?
+    json(mut out, "blockstates/oak_stairs", "{'variants':{'facing=east':{'model':'block/steps'},'facing=south':{'model':'block/steps','y':90},'facing=west':{'model':'block/steps','y':180},'facing=north':{'model':'block/steps','y':270}}}")?
+    out.to_bytes()
+}
+
+/// A block for each letter of a plan.
+priv fn meaning(letter: str) -> str {
+    match letter {
+        "#" => "stone"
+        "t" => "torch"
+        "G" => "glowstone"
+        "L" => "oak_leaves"
+        "g" => "glass"
+        "w" => "water"
+        "_" => "oak_slab[type=bottom]"
+        "-" => "oak_slab[type=top]"
+        "e" => "oak_stairs[facing=east]"
+        "o" => "oak_stairs[facing=west]"
+        "n" => "oak_stairs[facing=north]"
+        _ => "air"
+    }
+}
+
+/// A schematic from plans, the lowest layer first. In each, the rows from north to south have a / between them.
+priv fn file(layers: Vec<str>) -> Vec<u8> {
+    let cells: Vec<str> = []
+    let wide: u64 = 0
+    let deep: u64 = 0
+    for l in layers {
+        let rows = l.split("/")
+        deep = rows.len()
+        for r in rows {
+            wide = r.len()
+            for i in 0..r.len() { cells.push(meaning(r[i..i + 1].clone())) }
+        }
+    }
+    let b = render.sample.begin()
+    render.sample.put_region(mut b, "one", [0, 0, 0], [wide.to_i64(), layers.len().to_i64(), deep.to_i64()], cells)
+    render.sample.close(mut b)
+}
+
+priv fn field(layers: Vec<str>, cut: i64) -> Field fails { render.assets.Error, render.litematic.Error, zip.Error, image.Error } {
+    let l = render.bake.Library.new(render.assets.open(jar()?)?)
+    let s = render.scene.build(mut l, render.litematic.read(file(layers))?, cut)?
+    let f = lamps(s)
+    f.open(cut)
+    f
+}
+
+priv fn lamp(f: Field, x: i64, y: i64, z: i64) -> u64 { f.levels(x, y, z).0 }
+
+priv fn sky(f: Field, x: i64, y: i64, z: i64) -> u64 { f.levels(x, y, z).1 }
+
+test "a torch in a closed room loses one with every step, and nothing gets out or in" {
+    let wall = "#######/#######/#######/#######/#######/#######/#######"
+    let room = "#######/#.....#/#.....#/#.....#/#.....#/#.....#/#######"
+    let f = field([wall.clone(), "#######/#.....#/#.....#/#..t..#/#.....#/#.....#/#######", room.clone(), room.clone(), wall.clone()], 99)?
+    assert lamp(f, 3, 1, 3) == 14
+    assert lamp(f, 4, 1, 3) == 13 && lamp(f, 3, 3, 3) == 12
+    // Two steps along x and two along z; and from there two up.
+    assert lamp(f, 1, 1, 1) == 10 && lamp(f, 5, 3, 5) == 8
+    assert lamp(f, 0, 1, 3) == 0 && lamp(f, -1, 1, 3) == 0 && lamp(f, 3, 5, 3) == 0
+    assert sky(f, 3, 1, 3) == 0 && sky(f, 3, 4, 3) == 0 && sky(f, 3, 5, 3) == 15
+}
+
+test "behind a wall there is only what comes through its gap" {
+    let shut = "#########/#########/#########/#########/#########"
+    let f = field([shut.clone(), "#########/#t..#...#/#...#...#/#.......#/#########", shut.clone()], 99)?
+    assert lamp(f, 3, 1, 1) == 12
+    // Three steps east and two south to the gap.
+    assert lamp(f, 4, 1, 3) == 9
+    // Straight through it would be 10 and 8.
+    assert lamp(f, 5, 1, 1) == 6 && lamp(f, 7, 1, 1) == 4
+}
+
+test "light goes around a corner, step by step" {
+    let shut = "#######/#######/#######/#######/#######/#######/#######"
+    let f = field([shut.clone(), "#######/#t....#/#####.#/#####.#/#####.#/#####.#/#######", shut.clone()], 99)?
+    assert lamp(f, 5, 1, 1) == 10 && lamp(f, 5, 1, 3) == 8 && lamp(f, 5, 1, 5) == 6
+    assert lamp(f, 3, 1, 3) == 0
+}
+
+/// Lamp light in a closed passage to the east with a torch at its west end: what the cells 2 to 5 have.
+priv fn passage(cells: str) -> [u64; 4] fails { render.assets.Error, render.litematic.Error, zip.Error, image.Error } {
+    let shut = "#######/#######/#######"
+    let f = field([shut.clone(), "#######/#t$cells#/#######", shut.clone()], 99)?
+    [lamp(f, 2, 1, 1), lamp(f, 3, 1, 1), lamp(f, 4, 1, 1), lamp(f, 5, 1, 1)]
+}
+
+test "a slab lets light pass beside it, two that complete each other don't" {
+    assert passage("....")? == [13, 12, 11, 10]
+    assert passage("._..")? == [13, 12, 11, 10]
+    assert passage(".-..")? == [13, 12, 11, 10]
+    assert passage("_-..")? == [13, 0, 0, 0]
+    assert passage("__..")? == [13, 12, 11, 10]
+}
+
+test "a stair stops light at its high back only" {
+    // With its back to the east light gets in, but not out.
+    assert passage(".e..")? == [13, 12, 0, 0]
+    assert passage(".o..")? == [13, 0, 0, 0]
+    assert passage(".n..")? == [13, 12, 11, 10]
+}
+
+test "a slab over a torch stops its light, at its lower side or its upper one" {
+    let up: Vec<str> = ["###/###/###", "###/#t#/###"]
+    let low = field([up[0].clone(), up[1].clone(), "###/#_#/###", "###/#.#/###", "###/###/###"], 99)?
+    assert lamp(low, 1, 2, 1) == 0 && lamp(low, 1, 3, 1) == 0
+    let high = field([up[0].clone(), up[1].clone(), "###/#-#/###", "###/#.#/###", "###/###/###"], 99)?
+    assert lamp(high, 1, 2, 1) == 13 && lamp(high, 1, 3, 1) == 0
+}
+
+test "in water the light of the sky gets one weaker with each block, that of lamps as in air" {
+    let ring = "###/#w#/###"
+    let f = field(["###/#G#/###", ring.clone(), ring.clone(), ring.clone(), ring.clone(), "###/#.#/###"], 99)?
+    assert sky(f, 1, 5, 1) == 15
+    assert sky(f, 1, 4, 1) == 14 && sky(f, 1, 3, 1) == 13 && sky(f, 1, 1, 1) == 11
+    assert lamp(f, 1, 0, 1) == 15 && lamp(f, 1, 1, 1) == 14 && lamp(f, 1, 4, 1) == 11 && lamp(f, 1, 5, 1) == 10
+}
+
+test "the sky shines through glass at full strength, weaker through leaves, and in under a roof from the side" {
+    let shaft = "###/#.#/###"
+    let glass = field(["###/###/###", shaft.clone(), shaft.clone(), "###/#g#/###"], 99)?
+    assert sky(glass, 1, 3, 1) == 15 && sky(glass, 1, 1, 1) == 15
+    let leaves = field(["###/###/###", shaft.clone(), shaft.clone(), "###/#L#/###"], 99)?
+    assert sky(leaves, 1, 3, 1) == 14 && sky(leaves, 1, 2, 1) == 13 && sky(leaves, 1, 1, 1) == 12
+    // The middle is two steps from the open air in the north and in the south.
+    let roof = field(["#####/#####/#####", "...../...../.....", "#####/#####/#####"], 99)?
+    assert sky(roof, 0, 1, 0) == 14 && sky(roof, 2, 1, 1) == 13
+    // A cut takes the roof away, and the sky gets in.
+    let open = field(["#####/#####/#####", "...../...../.....", "#####/#####/#####"], 1)?
+    assert sky(open, 2, 1, 1) == 15
+}
+
+priv fn near(a: f32, b: f32) -> bool { (a - b).abs() < 0.001 }
+
+/// The shade at the four corners of the top of the middle block, north-west, north-east, south-west, south-east.
+priv fn shades(above: str) -> [f32; 4] fails { render.assets.Error, render.litematic.Error, zip.Error, image.Error } {
+    let f = field(["###/###/###", above.clone(), ".../.../..."], 99)?
+    let top = render.bake.cuboid(math.Vec3.ZERO, math.Vec3.ONE, 1, 0)
+    let on = f.on(1, 0, 1, top)
+    let out: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    for i in 0u64..4 {
+        let k = top.corners[i].at
+        out[(if k.x > 0.5 { 1u64 } else { 0 }) + (if k.z > 0.5 { 2u64 } else { 0 })] = on[i].shade
+    }
+    out
+}
+
+test "the corners of a face are darker beside blocks, a fifth for each that touches them" {
+    let free = shades(".../.../...")?
+    for s in free { assert near(s, 1.0) }
+    let west = shades(".../#../...")?
+    assert near(west[0], 0.8) && near(west[2], 0.8) && near(west[1], 1.0) && near(west[3], 1.0)
+    let two = shades(".#./#../...")?
+    assert near(two[0], 0.6) && near(two[1], 0.8) && near(two[2], 0.8) && near(two[3], 1.0)
+    let three = shades("##./#../...")?
+    assert near(three[0], 0.4)
+    let across = shades("#../.../...")?
+    assert near(across[0], 0.8) && near(across[1], 1.0)
+}
+
+test "blocks that no list knows are named with what was taken for them" {
+    let b = render.sample.begin()
+    render.sample.put_region(mut b, "one", [0, 0, 0], [2, 1, 1], ["stone", "other:lamp"])
+    let o = render.draw.options(["g.jar", "a.litematic", "a.png", "--size", "64x64"])?
+    let (_, said) = render.draw.picture(o, jar()?, render.sample.close(mut b))?
+    assert said.contains("light: ") && said.contains("other:lamp")
+}

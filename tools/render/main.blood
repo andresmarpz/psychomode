@@ -21,6 +21,7 @@ const USAGE: str = """
                          there, but grey and with "(hidden)" behind it; glass and water hide nothing
         --labels FILE    more of them from a text file, one X,Y,Z=TEXT in each line; lines with # are left out
         --origin X,Y,Z   the place in the world of the lowest north-west corner of the build, if it has one
+        --flat           without light and shadows, only with the fixed shade of each direction
         --fov DEGREES    the angle from the top to the bottom of the picture: 40, or 70 with --from
         --size WxH       size of the picture: 1600x900 if left out, at most 4096x4096
 
@@ -28,7 +29,7 @@ const USAGE: str = """
         is 0,0,0. With --origin all of them, those that you give and those that you get, are the world's instead.
 
         It says where the eye is, which way east, south and up run in the picture, and which blocks it could not draw as
-        the game shows them. Those are boxes with a cross on each side, never left out. Light and shadows are not drawn.
+        the game shows them. Those are boxes with a cross on each side, never left out.
 
         render draw 26.4.1.jar house.litematic house.png
         render draw 26.4.1.jar house.litematic floor.png --view top --cut 3 --grid
@@ -39,6 +40,7 @@ const USAGE: str = """
     render info FILE.litematic          size, palette and number of blocks of each kind
     render asset GAME.jar MODEL [OUT]   a block model, such as block/furnace, and its textures; OUT.png gets a cube
     render sample OUT.litematic         writes a schematic with one of every shape, to try `draw` on
+    render states GAME.jar LIST.tsv     compares what it knows of light with a list that the game made (States.java)
     render bench OUT.png [SCALE]        draws 25,000 invented quads at 1600 x 900 and says how long it took
     render help                         this text
     """
@@ -133,6 +135,50 @@ priv fn draw(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys
     std.sys.Stdio.write_out(said)?
 }
 
+/// Compares what `glow.blood` says with a list that the game itself made, a state in each line and tabs between the columns:
+/// the state, the light that it gives off, what it stops, the parts of its six sides that stop light, how bright it leaves
+/// corners, whether light passes, whether it is solid, a floor for monsters, a full cube, a signal, dry, always bright,
+/// dangerous, without collision, and whether legs would touch it.
+priv fn states(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, Bad, render.assets.Error } {
+    let l = render.bake.Library.new(render.assets.open(std.sys.Fs.read(args[1])?)?)
+    let list = std.text.from_utf8(std.sys.Fs.read(args[2])?) catch { _ => fail Bad { why: "${args[2]} is no text" } }
+    let wrong: Map<str, u64> = Map.new()
+    let out = ""
+    let n: u64 = 0
+    for line in list.lines() {
+        let c = line.trim().split("\t")
+        if c.len() != 15 { fail Bad { why: "${args[2]}: 15 columns are needed, not ${c.len()}: $line" } }
+        n += 1
+        let b = render.bake.shape(mut l, c[0])?.body
+        let rail = c[0].starts_with("rail") || c[0].contains("_rail[")
+        let head = c[8] == "false" && c[9] == "false" && c[10] == "true" && c[12] == "false" && !rail && !c[0].starts_with("fire[") && c[0] != "soul_fire"
+        let sides: Vec<str> = []
+        for side in 0u64..6 { sides.push(render.glow.written(b, side)) }
+        let checks: [(str, str, str); 10] = [
+            ("gives", "${b.gives}", c[1].clone())
+            ("stops", "${b.stops}", c[2].clone())
+            ("sides", if b.closed { "" } else { std.text.join(sides, ",") }, if b.closed { "" } else { render.glow.rewritten(c[3]) })
+            ("dims", "${b.dims}", "${c[4] != "1.0"}")
+            ("closed", "${b.closed}", c[6].clone())
+            ("floor", "${b.floor}", c[7].clone())
+            ("cube", "${b.cube}", c[8].clone())
+            ("burns", "${b.burns}", c[11].clone())
+            ("head", "${b.head}", "$head")
+            ("legs", "${b.legs}", "${head && c[14] == "false"}")
+        ]
+        for k in checks {
+            if k.1 == k.2 { continue }
+            let name = "${k.0} ${c[0].split("[")[0]}"
+            let before = wrong.lookup(name) ?? 0
+            if before == 0 { out.push("${k.0}: ${c[0]} is ${k.1} here and ${k.2} in the game\n") }
+            wrong.insert(name, before + 1)
+        }
+    }
+    let sum: u64 = 0
+    for key in wrong.keys() { sum += wrong.lookup(key) ?? 0 }
+    std.sys.Stdio.write_out("${out}$n states, $sum differences\n")?
+}
+
 priv fn bench(path: str, scale: u64) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, Bad } {
     let (c, report) = render.bench.run(1600, 900, scale, 25_000, 21)
     let t = std.perf.now_ns()
@@ -155,9 +201,9 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { st
         std.sys.Fs.write(args[1], render.sample.file())?
         return 0
     }
-    if (n == 3 || n == 4) && args[0] == "asset" || n > 0 && args[0] == "draw" {
+    if (n == 3 || n == 4) && args[0] == "asset" || n == 3 && args[0] == "states" || n > 0 && args[0] == "draw" {
         try {
-            if args[0] == "draw" { draw(args)? } else { asset(args)? }
+            if args[0] == "draw" { draw(args)? } else if args[0] == "states" { states(args)? } else { asset(args)? }
         } catch {
             render.assets.Error.Zip => fail Bad { why: "the jar is no zip, or damaged" }
             render.assets.Error.Missing { path } => fail Bad { why: "the jar has no $path" }
