@@ -8,6 +8,8 @@
 // replaces the older, which fails with "Replaced".
 // Errors have a name to tell them apart: Unreachable, NoPath, NoItem, NoTool, NoTable, NoRecipe, NoMenu, NoScript,
 // NoFile, NoClass, NoWorld, Full, Gone, Stuck, Unsafe, Refused, Replaced, Stopped, Died, Timeout, TooMany, NotAllowed.
+// A call that does one thing fails with such an error when it can't: goTo, look, mine, place, interact, hold, craft. One
+// that does as much as it can says how much that was, and doesn't fail: build, take, put, drop, trade, and attack and eat.
 //
 // The comment at the top of a script describes it to the player:
 //   // @name Tree farmer
@@ -194,8 +196,8 @@ declare const player: {
     /** Fails with NoTool when nothing in the inventory would make it drop. */
     drop?: boolean
   }): Promise<string>
-  /** Places one block within reach. It comes out as asked, "oak_stairs[facing=east]", or fails and says why. */
-  place(at: At, block: string): Promise<{ placed: number }>
+  /** Places one block within reach. It comes out as asked, "oak_stairs[facing=east]", or fails with NoItem, Unreachable or Refused. */
+  place(at: At, block: string): Promise<true>
   /**
    * Places many blocks, several a second, each as soon as it is within reach: also while goTo walks past them. Blocks
    * next to each other in the list should be so in the world. "water" and "lava" are poured from buckets. Ends when all
@@ -304,10 +306,14 @@ declare const container: {
     /** For container.button: what a stonecutter makes, or the levels an enchantment costs and the one it shows. */
     choices?: string[] | { cost: number; enchantment: string | null; level: number }[]
   } | null
-  /** Moves items out of it, or what is in one of its slots; all when no count is given. Returns how many. */
+  /**
+   * Moves items out of it, or what is in one of its slots; all when no count is given. Returns how many it moved: fewer,
+   * or 0, when there are no more or no room is left.
+   */
   take(item: Names | number, count?: number): Promise<number>
   /**
-   * Moves items into it, or what is in a slot of the inventory; to a certain slot if asked. Slots: a furnace has 0 for
+   * Moves items into it, or what is in a slot of the inventory, as inventory.items() has it; to a certain slot of the menu
+   * if asked. Returns how many it moved, as `take` does. Slots: a furnace has 0 for
    * what is cooked, 1 for fuel and 2 for the result; an anvil 0 and 1, result 2; a smithing table 0 to 2, result 3; an
    * enchanting table 0 for the item, 1 for lapis; a stonecutter 0, result 1; a brewing stand 0 to 2 for bottles, 3 for
    * the ingredient, 4 for blaze powder.
@@ -315,7 +321,7 @@ declare const container: {
   put(item: Names | number, count?: number, options?: { slot?: number }): Promise<number>
   /** The name an anvil gives; take slot 2 then. */
   rename(name: string): void
-  /** Buys from a villager, by the index of the trade. Returns how often it could. */
+  /** Buys from a villager, by the index of the trade. Returns how often it could, 0 when it is sold out or too dear. */
   trade(index: number, times?: number): Promise<number>
   click(slot: number, options?: { button?: number; mode?: 'pickup' | 'quick_move' | 'swap' | 'throw' | 'pickup_all' }): void
   /** A button of the menu, such as an enchantment (0-2) or a stonecutter's recipe. */

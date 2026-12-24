@@ -49,7 +49,7 @@ await check('cuts stone', async () => {
 })
 await check('writes on a sign and reads it', async () => {
   const at = { x: 200, y: 101, z: 203 }
-  await player.place(at, 'oak_sign')
+  if (await player.place(at, 'oak_sign') !== true) return 'place does not give true'
   await tick(5)
   await player.write(at, ['Hello', '', 'World'])
   await tick(3)

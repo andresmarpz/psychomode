@@ -234,7 +234,7 @@ export class Game {
       if (id === 'furnace' || id === 'chest') game.box(p.x, p.y, p.z, id === 'chest' ? 'chest[type=single]' : id)
       else game.set(p.x, p.y, p.z, crop ? `${id}[age=0]` : id)
       game.touched.add(key(p))
-      return { placed: 1 }
+      return true
     })
     return {
       args,
@@ -302,7 +302,7 @@ export class Game {
         place,
         build: async (cells: (Pos & { block: string })[]) => {
           let placed = 0
-          for (const c of cells) try { placed += (await place(c, c.block)).placed } catch (e: any) { if (!['Unreachable', 'Refused', 'NoItem'].includes(e.name)) throw e }
+          for (const c of cells) try { await place(c, c.block); placed++ } catch (e: any) { if (!['Unreachable', 'Refused', 'NoItem'].includes(e.name)) throw e }
           return { placed, left: cells.length - placed, total: cells.length, missing: [], refused: [] }
         },
         look: () => game.takes(3, () => true),

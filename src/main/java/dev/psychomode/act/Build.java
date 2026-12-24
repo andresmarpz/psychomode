@@ -162,6 +162,7 @@ public final class Build extends Action {
 			if (!missing.isEmpty()) throw new ScriptError("NoItem", "no " + missing.iterator().next() + " in the inventory");
 			throw new ScriptError("Unreachable", name(left.getFirst()) + " can't be placed from here: " + why(p, left.getFirst()));
 		}
+		if (one) return true;
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("placed", placed);
 		out.put("left", left.size() + refused.size());
