@@ -17,7 +17,7 @@ step 5.
 ## 2. Let it cut wood
 
 1. Stand near some trees. Gather leaves logs that look like a part of a building, and asks before it takes those.
-2. Press `J`. The panel lists the scripts.
+2. Press `J`. The panel lists the scripts. Hold the mouse over a Run button to read what its script does.
 3. Press Run beside **Gather**, then close the panel with `J` or Escape: a script waits while a screen is open.
 
 It walks to the trees and collects 32 logs. The corner of the screen shows what it does and how far it is.
@@ -25,13 +25,13 @@ It walks to the trees and collects 32 logs. The corner of the screen shows what 
 ## 3. Take the controls
 
 Press any movement key. The script pauses at once and the character is yours. `H` gives the controls back, and it goes
-on where it was. To end it, press Stop in the panel or type `/psycho stop`.
+on where it was. To end it, press `J` and then Stop, or type `/psycho stop`.
 
 ## 4. Change what it does
 
 The `…` button beside a script opens its options and its log. For Gather, set the block to `sand` or
 `birch_log`, or another number. It is best at what lies open; stone under the earth it may look for in vain. If a script
-fails, the reason is in the log, in red.
+fails, the reason is there in red, above the options.
 
 Good ones to try next:
 

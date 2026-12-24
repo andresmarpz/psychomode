@@ -3,7 +3,9 @@ package dev.psychomode.ui;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.MultiLineTextWidget;
 import net.minecraft.client.gui.components.StringWidget;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.layouts.FrameLayout;
+import net.minecraft.client.gui.layouts.GridLayout;
 import net.minecraft.client.gui.layouts.LinearLayout;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -29,15 +31,18 @@ public final class AskScreen extends Screen {
 	@Override
 	protected void init() {
 		layout.defaultCellSetting().alignHorizontallyCenter();
-		layout.addChild(new StringWidget(title, font));
-		layout.addChild(new MultiLineTextWidget(question, font).setMaxWidth(Math.min(320, width - 50)).setMaxRows(15).setCentered(true));
-		boolean few = choices.size() <= 2;
-		LinearLayout buttons = layout.addChild((few ? LinearLayout.horizontal() : LinearLayout.vertical()).spacing(4));
+		layout.addChild(new StringWidget(Component.literal(Overlay.cut(font, title.getString(), width - 20)), font));
+		// Every answer has to be on the screen, and as much of the question as there is room for beside them.
+		int room = height - 45, columns = choices.size() == 2 || choices.size() * 24 > room / 2 ? 2 : 1;
+		int wide = Math.min(320, width - 50), most = Math.clamp((room - (choices.size() + columns - 1) / columns * 24) / 9, 1, 15);
+		MultiLineTextWidget text = layout.addChild(new MultiLineTextWidget(question, font).setMaxWidth(wide).setMaxRows(most).setCentered(true));
+		if (font.split(question, wide).size() > most) text.setTooltip(Tooltip.create(question));
+		GridLayout.RowHelper buttons = layout.addChild(new GridLayout().spacing(4)).createRowHelper(columns);
 		for (String c : choices) {
 			buttons.addChild(Button.builder(Component.literal(c), b -> {
 				minecraft.gui.setScreen(null);
 				answer.accept(c);
-			}).width(few ? 120 : 200).build());
+			}).width(choices.size() == 2 ? 120 : columns == 2 ? 150 : 200).build());
 		}
 		layout.visitWidgets(this::addRenderableWidget);
 		repositionElements();

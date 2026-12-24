@@ -31,8 +31,6 @@ import java.util.function.Consumer;
 
 /** One script: its options and what it has logged. */
 final class ScriptScreen extends Screen {
-	/** Room for what an option means; the rest is in the tooltip of its widget. */
-	private static final int LABEL = 220;
 	private static final int[] LEVELS = {0xFFDDDDDD, Overlay.YELLOW, Overlay.RED};
 
 	private final Screen parent;
@@ -51,7 +49,7 @@ final class ScriptScreen extends Screen {
 
 	@Override
 	protected void init() {
-		layout.addTitleHeader(title, font);
+		layout.addTitleHeader(Component.literal(Overlay.cut(font, file.name(), width - 20)), font);
 		rows = layout.addToContents(new Rows());
 		LinearLayout footer = layout.addToFooter(LinearLayout.horizontal().spacing(6));
 		run = footer.addChild(Button.builder(ScriptsScreen.toggleText(last()), b -> ScriptsScreen.toggle(file)).width(100).build());
@@ -76,6 +74,12 @@ final class ScriptScreen extends Screen {
 		List<Row> out = new ArrayList<>();
 		if (!file.description().isEmpty()) text(out, file.description(), Overlay.GREY);
 		if (file.internals()) text(out, Component.translatable("psychomode.internals.help").getString(), Overlay.ORANGE);
+		logged = last();
+		// Above the options, or whoever comes to see why it failed has to look for it below them.
+		if (logged != null) {
+			if (logged.state() == Run.State.FAILED) text(out, ScriptsScreen.state(logged), Overlay.RED);
+			else out.add(new Row(logged));
+		}
 		Map<String, Object> saved = Config.get().params.get(file.id());
 		Map<String, Object> values = file.args(saved, null);
 		for (ScriptFile.Param p : file.params()) {
@@ -91,10 +95,8 @@ final class ScriptScreen extends Screen {
 				else Config.get().autostart.remove(file.id());
 				Config.get().save();
 			})));
-		logged = last();
 		lines = 0;
 		if (logged != null) {
-			out.add(new Row(logged));
 			for (Run.Line l : logged.log(0)) {
 				text(out, l.text(), LEVELS[l.level()]);
 				lines = l.number();
@@ -168,7 +170,7 @@ final class ScriptScreen extends Screen {
 
 	/** An option with its widget, or a line of text. */
 	private final class Row extends ContainerObjectSelectionList.Entry<Row> {
-		private final FormattedCharSequence text;
+		private final List<FormattedCharSequence> text;
 		private final int color;
 		private final AbstractWidget widget;
 		private Run run;
@@ -180,22 +182,23 @@ final class ScriptScreen extends Screen {
 		}
 
 		Row(FormattedCharSequence text, int color) {
-			this.text = text;
+			this.text = List.of(text);
 			this.color = color;
 			this.widget = null;
 		}
 
 		Row(String label, AbstractWidget widget) {
-			this.text = Language.getInstance().getVisualOrder(FormattedText.of(Overlay.cut(font, label, LABEL)));
-			if (font.width(label) > LABEL) widget.setTooltip(Tooltip.create(Component.literal(label)));
+			int room = rows.getRowWidth() - widget.getWidth() - 16;
+			this.text = Overlay.wrap(font, label, room, 2).stream().map(l -> Language.getInstance().getVisualOrder(FormattedText.of(l))).toList();
+			if (font.split(FormattedText.of(label), room).size() > 2) widget.setTooltip(Tooltip.create(Component.literal(label)));
 			this.color = Overlay.WHITE;
 			this.widget = widget;
 		}
 
 		@Override
 		public void extractContent(GuiGraphicsExtractor g, boolean hovered) {
-			if (run != null) g.text(font, font.plainSubstrByWidth(ScriptsScreen.state(run), getContentWidth() - 4), getContentX() + 2, getContentYMiddle() - 4, Overlay.color(run));
-			g.text(font, text, getContentX() + 2, getContentYMiddle() - 4, color);
+			if (run != null) g.text(font, Overlay.cut(font, ScriptsScreen.state(run), getContentWidth() - 4), getContentX() + 2, getContentYMiddle() - 4, Overlay.color(run));
+			for (int i = 0; i < text.size(); i++) g.text(font, text.get(i), getContentX() + 2, getContentYMiddle() + 1 - 5 * text.size() + 10 * i, color);
 			if (widget == null) return;
 			widget.setPosition(getContentRight() - widget.getWidth(), getContentYMiddle() - widget.getHeight() / 2);
 			widget.extractRenderState(g);
