@@ -1,6 +1,6 @@
 // Sorting chests on a small base, stopped on the way: like next to special ones, loose stacks, a full chest. Nothing is lost.
 // @background
-import { check, done } from './test/check.ts'
+import { check, done, settled } from './test/check.ts'
 import { cmd, home, job, sorted } from './test/home.ts'
 import { carried, findChests, plus, stock, survey } from './base.ts'
 
@@ -16,7 +16,9 @@ for (let i = 0; i < odd.length; i++) await put(B, i, odd[i])
 for (let i = 0; i < 30; i += 3) await put(C, i, 'dirt 5')
 await put(D, 4, 'iron_ore 20'); await put(D, 9, 'bread 40')
 player.command('gamemode survival')
-await tick(5)
+// What the server still has to tell of would be missing in the count before.
+await settled()
+if (!(await until(() => ['iron_sword', 'cooked_beef', 'torch', 'iron_axe'].every((id) => inventory.count(id)), 400))) throw new Error('its things did not come')
 await survey(0)
 await check('sorts chests by rules and loses nothing', async () => {
   const all = sorted(plus(stock(), carried())), j = await job('organise', { rules: '2 stacks food: 410 101 400; enchanted_book mending: 410 101 400; ores: vault; blocks: near crafting_table; tools, weapons: 400 101 404; rest: store' }, [100, 160])

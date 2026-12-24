@@ -77,12 +77,14 @@ await check('backs off and eats when hurt', async () => {
 })
 
 const villager = (offers: string) => command(`summon villager 203.5 101 200.5 {attributes:[{id:"movement_speed",base:0}],Brain:{memories:{"minecraft:job_site":{value:{pos:[I;202,101,200],dimension:"minecraft:overworld"}}}},VillagerData:{profession:"librarian",level:1,type:"plains"}${offers}}`)
+/** Until the game here knows of him: a server that stands still tells late. */
+const seen = async (profession = '*') => { if (!(await until(() => world.entities({ type: 'villager', range: 10 }).some((v) => profession === '*' || v.profession === profession), 600))) throw new Error('no villager came') }
 const cell = () => command('fill 202 101 199 204 103 201 glass hollow', 'fill 203 101 200 203 102 200 air', 'setblock 202 101 200 lectern', 'setblock 202 102 200 air')
 await arena({ emerald: 64, book: 4, iron_axe: 1 })
 cell()
 await tick(5)
 villager(',Offers:{Recipes:[{buy:{id:"emerald",count:9},buyB:{id:"book",count:1},sell:{id:"enchanted_book",count:1,components:{"stored_enchantments":{"mending":1}}},maxUses:12,xp:1}]}')
-await tick(10)
+await seen('librarian')
 await check('keeps a librarian who has the book', async () => {
   const t = await scripts.call('librarian', { rolls: 5 })
   // What was left of the payment comes back when the menu closes.
@@ -94,7 +96,7 @@ command('tick rate 60')
 cell()
 await tick(5)
 command('summon villager 203.5 101 200.5 {attributes:[{id:"movement_speed",base:0}]}')
-await tick(10)
+await seen()
 await check('rolls another when he has not', async () => {
   const t = await scripts.call('librarian', { rolls: 4, price: 1 })
   await tick(10)
@@ -105,7 +107,7 @@ await arena({ emerald: 64, book: 4, iron_axe: 1 })
 cell()
 await tick(5)
 command('summon villager 203.5 101 200.5 {attributes:[{id:"movement_speed",base:0}]}', 'gamerule block_drops false')
-await tick(10)
+await seen()
 await check('waits for a lectern that drops late', async () => {
   const lectern = at(202, 101, 200)
   const rolled = scripts.call('librarian', { rolls: 2, price: 1 })
