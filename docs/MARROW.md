@@ -76,8 +76,7 @@ Each needs the one before it. What is not proven here is not begun by many at on
   the config `psychomode.trace` set to `1` each tick of a walk is logged. It differs from Java's `Walk` on purpose: it
   does not go back to a step it passed in the air or while bobbing in water, does not let go of the keys over the middle
   of a step, holds no key while a screen is open or the hands are at the inventory, and plans again when it has the
-  character back. In Java a sprint-jump over a one-wide gap turns the view right round (seen in the game). In single
-  player it needs `marrow/patches/0002`: without it the position comes late and the walk overshoots.
+  character back. In Java a sprint-jump over a one-wide gap turns the view right round (seen in the game).
 - `marrow/packages/pm_sim` is a player's body for tests, held to 15 courses recorded in the game. Whole walks are tested
   in it, so a fault in walking is first made to show there.
 - `marrow/courses` holds the fixed keys of those courses in the game with Marrow: `marrow up courses`, then

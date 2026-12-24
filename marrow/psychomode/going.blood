@@ -35,7 +35,7 @@ pub struct Trip {
     pub exact: bool = false
     pub sprint: bool = true
     pub seconds: f64 = 600.0
-    /// The block the entity was in when the way to it was last planned, and when that was.
+    /// The block the entity was in when the way to it was last planned, and the age of the job then.
     aimed: pm_nav.Pos = pm_nav.Pos { x: 0i32, y: 0i32, z: 0i32 }
     planned_at: u64 = 0u64
     moves: i32 = 0i32
@@ -235,7 +235,7 @@ fn drive_walker(mut c: Calls, felt: pm_walk.Sense) -> u32 needs { marrow.WorldRe
 }
 
 /// Searches for the way that the walk waits for, for as long as a tick may.
-fn think(mut c: Calls, i: u64, s: pm_walk.Sense) needs { marrow.Core, marrow.WorldRead } {
+fn think(mut c: Calls, i: u64, age: u64, s: pm_walk.Sense) needs { marrow.Core, marrow.WorldRead } {
     let .Some(ask) = c.legs.walker.wants() else {
         c.legs.search = .None
         return
@@ -255,7 +255,7 @@ fn think(mut c: Calls, i: u64, s: pm_walk.Sense) needs { marrow.Core, marrow.Wor
         planner.deepest(ask.deepest)
         planner.begin(ask.from.x, ask.from.y, ask.from.z, mut goal)
         c.legs.search = .Some(Search { planner, goal, ask })
-        c.legs.trips[i].planned_at = c.tick
+        c.legs.trips[i].planned_at = age
     }
     let done: Option<Option<pm_nav.Path>> = .None
     // Out of its place while it is worked on, and back when it is not done.
@@ -338,7 +338,8 @@ pub fn walk_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
     if j.age.to_f64() >= c.legs.trips[i].seconds * 20.0 {
         return walk_error("Timeout", "still not there after ${c.legs.trips[i].seconds.round().to_i64()} seconds")
     }
-    // Something was skipped: another walked, or the player had the controls.
+    // Something was skipped: another walked, or the player had the controls. Only the host's clock shows that, as the
+    // age of the job stood still.
     let interrupted: bool = c.tick > c.legs.ran_at + 1u64
     c.legs.ran_at = c.tick
     // No key is held into a screen, nor while the hands are at the inventory.
@@ -353,7 +354,7 @@ pub fn walk_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
             let dz = block.z - c.legs.trips[i].aimed.z
             if c.legs.active != j.call {
                 c.legs.trips[i].aimed = block
-            } else if dx * dx + dy * dy + dz * dz > 2i32 && c.tick > c.legs.trips[i].planned_at + 8u64 && settled && c.legs.walker.wants() is .None {
+            } else if dx * dx + dy * dy + dz * dz > 2i32 && j.age > c.legs.trips[i].planned_at + 8u64 && settled && c.legs.walker.wants() is .None {
                 c.legs.trips[i].aimed = block
                 c.legs.walker.replan(mut c.legs.near, s)
             }
@@ -373,7 +374,7 @@ pub fn walk_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
     if c.legs.active != j.call || interrupted || s.dim != c.legs.dim { set_off(mut c, i, s.dim) }
     let keys: u32 = drive_walker(mut c, s)
     press_keys(mut c, keys)
-    if c.legs.walker.walking { think(mut c, i, s) }
+    if c.legs.walker.walking { think(mut c, i, j.age, s) }
     if c.legs.trace {
         let ground: i32 = if s.on_ground { 1i32 } else { 0i32 }
         marrow.Core.log(.Info, "trace ${c.legs.ticks - 1i32} ${s.x} ${s.y} ${s.z} ${ground} ${s.yaw} ${s.pitch} ${keys}")
