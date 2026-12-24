@@ -39,6 +39,8 @@ struct Command {
 
 pub struct State {
     priv loaded: bool
+    /// The files that scripts may import, by their paths in the scripts folder.
+    priv sources: Map<str, str>
     priv functions: Vec<HostFunction>
     priv scripts: Vec<Script>
     priv commands: Vec<Command>
@@ -54,7 +56,7 @@ pub struct State {
 /// The engine of one mod, before `load`.
 pub fn State.new() -> State {
     State {
-        loaded: false, functions: Vec.new<HostFunction>(), scripts: Vec.new<Script>(), commands: Vec.new<Command>(),
+        loaded: false, sources: Map.new<str, str>(), functions: Vec.new<HostFunction>(), scripts: Vec.new<Script>(), commands: Vec.new<Command>(),
         cancelled: Vec.new<u64>(), next_script: 0u64, next_call: 0u64, longest_slice_ns: 0u64, limits: Limits {},
     }
 }
@@ -78,11 +80,34 @@ priv fn place_of(e: State, script: u64) -> Option<u64> {
 }
 
 /// Starts a script and returns its id. A script that does not load says why as its exit, in the next `pump`.
+/// Hands over a file that scripts may import, or a newer text of it. `path` is its place in the scripts folder, with
+/// `/`; the engine can't read files itself. Scripts that have been started keep what they were started with.
+pub fn set_source(mut e: State, path: str, code: str) {
+    let _ = e.sources.remove(path.clone())
+    e.sources.insert(path.clone(), code.clone())
+}
+
+/// Takes a file back that was deleted.
+pub fn remove_source(mut e: State, path: str) {
+    let _ = e.sources.remove(path.clone())
+}
+
+/// Why the script would not load, as `file:line: message`, or nothing when it would.
+pub fn load_fault(e: State, path: str, code: str) -> Option<str> {
+    let h: Heap = Heap.new()
+    try {
+        let _ = compile(path, code, e.sources, mut h)?
+        .None
+    } catch {
+        LoadFault { message, line } => .Some("$path:$line: $message"),
+    }
+}
+
 priv fn run_start(mut e: State, name: str, code: str, args: pm_host.Value) -> u64 {
     e.next_script += 1
     if !e.loaded { return 0u64 }
-    let _ = name
-    let s: Script = new_script(e.next_script, code, args, e.functions)
+
+    let s: Script = new_script(e.next_script, name, code, e.sources, args, e.functions)
     e.scripts.push(move s)
     e.next_script
 }

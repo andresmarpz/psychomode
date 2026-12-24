@@ -140,6 +140,20 @@ priv fn each(files: [str], golden: bool) needs { pm_host.Engine, std.sys.Fs, std
     }
 }
 
+/// Our engine can't read files, so it is handed what the scripts may import: `lib/*.ts` beside the golden programs,
+/// and the files that lie in the folder itself.
+priv fn hand_over(mut state: pm_script.State, dir: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    for under in ["", "lib/"] {
+        let folder: str = "$dir/$under"
+        if !std.sys.Fs.exists(folder)? { continue }
+        for entry in std.sys.Fs.list(folder)? {
+            if !entry.name.ends_with(".ts") { continue }
+            let path: str = "$under${entry.name}"
+            pm_script.set_source(mut state, path, std.sys.Fs.read_text("$folder${entry.name}")?)
+        }
+    }
+}
+
 /// A layer can't borrow a local of `main`, so the state comes in as a parameter.
 priv fn ours(state: std.sync.Mutex<pm_script.State>, dir: str, files: [str], golden: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     provide { pm_script.Engine.Blood(state) } {
@@ -171,7 +185,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
                 each(files, golden)?
             }
         } else {
-            let state: std.sync.Mutex<pm_script.State> = std.sync.Mutex.new(pm_script.State.new())
+            let engine: pm_script.State = pm_script.State.new()
+            hand_over(mut engine, args[2u64])?
+            let state: std.sync.Mutex<pm_script.State> = std.sync.Mutex.new(move engine)
             let status: u8 = ours(state, args[2u64], files, golden)
             let after: pm_script.State = std.sync.Mutex.into_inner(move state)
             let line: str = "longest slice of a collection ${after.longest_slice_ns / 1000u64} us\n"

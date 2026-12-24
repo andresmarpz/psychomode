@@ -60,7 +60,14 @@ with fields, `static` members and methods; `this`, `new`, `instanceof`; object l
 types, which are read over. Of the library: `console`, `tick`, `ticks`, `args`, `NaN`, `Infinity`, the errors, the
 host functions, `length`, `push` and a generator's `next`. A regular expression can be written but has no methods yet.
 
-The rest fails at load with a message that names it and its line: `import`, `export`, `extends` and `super`, getters
+`import` and `export` of names, also `import type`: the engine can't read files, so the mod hands over every `.ts` file
+of the scripts folder with `pm_script.set_source(mut state, path, code)` (again when one changes, `remove_source` when
+one goes), with `/` in the path. A file runs once, before those that import it. `load_fault(state, path, code)` says why
+a script would not load. A test loads every bundled script, live test and benchmark this way; loading is all it shows,
+as most of the library they use is not there yet.
+
+The rest fails at load with a message that names it and its line: default imports and exports, `import * as`,
+`export .. from`, `import()`, files that import each other, `extends` and `super`, getters
 and setters, `yield*`, `async function*`, spread after `new`, a class as an expression, `var`, `enum`, `namespace`,
 labels, holes in arrays.
 
@@ -101,5 +108,4 @@ Not sliced: what one instruction does, the worst found being a `push` that moves
 ## Not done
 
 - `wants` and `event` answer as if nobody listened; `on`, `next`, `until` and the rest of the prelude are not there.
-- A pure engine can't read the scripts folder that `load` names. Imports will need the mod to hand the sources over.
 - Little is compared with the Rust engine's answers yet; not the errors it throws.

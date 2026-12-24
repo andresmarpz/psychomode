@@ -78,6 +78,11 @@ pub enum Kind {
     New
     /// `a`: what is given, or 0.
     Yield
+    /// One file: `a` its statements as a block, `list` what it exports, as declarators (`text`: the name outside,
+    /// `op`: inside); `text`: its path.
+    Module
+    /// `text`: the specifier, `list`: declarators (`text`: the name here, `op`: the name there), `a`: the module.
+    Import
 }
 
 pub struct Node {
@@ -98,6 +103,8 @@ pub struct Node {
 pub struct Tree {
     pub nodes: Vec<Node>
     pub root: u32
+    /// The names of `interface`s and `type`s: importing one is no fault.
+    pub types: Vec<str>
 }
 
 struct Parser {
@@ -107,6 +114,15 @@ struct Parser {
     depth: u64
     /// For the names of the statements that a class is written out to.
     hidden: u64
+    /// Of the file that is read: what it exports, and its imports.
+    exports: Vec<u32>
+    imports: Vec<u32>
+    types: Vec<str>
+    /// The files read, and those whose imports are being followed.
+    done: Vec<(str, u32)>
+    open: Vec<str>
+    /// The statements of the whole program, a module after those it imports.
+    modules: Vec<u32>
 }
 
 priv fn node(mut p: Parser, kind: Kind, line: u32) -> u32 {
@@ -326,7 +342,11 @@ priv fn read_statement_inner(mut p: Parser) -> u32 fails { LoadFault } {
         p.nodes[n.to_u64()].a = value
         return n
     }
-    for word in ["import", "export", "var", "enum", "namespace", "declare"] {
+    if is_word(p, 0u64, "import") && !is_punct(p, 1u64, "(") && !is_punct(p, 1u64, ".") {
+        return read_import(mut p, line)?
+    }
+    if is_word(p, 0u64, "export") { return read_export(mut p, line)? }
+    for word in ["import", "var", "enum", "namespace", "declare"] {
         if is_word(p, 0u64, word) { fail unsupported(p, "`$word`") }
     }
     read_expression_statement(mut p)?
@@ -477,7 +497,8 @@ priv fn read_class(mut p: Parser) -> u32 fails { LoadFault } {
 priv fn skip_type_declaration(mut p: Parser) fails { LoadFault } {
     let is_interface: bool = is_word(p, 0u64, "interface")
     read_advance(mut p)
-    let _ = take_name(mut p)?
+    let name: str = take_name(mut p)?
+    p.types.push(move name)
     if is_punct(p, 0u64, "<") { skip_brackets(mut p)? }
     if is_interface {
         while !is_punct(p, 0u64, "{") && p.tokens[p.at].kind != Tk.End { read_advance(mut p) }
@@ -547,7 +568,12 @@ priv fn pattern(mut p: Parser) -> u32 fails { LoadFault } {
     if eat(mut p, "[") {
         out = node(mut p, .ArrayLiteral, line)
         while !eat(mut p, "]") {
-            if is_punct(p, 0u64, ",") { fail unsupported(p, "a hole in a pattern") }
+            // A place that is passed over.
+            if eat(mut p, ",") {
+                let hole: u32 = node(mut p, .Empty, line)
+                p.nodes[out.to_u64()].list.push(hole)
+                continue
+            }
             let item: u32 = 0u32
             if is_punct(p, 0u64, "...") {
                 item = node(mut p, .Spread, line)
@@ -1346,18 +1372,202 @@ priv fn object_literal(mut p: Parser, line: u32) -> u32 fails { LoadFault } {
     n
 }
 
-/// The body of a script is that of an async function without parameters.
-pub fn parse(source: str) -> Tree fails { LoadFault } {
-    let p: Parser = Parser { tokens: lex(source)?, at: 0u64, nodes: Vec.new<Node>(), depth: 0u64, hidden: 0u64 }
-    // Node 0 means none.
-    let _ = node(mut p, .Empty, 1u32)
-    let root: u32 = node(mut p, .Function, 1u32)
-    p.nodes[root.to_u64()].op = "async arrow"
+/// The names between braces, each with the one it has on the other side of `as`. Types are left out.
+priv fn name_list(mut p: Parser, mut into: Vec<u32>) fails { LoadFault } {
+    expect(mut p, "{")?
+    while !eat(mut p, "}") {
+        let line: u32 = line_of(p)
+        let only_type: bool = is_word(p, 0u64, "type") && p.tokens[p.at + 1].kind == Tk.Name && !is_word(p, 1u64, "as")
+        if only_type { read_advance(mut p) }
+        let first: str = take_name(mut p)?
+        let second: str = if eat_word(mut p, "as") { take_name(mut p)? } else { first.clone() }
+        if !only_type {
+            let d: u32 = node(mut p, .Declarator, line)
+            p.nodes[d.to_u64()].op = move first
+            p.nodes[d.to_u64()].text = move second
+            into.push(d)
+        }
+        if !eat(mut p, ",") {
+            expect(mut p, "}")?
+            break
+        }
+    }
+}
+
+priv fn specifier(mut p: Parser) -> str fails { LoadFault } {
+    if p.tokens[p.at].kind != Tk.Text { fail fault(p, "expected the file to import from") }
+    let s: str = p.tokens[p.at].text.clone()
+    read_advance(mut p)
+    s
+}
+
+priv fn read_import(mut p: Parser, line: u32) -> u32 fails { LoadFault } {
+    if p.depth > 1u64 { fail fault(p, "`import` only stands at the top of a file") }
+    read_advance(mut p)
+    // `import type` brings nothing that runs.
+    if is_word(p, 0u64, "type") && !is_word(p, 1u64, "from") {
+        while p.tokens[p.at].kind != Tk.Text && p.tokens[p.at].kind != Tk.End { read_advance(mut p) }
+        let _ = specifier(mut p)?
+        end_statement(mut p)?
+        return node(mut p, .Empty, line)
+    }
+    let n: u32 = node(mut p, .Import, line)
+    if p.tokens[p.at].kind != Tk.Text {
+        if !is_punct(p, 0u64, "{") { fail unsupported(p, "a default import and `import * as`") }
+        let names: Vec<u32> = Vec.new<u32>()
+        name_list(mut p, mut names)?
+        // `text` is the name here, `op` the name in the other file.
+        p.nodes[n.to_u64()].list = move names
+        if !eat_word(mut p, "from") { fail fault(p, "expected `from`") }
+    }
+    let from: str = specifier(mut p)?
+    end_statement(mut p)?
+    p.nodes[n.to_u64()].text = move from
+    p.imports.push(n)
+    n
+}
+
+priv fn read_export(mut p: Parser, line: u32) -> u32 fails { LoadFault } {
+    if p.depth > 1u64 { fail fault(p, "`export` only stands at the top of a file") }
+    read_advance(mut p)
+    if is_word(p, 0u64, "default") { fail unsupported(p, "`export default`") }
+    if is_word(p, 0u64, "type") && is_punct(p, 1u64, "{") {
+        while p.tokens[p.at].kind != Tk.End && !is_punct(p, 0u64, "}") { read_advance(mut p) }
+        read_advance(mut p)
+        if eat_word(mut p, "from") { let _ = specifier(mut p)? }
+        end_statement(mut p)?
+        return node(mut p, .Empty, line)
+    }
+    if is_punct(p, 0u64, "{") {
+        let names: Vec<u32> = Vec.new<u32>()
+        name_list(mut p, mut names)?
+        if is_word(p, 0u64, "from") { fail unsupported(p, "`export .. from`") }
+        end_statement(mut p)?
+        for d in names {
+            // Here `op` is the name inside and `text` the name outside.
+            p.exports.push(d)
+        }
+        return node(mut p, .Empty, line)
+    }
+    let n: u32 = read_statement(mut p)?
+    let kind: Kind = p.nodes[n.to_u64()].kind
+    if kind == Kind.FunctionStatement {
+        export_name(mut p, n, line)
+    } else if kind == Kind.Declare {
+        let count: u64 = p.nodes[n.to_u64()].list.len()
+        for i in 0u64..count {
+            let d: u32 = p.nodes[n.to_u64()].list[i]
+            if p.nodes[d.to_u64()].b != 0u32 { fail unsupported(p, "exporting a pattern") }
+            if !p.nodes[d.to_u64()].text.starts_with("%") { export_name(mut p, d, line) }
+        }
+    } else if kind != Kind.Empty {
+        fail fault(p, "this can't be exported")
+    }
+    n
+}
+
+priv fn export_name(mut p: Parser, declared_by: u32, line: u32) {
+    let name: str = p.nodes[declared_by.to_u64()].text.clone()
+    let d: u32 = node(mut p, .Declarator, line)
+    p.nodes[d.to_u64()].op = name.clone()
+    p.nodes[d.to_u64()].text = move name
+    p.exports.push(d)
+}
+
+/// Where `spec` leads from the file at `from`, or none when it leads out of the scripts folder.
+priv fn join_path(from: str, spec: str) -> Option<str> {
+    let parts: Vec<str> = Vec.new<str>()
+    if spec.starts_with("./") || spec.starts_with("../") {
+        for part in from.split("/") { parts.push(part.clone()) }
+        let _ = (try parts.pop()).ok()
+    }
+    for part in spec.split("/") {
+        if part == "." || part.len() == 0 { continue }
+        if part == ".." {
+            if parts.len() == 0 { return .None }
+            let _ = (try parts.pop()).ok()
+        } else {
+            parts.push(part.clone())
+        }
+    }
+    .Some(std.text.join(parts, "/"))
+}
+
+/// How many files may import each other in a row.
+const MAX_IMPORT_DEPTH: u64 = 64
+
+/// Reads one file and, before it, those it imports. Gives its module node.
+priv fn read_module(mut p: Parser, path: str, source: str, sources: Map<str, str>) -> u32 fails { LoadFault } {
+    p.tokens = lex(source)?
+    p.at = 0u64
+    p.depth = 0u64
+    p.exports = Vec.new<u32>()
+    p.imports = Vec.new<u32>()
     let body: u32 = node(mut p, .Block, 1u32)
     while p.tokens[p.at].kind != Tk.End {
         let s: u32 = read_statement(mut p)?
         p.nodes[body.to_u64()].list.push(s)
     }
+    let module: u32 = node(mut p, .Module, 1u32)
+    p.nodes[module.to_u64()].a = body
+    p.nodes[module.to_u64()].text = path.clone()
+    p.nodes[module.to_u64()].list = std.mem.take(mut p.exports)
+    let imports: Vec<u32> = std.mem.take(mut p.imports)
+    p.open.push(path.clone())
+    for n in imports {
+        let spec: str = p.nodes[n.to_u64()].text.clone()
+        let line: u32 = p.nodes[n.to_u64()].line
+        let .Some(joined) = join_path(path, spec) else {
+            fail LoadFault { message: "Module not found: \"$spec\"", line }
+        }
+        let found: str = ""
+        for ending in ["", ".ts", ".js", "/index.ts"] {
+            let candidate: str = "$joined$ending"
+            if sources.contains_str(candidate) {
+                found = move candidate
+                break
+            }
+        }
+        if found.len() == 0 { fail LoadFault { message: "Module not found: \"$spec\"", line } }
+        let target: u32 = 0u32
+        for i in 0u64..p.done.len() {
+            let (name, at) = p.done[i]
+            if name == found { target = at }
+        }
+        if target == 0u32 {
+            for i in 0u64..p.open.len() {
+                if p.open[i] == found { fail LoadFault { message: "not supported: files that import each other", line } }
+            }
+            if p.open.len() >= MAX_IMPORT_DEPTH { fail LoadFault { message: "imports are nested too deeply", line } }
+            let code: str = sources.lookup(found.clone()) ?? ""
+            target = try {
+                read_module(mut p, found, code, sources)?
+            } catch {
+                LoadFault { message, line: at } => fail LoadFault { message: "$found: $message", line: at },
+            }
+        }
+        p.nodes[n.to_u64()].a = target
+    }
+    let _ = (try p.open.pop()).ok()
+    p.done.push((path.clone(), module))
+    p.modules.push(module)
+    module
+}
+
+/// The body of a script is that of an async function without parameters; the files it imports run first in it.
+pub fn parse(name: str, source: str, sources: Map<str, str>) -> Tree fails { LoadFault } {
+    let p: Parser = Parser {
+        tokens: Vec.new<Token>(), at: 0u64, nodes: Vec.new<Node>(), depth: 0u64, hidden: 0u64,
+        exports: Vec.new<u32>(), imports: Vec.new<u32>(), types: Vec.new<str>(), done: Vec.new<(str, u32)>(),
+        open: Vec.new<str>(), modules: Vec.new<u32>(),
+    }
+    // Node 0 means none.
+    let _ = node(mut p, .Empty, 1u32)
+    let root: u32 = node(mut p, .Function, 1u32)
+    p.nodes[root.to_u64()].op = "async arrow"
+    let body: u32 = node(mut p, .Block, 1u32)
+    let _ = read_module(mut p, name, source, sources)?
+    p.nodes[body.to_u64()].list = std.mem.take(mut p.modules)
     p.nodes[root.to_u64()].a = body
-    Tree { nodes: std.mem.take(mut p.nodes), root }
+    Tree { nodes: std.mem.take(mut p.nodes), root, types: std.mem.take(mut p.types) }
 }

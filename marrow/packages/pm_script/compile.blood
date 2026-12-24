@@ -787,6 +787,7 @@ priv fn bind(mut c: Compiler, t: Tree, mut h: Heap, node: u32, s: u32, declares:
             let _ = emit(mut c, Op.ToArray { d: array, s })
             for i in 0u64..t.nodes[at].list.len() {
                 let item: u32 = t.nodes[at].list[i]
+                if t.nodes[item.to_u64()].kind == Kind.Empty { continue }
                 let inner: u32 = mark(c)
                 let value: u32 = take_register(mut c)?
                 if t.nodes[item.to_u64()].kind == Kind.Spread {
@@ -1147,7 +1148,17 @@ priv fn statement(mut c: Compiler, t: Tree, mut h: Heap, node: u32) fails { Load
     let back: u32 = mark(c)
     match t.nodes[at].kind {
         .Block => block(mut c, t, mut h, node)?,
-        .Empty | .FunctionStatement => {}
+        .Empty | .FunctionStatement | .Import => {}
+        .Module => {
+            // What a file declares at its top lives as long as the script, so nothing is given back.
+            let body: u32 = t.nodes[at].a
+            reserve_statements(mut c, t, body)?
+            define_functions(mut c, t, mut h, body)?
+            for i in 0u64..t.nodes[body.to_u64()].list.len() {
+                statement(mut c, t, mut h, t.nodes[body.to_u64()].list[i])?
+            }
+            return
+        }
         .Declare => declare_values(mut c, t, mut h, node)?,
         .ExpressionStatement => effect(mut c, t, mut h, t.nodes[at].a)?,
         .Return => {
@@ -1495,8 +1506,8 @@ priv fn function(mut c: Compiler, t: Tree, mut h: Heap, node: u32) -> u32 fails 
 }
 
 /// Texts go into the script's heap.
-pub fn compile(source: str, mut h: Heap) -> Program fails { LoadFault } {
-    let t: Tree = parse(source)?
+pub fn compile(name: str, source: str, sources: Map<str, str>, mut h: Heap) -> Program fails { LoadFault } {
+    let t: Tree = parse(name, source, sources)?
     let names: Names = resolve_names(t)?
     let c: Compiler = Compiler {
         names: move names, codes: Vec.new<Code>(), frames: Vec.new<Frame>(), line: 1u32, caches: 0u32,

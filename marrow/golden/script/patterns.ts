@@ -23,3 +23,5 @@ for (const [key, value] of [['a', 1], ['b', 2]] as [string, number][]) console.l
 const k = 'computed'
 const { [k]: got } = { computed: 'yes' }
 console.log(got)
+const [, two, , four = 40] = [1, 2, 3]
+console.log(two, four)

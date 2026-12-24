@@ -81,9 +81,13 @@ priv fn play_golden(code: str) -> str needs { pm_host.Engine } fails { pm_host.L
     out
 }
 
-priv fn golden_run(code: str, limits: Limits) -> str {
+priv fn golden_run(code: str, limits: Limits, files: Vec<(str, str)>) -> str {
     let e: State = State.new()
     e.limits = limits
+    for i in 0u64..files.len() {
+        let (path, text) = files[i]
+        set_source(mut e, path, text)
+    }
     let state: std.sync.Mutex<State> = std.sync.Mutex.new(move e)
     let out: str = golden_with(state, code)
     let _ = std.sync.Mutex.into_inner(move state)
@@ -128,9 +132,14 @@ priv fn differing(limits: Limits, show: bool) -> u64 needs { std.sys.Fs, std.sys
     let s: Sections = golden_sections(golden_file("script.txt")?)
     assert(s.names.len() > 0u64)
     let wrong: u64 = 0u64
+    // What the programs import.
+    let files: Vec<(str, str)> = Vec.new<(str, str)>()
+    for file in ["lib/base.ts", "lib/more.ts"] {
+        files.push((file.clone(), golden_file("script/$file")?))
+    }
     for i in 0u64..s.names.len() {
         let name: str = s.names[i].clone()
-        let got: str = golden_run(golden_file("script/$name.ts")?, limits)
+        let got: str = golden_run(golden_file("script/$name.ts")?, limits, files)
         if got != s.wanted[i] {
             if show {
                 let report: str = "$name\n--- wanted\n${s.wanted[i]}--- got\n$got"
@@ -167,5 +176,45 @@ test "and a write barrier that is left out shows there" {
             std.sys.Stdio.write_out(line)?
             assert(caught > 0u64)
         }
+    }
+}
+
+/// The `.ts` files of a folder of the repository, handed to the engine under `under`, and their names.
+priv fn hand_over(mut e: State, folder: str, under: str, mut names: Vec<str>) needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed } {
+    let root: str = if std.sys.Fs.exists("marrow/golden")? { "" } else if std.sys.Fs.exists("golden")? { "../" }
+        else { "../../../" }
+    for entry in std.sys.Fs.list("$root$folder")? {
+        if !entry.name.ends_with(".ts") || entry.name.ends_with(".d.ts") { continue }
+        let path: str = "$under${entry.name}"
+        let code: str = std.sys.Fs.read_text("$root$folder/${entry.name}")?
+        set_source(mut e, path, code)
+        names.push(path)
+    }
+}
+
+test "every bundled script and live test loads" {
+    provide { std.sys.Host } {
+        let e: State = State.new()
+        let names: Vec<str> = Vec.new<str>()
+        // As the mod lays them out: the bundled scripts, the live tests beside them, their helpers in `test/`.
+        hand_over(mut e, "src/main/resources/psychomode/scripts", "", mut names)?
+        hand_over(mut e, "dev/tests", "", mut names)?
+        hand_over(mut e, "dev/tests/scripts", "test/", mut names)?
+        hand_over(mut e, "dev/bench", "", mut names)?
+        assert(names.len() > 50u64)
+        let faults: u64 = 0u64
+        for i in 0u64..names.len() {
+            let name: str = names[i].clone()
+            let code: str = e.sources.lookup(name.clone()) ?? ""
+            if load_fault(e, name, code) is .Some(why) {
+                let line: str = "$why\n"
+                std.sys.Stdio.write_out(line)?
+                faults += 1u64
+            }
+        }
+        let total: str = "${names.len()} files, $faults do not load\n"
+        std.sys.Stdio.write_out(total)?
+        assert(faults == 0u64)
     }
 }

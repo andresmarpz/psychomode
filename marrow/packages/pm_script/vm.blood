@@ -215,7 +215,8 @@ priv fn set_up(mut s: Script, functions: Vec<HostFunction>) {
 }
 
 /// A script that is ready to run, or one with the reason it did not load.
-pub fn new_script(id: u64, source: str, args: pm_host.Value, functions: Vec<HostFunction>) -> Script {
+pub fn new_script(id: u64, name: str, source: str, sources: Map<str, str>, args: pm_host.Value,
+    functions: Vec<HostFunction>) -> Script {
     let s: Script = Script {
         id, heap: Heap.new(), codes: Vec.new<Code>(), caches: Vec.new<u32>(), pc: 0u64, longest_slice_ns: 0u64, stress: 0u64, since_step: 0u64, stack: Vec.new<Activation>(), handlers: Vec.new<Handler>(), generator_methods: 0u32, thrown_line: 0u32, registers: Vec.new<Value>(),
         jobs: Vec.new<Job>(), next_job: 0u64, timers: Vec.new<Timer>(), calls: Vec.new<OpenCall>(), globals: 0u32,
@@ -228,7 +229,7 @@ pub fn new_script(id: u64, source: str, args: pm_host.Value, functions: Vec<Host
     define(mut s, s.globals, "NaN", Value.Num(std.f64.from_bits(0x7FF8_0000_0000_0000u64)))
     define(mut s, s.globals, "Infinity", Value.Num(std.f64.from_bits(0x7FF0_0000_0000_0000u64)))
     try {
-        let program: Program = compile(source, mut s.heap)?
+        let program: Program = compile(name, source, sources, mut s.heap)?
         s.caches = Vec.filled(program.caches.to_u64(), 0u32)
         s.codes = std.mem.take(mut program.codes)
     } catch {

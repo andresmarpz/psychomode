@@ -25,20 +25,34 @@ pub struct Names {
     /// For each function that has a `this` of its own: its declaration and one.
     pub this_of: Vec<u32>
     priv visible: Vec<u32>
+    /// Under which name each of `visible` is seen; an import may give another.
+    priv seen_as: Vec<str>
+    /// What the modules export: module node, name outside, declaration.
+    priv exported: Vec<(u32, str, u32)>
     priv done: Vec<bool>
 }
 
 priv fn declare(mut n: Names, t: Tree, node: u32, name: str, func: u32, constant: bool, from: u64) fails { LoadFault } {
     for i in from..n.visible.len() {
-        if n.decls[n.visible[i].to_u64()].name == name {
+        if n.seen_as[i] == name {
             fail LoadFault { message: "`$name` is declared twice", line: t.nodes[node.to_u64()].line }
         }
     }
     n.decls.push(Decl { name: name.clone(), func, captured: false, constant, node, register: 0u32, used: false })
     n.done.push(false)
     let d: u32 = (n.decls.len() - 1).to_u32()
-    n.visible.push(d)
+    see(mut n, name.clone(), d)
     n.of_node[node.to_u64()] = d + 1u32
+}
+
+priv fn see(mut n: Names, move name: str, decl: u32) {
+    n.visible.push(decl)
+    n.seen_as.push(move name)
+}
+
+priv fn forget(mut n: Names, to: u64) {
+    n.visible.truncate(to)
+    n.seen_as.truncate(to)
 }
 
 priv fn use_name(mut n: Names, t: Tree, node: u32, func: u32) {
@@ -46,12 +60,42 @@ priv fn use_name(mut n: Names, t: Tree, node: u32, func: u32) {
     while i > 0 {
         i -= 1
         let d: u64 = n.visible[i].to_u64()
-        if n.decls[d].name != t.nodes[node.to_u64()].text { continue }
+        if n.seen_as[i] != t.nodes[node.to_u64()].text { continue }
         if n.decls[d].func != func { n.decls[d].captured = true }
         n.decls[d].used = true
         n.of_node[node.to_u64()] = d.to_u32() + 1u32
         if !n.done[d] { n.early[node.to_u64()] = true }
         return
+    }
+}
+
+priv fn is_type(t: Tree, name: str) -> bool {
+    for i in 0u64..t.types.len() {
+        if t.types[i] == name { return true }
+    }
+    false
+}
+
+priv fn import_names(mut n: Names, t: Tree, node: u32) fails { LoadFault } {
+    let at: u64 = node.to_u64()
+    let module: u32 = t.nodes[at].a
+    for i in 0u64..t.nodes[at].list.len() {
+        let d: u64 = t.nodes[at].list[i].to_u64()
+        // Here `op` is the name there, `text` the name here.
+        let there: str = t.nodes[d].op.clone()
+        let found: bool = for k in 0u64..n.exported.len() {
+            let (of_module, name, decl) = n.exported[k]
+            if of_module == module && name == there {
+                see(mut n, t.nodes[d].text.clone(), decl)
+                break true
+            }
+        } else {
+            false
+        }
+        if !found && !is_type(t, there) {
+            let from: str = t.nodes[at].text.clone()
+            fail LoadFault { message: "`$from` does not export `$there`", line: t.nodes[d].line }
+        }
     }
 }
 
@@ -138,7 +182,7 @@ priv fn walk(mut n: Names, t: Tree, node: u32, func: u32) fails { LoadFault } {
                 })
                 n.done.push(true)
                 let d: u32 = (n.decls.len() - 1).to_u32()
-                n.visible.push(d)
+                see(mut n, "this", d)
                 n.this_of[at] = d + 1u32
             }
             let from: u64 = n.visible.len()
@@ -151,8 +195,38 @@ priv fn walk(mut n: Names, t: Tree, node: u32, func: u32) fails { LoadFault } {
                 walk(mut n, t, t.nodes[p.to_u64()].b, node)?
             }
             walk(mut n, t, t.nodes[at].a, node)?
-            n.visible.truncate(mark)
+            forget(mut n, mark)
         }
+        .Module => {
+            let body: u32 = t.nodes[at].a
+            // Imports are seen by all of the file.
+            for i in 0u64..t.nodes[body.to_u64()].list.len() {
+                let s: u64 = t.nodes[body.to_u64()].list[i].to_u64()
+                if t.nodes[s].kind == Kind.Import { import_names(mut n, t, s.to_u32())? }
+            }
+            let own: u64 = n.visible.len()
+            hoist(mut n, t, body, func, own)?
+            for i in 0u64..t.nodes[body.to_u64()].list.len() { walk(mut n, t, t.nodes[body.to_u64()].list[i], func)? }
+            for i in 0u64..t.nodes[at].list.len() {
+                let e: u64 = t.nodes[at].list[i].to_u64()
+                let inside: str = t.nodes[e].op.clone()
+                let k: u64 = n.visible.len()
+                let found: bool = false
+                while k > mark {
+                    k -= 1
+                    if n.seen_as[k] == inside {
+                        n.exported.push((node, t.nodes[e].text.clone(), n.visible[k]))
+                        found = true
+                        break
+                    }
+                }
+                if !found && !is_type(t, inside) {
+                    fail LoadFault { message: "`$inside` is exported but not declared", line: t.nodes[e].line }
+                }
+            }
+            forget(mut n, mark)
+        }
+        .Import => {}
         .Switch => {
             walk(mut n, t, t.nodes[at].a, func)?
             for c in 0u64..t.nodes[at].list.len() {
@@ -164,7 +238,7 @@ priv fn walk(mut n: Names, t: Tree, node: u32, func: u32) fails { LoadFault } {
                 let case: u64 = t.nodes[at].list[c].to_u64()
                 for i in 0u64..t.nodes[case].list.len() { walk(mut n, t, t.nodes[case].list[i], func)? }
             }
-            n.visible.truncate(mark)
+            forget(mut n, mark)
         }
         .Try => {
             walk(mut n, t, t.nodes[at].a, func)?
@@ -176,7 +250,7 @@ priv fn walk(mut n: Names, t: Tree, node: u32, func: u32) fails { LoadFault } {
                 walk(mut n, t, t.nodes[param.to_u64()].b, func)?
             }
             walk(mut n, t, t.nodes[at].b, func)?
-            n.visible.truncate(mark)
+            forget(mut n, mark)
             walk(mut n, t, t.nodes[at].c, func)?
         }
         .ForOf => {
@@ -188,12 +262,12 @@ priv fn walk(mut n: Names, t: Tree, node: u32, func: u32) fails { LoadFault } {
             declared(mut n, first)
             walk(mut n, t, target, func)?
             walk(mut n, t, t.nodes[at].d, func)?
-            n.visible.truncate(mark)
+            forget(mut n, mark)
         }
         .Block => {
             hoist(mut n, t, node, func, mark)?
             for i in 0u64..t.nodes[at].list.len() { walk(mut n, t, t.nodes[at].list[i], func)? }
-            n.visible.truncate(mark)
+            forget(mut n, mark)
         }
         .For => {
             let init: u32 = t.nodes[at].a
@@ -204,7 +278,7 @@ priv fn walk(mut n: Names, t: Tree, node: u32, func: u32) fails { LoadFault } {
             walk(mut n, t, t.nodes[at].b, func)?
             walk(mut n, t, t.nodes[at].c, func)?
             walk(mut n, t, t.nodes[at].d, func)?
-            n.visible.truncate(mark)
+            forget(mut n, mark)
         }
         .Declare => {
             for i in 0u64..t.nodes[at].list.len() {
@@ -229,7 +303,7 @@ priv fn walk(mut n: Names, t: Tree, node: u32, func: u32) fails { LoadFault } {
 pub fn resolve_names(t: Tree) -> Names fails { LoadFault } {
     let n: Names = Names {
         decls: Vec.new<Decl>(), of_node: Vec.filled(t.nodes.len(), 0u32), early: Vec.filled(t.nodes.len(), false),
-        this_of: Vec.filled(t.nodes.len(), 0u32), visible: Vec.new<u32>(), done: Vec.new<bool>(),
+        this_of: Vec.filled(t.nodes.len(), 0u32), visible: Vec.new<u32>(), seen_as: Vec.new<str>(), exported: Vec.new<(u32, str, u32)>(), done: Vec.new<bool>(),
     }
     walk(mut n, t, t.root, 0u32)?
     n
