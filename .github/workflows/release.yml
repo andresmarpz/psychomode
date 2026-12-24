@@ -46,6 +46,8 @@ jobs:
 
   draft:
     needs: build
+    # Said outright, as the job that ci.yml skips in a run by hand might skip this too.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
