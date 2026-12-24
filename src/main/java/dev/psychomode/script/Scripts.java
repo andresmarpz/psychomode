@@ -26,6 +26,7 @@ import java.util.stream.Stream;
 /** The scripts folder, and what runs. For the client thread only. */
 public final class Scripts implements Engine.Host {
 	private final Path dir;
+	private final Checked checked;
 	private final Map<Long, Run> alive = new LinkedHashMap<>();
 	/** The last run of each script, alive or not. */
 	private final Map<String, Run> last = new LinkedHashMap<>();
@@ -34,6 +35,7 @@ public final class Scripts implements Engine.Host {
 
 	public Scripts(Path dir) {
 		this.dir = dir;
+		checked = new Checked(dir);
 	}
 
 	public Path dir() {
@@ -152,7 +154,8 @@ public final class Scripts implements Engine.Host {
 	}
 
 	private String check(ScriptFile f, String code, Map<String, Object> args) {
-		String errors = f.file().endsWith(".js") ? "" : Engine.check(dir, f.file(), code, f.types(args));
+		String types = f.types(args);
+		String errors = f.file().endsWith(".js") ? "" : checked.errors(f.file(), code, types, () -> Engine.check(dir, f.file(), code, types));
 		if (errors == null) Psychomode.LOG.warn("the types in {} could not be checked", f.file());
 		return errors == null ? "" : errors;
 	}
