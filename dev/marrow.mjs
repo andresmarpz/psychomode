@@ -12,7 +12,7 @@ export const OUTPUTS = ['marrow.dll', 'marrow.exe', 'marrow-agent-core.jar', 'ma
 /** Raised when the steps below change, so that what was built before them is built again. */
 const RECIPE = 1
 /** The libraries of the game that Marrow's typed adapter is compiled against, as in its release workflow. */
-const ADAPTER = ['failureaccess', 'guava', 'brigadier', 'datafixerupper', 'netty-buffer', 'netty-common', 'netty-transport', 'fastutil', 'joml', 'lwjgl', 'lwjgl-openal', 'lwjgl-sdl', 'lwjgl-spvc', 'lwjgl-shaderc']
+const ADAPTER = ['failureaccess', 'guava', 'brigadier', 'datafixerupper', 'netty-buffer', 'netty-common', 'netty-transport', 'fastutil', 'joml', 'lwjgl', 'lwjgl-openal', 'lwjgl-sdl', 'lwjgl-spvc', 'lwjgl-shaderc', 'lwjgl-vulkan', 'lwjgl-vma']
 
 /** What the host's classes name when they hide SDL's windows. Without it a game of 26.4 comes up over what the player does. */
 const CHECK = 'requireHeadlessWindowingPatched'
