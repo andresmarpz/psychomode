@@ -1,0 +1,323 @@
+namespace pm_engine
+
+// The real library, driven as the mod drives it, with a stand-in for the game. It needs two variables:
+//   PM_ENGINE_DLL  a built engine library (native/target/release)
+//   PM_SCRIPTS     a folder with api.d.ts (and src/dev's psychomode.d.ts appended), the bundled scripts, the test
+//                  scripts in test/ and the live tests in live/
+
+// ---------- the stand-in game ----------
+
+// Host functions, by their line: 0 same(x) gives x back; 1 never() goes on until resolved; 2 boom() throws.
+priv const FUNCTIONS: str = "s same\na never\ns boom\n"
+
+@c_fn("pm_test_call")
+priv fn test_call(script: u64, function: u32, call: u64, at: u64, len: u64) -> i64 {
+    provide { Native } { on_call(function, call, at, len) }
+}
+
+priv fn on_call(function: u32, call: u64, at: u64, len: u64) -> i64 needs { Native } {
+    let given: Vec<pm_wire.Value> = args(at, len) ?? Vec.new<pm_wire.Value>()
+    if function == 0u32 {
+        let first: pm_wire.Value = try { given.pop()? } catch { NotFound { .. } => pm_wire.Value.Undefined }
+        return answer(Answer.Done(move first))
+    }
+    if function == 1u32 {
+        set_context(call)
+        return answer(Answer.Pending)
+    }
+    answer(Answer.Done(pm_wire.Value.Error { name: "RangeError".clone(), message: "out of the world".clone() }))
+}
+
+@c_fn("pm_test_text")
+priv fn test_text(script: u64, object: u64) -> i64 {
+    let said: str = "object ".clone()
+    said.push("$object")
+    provide { Native } { answer_text(said) }
+}
+
+priv extern service TestSymbols {
+    @c_symbol("pm_test_call")
+    fn call() -> std.ffi.CFn<u64>
+    @c_symbol("pm_test_text")
+    fn text() -> std.ffi.CFn<u64>
+}
+
+priv fn var(name: str) -> str needs { std.sys.Env } {
+    std.sys.Env.var(name) ?? "".clone()
+}
+
+/// Loads and starts the engine on this thread, if that was not done, and forgets old news.
+priv fn boot() needs { Native, TestSymbols, std.sys.Env } {
+    try { load(var("PM_ENGINE_DLL"))? } catch {
+        LoadError.NoLibrary | LoadError.NoFunction | LoadError.WrongAbi { .. } => assert false,
+    }
+    try { init(TestSymbols.call(), TestSymbols.text(), FUNCTIONS, var("PM_SCRIPTS"))? } catch {
+        StartError.Twice => (),
+        StartError.NotLoaded | StartError.Failed => assert false,
+    }
+    let _ = news()
+}
+
+// ---------- reading what the engine said ----------
+
+priv fn show(v: pm_wire.Value) -> str {
+    match v {
+        .Text(s) => s.clone(),
+        .Number(n) => "$n",
+        .Bool(b) => "$b",
+        .Null => "null".clone(),
+        .Error { name, message } => "$name: $message",
+        .Map(fields) => {
+            for f in fields {
+                if f.key == "message" { return show(f.value) }
+            }
+            "a map".clone()
+        }
+        _ => "something else".clone(),
+    }
+}
+
+/// Everything queued, one line each.
+priv fn news() -> Vec<str> needs { Native } {
+    let out: Vec<str> = Vec.new<str>()
+    loop {
+        let .Some(event) = next_event() else { break }
+        match event {
+            .Cancel { call } => out.push("cancelled $call"),
+            .Log { script, level, text } => out.push("log $level $text"),
+            .Exit { script, ok, value } => {
+                let what: str = show(value)
+                out.push(if ok { "done $what" } else { "failed $what" })
+            }
+        }
+    }
+    out
+}
+
+priv fn pumps(n: u64) needs { Native } {
+    for _ in 0u64..n { let _ = pump(false, 4000u64) }
+}
+
+priv fn run(code: str, move options: pm_wire.Value) -> u64 needs { Native } {
+    try { start("test.ts", code, options)? } catch {
+        pm_wire.WireError.TooDeep { .. } | pm_wire.WireError.TooLong { .. } | pm_wire.WireError.Truncated { .. }
+            | pm_wire.WireError.BadTag { .. } => 0u64,
+    }
+}
+
+priv fn no_args() -> pm_wire.Value { pm_wire.Value.Map(Vec.new<pm_wire.Field>()) }
+
+priv fn one_field(key: str, n: f64) -> pm_wire.Value {
+    pm_wire.Value.Map([pm_wire.Field { key: key.clone(), value: pm_wire.Value.Number(n) }])
+}
+
+priv fn says(got: [str], want: [str]) -> bool {
+    let ok: bool = got.len() == want.len()
+    if ok {
+        for i in 0u64..got.len() {
+            if got[i] != want[i] { ok = false }
+        }
+    }
+    if !ok {
+        for line in got { let _ = dbg(line.clone()) }
+    }
+    ok
+}
+
+// ---------- loading ----------
+
+priv fn why(path: str) -> u32 needs { Native } {
+    try {
+        load(path)?
+        0u32
+    } catch {
+        LoadError.NoLibrary => 1u32,
+        LoadError.NoFunction => 2u32,
+        LoadError.WrongAbi { .. } => 3u32,
+    }
+}
+
+test "a library that is not there, or is another, is refused" {
+    provide { Native, TestSymbols, std.sys.Host } {
+        assert why("no\\such\\library.dll") == 1u32
+        assert why("kernel32.dll") == 2u32
+    }
+}
+
+// ---------- scripts ----------
+
+test "a script calls the game, logs and ends" {
+    provide { Native, TestSymbols, std.sys.Host } {
+        boot()
+        let id: u64 = run("console.log(same('hallo A\u{f8}'))\nawait tick()\nreturn 40 + args.n", one_field("n", 2.0))
+        assert id > 0u64
+        pumps(5u64)
+        assert says(news(), ["log 0 hallo A\u{f8}".clone(), "done 42.0".clone()])
+    }
+}
+
+test "an asynchronous call is resolved later" {
+    provide { Native, TestSymbols, std.sys.Host } {
+        boot()
+        let _ = run("const said = await never()\nreturn said + '!'", no_args())
+        pumps(3u64)
+        assert says(news(), Vec.new<str>())
+        resolve(context(), pm_wire.Value.Text("later".clone()))
+        pumps(3u64)
+        assert says(news(), ["done later!".clone()])
+    }
+}
+
+test "a script that throws fails" {
+    provide { Native, TestSymbols, std.sys.Host } {
+        boot()
+        let _ = run("await tick()\nthrow new Error('it broke')", no_args())
+        pumps(3u64)
+        let broke: Vec<str> = news()
+        assert broke.len() == 1u64 && broke[0].starts_with("failed Error: it broke") && broke[0].contains("<program>:2:")
+        // What the game refuses is thrown in the script, with its name.
+        let _ = run("try { boom() } catch (e) { return e.name + ' ' + e.message }", no_args())
+        pumps(3u64)
+        assert says(news(), ["done RangeError out of the world".clone()])
+        // A compile error arrives as the exit too.
+        let _ = run("return (", no_args())
+        pumps(3u64)
+        let got: Vec<str> = news()
+        assert got.len() == 1u64 && got[0].starts_with("failed ")
+    }
+}
+
+test "a script stopped while it waits says nothing but that its call is dropped" {
+    provide { Native, TestSymbols, std.sys.Host } {
+        boot()
+        let id: u64 = run("await never()\nconsole.log('not reached')", no_args())
+        pumps(3u64)
+        let call: u64 = context()
+        stop(id)
+        let want: str = "cancelled $call"
+        assert says(news(), [move want])
+        // A late answer is nobody's.
+        resolve(call, pm_wire.Value.Null)
+        assert pump(false, 4000u64) == 0u32
+        assert says(news(), Vec.new<str>())
+    }
+}
+
+test "an event reaches who waits for it" {
+    provide { Native, TestSymbols, std.sys.Host } {
+        boot()
+        let _ = run("const e = await next('ping')\nreturn e.x", no_args())
+        pumps(2u64)
+        assert wants("ping") && !wants("pong")
+        let heard: u32 = try { event(0u64, "ping", one_field("x", 5.0))? } catch {
+            pm_wire.WireError.TooDeep { .. } | pm_wire.WireError.TooLong { .. } | pm_wire.WireError.Truncated { .. }
+                | pm_wire.WireError.BadTag { .. } => 0u32,
+        }
+        assert heard == 1u32
+        pumps(3u64)
+        assert says(news(), ["done 5.0".clone()])
+    }
+}
+
+test "a paused script waits" {
+    provide { Native, TestSymbols, std.sys.Host } {
+        boot()
+        let id: u64 = run("await tick()\nreturn 'on'", no_args())
+        pause(id, true)
+        pumps(5u64)
+        assert says(news(), Vec.new<str>())
+        pause(id, false)
+        pumps(3u64)
+        assert says(news(), ["done on".clone()])
+    }
+}
+
+/// Or the script would wait for ever, with the character.
+test "an answer that can't be sent is an error" {
+    provide { Native, TestSymbols, std.sys.Host } {
+        boot()
+        let _ = run("try { await never() } catch (e) { return e.message }", no_args())
+        pumps(2u64)
+        let deep: pm_wire.Value = pm_wire.Value.Null
+        for _ in 0u64..300u64 { deep = pm_wire.Value.List([std.mem.replace(mut deep, pm_wire.Value.Null)]) }
+        resolve(context(), deep)
+        pumps(3u64)
+        assert says(news(), ["done the value is nested too deeply to be sent".clone()])
+    }
+}
+
+test "a large value goes there and back" {
+    provide { Native, TestSymbols, std.sys.Host } {
+        boot()
+        let long: str = "".clone()
+        for _ in 0u64..200000u64 { long.push("x") }
+        let _ = run("return same(args.s).length", pm_wire.Value.Map([
+            pm_wire.Field { key: "s".clone(), value: pm_wire.Value.Text(move long) },
+        ]))
+        pumps(3u64)
+        assert says(news(), ["done 200000.0".clone()])
+    }
+}
+
+test "the game's objects are logged by their text" {
+    provide { Native, TestSymbols, std.sys.Host } {
+        boot()
+        let _ = run("console.warn('at', { a: { $$java: 7 } })", no_args())
+        pumps(3u64)
+        let got: Vec<str> = news()
+        assert got.len() == 2u64
+        assert got[0] == "log 1 at {\"a\":\"object 7\"}"
+    }
+}
+
+// ---------- the type checker ----------
+
+priv fn ts_files(folder: str) -> Vec<str> needs { std.sys.Fs } {
+        let out: Vec<str> = Vec.new<str>()
+        try {
+            let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(folder)?
+            for e in entries {
+                if e.name.ends_with(".ts") && !e.name.ends_with(".d.ts") { out.push(e.name.clone()) }
+            }
+        } catch { std.sys.IoError { .. } => () }
+        out
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } {
+        try { std.sys.Fs.read_text(path)? } catch {
+            std.sys.IoError { .. } => "".clone(),
+            std.Malformed { .. } => "".clone(),
+        }
+}
+
+test "a type error is told" {
+    provide { Native, TestSymbols, std.sys.Host } {
+        boot()
+        let dir: str = var("PM_SCRIPTS")
+        let found: str = check(dir, "agent.ts", "player.poss()", "") ?? "not checked".clone()
+        assert found.starts_with("1:") && found.contains("poss")
+        let fine: str = check(dir, "agent.ts", "console.log(1)", "") ?? "not checked".clone()
+        assert fine == ""
+    }
+}
+
+test "what comes with the mod has no type errors" {
+    provide { Native, TestSymbols, std.sys.Host } {
+        boot()
+        let dir: str = var("PM_SCRIPTS")
+        let checked_files: u64 = 0u64
+        for folder in ["", "test/", "live/"] {
+            let path: str = "$dir/$folder"
+            for name in ts_files(path) {
+                // The live tests are checked as an agent's scripts are.
+                let as_name: str = if folder == "live/" { "agent.ts".clone() } else { "$folder$name" }
+                let file: str = "$path$name"
+                let found: str = check(dir, as_name, read(file), "") ?? "not checked".clone()
+                if found != "" { let _ = dbg("$folder$name: $found") }
+                assert found == ""
+                checked_files += 1u64
+            }
+        }
+        assert checked_files > 20u64
+    }
+}

@@ -2,4 +2,26 @@ Package {
     name: "pm_engine"
     version: "0.1.0"
     caps: []
+    // The tests find the built library and the scripts.
+    test_caps: [.Env, .Fs]
+    ffi: Ffi {
+        symbols: ["pm_*"]
+        common: Link {
+            c_sources: ["c/pm_glue.c"]
+        }
+        windows: Link {
+            c_flags: ["-std=c11", "-O2"]
+            libs: ["kernel32"]
+        }
+        macos: Link {
+            c_flags: ["-std=c11", "-O2"]
+        }
+        linux: Link {
+            c_flags: ["-std=c11", "-O2", "-D_GNU_SOURCE"]
+            libs: ["dl"]
+        }
+    }
+    deps: [
+        Dep { name: "pm_wire", caps: [] },
+    ]
 }
