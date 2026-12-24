@@ -123,7 +123,8 @@ priv fn cut_out(mut f: Font, t: render.raster.Texture, p: Provider) {
 
 /// The letter to draw for a character: a question mark for those that the font doesn't have.
 priv fn Font.glyph(f: Font, c: u32) -> Option<view Glyph> {
-    if f.glyphs.contains(c) { f.glyphs.get_view(c) } else { f.glyphs.get_view(63) }
+    if f.glyphs.get_view(c) is .Some(g) { return .Some(g) }
+    f.glyphs.get_view(63)
 }
 
 /// How wide a text is, without the gap after its last letter.
