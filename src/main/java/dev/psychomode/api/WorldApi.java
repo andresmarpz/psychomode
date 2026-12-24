@@ -120,6 +120,7 @@ final class WorldApi {
 		now("world.__region", a -> region((ClientLevel) player().level(), corner(a, false), corner(a, true)));
 		later("world.find", WorldApi::find);
 		later("world.settled", WorldApi::settled);
+		later("world.survey", SurveyApi::survey);
 	}
 
 	/** A script that waits until the server has answered. */

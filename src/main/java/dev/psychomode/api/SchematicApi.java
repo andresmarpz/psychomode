@@ -102,7 +102,7 @@ final class SchematicApi {
 	}
 
 	/** What Litematica shows in the world, asked of it without needing it. */
-	private static List<Object> placements() {
+	static List<Object> placements() {
 		if (!FabricLoader.getInstance().isModLoaded("litematica")) return List.of();
 		try {
 			Class<?> data = Class.forName("fi.dy.masa.litematica.data.DataManager");
@@ -111,14 +111,30 @@ final class SchematicApi {
 			for (Object p : (Iterable<?>) manager.getClass().getMethod("getAllSchematicsPlacements").invoke(manager)) {
 				Class<?> c = p.getClass();
 				Object file = c.getMethod("getSchematicFile").invoke(p);
+				BlockPos[] box = box(p);
 				out.add(map("name", c.getMethod("getName").invoke(p), "file", file == null ? null : file.toString(), "at", Args.at((BlockPos) c.getMethod("getOrigin").invoke(p)),
 					"rotation", ((Rotation) c.getMethod("getRotation").invoke(p)).ordinal() * 90, "mirror", ((Enum<?>) c.getMethod("getMirror").invoke(p)).name().toLowerCase(Locale.ROOT),
-					"enabled", c.getMethod("isEnabled").invoke(p)));
+					"enabled", c.getMethod("isEnabled").invoke(p), "from", Args.at(box[0]), "to", Args.at(box[1])));
 			}
 			return out;
 		} catch (ReflectiveOperationException | LinkageError | ClassCastException e) {
 			throw new ScriptError("this version of Litematica can't be asked for its placements: " + e);
 		}
+	}
+
+	/** The corners of all its parts together. Litematica has such a box itself, but only while it draws one. */
+	private static BlockPos[] box(Object placement) throws ReflectiveOperationException {
+		Class<?> which = Class.forName("fi.dy.masa.litematica.schematic.placement.SubRegionPlacement$RequiredEnabled");
+		BlockPos min = null, max = null;
+		for (Object part : ((Map<?, ?>) placement.getClass().getMethod("getSubRegionBoxes", which).invoke(placement, which.getField("ANY").get(null))).values()) {
+			for (String corner : List.of("getPos1", "getPos2")) {
+				if (!(part.getClass().getMethod(corner).invoke(part) instanceof BlockPos at)) continue;
+				min = min == null ? at : BlockPos.min(min, at);
+				max = max == null ? at : BlockPos.max(max, at);
+			}
+		}
+		BlockPos origin = (BlockPos) placement.getClass().getMethod("getOrigin").invoke(placement);
+		return new BlockPos[] {min == null ? origin : min, max == null ? origin : max};
 	}
 
 	private static Object open(Args a) {
