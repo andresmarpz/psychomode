@@ -23,7 +23,7 @@ landed are in `docs/handoff/`.
 | An error in the mod itself | `dev/broken.mjs` passes: what moves the character fails for two seconds, all scripts are stopped, no key stays down, the player is told and walks. Not tried: a script engine that fails, an error in stopping the scripts too |
 | What failed where | Unit tests and the live test `places` pass: noted, counted, asked for and cleared, forgotten after a day, 500 at most. No bundled script uses it yet |
 | Wire format, planner, who holds the character | Tear properties pass; each caught a planted bug, and two real bugs were found this way |
-| Schematic builder | Finishes the hut of the tests, 174 blocks with all of it in the inventory: 4 of 4 at 1x, nothing left over. Has not finished anything bigger: best 147 of 149 of the iron farm and 1075 of 1085 of the house |
+| Schematic builder | An example, not finished. Builds the hut of the tests, 174 blocks, whole at 1x with nothing left over. Of the house, 1085 blocks from chests, it set every block twice at 4x, but left 35 and 63 blocks of its scaffolding; not built from nothing since the last repair, nor whole at 1x. Never finished the iron farm with water and lava: 147 of 149 at best |
 
 Tried on a server of our own (`test delay=150 server/<name>`): menus at 0 to 300 ms, bridging, stopping and taking over high
 up at 150 and 300 ms, once each. Not verified anywhere: a Realm, other players near, claims or anti-cheat, the jar in a
@@ -62,7 +62,10 @@ The jar built from `6d67817` has no classes of the test game in it.
   tables nearby, whoever's they are, but none in `keep out` areas.
 - `schematic` asks before it digs, never digs what holds things, and takes from chests of `storage` areas only when
   `chests` is set (0 by default). It can still fall or drown, scoops water sources within 48 to 64 blocks (a friend's
-  pond too), and leaves its scaffolding when stopped and its supports on purpose. In cold biomes it melts ice to
+  pond too), and leaves its scaffolding when stopped and its supports on purpose. When it ends with blocks missing or
+  scaffolding standing, it says so and gives both in its result. It may take out a block it has set to get at its
+  scaffolding, and sets it again. It can't build what the game never places so, such as two doors side by side with their
+  hinges in the middle. In cold biomes it melts ice to
   fill its buckets, and gives up water that keeps freezing; not tried in one since.
 - `goTo` with `place` puts dirt or cobblestone wherever the way needs it; with `dig: true` it digs through anything.
   Agents can write such scripts.
@@ -126,6 +129,7 @@ The jar built from `6d67817` has no classes of the test game in it.
   which runs at a low priority; not measured. The test now waits up to 10 s for it to move.
 - In a brand-new test world the first full run can fail with deaths; the second passes.
 - `edges`: the first leaps failed with `NoPath` once, right after a farm had stood in the same world.
+- `bundled`, "a wall": once at 1x it ended with 20 of 32 blocks; whole in 23 tries at 4x. Cause not known.
 - `bundled`, "gathers wood": 8 of 9 logs in 1 of 50 rounds at 4x. The last drop lay on the last log, and `gather` ended with
   the character at the edge of that log, its middle over the air beside it. Likely no way is found from there.
 - Builder: `NoPath` within 2 ticks near running water, then it goes on. About 70 to 100 s per water trip, and every climb
