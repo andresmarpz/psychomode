@@ -34,3 +34,27 @@ what it can't know is in `api.d.ts`. Delete this file when saving an area has la
 - With `columns: true`: `ground` is there below water and below buildings too, `water - bed` is the depth, `kinds` tells what is
   free. A plan should treat `?` and `%` as unknown, not as free.
 - `built` with `cut` may go on outside of the area.
+
+## Verified
+
+- Unit tests on an invented land, and the live test `survey` at 1x: in the test game, and with the real jar beside the
+  user's mods.
+- With Litematica 0.30.2, a hut placed in each of the four rotations: `from` and `to` were the corners of its blocks each
+  time, and a survey listed it only when it reached into the area. Done by hand, there is no test for it.
+- A real scan of 103 x 123 columns: the height and the bed were the same in every column that both took for land, and for
+  water. They differ in what counts as built: the old rule skipped whatever had "waterlogged" in its state, so chests, slabs
+  and rails; it took water in caves under the land for a lake; and it took `cave_air`, sugar cane and logs for built.
+- `dev/bench/survey.ts`, 100 x 120 columns with their heights, on a flat world with nothing built and a busy computer: a
+  survey took 20 to 55 ms, at worst 916. The worst frame was 59 to 357 ms with surveys and 71 to 294 without, so
+  what they cost the picture is lost in the noise.
+
+## Not verified
+
+- The Nether and the End, blocks of other mods, a Realm or another server, several parts or a mirror in a placement.
+- What it costs over a large base with thousands of built blocks, in the game. Finding the boxes is on the worker too.
+- Whether a model reads the map well. It counts columns by the marks above, which are 10 apart.
+
+## Known limits
+
+- A roof of stone or dirt is ground to it, and hides the house. Terracotta of the badlands' colours is always natural.
+- What stands on land and touches is one thing: a wall round a base makes one box of all that it touches.
