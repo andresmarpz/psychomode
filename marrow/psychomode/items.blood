@@ -20,6 +20,8 @@ pub struct Known {
     pub stack: u32
     /// How much damage it takes; 0 for what takes none.
     pub durability: u32
+    /// As the game shows it.
+    pub name: str
 }
 
 /// The items of the game by the hash of their ids, or nothing until the game has told of them.
@@ -93,7 +95,12 @@ pub fn load_catalog(mut c: Calls) needs { marrow.Core } {
         }
         let id: str = try { std.text.from_utf8(bytes)? } catch { std.Malformed { .. } => "".clone() }
         if id == "" { continue }
-        c.catalog.items.insert(hash, Known { id: shorten(id), stack: stack.to_u32(), durability: durability.to_u32() })
+        let letters: Vec<u8> = Vec.with_capacity<u8>(name_len)
+        for i in 0u64..name_len {
+            letters.push(hex_le(hex, from + id_len + i, 1u64).to_u8())
+        }
+        let shown: str = try { std.text.from_utf8(letters)? } catch { std.Malformed { .. } => "".clone() }
+        c.catalog.items.insert(hash, Known { id: shorten(id), stack: stack.to_u32(), durability: durability.to_u32(), name: move shown })
     }
 }
 
@@ -276,6 +283,66 @@ fn hint(c: Calls, wrong: str) -> str {
         if quoted.len() < 3u64 { quoted.push("\"${n.id}\"") }
     }
     "; did you mean ${std.text.join(quoted, " or ")}?"
+}
+
+// ---------- inventory.about ----------
+
+/// What a list of `key=value` words says of a key.
+fn value_of(list: str, key: str) -> Option<str> {
+    for word in std.text.split(list, " ") {
+        let pair: Vec<str> = std.text.split(word, "=")
+        if pair.len() == 2u64 && pair[0u64] == key { return .Some(pair[1u64].clone()) }
+    }
+    .None
+}
+
+fn in_words(list: str, key: str) -> bool {
+    for word in std.text.split(list, " ") {
+        if word == key { return true }
+    }
+    false
+}
+
+/// `inventory.about(item)`: what is known of an item without having it.
+pub fn about_item(mut c: Calls, what: pm_host.Value) -> pm_host.Value needs { marrow.Core, marrow.Data } fails { Wrong } {
+    let .Text(asked) = what else { fail Wrong { name: "TypeError".clone(), message: "expected an item such as \"oak_log\"".clone() } }
+    load_catalog(mut c)
+    if c.catalog.items.len() == 0u64 { fail Wrong { name: "NotThere".clone(), message: NO_NAMES.clone() } }
+    let hash: u64 = id_hash(asked)
+    let .Some(known) = c.catalog.items.get_view(hash) else {
+        fail Wrong { name: "TypeError".clone(), message: "\"${asked}\" is no item${hint(c, shorten(asked))}" }
+    }
+    // Only the game's own items are in the lists; of another one nothing would look like a plain no.
+    if std.text.contains(known.id, ":") {
+        fail Wrong { name: "NotThere".clone(), message: "Marrow does not tell what ${known.id} of a mod does".clone() }
+    }
+    if !marrow.Data.tag_has(id_hash("logs"), resource.key_from_bits(id_hash("oak_log"))) {
+        fail Wrong { name: "NotThere".clone(), message: "this Marrow does not tell which items are in a tag".clone() }
+    }
+    let out = object()
+    put(mut out, "id", text(known.id))
+    put(mut out, "name", text(known.name))
+    put(mut out, "stack", num(known.stack.to_f64()))
+    if known.durability > 0u32 { put(mut out, "durability", num(known.durability.to_f64())) }
+    if value_of(FOODS, known.id) is .Some(food) {
+        let n: u64 = 0u64
+        for i in 0u64..food.len() { n = n * 10u64 + (food.byte(i) - '0').to_u64() }
+        put(mut out, "food", num(n.to_f64()))
+    }
+    if in_words(FUELS, known.id) { put(mut out, "fuel", pm_host.Value.Bool(true)) }
+    if in_words(OWN_BLOCKS, known.id) {
+        put(mut out, "block", text(known.id))
+    } else if value_of(OTHER_BLOCKS, known.id) is .Some(block) {
+        put(mut out, "block", text(block))
+    }
+    if value_of(WORN, known.id) is .Some(on) { put(mut out, "worn", text(on)) }
+    let key = resource.key_from_bits(hash)
+    let tags: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    for tag in std.text.split(ITEM_TAGS, " ") {
+        if marrow.Data.tag_has(id_hash(tag), key) { tags.push(text(tag)) }
+    }
+    put(mut out, "tags", pm_host.Value.List(move tags))
+    record(move out)
 }
 
 // ---------- what is known of a stack ----------

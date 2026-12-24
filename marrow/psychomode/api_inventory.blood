@@ -47,6 +47,7 @@ pub fn inventory_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<
             "inventory.swap" => .Some(swap_call(mut c, args)?),
             "inventory.wear" => .Some(wear_call(mut c, args)?),
             "inventory.drop" => .Some(drop_call(mut c, args)?),
+            "inventory.about" => .Some(done(about_item(mut c, arg(args, 0u64))?)),
             _ => .None,
         }
     } catch {

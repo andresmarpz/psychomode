@@ -22,7 +22,7 @@ priv fn hex_put(mut out: str, value: u64, bytes: u64) {
 priv fn catalog_hex(items: Vec<Made>) -> str {
     let size: u64 = 16u64
     for m in items {
-        size += 20u64 + "minecraft:".len() + m.id.len()
+        size += 20u64 + "minecraft:".len() + 2u64 * m.id.len()
     }
     let out: str = "".clone()
     hex_put(mut out, CATALOG_MAGIC.to_u64(), 4u64)
@@ -34,11 +34,16 @@ priv fn catalog_hex(items: Vec<Made>) -> str {
         hex_put(mut out, 0u64, 1u64)
         hex_put(mut out, m.stack.to_u64(), 1u64)
         hex_put(mut out, full.len(), 2u64)
-        hex_put(mut out, 0u64, 4u64)
+        // The name the game shows; here the id again. Then no tab.
+        hex_put(mut out, m.id.len(), 2u64)
+        hex_put(mut out, 0u64, 2u64)
         hex_put(mut out, m.durability.to_u64(), 4u64)
         hex_put(mut out, std.hash.xxh64(full, 0u64), 8u64)
         for i in 0u64..full.len() {
             hex_put(mut out, full.byte(i).to_u64(), 1u64)
+        }
+        for i in 0u64..m.id.len() {
+            hex_put(mut out, m.id.byte(i).to_u64(), 1u64)
         }
     }
     out
@@ -154,6 +159,16 @@ priv fn one(move v: pm_host.Value) -> Vec<pm_host.Value> {
     let out = none()
     out.push(move v)
     out
+}
+
+test "what is known of an item is told without having one" {
+    let sim = carrying()
+    marrow.sim_add_tag(sim, id_hash("logs"), resource.key_from_bits(id_hash("oak_log")))
+    let h = Host.new("")
+    assert asks(sim, mut h, "inventory.about", one(text("oak_log"))) == "{id:\"oak_log\",name:\"oak_log\",stack:64,fuel:true,block:\"oak_log\",tags:[\"logs\"]}"
+    assert asks(sim, mut h, "inventory.about", one(text("minecraft:iron_pickaxe"))) == "{id:\"iron_pickaxe\",name:\"iron_pickaxe\",stack:1,durability:250,tags:[]}"
+    assert std.text.starts_with(asks(sim, mut h, "inventory.about", one(text("oak_plank"))), "TypeError: \"oak_plank\" is no item; did you mean")
+    marrow.sim_close(move sim)
 }
 
 test "items are listed with their names, slots and what is left of them" {
