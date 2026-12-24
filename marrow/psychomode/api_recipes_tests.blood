@@ -3,7 +3,7 @@ namespace psychomode
 
 priv const NONE: u64 = 0xFFFFFFFFu64
 
-priv struct Sample {
+struct Sample {
     name: str
     result: str
     count: u64
@@ -15,14 +15,14 @@ priv struct Sample {
     cells: Vec<str>
 }
 
-priv fn sample(name: str, result: str, count: u64, kind: u64, ticks: u64, width: u64, height: u64, cells: [str]) -> Sample {
+fn sample(name: str, result: str, count: u64, kind: u64, ticks: u64, width: u64, height: u64, cells: [str]) -> Sample {
     let all: Vec<str> = Vec.new<str>()
     for cell in cells { all.push(cell.clone()) }
     Sample { name: name.clone(), result: result.clone(), count: count, kind: kind, ticks: ticks, width: width, height: height, cells: move all }
 }
 
 /// The graph as the Marrow host writes it, without the two indices at its end, which nobody here reads.
-priv fn graph_hex(all: Vec<Sample>) -> str {
+fn graph_hex(all: Vec<Sample>) -> str {
     let records: str = "".clone()
     let slots: str = "".clone()
     let atoms: str = "".clone()

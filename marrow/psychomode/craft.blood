@@ -1,0 +1,503 @@
+// `inventory.craft`: laid into the grid by hand, one click at a time, in the inventory or at a crafting table within
+// reach. Each step looks at what the grid shows and makes at most one click towards what should be there, so a slow
+// server and a click that was lost only make it take longer. Only plain stacks are ingredients (`is_plain`).
+namespace psychomode
+
+/// Between two clicks.
+const CRAFT_CLICK_TICKS: u64 = 2u64
+/// A screen should be open long before this.
+const CRAFT_OPEN_TICKS: u64 = 40u64
+/// The game shows what the grid gives at once; this long means that it gives nothing.
+const RESULT_TICKS: u64 = 100u64
+/// A server may stand still for this long before what was taken arrives.
+const CRAFT_LATE: u64 = 1200u64
+/// The most sets that are laid in at once.
+const MOST_SETS: u64 = 16u64
+
+const PREPARE: u32 = 0u32
+const OPEN_OWN: u32 = 1u32
+const OPEN_TABLE: u32 = 2u32
+const LAY: u32 = 3u32
+const TAKEN: u32 = 4u32
+
+pub struct Crafting {
+    pub call: u64
+    pub script: u64
+    pub which: Wanted
+    pub shown: str
+    pub count: u64
+    pub phase: u32 = PREPARE
+    pub due: u64 = 0u64
+    pub since: u64 = 0u64
+    /// How many there were at first, and how many there will be when the round under way is done.
+    pub first: Option<u64> = .None
+    pub expected: u64 = 0u64
+    /// The recipe of the round and how often it is made in it.
+    pub width: u64 = 1u64
+    pub sets: u64 = 0u64
+    /// The item for each cell of the recipe; 0 for none.
+    pub cells: Vec<u64>
+    /// The click on a crafting table that is under way.
+    pub opening: Vec<Reach>
+    /// Whether the screen it works in was opened for it.
+    pub opened: bool = false
+}
+
+pub fn Crafting.new(call: u64, script: u64, move which: Wanted, move shown: str, count: u64) -> Crafting {
+    Crafting { call: call, script: script, which: move which, shown: move shown, count: count, cells: Vec.new<u64>(), opening: Vec.new<Reach>() }
+}
+
+/// The menu that has a grid.
+struct Grid {
+    id: i32
+    /// 2 in the inventory, 3 at a table.
+    side: u64
+    slots: Vec<Stack>
+    cursor: Stack
+}
+
+/// The slot of the menu that shows this slot of the inventory.
+fn grid_slot_of(g: Grid, own: u64) -> u64 {
+    if g.side == 2u64 {
+        if own < 9u64 { 36u64 + own } else { own }
+    } else {
+        if own < 9u64 { 37u64 + own } else { own + 1u64 }
+    }
+}
+
+fn grid() -> Option<Grid> needs { marrow.Ui } {
+    let .Some(info) = marrow.Ui.menu_info() else { return .None }
+    let side: u64 = if info.menu_type_hash == 0u64 {
+        if info.slot_count != 46u32 { return .None }
+        2u64
+    } else {
+        if info.menu_type_hash != id_hash("crafting") { return .None }
+        3u64
+    }
+    let raw: Vec<marrow.StackHandle> = Vec.filled<marrow.StackHandle>(64u64, marrow.stack_handle_empty())
+    let got: u64 = marrow.Ui.menu_slots(mut raw.view_of_mut()).to_u64()
+    if got < 46u64 { return .None }
+    let slots: Vec<Stack> = Vec.new<Stack>()
+    for i in 0u64..got { slots.push(seen_stack(raw[i])) }
+    .Some(Grid { id: info.container_id, side: side, slots: move slots, cursor: seen_stack(marrow.Ui.menu_carried()) })
+}
+
+fn seen_stack(h: marrow.StackHandle) -> Stack {
+    if h.amount <= 0i64 { return Stack { hash: 0u64, count: 0u32 } }
+    Stack { hash: h.key.bits, count: h.amount.to_u32() }
+}
+
+fn grid_click(mut c: Calls, mut job: Crafting, g: Grid, slot: u64, button: i32, kind: u32) needs { marrow.MenuWrite } {
+    let _ = marrow.MenuWrite.menu_click(g.id, slot.to_u32().to_i32(), button, kind)
+    c.hands.clicked_at = c.tick
+    job.due = c.tick + CRAFT_CLICK_TICKS
+}
+
+/// How many of what is asked for are carried or worn.
+fn crafted_so_far(c: Calls, job: Crafting) -> u64 needs { marrow.Data, marrow.WorldRead } {
+    let n: u64 = 0u64
+    for slot in 0u64..ALL_SLOTS {
+        let h = held(slot)
+        if matches(c, job.which, h.hash) { n += h.count.to_u64() }
+    }
+    n
+}
+
+fn item_stack(c: Calls, hash: u64) -> u64 {
+    match c.catalog.items.get_view(hash) {
+        .Some(known) => known.stack.to_u64(),
+        .None => 64u64,
+    }
+}
+
+fn item_id(c: Calls, hash: u64) -> str {
+    match c.catalog.items.get_view(hash) {
+        .Some(known) => known.id.clone(),
+        .None => "something".clone(),
+    }
+}
+
+/// What can be an ingredient, by item: what lies in plain stacks, the grid and the cursor included.
+fn stock(g: Option<Grid>) -> Map<u64, u64> needs { marrow.WorldRead, marrow.Ui } {
+    let out: Map<u64, u64> = Map.new<u64, u64>()
+    for slot in 0u64..CARRIED_SLOTS {
+        let h = held(slot)
+        if h.hash != 0u64 && h.about.plain { out.insert(h.hash, (out.lookup(h.hash) ?? 0u64) + h.count.to_u64()) }
+    }
+    if g is .Some(open) {
+        for i in 1u64..1u64 + open.side * open.side {
+            let s = open.slots[i]
+            if s.hash != 0u64 && menu_about(i).plain { out.insert(s.hash, (out.lookup(s.hash) ?? 0u64) + s.count.to_u64()) }
+        }
+    }
+    out
+}
+
+/// Which item goes in each cell to make `sets` at once; none when there is not enough. Cells with fewer choices come
+/// first, so that nobody takes what only they can use, and the item there is most of.
+fn assign(c: Calls, r: Rec, have: Map<u64, u64>, sets: u64) -> Option<Vec<u64>> {
+    let out: Vec<u64> = Vec.filled<u64>(r.cells.len(), 0u64)
+    let left: Map<u64, u64> = have.clone()
+    for choices in 1u64..1025u64 {
+        let more: bool = false
+        for i in 0u64..r.cells.len() {
+            let n: u64 = r.cells[i].len()
+            if n > choices { more = true }
+            if n == 0u64 || (n != choices && !(choices == 1024u64 && n > choices)) { continue }
+            let best: u64 = 0u64
+            let most: u64 = 0u64
+            for item in r.cells[i] {
+                let has: u64 = left.lookup(item) ?? 0u64
+                if has >= sets && item_stack(c, item) >= sets && has > most {
+                    best = item
+                    most = has
+                }
+            }
+            if best == 0u64 { return .None }
+            left.insert(best, most - sets)
+            out[i] = best
+        }
+        if !more { break }
+    }
+    .Some(move out)
+}
+
+/// The recipe to use now: one there is enough for, and one that needs no table before one that does.
+fn choose_recipe(mut c: Calls, mut job: Crafting, have: Map<u64, u64>) -> Option<u64> needs { marrow.Data } fails { Wrong } {
+    let any: bool = false
+    let found: Option<u64> = .None
+    for i in c.recipes.order {
+        if c.recipes.all[i].kind > 1u32 || !matches(c, job.which, c.recipes.all[i].result) { continue }
+        any = true
+        if assign(c, c.recipes.all[i], have, 1u64) is .None { continue }
+        if !c.recipes.all[i].big { return .Some(i) }
+        if found.is_none() { found = .Some(i) }
+    }
+    if found.is_some() { return found }
+    if any { fail Wrong { name: "NoItem".clone(), message: "not enough to craft ${job.shown}" } }
+    // Without the graph only what the recipe book has unlocked is known: not the same as there being none.
+    if c.recipes.from % 2u64 == 0u64 {
+        fail Wrong { name: "NotThere".clone(), message: "no recipe for ${job.shown} is unlocked, and Marrow tells no others here" }
+    }
+    fail Wrong { name: "NoRecipe".clone(), message: "${job.shown} can't be crafted" }
+}
+
+/// The nearest crafting table that the hand reaches.
+fn table_near() -> Option<(i32, i32, i32)> needs { marrow.WorldRead } {
+    let .Some(v) = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) else { return .None }
+    let dim: i32 = marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID)
+    let .Some(pose) = marrow.WorldRead.player_pose(marrow.LOCAL_PLAYER_ID) else { return .None }
+    let fx: i32 = std.f64.floor(pose.0.x).to_i32()
+    let fy: i32 = std.f64.floor(pose.0.y).to_i32()
+    let fz: i32 = std.f64.floor(pose.0.z).to_i32()
+    let eye: pm_act.Point = eye_over(pose.0.x, pose.0.y, pose.0.z)
+    let best: Option<(i32, i32, i32)> = .None
+    let far: i32 = 1000i32
+    for x in fx - 5i32..fx + 6i32 {
+        for y in fy - 5i32..fy + 7i32 {
+            for z in fz - 5i32..fz + 6i32 {
+                let d: i32 = (x - fx) * (x - fx) + (y - fy) * (y - fy) + (z - fz) * (z - fz)
+                if d >= far { continue }
+                let .Some(name) = state_name(marrow.WorldRead.get_block(dim, x, y, z)) else { continue }
+                if shortened(name, false) != "crafting_table" { continue }
+                if reach_point(dim, eye, x, y, z, v.game_mode == 1u8) is .None { continue }
+                best = .Some((x, y, z))
+                far = d
+            }
+        }
+    }
+    best
+}
+
+/// Closes the screen, if there is one, and counts it for the hands.
+fn close_grid(mut c: Calls, mut job: Crafting) needs { marrow.Ui } {
+    if marrow.Ui.menu_info().is_some() {
+        let _ = marrow.Ui.close_local_screen()
+        c.hands.closed_at = c.tick
+    }
+    job.opened = false
+}
+
+/// A slot of the inventory that what is on the cursor goes into without swapping.
+fn cursor_home(c: Calls, g: Grid) -> Option<u64> needs { marrow.WorldRead } {
+    let empty: Option<u64> = .None
+    for own in 0u64..CARRIED_SLOTS {
+        let at: u64 = grid_slot_of(g, own)
+        let s = g.slots[at]
+        if s.hash == g.cursor.hash && s.count.to_u64() < item_stack(c, s.hash) && held(own).about.plain { return .Some(at) }
+        if s.hash == 0u64 && empty.is_none() { empty = .Some(at) }
+    }
+    empty
+}
+
+/// Whether so many of the result fit into the inventory.
+fn fits_in(c: Calls, result: u64, n: u64) -> bool needs { marrow.WorldRead } {
+    let room: u64 = 0u64
+    for own in 0u64..CARRIED_SLOTS {
+        let h = held(own)
+        if h.hash == 0u64 { room += item_stack(c, result) }
+        if h.hash == result && h.about.plain && h.count.to_u64() < item_stack(c, result) { room += item_stack(c, result) - h.count.to_u64() }
+    }
+    room >= n
+}
+
+/// Starts a round: the recipe, how often, and the item of each cell.
+fn begin_round(mut c: Calls, mut job: Crafting, g: Option<Grid>) -> u64 needs { marrow.Data, marrow.Ui, marrow.WorldRead } fails { Wrong } {
+    let have: Map<u64, u64> = stock(g)
+    let .Some(index) = choose_recipe(mut c, mut job, have)? else { fail Wrong { name: "NoRecipe".clone(), message: "${job.shown} can't be crafted" } }
+    let per: u64 = c.recipes.all[index].count.to_u64()
+    let made: u64 = crafted_so_far(c, job) - (job.first ?? 0u64)
+    let left: u64 = if made < job.count { job.count - made } else { 1u64 }
+    let sets: u64 = (left + per - 1u64) / per
+    let most: u64 = item_stack(c, c.recipes.all[index].result) / per
+    if sets > most { sets = most }
+    if sets > MOST_SETS { sets = MOST_SETS }
+    if sets == 0u64 { sets = 1u64 }
+    loop {
+        if assign(c, c.recipes.all[index], have, sets) is .Some(cells) {
+            job.cells = move cells
+            break
+        }
+        sets -= 1u64
+    }
+    if !fits_in(c, c.recipes.all[index].result, sets * per) {
+        fail Wrong { name: "Full".clone(), message: "no room in the inventory for ${job.shown}" }
+    }
+    job.sets = sets
+    job.width = c.recipes.all[index].width.to_u64()
+    job.expected = made + sets * per
+    index
+}
+
+/// One click towards the grid as the round wants it; true when it is so and the cursor is empty.
+fn lay_grid(mut c: Calls, mut job: Crafting, g: Grid) -> bool needs { marrow.MenuWrite, marrow.Ui, marrow.WorldRead } fails { Wrong } {
+    let cells: u64 = g.side * g.side
+    let want: Vec<u64> = Vec.filled<u64>(cells, 0u64)
+    for i in 0u64..job.cells.len() {
+        if job.cells[i] != 0u64 { want[i / job.width * g.side + i % job.width] = job.cells[i] }
+    }
+    // What does not belong there comes out first, and what is too much.
+    for k in 0u64..cells {
+        let s = g.slots[1u64 + k]
+        if s.hash != 0u64 && (s.hash != want[k] || s.count.to_u64() > job.sets) && g.cursor.hash == 0u64 {
+            grid_click(mut c, mut job, g, 1u64 + k, 0i32, marrow.MENU_CLICK_QUICK_MOVE)
+            return false
+        }
+    }
+    for k in 0u64..cells {
+        if want[k] == 0u64 { continue }
+        let s = g.slots[1u64 + k]
+        let there: u64 = if s.hash == want[k] { s.count.to_u64() } else { 0u64 }
+        if there >= job.sets { continue }
+        if g.cursor.hash == want[k] {
+            // The whole of it at once when that is not too much, else one.
+            let button: i32 = if g.cursor.count.to_u64() <= job.sets - there { 0i32 } else { 1i32 }
+            grid_click(mut c, mut job, g, 1u64 + k, button, marrow.MENU_CLICK_PICKUP)
+            return false
+        }
+        if g.cursor.hash != 0u64 { break }
+        for own in 0u64..CARRIED_SLOTS {
+            let at: u64 = grid_slot_of(g, own)
+            if g.slots[at].hash == want[k] && held(own).about.plain {
+                grid_click(mut c, mut job, g, at, 0i32, marrow.MENU_CLICK_PICKUP)
+                return false
+            }
+        }
+        fail Wrong { name: "NoItem".clone(), message: "not enough ${item_id(c, want[k])} to craft ${job.shown}" }
+    }
+    if g.cursor.hash == 0u64 { return true }
+    let .Some(at) = cursor_home(c, g) else { fail Wrong { name: "Full".clone(), message: "no room in the inventory".clone() } }
+    grid_click(mut c, mut job, g, at, 0i32, marrow.MENU_CLICK_PICKUP)
+    false
+}
+
+/// What the call gives, or nothing while there is more to do.
+pub fn craft_step(mut c: Calls, mut job: Crafting) -> Option<pm_host.Value> needs { Game } {
+    let out: Option<pm_host.Value> = try {
+        craft_phase(mut c, mut job)?
+    } catch {
+        Wrong { name, message } => {
+            let made: u64 = if job.first is .Some(first) { crafted_so_far(c, job) - first } else { 0u64 }
+            // What was made counts: what stops it is said by the next call.
+            .Some(if made > 0u64 { num(made.to_f64()) } else { pm_host.Value.Error { name: name, message: message } })
+        }
+    }
+    if out.is_some() {
+        view_done(mut c, job.call)
+        if job.opened { close_grid(mut c, mut job) }
+    }
+    out
+}
+
+fn craft_phase(mut c: Calls, mut job: Crafting) -> Option<pm_host.Value> needs { Game } fails { Wrong } {
+    need_player()?
+    if c.tick < job.due { return .None }
+    let open: Option<Grid> = grid()
+    if job.phase == PREPARE {
+        // A table that is open already serves; the inventory serves once it was opened for this.
+        let ours: bool = if open is .Some(g) { g.side == 3u64 || job.opened } else { false }
+        if !ours && screen_in_the_way(mut c) { return .None }
+        load_catalog(mut c)
+        load_recipes(mut c)
+        if job.first is .None { job.first = .Some(crafted_so_far(c, job)) }
+        let made: u64 = crafted_so_far(c, job) - (job.first ?? 0u64)
+        if made >= job.count { return .Some(num(made.to_f64())) }
+        let index: u64 = begin_round(mut c, mut job, grid())?
+        let big: bool = c.recipes.all[index].big
+        if open is .Some(g) && ours {
+            if !big || g.side == 3u64 {
+                job.phase = LAY
+                return .None
+            }
+            close_grid(mut c, mut job)
+            job.due = c.tick + 1u64
+            return .None
+        }
+        if c.tick < c.hands.closed_at + 3u64 { return .None }
+        job.since = c.tick
+        if big {
+            let .Some((x, y, z)) = table_near() else {
+                fail Wrong { name: "NoTable".clone(), message: "crafting ${job.shown} needs a crafting table within reach" }
+            }
+            job.opening.clear()
+            job.opening.push(opening(job.call, job.script, x, y, z))
+            job.phase = OPEN_TABLE
+        } else {
+            marrow.InputWrite.action_click(marrow.ACTION_INVENTORY)
+            job.opened = true
+            job.phase = OPEN_OWN
+        }
+        return .None
+    }
+    if job.phase == OPEN_TABLE {
+        let .Some(r) = job.opening.try_remove(0u64) else {
+            job.phase = PREPARE
+            return .None
+        }
+        let said: Option<pm_host.Value> = interact_for(mut c, mut r)
+        if said is .None {
+            job.opening.push(move r)
+            return .None
+        }
+        view_done(mut c, job.call)
+        if said is .Some(v) && v is .Error { return .Some(v.clone()) }
+        if open is .Some(g) && g.side == 3u64 {
+            job.opened = true
+            job.phase = LAY
+            return .None
+        }
+        fail Wrong { name: "NoTable".clone(), message: "the crafting table did not open".clone() }
+    }
+    if job.phase == OPEN_OWN {
+        if open is .Some(_) {
+            job.phase = LAY
+            job.since = c.tick
+            job.due = c.tick + CRAFT_CLICK_TICKS
+        } else if c.tick > job.since + CRAFT_OPEN_TICKS {
+            fail Wrong { name: "Refused".clone(), message: "the inventory did not open".clone() }
+        }
+        return .None
+    }
+    let .Some(g) = open else {
+        // Closed under its hands: the grid is back in the inventory, and it starts again.
+        if job.phase == TAKEN && crafted_so_far(c, job) - (job.first ?? 0u64) < job.expected && c.tick <= job.since + CRAFT_LATE { return .None }
+        job.opened = false
+        job.phase = PREPARE
+        return .None
+    }
+    if job.phase == LAY {
+        if !lay_grid(mut c, mut job, g)? {
+            job.since = c.tick
+            return .None
+        }
+        let result = g.slots[0u64]
+        if matches(c, job.which, result.hash) && c.tick >= job.since + 3u64 {
+            grid_click(mut c, mut job, g, 0u64, 0i32, marrow.MENU_CLICK_QUICK_MOVE)
+            job.phase = TAKEN
+            job.since = c.tick
+        } else if c.tick > job.since + RESULT_TICKS {
+            fail Wrong { name: "Refused".clone(), message: "the server does not craft ${job.shown} from that".clone() }
+        }
+        return .None
+    }
+    let made: u64 = crafted_so_far(c, job) - (job.first ?? 0u64)
+    if made >= job.expected {
+        job.phase = PREPARE
+        job.due = c.tick + CRAFT_CLICK_TICKS
+    } else if c.tick > job.since + CRAFT_LATE {
+        fail Wrong { name: "Timeout".clone(), message: "the server has not answered for a minute, asked to craft ${job.shown}" }
+    } else if made > 0u64 && c.tick > job.since + RESULT_TICKS {
+        job.phase = PREPARE
+    }
+    .None
+}
+
+/// The script may not go on, or waits no longer: what is on the cursor goes back and the screen is closed, which puts
+/// the grid back into the inventory. It starts the round again if it may go on later.
+pub fn craft_halt(mut c: Calls, mut job: Crafting) needs { Game } {
+    view_done(mut c, job.call)
+    job.opening.clear()
+    if grid() is .Some(g) && (job.opened || job.phase == LAY || job.phase == TAKEN) {
+        if g.cursor.hash != 0u64 && cursor_home(c, g) is .Some(at) {
+            grid_click(mut c, mut job, g, at, 0i32, marrow.MENU_CLICK_PICKUP)
+            // The click is lost if the screen closes in the same tick.
+            return
+        }
+        close_grid(mut c, mut job)
+    }
+    job.phase = PREPARE
+}
+
+/// `inventory.craft(item, count?)`: at least so many; says how many it made.
+pub fn craft_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Game, pm_host.Engine } fails { Wrong } {
+    need_player()?
+    load_catalog(mut c)
+    let what = arg(args, 0u64)
+    let which = wanted(c, what)?
+    let shown: str = if what is .Text(s) { s.clone() } else { "one of those".clone() }
+    let count: u64 = if arg(args, 1u64) is .Number(n) && n >= 1.0 {
+        if n >= 100000.0 { 100000u64 } else { std.f64.floor(n).to_i32().to_u32().to_u64() }
+    } else {
+        1u64
+    }
+    if creative() { fail Wrong { name: "NotThere".clone(), message: "the creative inventory can't be clicked on Marrow yet".clone() } }
+    c.crafting = .Some(Crafting.new(c.call, c.script, move which, move shown, count))
+    act(mut c, USES_HANDS, pm_host.Value.Null, 0u64)
+}
+
+pub fn craft_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
+    let held_job: Option<Crafting> = std.mem.replace<Option<Crafting>>(mut c.crafting, .None)
+    let .Some(job) = held_job else { return .Some(craft_replaced()) }
+    if job.call != j.call {
+        c.crafting = .Some(move job)
+        return .Some(craft_replaced())
+    }
+    let out: Option<pm_host.Value> = craft_step(mut c, mut job)
+    if out.is_none() { c.crafting = .Some(move job) }
+    out
+}
+
+fn craft_replaced() -> pm_host.Value {
+    pm_host.Value.Error { name: "Replaced".clone(), message: "another call crafts now".clone() }
+}
+
+/// The call is given up.
+pub fn craft_drop(mut c: Calls, call: u64) needs { Game } {
+    let held_job: Option<Crafting> = std.mem.replace<Option<Crafting>>(mut c.crafting, .None)
+    let .Some(job) = held_job else { return }
+    if job.call != call {
+        c.crafting = .Some(move job)
+        return
+    }
+    craft_halt(mut c, mut job)
+    // A second go closes what the first left open because of the cursor.
+    if job.opened { close_grid(mut c, mut job) }
+}
+
+/// While the script has lost the character nothing is crafted.
+pub fn craft_tick(mut c: Calls) needs { Game } {
+    let held_job: Option<Crafting> = std.mem.replace<Option<Crafting>>(mut c.crafting, .None)
+    let .Some(job) = held_job else { return }
+    if !may_act(c, job.call) && (job.opened || job.phase != PREPARE) && c.tick >= job.due { craft_halt(mut c, mut job) }
+    c.crafting = .Some(move job)
+}

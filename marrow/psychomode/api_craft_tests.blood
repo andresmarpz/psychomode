@@ -1,0 +1,214 @@
+// `inventory.craft` in the grid of the inventory, against a simulated game that opens it for its key, takes clicks
+// there and shows what the grid gives. A table is opened by a click into the world, which only a real game takes.
+namespace psychomode
+
+priv fn workbench() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
+    let sim = carrying()
+    let items = Vec.new<Made>()
+    items.push(made("stick", 64u32, 0u32))
+    items.push(made("oak_planks", 64u32, 0u32))
+    items.push(made("oak_log", 64u32, 0u32))
+    items.push(made("stone", 64u32, 0u32))
+    items.push(made("furnace", 64u32, 0u32))
+    let hex: str = catalog_hex(items)
+    let all = Vec.new<Sample>()
+    all.push(sample("oak_planks", "oak_planks", 4u64, 1u64, 0u64, 0u64, 0u64, ["oak_log"]))
+    all.push(sample("stick", "stick", 4u64, 0u64, 0u64, 1u64, 2u64, ["oak_planks", "oak_planks"]))
+    all.push(sample("furnace", "furnace", 1u64, 0u64, 0u64, 3u64, 3u64, ["stone", "stone", "stone", "stone", "", "stone", "stone", "stone", "stone"]))
+    let graph: str = graph_hex(all)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.config.insert(CATALOG_KEY.clone(), hex.clone())
+        st.config.insert(RECIPES_KEY.clone(), graph.clone())
+    })
+    sim
+}
+
+priv fn counted(s: marrow.StackHandle, n: i64) -> marrow.StackHandle {
+    if n <= 0i64 { return marrow.stack_handle_empty() }
+    let out = s
+    out.amount = n
+    out
+}
+
+priv fn put_down(mut slots: Vec<marrow.StackHandle>, mut cursor: marrow.StackHandle, at: u64, right: bool) {
+    let there = slots[at]
+    let held = cursor
+    if held.amount <= 0i64 {
+        let n: i64 = if right { (there.amount + 1i64) / 2i64 } else { there.amount }
+        cursor = counted(there, n)
+        slots[at] = counted(there, there.amount - n)
+    } else if there.amount <= 0i64 || (there.key.bits == held.key.bits && there.aux_val == held.aux_val) {
+        let has: i64 = if there.amount <= 0i64 { 0i64 } else { there.amount }
+        let wish: i64 = if right { 1i64 } else { held.amount }
+        let n: i64 = if wish < 64i64 - has { wish } else { 64i64 - has }
+        slots[at] = counted(held, has + n)
+        cursor = counted(held, held.amount - n)
+    } else {
+        slots[at] = held
+        cursor = there
+    }
+}
+
+/// Moves a stack into the first slot of the inventory's part that takes it.
+priv fn send_home(mut slots: Vec<marrow.StackHandle>, move s: marrow.StackHandle) {
+    let left: i64 = s.amount
+    for i in 9u64..45u64 {
+        let t = slots[i]
+        if left > 0i64 && t.amount > 0i64 && t.key.bits == s.key.bits && t.aux_val == s.aux_val {
+            let n: i64 = if left < 64i64 - t.amount { left } else { 64i64 - t.amount }
+            slots[i] = counted(t, t.amount + n)
+            left -= n
+        }
+    }
+    for i in 9u64..45u64 {
+        if left > 0i64 && slots[i].amount <= 0i64 {
+            slots[i] = counted(s, left)
+            left = 0i64
+        }
+    }
+    assert left == 0i64
+}
+
+/// What the grid of the inventory gives: the item and how many.
+priv fn grid_gives(slots: Vec<marrow.StackHandle>) -> (u64, i64) {
+    let filled: u64 = 0u64
+    for i in 1u64..5u64 {
+        if slots[i].amount > 0i64 { filled += 1u64 }
+    }
+    let planks: u64 = id_hash("oak_planks")
+    for i in 1u64..5u64 {
+        if filled == 1u64 && slots[i].amount > 0i64 && slots[i].key.bits == id_hash("oak_log") { return (planks, 4i64) }
+    }
+    for i in 1u64..3u64 {
+        if filled == 2u64 && slots[i].key.bits == planks && slots[i + 2u64].key.bits == planks && slots[i].amount > 0i64 && slots[i + 2u64].amount > 0i64 {
+            return (id_hash("stick"), 4i64)
+        }
+    }
+    (0u64, 0i64)
+}
+
+priv fn own_menu_at(slot: u64) -> u64 { if slot < 9u64 { 36u64 + slot } else { slot } }
+
+/// The game's part of a tick; gives how many clicks it took.
+priv fn bench_tick(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> u64 {
+    let pressed: u32 = marrow.sim_action_clicks(sim)
+    let n: u64 = std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut st: marrow.SimState| -> u64 {
+        st.action_clicks = 0u32
+        let n: u64 = st.menu_actions.len()
+        for k in 0u64..n {
+            let at: u64 = st.menu_actions[k].slot.to_u32().to_u64()
+            if st.menu_actions[k].kind == marrow.MENU_CLICK_PICKUP {
+                put_down(mut st.menu_slots, mut st.menu_carried, at, st.menu_actions[k].button == 1i32)
+            } else if at == 0u64 {
+                let (item, per) = grid_gives(st.menu_slots)
+                let sets: i64 = 1000i64
+                for i in 1u64..5u64 {
+                    if st.menu_slots[i].amount > 0i64 && st.menu_slots[i].amount < sets { sets = st.menu_slots[i].amount }
+                }
+                if item != 0u64 {
+                    send_home(mut st.menu_slots, marrow.StackHandle { key: resource.key_from_bits(item), amount: sets * per, ..marrow.stack_handle_empty() })
+                    for i in 1u64..5u64 {
+                        if st.menu_slots[i].amount > 0i64 { st.menu_slots[i] = counted(st.menu_slots[i], st.menu_slots[i].amount - sets) }
+                    }
+                }
+            } else {
+                let s = st.menu_slots[at]
+                st.menu_slots[at] = marrow.stack_handle_empty()
+                send_home(mut st.menu_slots, move s)
+            }
+        }
+        st.menu_actions.clear()
+        if st.menu_slots.len() == 46u64 {
+            let (item, per) = grid_gives(st.menu_slots)
+            st.menu_slots[0u64] = if item == 0u64 { marrow.stack_handle_empty() } else { marrow.StackHandle { key: resource.key_from_bits(item), amount: per, ..marrow.stack_handle_empty() } }
+            if n > 0u64 {
+                for slot in 0u64..36u64 { st.players[0u64].inv[slot] = st.menu_slots[own_menu_at(slot)] }
+            }
+        }
+        n
+    })
+    if (pressed & (1u32 << marrow.ACTION_INVENTORY)) != 0u32 {
+        let slots = Vec.filled<marrow.StackHandle>(46u64, marrow.stack_handle_empty())
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            for slot in 0u64..36u64 { slots[own_menu_at(slot)] = st.players[0u64].inv[slot] }
+        })
+        marrow.sim_set_menu(sim, 0u64, 0i32, 1i32, 36u32, slots.view_of(), marrow.stack_handle_empty(), Vec.new<i32>().view_of())
+    }
+    tell(sim)
+    n
+}
+
+/// `inventory.craft(item, count)`, to its end.
+priv fn crafts(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, item: str, count: f64) -> str {
+    let args = one(text(item))
+    args.push(num(count))
+    let state = calling("inventory.craft", 5u64, move args)
+    let h = Host.new("")
+    h.calls.tick = 10u64
+    provide { marrow.SimHost(sim) } { drive_scripted(state, mut h) }
+    for _ in 0u64..1500u64 {
+        if h.calls.jobs.len() == 0u64 { break }
+        h.calls.tick += 1u64
+        provide { marrow.SimHost(sim) } { finish_scripted(state, mut h) }
+        // One click at a time, as a player makes them.
+        assert bench_tick(sim) <= 1u64
+    }
+    assert h.calls.jobs.len() == 0u64
+    let after = std.sync.Mutex.into_inner(move state)
+    shown(after.given[after.given.len() - 1u64], 0u64)
+}
+
+/// How many of an item are carried, changed ones too.
+priv fn carried_of(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, item: str) -> i64 {
+    std.sync.Shared.with_mutex<marrow.SimState, i64>(sim, |mut st: marrow.SimState| -> i64 {
+        let n: i64 = 0i64
+        for s in st.players[0u64].inv {
+            if s.amount > 0i64 && s.key.bits == id_hash(item) { n += s.amount }
+        }
+        n
+    })
+}
+
+test "planks and then sticks are crafted in the inventory, several sets at once" {
+    let sim = workbench()
+    give(sim, 9u64, stack("oak_log", 3i64, 0u64))
+    assert crafts(sim, "oak_planks", 8.0) == "8"
+    assert carried_of(sim, "oak_planks") == 8i64 && carried_of(sim, "oak_log") == 1i64
+    assert crafts(sim, "stick", 8.0) == "8"
+    assert carried_of(sim, "stick") == 8i64 && carried_of(sim, "oak_planks") == 4i64
+    marrow.sim_close(move sim)
+}
+
+test "what there is nothing or not enough for is said" {
+    let sim = workbench()
+    give(sim, 0u64, stack("stone", 8i64, 0u64))
+    assert std.text.starts_with(crafts(sim, "stick", 1.0), "NoItem: not enough to craft stick")
+    assert std.text.starts_with(crafts(sim, "stone", 1.0), "NoRecipe: ")
+    assert std.text.starts_with(crafts(sim, "furnace", 1.0), "NoTable: ")
+    assert carried_of(sim, "stone") == 8i64
+    marrow.sim_close(move sim)
+}
+
+test "no enchanted, renamed, damaged or filled item is an ingredient" {
+    let sim = workbench()
+    give(sim, 9u64, stack("oak_log", 1i64, ENCHANTED))
+    give(sim, 10u64, stack("oak_log", 1i64, NAMED))
+    give(sim, 11u64, stack("oak_log", 1i64, 5u64))
+    give(sim, 12u64, stack("oak_log", 1i64, FILLED))
+    assert std.text.starts_with(crafts(sim, "oak_planks", 4.0), "NoItem: ")
+    assert carried_of(sim, "oak_log") == 4i64 && carried_of(sim, "oak_planks") == 0i64
+    // With one plain one among them, that one is used and no other.
+    give(sim, 30u64, stack("oak_log", 1i64, 0u64))
+    assert crafts(sim, "oak_planks", 20.0) == "4"
+    assert carried_of(sim, "oak_log") == 4i64 && carried_of(sim, "oak_planks") == 4i64
+    marrow.sim_close(move sim)
+}
+
+test "without room for what comes out nothing is laid in" {
+    let sim = workbench()
+    for slot in 0u64..36u64 { give(sim, slot, stack("stone", 64i64, 0u64)) }
+    give(sim, 0u64, stack("oak_log", 2i64, 0u64))
+    assert std.text.starts_with(crafts(sim, "oak_planks", 4.0), "Full: ")
+    assert carried_of(sim, "oak_log") == 2i64
+    marrow.sim_close(move sim)
+}

@@ -654,8 +654,9 @@ pub fn interact_call(mut c: Calls, at: pm_host.Value, options: pm_host.Value) ->
     act(mut c, USES_HANDS, pm_host.Value.Null, 0u64)
 }
 
-/// Whether an `interact` has clicked and waits for its menu.
+/// Whether an `interact` or `inventory.craft` has clicked and waits for its menu.
 pub fn awaits_menu(c: Calls) -> bool {
+    if c.crafting is .Some(job) && job.opening.len() > 0u64 { return true }
     for r in c.arms.reaches {
         if r.menu && r.clicked { return true }
     }
@@ -687,6 +688,23 @@ pub fn reach_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
 pub fn mine_for(mut c: Calls, mut r: Reach) -> Option<pm_host.Value> needs { Game } {
     try {
         mine_step(mut c, mut r)?
+    } catch {
+        Wrong { name, message } => .Some(pm_host.Value.Error { name: name, message: message }),
+    }
+}
+
+/// What another action opens a block with: `player.interact`'s own click, waiting for the menu.
+pub fn opening(call: u64, script: u64, x: i32, y: i32, z: i32) -> Reach {
+    let r: Reach = breaking(call, x, y, z)
+    r.script = script
+    r.menu = true
+    r
+}
+
+/// Its steps: `.None` while at it, then what `interact` would give or its error.
+pub fn interact_for(mut c: Calls, mut r: Reach) -> Option<pm_host.Value> needs { Game } {
+    try {
+        interact_step(mut c, mut r)?
     } catch {
         Wrong { name, message } => .Some(pm_host.Value.Error { name: name, message: message }),
     }

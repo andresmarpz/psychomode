@@ -46,6 +46,8 @@ pub struct Calls {
     pub trading: Option<Trading>
     /// The game's recipes, once a script has asked about them.
     pub recipes: RecipeBook
+    /// What `inventory.craft` is at.
+    pub crafting: Option<Crafting> = .None
     /// The clicks in the player's own inventory, and closing.
     pub hands: Hands
     /// Looking and mining, and the view that follows them.
