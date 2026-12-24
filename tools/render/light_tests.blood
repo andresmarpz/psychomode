@@ -225,6 +225,22 @@ test "at night a lamp is what one sees by, and its light is warm" {
     assert close[0] > close[2] && far[2] > far[0]
 }
 
+test "monsters appear on closed ground without light of lamps and with room above, and nowhere else" {
+    // The torch has 14 at its place, so 1 at x 13 and 0 from x 14 on. There: stone; a lower slab, which is not closed above;
+    // an upper one, which is; glass; leaves; stone under a block at head height; stone under water; stone.
+    let f: Vec<str> = ["###############_-gL####", "t....................w.", "...................#..."]
+    let l = render.bake.Library.new(render.assets.open(jar()?)?)
+    let s = render.scene.build(mut l, render.litematic.read(file(f))?, 99)?
+    let dark = lamps(s).dark()
+    let found: Vec<i64> = []
+    for d in dark { if d[1] == 0 { found.push(d[0]) } }
+    assert found == [14, 16, 20, 22]
+    // And upon the block at head height.
+    assert dark.len() == 5 && dark[4] == [19, 2, 0]
+    let (_, said) = render.draw.picture(render.draw.options(["g.jar", "a.litematic", "a.png", "--dark"])?, jar()?, file(f))?
+    assert said.contains("monsters can appear on 5 blocks") && said.contains("They are: 14,0,0; 16,0,0; 20,0,0; 22,0,0; 19,2,0")
+}
+
 test "blocks that no list knows are named with what was taken for them" {
     let b = render.sample.begin()
     render.sample.put_region(mut b, "one", [0, 0, 0], [2, 1, 1], ["stone", "other:lamp"])

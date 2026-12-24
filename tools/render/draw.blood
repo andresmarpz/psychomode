@@ -8,6 +8,8 @@ const MAX_SIDE: u64 = 4096
 const WORLD: i64 = 30_000_000
 /// The longest name of a label, in bytes.
 const LONGEST: u64 = 60
+/// How many dark places the output names.
+const NAMED: u64 = 12
 /// Pixels of the picture from the sun, each way.
 const SUN: u64 = 2048
 
@@ -27,6 +29,8 @@ pub struct Options {
     /// No light, only the fixed shade of each direction.
     pub flat: bool = false
     pub time: Option<str> = Option.None
+    /// Marks the ground on which monsters can appear at night.
+    pub dark: bool = false
     /// Blocks between two lines of the grid, if not chosen by the size.
     pub step: Option<i64> = Option.None
     /// Where the lowest north-west corner of the build is in the world. All coordinates then are those of the world.
@@ -124,6 +128,10 @@ pub fn options(args: Vec<str>) -> Options fails { render.Bad } {
         }
         if a == "--flat" {
             o.flat = true
+            continue
+        }
+        if a == "--dark" {
+            o.dark = true
             continue
         }
         if !(a is "--view" | "--from" | "--to" | "--size" | "--cut" | "--fov" | "--pitch" | "--origin" | "--label" | "--labels" | "--time") {
@@ -321,6 +329,21 @@ priv fn map_box(c: render.camera.Camera, d: render.scene.Drawing, o: Options) ->
     render.font.Box { x, y, w: (b.x * o.w.to_f32()).round().to_i64() - x, h: (b.y * o.h.to_f32()).round().to_i64() - y }
 }
 
+/// What there is to say of the ground on which monsters can appear.
+priv fn gloom(o: Options, dark: Vec<[i64; 3]>, cut: i64) -> str {
+    if dark.len() == 0 { return "dark: nowhere; no block has room for a monster on it and no light of lamps, as far as the file tells\n" }
+    let first: Vec<str> = []
+    let above: u64 = 0
+    for at in dark {
+        if first.len() < NAMED { first.push(triple(outer(o, at))) }
+        if at[1] > cut { above += 1 }
+    }
+    let out = "dark: at night monsters can appear on ${dark.len()} blocks, which have red stripes: no light of lamps gets there"
+    if above > 0 { out.push("; $above of them are above the cut and not drawn") }
+    out.push(". ${if dark.len() > first.len() { "The first, from below" } else { "They are" }}: ${std.text.join(first, "; ")}\n")
+    out
+}
+
 /// The sun with what it sees of a drawing.
 priv fn shine(d: render.scene.Drawing, textures: Vec<render.raster.Texture>, hour: render.hour.Hour) -> render.raster.Sun {
     if !hour.sunny() { return render.raster.no_sun() }
@@ -341,12 +364,19 @@ pub fn picture(o: Options, jar: [u8], file: [u8]) -> (render.raster.Canvas, str)
     let s = render.scene.build(mut l, move regions, if o.cut is .Some(y) { y - b[1] } else { std.i64.MAX })?
     let hour = if o.flat { render.hour.flat() } else { render.hour.named(o.time ?? "day") ?? render.hour.flat() }
     let light = render.light.none()
-    if !hour.flat {
-        if !render.light.fits(s.size) { fail bad("a build of ${s.size[0]} x ${s.size[1]} x ${s.size[2]} is too large to work out its light; --flat draws it without") }
+    let dark: Vec<[i64; 3]> = []
+    if !hour.flat || o.dark {
+        if !render.light.fits(s.size) { fail bad("a build of ${s.size[0]} x ${s.size[1]} x ${s.size[2]} is too large to work out its light; --flat without --dark draws it without") }
         light = render.light.lamps(s)
+        if o.dark { dark = light.dark() }
         light.open(s.cut)
     }
     let d = s.draw_at(mut l, light, hour)?
+    if o.dark {
+        let drawn: Vec<[i64; 3]> = []
+        for at in dark { if at[1] <= s.cut { drawn.push(at) } }
+        d.mark(drawn, render.bake.danger(mut l))
+    }
     if d.quads.len() + d.panes.len() == 0 {
         fail bad(if o.cut is .Some(y) { "there is nothing at or below layer $y; the build has layers ${b[1]} to ${b[1] + s.size[1].to_i64() - 1}" } else { "${o.file} has no block that can be seen" })
     }
@@ -409,6 +439,7 @@ pub fn picture(o: Options, jar: [u8], file: [u8]) -> (render.raster.Canvas, str)
         for c in around.covers { solid = solid || c }
         if solid { out.push("careful: the eye is inside a block of ${around.id}\n") }
     }
+    if o.dark { out.push(gloom(o, dark, s.cut)) }
     if big.written == 0 { out.push("careful: nothing of the build is in this picture; its blocks are from ${spot(o, vec(d.low))} to ${spot(o, vec(d.high))}\n") }
     let small = render.raster.shrink(big, FINE)
     if font is .Some(letters) {
@@ -425,6 +456,6 @@ pub fn picture(o: Options, jar: [u8], file: [u8]) -> (render.raster.Canvas, str)
     if covered.len() > 0 { out.push("hidden behind other blocks, and marked so: ${std.text.join(covered, "; ")}\n") }
     if strange.len() > 0 { out.push("careful: labels outside of the build: ${std.text.join(strange, "; ")}\n") }
     if outside.len() > 0 { out.push("not in this picture: ${std.text.join(outside, "; ")}\n") }
-    out.push(doubts(s, l, !hour.flat))
+    out.push(doubts(s, l, !hour.flat || o.dark))
     (move small, move out)
 }
