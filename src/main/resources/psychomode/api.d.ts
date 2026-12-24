@@ -376,6 +376,12 @@ interface Region {
 interface Survey {
   from: Pos
   to: Pos
+  /**
+   * The area as text, a character for each column, with coordinates at the edges and a legend above:
+   * `console.log(survey.map)`. It has 15,000 characters at most, enough for 100 x 130 columns. Of a larger area each
+   * character stands for 2 x 2 columns, 3 x 3 and so on, and the legend says so; survey a part of it to see that closely.
+   */
+  map: string
   /** Where no chunk is loaded: nothing is known of these columns, and nothing else here tells of them. */
   unloaded: { from: { x: number; z: number }; to: { x: number; z: number } }[]
   /** What is built, each being blocks that touch, the largest first. Fields, paths and rails are apart from the rest. */

@@ -44,8 +44,13 @@ final class SurveyApi {
 		Survey.Box area = new Survey.Box(Math.min(ax, bx), minY, Math.min(az, bz), Math.max(ax, bx), maxY, Math.max(az, bz));
 		if ((area.maxX() - (long) area.minX() + 1) * (area.maxZ() - (long) area.minZ() + 1) > COLUMNS) throw new ScriptError("RangeError", a.function() + ": at most " + COLUMNS + " columns at once");
 		boolean columns = a.options(2, "columns").flag("columns", false);
-		return Api.work(a, () -> new Survey(new Loaded(level), area), done -> told((Survey) done, area, columns));
+		return Api.work(a, () -> {
+			Survey s = new Survey(new Loaded(level), area);
+			return new Done(s, SurveyMap.draw(s));
+		}, done -> told((Done) done, area, columns));
 	}
+
+	private record Done(Survey survey, String map) {}
 
 	private static Integer height(Args a, int i) {
 		Object y = a.get(i) instanceof Map<?, ?> m ? m.get("y") : a.get(i) instanceof List<?> l && l.size() == 3 ? l.get(1) : null;
@@ -111,8 +116,10 @@ final class SurveyApi {
 		return Stream.of(tags).anyMatch(t -> s.is(TagKey.<Block>create(Registries.BLOCK, Identifier.parse(t))));
 	}
 
-	private static Object told(Survey s, Survey.Box area, boolean columns) {
+	private static Object told(Done done, Survey.Box area, boolean columns) {
+		Survey s = done.survey;
 		Map<String, Object> out = map("from", Args.at(new BlockPos(area.minX(), area.minY(), area.minZ())), "to", Args.at(new BlockPos(area.maxX(), area.maxY(), area.maxZ())));
+		out.put("map", done.map);
 		out.put("unloaded", s.unloaded().stream().map(b -> map("from", map("x", b.minX(), "z", b.minZ()), "to", map("x", b.maxX(), "z", b.maxZ()))).toList());
 		out.put("built", s.things.stream().map(SurveyApi::thing).toList());
 		out.put("villagers", villagers(area));
