@@ -25,8 +25,8 @@ entity ids on a server (#188), chat and clipboard (#177), `cfg_set` on disk and 
 
 ## Faults found beside the list
 
-- **`player_inv_transfer` can duplicate items** (new with #188): server hooks now see real stacks, the adapter applies
-  no `CMD_SET_PLAYER_SLOT`, so taking reports `moved` and the player keeps them. `inv-transfer.md`.
+- **`set_player_slot` and `set_carried` return `true` and change nothing in the game** (since #188 the mirror holds real
+  stacks): a server mod that takes items this way duplicates them. Reported as #199, they are fixing it.
 - The inventory mirror of #188 also fills the cursor slot, and the runtime draws the cursor stack on its HUD. While a
   vanilla screen is open it may be drawn twice. Needs a look in the game.
 - #188 writes the single player inventory from the server thread into one buffer that the client reads, with no
