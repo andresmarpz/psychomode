@@ -3,41 +3,49 @@ namespace pm_engine
 // The Rust script engine (`native/src/lib.rs`), loaded at run time, as `engine/Engine.java` calls it. All but `check`
 // is for the client thread only.
 //
-// A mod has two functions that the engine calls and that answer at once, both `@c_fn`, handed to `init` by their
-// address (`@c_symbol`):
+// The engine runs on a thread of its own (`c/pm_glue.c`) and the mod's thread takes turns with it: no Blood code runs
+// in a callback. `pump` and `stop` return a `Step`. While it is not `Done`, the engine asks something and waits for
+// the reply, which gives the next step:
 //
-//   call(script: u64, function: u32, call: u64, args: u64, len: u64) -> i64
-//       runs host function `function`; `call` is not 0 for an asynchronous one. It reads its arguments with `args`
-//       and ends in `answer`, whose result it returns.
-//   text(script: u64, object: u64) -> i64
-//       the text of one of the game's objects; it ends in `answer_text`.
+//     let step: pm_engine.Step = pm_engine.pump(false, 4000u64)
+//     loop {
+//         match step {
+//             .Done { value } => break,
+//             .Call { script, function, call, args } => step = pm_engine.answer(..),
+//             .Text { script, object } => step = pm_engine.answer_text(..),
+//             .Cancel { call } => step = pm_engine.resume(),
+//             .Log { script, level, text } => step = pm_engine.resume(),
+//             .Exit { script, ok, value } => step = pm_engine.resume(),
+//         }
+//     }
 //
-// Nothing may trap in them: a trap there ends the game. What else the engine says (a call nobody waits for, a log
-// line, a script that ended) is queued, and read with `next_event` after the calls here.
+// Every step is replied to once. Before the reply the mod may do anything here, `pump` and `stop` with their own steps
+// to the end included: the engine takes it as done from inside the callback, as the Java host does it.
+//
+// A function here needs `pm_engine.Native`, which only a root can provide.
 
 /// The version of the library's ABI that this package speaks.
 pub const ABI: u32 = 4u32
 
-/// The C side of this package (`c/pm_glue.c`). A program root and the two callbacks `provide` it.
+/// The C side of this package (`c/pm_glue.c`).
 pub extern service Native {
     fn open(path: [u8]) -> u32 = "pm_open"
     fn found_abi() -> u32 = "pm_found_abi"
-    fn init(call: std.ffi.CFn<u64>, text: std.ffi.CFn<u64>, functions: [u8], dir: [u8]) -> u32 = "pm_init"
+    fn init(functions: [u8], dir: [u8]) -> u32 = "pm_init"
     fn start(name: [u8], code: [u8], args: [u8]) -> u64 = "pm_start"
-    fn stop(script: u64) = "pm_stop"
+    fn stop(script: u64) -> u32 = "pm_stop"
     fn pause(script: u64, paused: u32) = "pm_pause"
     fn pump(kind: u32, budget_us: u64) -> u32 = "pm_pump"
+    fn returned() -> u64 = "pm_returned"
     fn resolve(call: u64, value: [u8]) = "pm_resolve"
     fn wants(name: [u8]) -> u32 = "pm_wants"
     fn event(script: u64, name: [u8], value: [u8]) -> u32 = "pm_event"
+    fn reply(kind: u32, bytes: [u8]) -> u32 = "pm_reply"
+    fn request(mut script: u64, mut id: u64, mut call: u64, mut level: u32, mut len: u64) = "pm_request"
+    fn request_data(mut out: [u8]) = "pm_request_data"
+    fn open_requests() -> u32 = "pm_open_requests"
     fn check(dir: [u8], name: [u8], code: [u8], args: [u8]) -> i64 = "pm_check"
     fn checked(mut out: [u8]) = "pm_checked"
-    fn result_put(bytes: [u8]) -> i64 = "pm_result_put"
-    fn copy(mut out: [u8], from: u64) = "pm_copy"
-    fn context_set(value: u64) = "pm_context_set"
-    fn context() -> u64 = "pm_context"
-    fn news_peek(mut level: u32, mut id: u64, mut len: u64) -> u32 = "pm_news_peek"
-    fn news_take(mut out: [u8]) = "pm_news_take"
 }
 
 // ---------- starting ----------
@@ -68,10 +76,10 @@ pub enum StartError {
     Failed,
 }
 
-/// Starts the engine on this thread. `functions` has a line `s path` or `a path` for each host function, whose id is
-/// its line; `scripts` is the scripts folder. `call` and `text` are described above.
-pub fn init(call: std.ffi.CFn<u64>, text: std.ffi.CFn<u64>, functions: str, scripts: str) needs { Native } fails { StartError } {
-    let status: u32 = Native.init(call, text, functions, scripts)
+/// Starts the engine for this thread, on a thread of its own that lives as long as the process. `functions` has a line
+/// `s path` or `a path` for each host function, whose id is its line; `scripts` is the scripts folder.
+pub fn init(functions: str, scripts: str) needs { Native } fails { StartError } {
+    let status: u32 = Native.init(functions, scripts)
     if status == 1u32 { fail .NotLoaded }
     if status == 2u32 { fail .Twice }
     if status != 0u32 { fail .Failed }
@@ -85,17 +93,19 @@ pub fn start(name: str, code: str, args: pm_wire.Value) -> u64 needs { Native } 
     Native.start(name, code, bytes)
 }
 
-pub fn stop(script: u64) needs { Native } {
-    Native.stop(script)
+/// Stops a script. The engine may tell of calls of it that nobody waits for any more, so this is a `Step` too.
+pub fn stop(script: u64) -> Step needs { Native } {
+    step(Native.stop(script))
 }
 
 pub fn pause(script: u64, paused: bool) needs { Native } {
     Native.pause(script, if paused { 1u32 } else { 0u32 })
 }
 
-/// Runs what is due after a tick or in a frame, for at most about `budget_us`. Returns how many scripts are alive.
-pub fn pump(frame: bool, budget_us: u64) -> u32 needs { Native } {
-    Native.pump(if frame { 1u32 } else { 0u32 }, budget_us)
+/// Runs what is due after a tick or in a frame, for at most about `budget_us`, the time the mod takes to reply
+/// included. `Done` has how many scripts are alive.
+pub fn pump(frame: bool, budget_us: u64) -> Step needs { Native } {
+    step(Native.pump(if frame { 1u32 } else { 0u32 }, budget_us))
 }
 
 /// The bytes of a value, or of an error that says why it has none: the script waits for an answer all the same.
@@ -152,7 +162,22 @@ pub fn check(dir: str, name: str, code: str, args: str) -> Option<str> needs { N
     .Some(std.text.from_utf8_lossy(out))
 }
 
-// ---------- for the two callbacks ----------
+// ---------- what the engine asks ----------
+
+pub enum Step {
+    /// The command is through: what it gave.
+    Done { value: u64 },
+    /// Runs host function `function`; `call` is not 0 for an asynchronous one. Reply with `answer`.
+    Call { script: u64, function: u32, call: u64, args: Vec<pm_wire.Value> },
+    /// The text of one of the game's objects. Reply with `answer_text`.
+    Text { script: u64, object: u64 },
+    /// Nobody waits for this call any more. This and those below are replied to with `resume`.
+    Cancel { call: u64 },
+    /// A line a script logged; level 0 log, 1 warn, 2 error.
+    Log { script: u64, level: u32, text: str },
+    /// A script ended, with its value, or with what went wrong.
+    Exit { script: u64, ok: bool, value: pm_wire.Value },
+}
 
 /// What a host function gives.
 pub enum Answer {
@@ -161,71 +186,70 @@ pub enum Answer {
     Pending,
 }
 
-/// The arguments the `call` callback was given, or `None` when they can't be read.
-pub fn args(at: u64, len: u64) -> Option<Vec<pm_wire.Value>> needs { Native } {
-    let bytes: Vec<u8> = Vec.filled(len, 0u8)
-    Native.copy(mut bytes, at)
-    try {
-        .Some(pm_wire.decode_args(bytes)?)
-    } catch {
-        pm_wire.WireError.Truncated { .. } | pm_wire.WireError.BadTag { .. } | pm_wire.WireError.TooDeep { .. }
-            | pm_wire.WireError.TooLong { .. } => .None,
-    }
-}
-
-/// What the `call` callback returns.
-pub fn answer(answer: Answer) -> i64 needs { Native } {
+/// Replies to a `Call`.
+pub fn answer(answer: Answer) -> Step needs { Native } {
     match answer {
-        .Pending => -1i64,
+        .Pending => step(Native.reply(2u32, Vec.new<u8>())),
         .Done(value) => {
             let bytes: Vec<u8> = sendable(value)
-            Native.result_put(bytes)
+            step(Native.reply(1u32, bytes))
         }
     }
 }
 
-/// What the `text` callback returns.
-pub fn answer_text(text: str) -> i64 needs { Native } {
-    Native.result_put(text)
+/// Replies to a `Text`.
+pub fn answer_text(text: str) -> Step needs { Native } {
+    step(Native.reply(1u32, text))
 }
 
-/// A number the mod keeps for this thread, for its callbacks to find their state by.
-pub fn set_context(value: u64) needs { Native } {
-    Native.context_set(value)
+/// Replies to a `Cancel`, `Log` or `Exit`. A `Call` replied to like this gets an error, a `Text` is empty.
+pub fn resume() -> Step needs { Native } {
+    step(Native.reply(0u32, Vec.new<u8>()))
 }
 
-pub fn context() -> u64 needs { Native } {
-    Native.context()
-}
-
-// ---------- from the engine ----------
-
-pub enum Event {
-    /// Nobody waits for this call any more.
-    Cancel { call: u64 },
-    /// A line a script logged; level 0 log, 1 warn, 2 error.
-    Log { script: u64, level: u32, text: str },
-    /// A script ended, with its value, or with what went wrong.
-    Exit { script: u64, ok: bool, value: pm_wire.Value },
-}
-
-/// The oldest thing the engine said that was not yet read.
-pub fn next_event() -> Option<Event> needs { Native } {
-    let level: u32 = 0u32
-    let id: u64 = 0u64
-    let len: u64 = 0u64
-    let kind: u32 = Native.news_peek(mut level, mut id, mut len)
-    if kind == 0u32 { return .None }
-    let data: Vec<u8> = Vec.filled(len, 0u8)
-    Native.news_take(mut data)
-    if kind == 1u32 { return .Some(Event.Cancel { call: id }) }
-    if kind == 2u32 { return .Some(Event.Log { script: id, level: level, text: std.text.from_utf8_lossy(data) }) }
-    let value: pm_wire.Value = try {
-        pm_wire.decode(data)?
-    } catch {
-        pm_wire.WireError.Truncated { .. } | pm_wire.WireError.BadTag { .. } | pm_wire.WireError.TooDeep { .. }
-            | pm_wire.WireError.TooLong { .. } =>
-            pm_wire.Value.Error { name: "Error".clone(), message: "the engine sent a malformed value".clone() },
+/// Ends what a loop over steps left open, as one that trapped half way did: every request is replied to with nothing
+/// until the engine waits for commands again. Does nothing when nothing is open, so a mod can call it first thing in
+/// a tick.
+pub fn abandon() needs { Native } {
+    while Native.open_requests() > 0u32 {
+        let _ = Native.reply(0u32, Vec.new<u8>())
     }
-    .Some(Event.Exit { script: id, ok: level != 0u32, value: move value })
+}
+
+priv fn step(asked: u32) -> Step needs { Native } {
+    loop (kind: u32 = asked) {
+        if kind == 0u32 { break Step.Done { value: Native.returned() } }
+        let script: u64 = 0u64
+        let id: u64 = 0u64
+        let call: u64 = 0u64
+        let level: u32 = 0u32
+        let len: u64 = 0u64
+        Native.request(mut script, mut id, mut call, mut level, mut len)
+        let data: Vec<u8> = Vec.filled(len, 0u8)
+        Native.request_data(mut data)
+        if kind == 2u32 { break Step.Text { script: script, object: id } }
+        if kind == 3u32 { break Step.Cancel { call: call } }
+        if kind == 4u32 {
+            break Step.Log { script: script, level: level, text: std.text.from_utf8_lossy(data) }
+        }
+        if kind == 5u32 {
+            let value: pm_wire.Value = try {
+                pm_wire.decode(data)?
+            } catch {
+                pm_wire.WireError.Truncated { .. } | pm_wire.WireError.BadTag { .. } | pm_wire.WireError.TooDeep { .. }
+                    | pm_wire.WireError.TooLong { .. } =>
+                    pm_wire.Value.Error { name: "Error".clone(), message: "the engine sent a malformed value".clone() },
+            }
+            break Step.Exit { script: script, ok: level != 0u32, value: move value }
+        }
+        let args: Option<Vec<pm_wire.Value>> = try {
+            .Some(pm_wire.decode_args(data)?)
+        } catch {
+            pm_wire.WireError.Truncated { .. } | pm_wire.WireError.BadTag { .. } | pm_wire.WireError.TooDeep { .. }
+                | pm_wire.WireError.TooLong { .. } => .None,
+        }
+        // As the Java host does: the script gets the error, and no function runs.
+        let .Some(given) = move args else { continue(Native.reply(1u32, refusal("the arguments can't be read"))) }
+        break Step.Call { script: script, function: id.to_u32(), call: call, args: move given }
+    }
 }

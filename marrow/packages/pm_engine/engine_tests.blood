@@ -7,58 +7,175 @@ namespace pm_engine
 
 // ---------- the stand-in game ----------
 
-// Host functions, by their line: 0 same(x) gives x back; 1 never() goes on until resolved; 2 boom() throws.
-priv const FUNCTIONS: str = "s same\na never\ns boom\n"
+// Host functions, by their line.
+//   0 same(x)          gives x back
+//   1 never()          goes on until resolved
+//   2 boom()           throws
+//   3 kill(id)         stops a script
+//   4 spawn(code)      starts a script and gives its id
+//   5 poke()           resolves the oldest open `never` with 'poked'
+//   6 tell(x)          sends the event `ping` and says how many listen
+//   7 hold(id, on)     pauses a script
+//   8 turn()           lets the scripts go on, from inside the call
+//   9 later()          resolves its own call before it says that it goes on
+//  10 at_once(x)       an asynchronous function that is done at once
+//  11 slow(us)         takes so long
+priv const FUNCTIONS: str =
+    "s same\na never\ns boom\ns kill\ns spawn\ns poke\ns tell\ns hold\ns turn\na later\na at_once\ns slow\n"
 
-@c_fn("pm_test_call")
-priv fn test_call(script: u64, function: u32, call: u64, at: u64, len: u64) -> i64 {
-    provide { Native } { on_call(function, call, at, len) }
+/// What the stand-in game remembers.
+struct Game {
+    /// What the engine told, one line each, in the order it came.
+    said: Vec<str>,
+    /// The calls of `never` that were not resolved.
+    waiting: Vec<u64>,
+    /// Stop these when a script ends, as the Java host does with a script's children.
+    children: Vec<u64>,
+    calls: u64,
+    slow: u64,
+    /// How deep the requests are in one another, and the deepest it was.
+    depth: u64,
+    deepest: u64,
 }
 
-priv fn on_call(function: u32, call: u64, at: u64, len: u64) -> i64 needs { Native } {
-    let given: Vec<pm_wire.Value> = args(at, len) ?? Vec.new<pm_wire.Value>()
+priv fn game() -> Game {
+    Game {
+        said: Vec.new<str>(), waiting: Vec.new<u64>(), children: Vec.new<u64>(),
+        calls: 0u64, slow: 0u64, depth: 0u64, deepest: 0u64,
+    }
+}
+
+priv fn number(args: [pm_wire.Value], i: u64) -> f64 {
+    if args.len() > i {
+        if args[i] is .Number(n) { return n }
+    }
+    0.0
+}
+
+priv fn string(args: [pm_wire.Value], i: u64) -> str {
+    if args.len() > i {
+        if args[i] is .Text(s) { return s.clone() }
+    }
+    "".clone()
+}
+
+priv fn done(move value: pm_wire.Value) -> Answer { Answer.Done(move value) }
+
+priv fn count(n: u64) -> Answer { done(pm_wire.Value.Number(n.to_f64())) }
+
+priv fn run_host(mut g: Game, function: u32, call: u64, move args: Vec<pm_wire.Value>) -> Answer
+    needs { Native, std.sys.Clock }
+{
+    g.calls += 1u64
     if function == 0u32 {
-        let first: pm_wire.Value = try { given.pop()? } catch { NotFound { .. } => pm_wire.Value.Undefined }
-        return answer(Answer.Done(move first))
+        let first: pm_wire.Value = try { args.pop()? } catch { NotFound { .. } => pm_wire.Value.Undefined }
+        return done(move first)
     }
     if function == 1u32 {
-        set_context(call)
-        return answer(Answer.Pending)
+        g.waiting.push(call)
+        return Answer.Pending
     }
-    answer(Answer.Done(pm_wire.Value.Error { name: "RangeError".clone(), message: "out of the world".clone() }))
+    if function == 2u32 {
+        return done(pm_wire.Value.Error { name: "RangeError".clone(), message: "out of the world".clone() })
+    }
+    if function == 3u32 {
+        drive(mut g, stop(number(args, 0u64).to_u64()))
+        g.said.push("stopped".clone())
+        return done(pm_wire.Value.Null)
+    }
+    if function == 4u32 {
+        return count(run(string(args, 0u64), no_args()))
+    }
+    if function == 5u32 {
+        let oldest: u64 = try { std.Vec.take(mut g.waiting, 0u64)? } catch { std.NotFound { .. } => 0u64 }
+        resolve(oldest, pm_wire.Value.Text("poked".clone()))
+        return done(pm_wire.Value.Null)
+    }
+    if function == 6u32 {
+        if !wants("ping") { return count(0u64) }
+        return count(send("ping", one_field("x", number(args, 0u64))).to_u64())
+    }
+    if function == 7u32 {
+        let on: bool = args.len() > 1u64 && args[1u64] is .Bool(true)
+        pause(number(args, 0u64).to_u64(), on)
+        return done(pm_wire.Value.Null)
+    }
+    if function == 8u32 {
+        drive(mut g, pump(false, 4000u64))
+        return done(pm_wire.Value.Null)
+    }
+    if function == 9u32 {
+        resolve(call, pm_wire.Value.Text("later".clone()))
+        return Answer.Pending
+    }
+    if function == 10u32 {
+        let first: pm_wire.Value = try { args.pop()? } catch { NotFound { .. } => pm_wire.Value.Undefined }
+        return done(move first)
+    }
+    g.slow += 1u64
+    let until: u64 = std.sys.Clock.now() + number(args, 0u64).to_u64() * 1000u64
+    while std.sys.Clock.now() < until {}
+    done(pm_wire.Value.Null)
 }
 
-@c_fn("pm_test_text")
-priv fn test_text(script: u64, object: u64) -> i64 {
-    let said: str = "object ".clone()
-    said.push("$object")
-    provide { Native } { answer_text(said) }
-}
-
-priv extern service TestSymbols {
-    @c_symbol("pm_test_call")
-    fn call() -> std.ffi.CFn<u64>
-    @c_symbol("pm_test_text")
-    fn text() -> std.ffi.CFn<u64>
+/// Replies to what the engine asks until the command is through, as a hook of the mod does.
+priv fn drive(mut g: Game, move first: Step) -> () needs { Native, std.sys.Clock } {
+    let step: Step = move first
+    loop {
+        let next: Step = match move step {
+            .Done { value } => break,
+            .Call { script, function, call, args } => {
+                g.depth += 1u64
+                if g.depth > g.deepest { g.deepest = g.depth }
+                let given: Answer = run_host(mut g, function, call, move args)
+                g.depth -= 1u64
+                answer(given)
+            }
+            .Text { script, object } => {
+                let said: str = "object ".clone()
+                said.push("$object")
+                answer_text(said)
+            }
+            .Cancel { call } => {
+                g.said.push("cancelled $call")
+                resume()
+            }
+            .Log { script, level, text } => {
+                g.said.push("log $level $text")
+                resume()
+            }
+            .Exit { script, ok, value } => {
+                let what: str = show(value)
+                g.said.push(if ok { "done $what" } else { "failed $what" })
+                // The request is still open, and the engine takes this as done from inside its callback.
+                if g.children.len() > 0u64 {
+                    let child: u64 = g.children.pop() ?? 0u64
+                    drive(mut g, stop(child))
+                    g.said.push("child stopped".clone())
+                }
+                resume()
+            }
+        }
+        step = move next
+    }
 }
 
 priv fn var(name: str) -> str needs { std.sys.Env } {
     std.sys.Env.var(name) ?? "".clone()
 }
 
-/// Loads and starts the engine on this thread, if that was not done, and forgets old news.
-priv fn boot() needs { Native, TestSymbols, std.sys.Env } {
+/// Loads and starts the engine on this thread, if that was not done, and gives a game with no news.
+priv fn boot() -> Game needs { Native, std.sys.Env } {
     try { load(var("PM_ENGINE_DLL"))? } catch {
         LoadError.NoLibrary | LoadError.NoFunction | LoadError.WrongAbi { .. } => assert false,
     }
-    try { init(TestSymbols.call(), TestSymbols.text(), FUNCTIONS, var("PM_SCRIPTS"))? } catch {
+    try { init(FUNCTIONS, var("PM_SCRIPTS"))? } catch {
         StartError.Twice => (),
         StartError.NotLoaded | StartError.Failed => assert false,
     }
-    let _ = news()
+    abandon()
+    game()
 }
-
-// ---------- reading what the engine said ----------
 
 priv fn show(v: pm_wire.Value) -> str {
     match v {
@@ -77,25 +194,8 @@ priv fn show(v: pm_wire.Value) -> str {
     }
 }
 
-/// Everything queued, one line each.
-priv fn news() -> Vec<str> needs { Native } {
-    let out: Vec<str> = Vec.new<str>()
-    loop {
-        let .Some(event) = next_event() else { break }
-        match event {
-            .Cancel { call } => out.push("cancelled $call"),
-            .Log { script, level, text } => out.push("log $level $text"),
-            .Exit { script, ok, value } => {
-                let what: str = show(value)
-                out.push(if ok { "done $what" } else { "failed $what" })
-            }
-        }
-    }
-    out
-}
-
-priv fn pumps(n: u64) needs { Native } {
-    for _ in 0u64..n { let _ = pump(false, 4000u64) }
+priv fn pumps(mut g: Game, n: u64) needs { Native, std.sys.Clock } {
+    for _ in 0u64..n { drive(mut g, pump(false, 4000u64)) }
 }
 
 priv fn run(code: str, move options: pm_wire.Value) -> u64 needs { Native } {
@@ -105,23 +205,364 @@ priv fn run(code: str, move options: pm_wire.Value) -> u64 needs { Native } {
     }
 }
 
+priv fn send(name: str, move value: pm_wire.Value) -> u32 needs { Native } {
+    try { event(0u64, name, value)? } catch {
+        pm_wire.WireError.TooDeep { .. } | pm_wire.WireError.TooLong { .. } | pm_wire.WireError.Truncated { .. }
+            | pm_wire.WireError.BadTag { .. } => 0u32,
+    }
+}
+
 priv fn no_args() -> pm_wire.Value { pm_wire.Value.Map(Vec.new<pm_wire.Field>()) }
 
 priv fn one_field(key: str, n: f64) -> pm_wire.Value {
     pm_wire.Value.Map([pm_wire.Field { key: key.clone(), value: pm_wire.Value.Number(n) }])
 }
 
-priv fn says(got: [str], want: [str]) -> bool {
-    let ok: bool = got.len() == want.len()
+/// Whether what was told is just this, which is forgotten then.
+priv fn says(mut g: Game, want: [str]) -> bool {
+    let ok: bool = g.said.len() == want.len()
     if ok {
-        for i in 0u64..got.len() {
-            if got[i] != want[i] { ok = false }
+        for i in 0u64..want.len() {
+            if g.said[i] != want[i] { ok = false }
         }
     }
     if !ok {
-        for line in got { let _ = dbg(line.clone()) }
+        for line in g.said { let _ = dbg(line.clone()) }
     }
+    g.said.clear()
     ok
+}
+
+/// Lets go of the scripts that still wait, so that the next test on this thread starts with none.
+priv fn end(mut g: Game, ids: [u64]) needs { Native, std.sys.Clock } {
+    for id in ids { drive(mut g, stop(id)) }
+}
+
+// ---------- scripts ----------
+
+test "a script calls the game, logs and ends" {
+    provide { Native, std.sys.Host } {
+        let g = boot()
+        let id: u64 = run("console.log(same('hallo A\u{f8}'))\nawait tick()\nreturn 40 + args.n", one_field("n", 2.0))
+        assert id > 0u64
+        pumps(mut g, 5u64)
+        assert says(mut g, ["log 0 hallo A\u{f8}".clone(), "done 42.0".clone()])
+    }
+}
+
+test "an asynchronous call is resolved later" {
+    provide { Native, std.sys.Host } {
+        let g = boot()
+        let _ = run("const said = await never()\nreturn said + '!'", no_args())
+        pumps(mut g, 3u64)
+        assert says(mut g, Vec.new<str>())
+        resolve(g.waiting[0u64], pm_wire.Value.Text("later".clone()))
+        pumps(mut g, 3u64)
+        assert says(mut g, ["done later!".clone()])
+    }
+}
+
+test "a script that throws fails" {
+    provide { Native, std.sys.Host } {
+        let g = boot()
+        let _ = run("await tick()\nthrow new Error('it broke')", no_args())
+        pumps(mut g, 3u64)
+        assert g.said.len() == 1u64 && g.said[0u64].starts_with("failed Error: it broke")
+        assert g.said[0u64].contains("<program>:2:")
+        g.said.clear()
+        // What the game refuses is thrown in the script, with its name.
+        let _ = run("try { boom() } catch (e) { return e.name + ' ' + e.message }", no_args())
+        pumps(mut g, 3u64)
+        assert says(mut g, ["done RangeError out of the world".clone()])
+        // A compile error arrives as the exit too.
+        let _ = run("return (", no_args())
+        pumps(mut g, 3u64)
+        assert g.said.len() == 1u64 && g.said[0u64].starts_with("failed ")
+    }
+}
+
+test "a script stopped while it waits says nothing but that its call is dropped" {
+    provide { Native, std.sys.Host } {
+        let g = boot()
+        let id: u64 = run("await never()\nconsole.log('not reached')", no_args())
+        pumps(mut g, 3u64)
+        let call: u64 = g.waiting[0u64]
+        drive(mut g, stop(id))
+        let want: str = "cancelled $call"
+        assert says(mut g, [move want])
+        // A late answer is nobody's.
+        resolve(call, pm_wire.Value.Null)
+        pumps(mut g, 2u64)
+        assert says(mut g, Vec.new<str>())
+    }
+}
+
+test "an event reaches who waits for it" {
+    provide { Native, std.sys.Host } {
+        let g = boot()
+        let _ = run("const e = await next('ping')\nreturn e.x", no_args())
+        pumps(mut g, 2u64)
+        assert wants("ping") && !wants("pong")
+        assert send("ping", one_field("x", 5.0)) == 1u32
+        pumps(mut g, 3u64)
+        assert says(mut g, ["done 5.0".clone()])
+    }
+}
+
+test "a paused script waits" {
+    provide { Native, std.sys.Host } {
+        let g = boot()
+        let id: u64 = run("await tick()\nreturn 'on'", no_args())
+        pause(id, true)
+        pumps(mut g, 5u64)
+        assert says(mut g, Vec.new<str>())
+        pause(id, false)
+        pumps(mut g, 3u64)
+        assert says(mut g, ["done on".clone()])
+    }
+}
+
+/// Or the script would wait for ever, with the character.
+test "an answer that can't be sent is an error" {
+    provide { Native, std.sys.Host } {
+        let g = boot()
+        let _ = run("try { await never() } catch (e) { return e.message }", no_args())
+        pumps(mut g, 2u64)
+        let deep: pm_wire.Value = pm_wire.Value.Null
+        for _ in 0u64..300u64 { deep = pm_wire.Value.List([std.mem.replace(mut deep, pm_wire.Value.Null)]) }
+        resolve(g.waiting[0u64], deep)
+        pumps(mut g, 3u64)
+        assert says(mut g, ["done the value is nested too deeply to be sent".clone()])
+    }
+}
+
+test "a large value goes there and back" {
+    provide { Native, std.sys.Host } {
+        let g = boot()
+        let long: str = "".clone()
+        for _ in 0u64..200000u64 { long.push("x") }
+        let _ = run("return same(args.s).length", pm_wire.Value.Map([
+            pm_wire.Field { key: "s".clone(), value: pm_wire.Value.Text(move long) },
+        ]))
+        pumps(mut g, 3u64)
+        assert says(mut g, ["done 200000.0".clone()])
+    }
+}
+
+test "the game's objects are logged by their text" {
+    provide { Native, std.sys.Host } {
+        let g = boot()
+        let _ = run("console.warn('at', { a: { $$java: 7 } })", no_args())
+        pumps(mut g, 3u64)
+        assert g.said.len() == 2u64
+        assert g.said[0u64] == "log 1 at {\"a\":\"object 7\"}"
+    }
+}
+
+// ---------- commands from inside a request ----------
+
+test "a call stops another script, whose open call is dropped inside it" {
+    provide { Native, std.sys.Host } {
+        let g = boot()
+        let waits: u64 = run("await never()\nconsole.log('not reached')", no_args())
+        pumps(mut g, 2u64)
+        let call: u64 = g.waiting[0u64]
+        let _ = run("kill(args.id)\nreturn 'killed'", one_field("id", waits.to_f64()))
+        pumps(mut g, 3u64)
+        let cancelled: str = "cancelled $call"
+        // The cancel is a request inside the stop, which is inside the call.
+        assert says(mut g, [move cancelled, "stopped".clone(), "done killed".clone()])
+    }
+}
+
+test "a call stops its own script, which ends without a word" {
+    provide { Native, std.sys.Host } {
+        let g = boot()
+        let first: str = "console.log('before')\nawait tick()\nkill(args.id)\nconsole.log('still running')\nawait never()"
+        let _ = run(first, one_field("id", 0.0))
+        pumps(mut g, 1u64)
+        g.said.clear()
+        // The id is the next one; the script before this gave it away.
+        let probe: u64 = run("return 0", no_args())
+        pumps(mut g, 3u64)
+        g.said.clear()
+        let code: str = "await tick()\nkill(args.id)\nawait never()\nconsole.log('not reached')"
+        let own: u64 = run(code, one_field("id", (probe + 1u64).to_f64()))
+        assert own == probe + 1u64
+        pumps(mut g, 4u64)
+        // What it does until it next waits still happens, as in Java; then it is gone, and the call it made with it.
+        assert g.said.len() == 2u64 && g.said[0u64] == "stopped" && g.said[1u64].starts_with("cancelled ")
+        end(mut g, [own])
+    }
+}
+
+test "a call resolves another script's call" {
+    provide { Native, std.sys.Host } {
+        let g = boot()
+        let _ = run("return 'was ' + await never()", no_args())
+        pumps(mut g, 2u64)
+        let _ = run("poke()\nreturn 'did'", no_args())
+        pumps(mut g, 3u64)
+        assert says(mut g, ["done did".clone(), "done was poked".clone()])
+    }
+}
+
+test "an asynchronous call is answered at once, or resolved before it goes on" {
+    provide { Native, std.sys.Host } {
+        let g = boot()
+        let _ = run("return await at_once(4) + ' ' + await later()", no_args())
+        pumps(mut g, 2u64)
+        assert says(mut g, ["done 4 later".clone()])
+    }
+}
+
+test "a call starts a script" {
+    provide { Native, std.sys.Host } {
+        let g = boot()
+        let _ = run("const id = spawn('console.log(\"child\")')\nreturn id > 0", no_args())
+        pumps(mut g, 4u64)
+        assert says(mut g, ["done true".clone(), "log 0 child".clone(), "done null".clone()])
+    }
+}
+
+test "a call sends an event and asks who waits" {
+    provide { Native, std.sys.Host } {
+        let g = boot()
+        let _ = run("const e = await next('ping')\nreturn 'got ' + e.x", no_args())
+        pumps(mut g, 2u64)
+        let _ = run("return 'told ' + tell(3)", no_args())
+        pumps(mut g, 3u64)
+        assert says(mut g, ["done told 1".clone(), "done got 3".clone()])
+    }
+}
+
+test "a call pauses a script" {
+    provide { Native, std.sys.Host } {
+        let g = boot()
+        let other: u64 = run("await tick()\nreturn 'on'", no_args())
+        let _ = run("hold(args.id, true)\nreturn 'held'", one_field("id", other.to_f64()))
+        pumps(mut g, 4u64)
+        assert says(mut g, ["done held".clone()])
+        pause(other, false)
+        pumps(mut g, 3u64)
+        assert says(mut g, ["done on".clone()])
+    }
+}
+
+test "a script's end stops another, from inside that request" {
+    provide { Native, std.sys.Host } {
+        let g = boot()
+        let child: u64 = run("await never()", no_args())
+        pumps(mut g, 2u64)
+        g.children.push(child)
+        let call: u64 = g.waiting[0u64]
+        let _ = run("return 'parent'", no_args())
+        pumps(mut g, 3u64)
+        let cancelled: str = "cancelled $call"
+        assert says(mut g, ["done parent".clone(), move cancelled, "child stopped".clone()])
+    }
+}
+
+test "calls inside calls" {
+    provide { Native, std.sys.Host } {
+        let g = boot()
+        // Each script lets the scripts go on from inside its own call, so that the next one's call is inside it.
+        let code: str = "console.log('in ' + args.n)\nturn()\nconsole.log('out ' + args.n)"
+        let a: u64 = run(code, one_field("n", 1.0))
+        let b: u64 = run(code, one_field("n", 2.0))
+        let c: u64 = run(code, one_field("n", 3.0))
+        pumps(mut g, 1u64)
+        assert g.deepest == 3u64
+        let order: Vec<str> = Vec.new<str>()
+        for line in g.said {
+            if line.starts_with("log ") { order.push(line.clone()) }
+        }
+        assert order.len() == 6u64
+        assert order[0u64] == "log 0 in 1"
+        assert order[2u64].starts_with("log 0 in 3") && order[3u64].starts_with("log 0 out 3")
+        assert order[5u64].starts_with("log 0 out 1")
+        end(mut g, [a, b, c])
+    }
+}
+
+test "a request left open is abandoned, and the engine goes on" {
+    provide { Native, std.sys.Host } {
+        let g = boot()
+        let _ = run("try { return same(1) } catch (e) { return e.message }", no_args())
+        let step: Step = pump(false, 4000u64)
+        // A hook that is lost here replies to nothing.
+        assert step is .Call { .. }
+        abandon()
+        pumps(mut g, 2u64)
+        assert says(mut g, Vec.new<str>())
+        // The exit was abandoned too; a new script runs as ever.
+        let _ = run("return 'again'", no_args())
+        pumps(mut g, 3u64)
+        assert says(mut g, ["done again".clone()])
+    }
+}
+
+test "a command while a request is open runs inside it" {
+    provide { Native, std.sys.Host } {
+        let g = boot()
+        let _ = run("return same('outer')", no_args())
+        let step: Step = pump(false, 4000u64)
+        assert step is .Call { .. }
+        let _ = run("return 'inner'", no_args())
+        pumps(mut g, 3u64)
+        assert says(mut g, ["done inner".clone()])
+        drive(mut g, answer(Answer.Done(pm_wire.Value.Text("late".clone()))))
+        assert says(mut g, ["done late".clone()])
+    }
+}
+
+// ---------- the budget ----------
+
+/// Pumps with a pause after each, as ticks have: a script on the worker asks its next call a moment after the last.
+priv fn ticks(mut g: Game, n: u64) needs { Native, std.sys.Clock } {
+    for _ in 0u64..n {
+        drive(mut g, pump(false, 20000u64))
+        let until: u64 = std.sys.Clock.now() + 5000000u64
+        while std.sys.Clock.now() < until {}
+    }
+}
+
+/// The time the mod takes to reply is the engine's too, as in Java: with a slow function a pump does fewer calls.
+///
+/// The engine holds a script to the budget only once it computes long enough to be moved to a worker, which takes
+/// some 20000 calls of one that never awaits. So each script makes those first, with a quick function.
+test "the time of the answers counts against the budget" {
+    provide { Native, std.sys.Host } {
+        let g = boot()
+        let quick: u64 = run("while (true) same(1)", no_args())
+        ticks(mut g, 8u64)
+        g.calls = 0u64
+        ticks(mut g, 10u64)
+        let fast: u64 = g.calls
+        drive(mut g, stop(quick))
+        let slow: u64 = run("for (let i = 0; i < 30000; i++) same(1)\nwhile (true) slow(2000)", no_args())
+        loop (tries: u64 = 0u64) {
+            if g.slow > 0u64 || tries == 500u64 { break }
+            ticks(mut g, 1u64)
+            continue(tries + 1u64)
+        }
+        ticks(mut g, 3u64)
+        // Never more than fit in the budget; how many fewer depends on what else the computer does.
+        let most: u64 = 0u64
+        let taken: u64 = 0u64
+        for _ in 0u64..10u64 {
+            g.slow = 0u64
+            ticks(mut g, 1u64)
+            if g.slow > most { most = g.slow }
+            taken += g.slow
+        }
+        drive(mut g, stop(slow))
+        let _ = dbg(fast)
+        let _ = dbg(taken)
+        assert taken >= 2u64 && most <= 12u64
+        // Ten pumps of each: quick calls are not held back as slow ones are.
+        assert fast > 120u64
+    }
 }
 
 // ---------- loading ----------
@@ -138,138 +579,11 @@ priv fn why(path: str) -> u32 needs { Native } {
 }
 
 test "a library that is not there, or is another, is refused" {
-    provide { Native, TestSymbols, std.sys.Host } {
+    provide { Native } {
         assert why("no\\such\\library.dll") == 1u32
         assert why("kernel32.dll") == 2u32
     }
 }
-
-// ---------- scripts ----------
-
-test "a script calls the game, logs and ends" {
-    provide { Native, TestSymbols, std.sys.Host } {
-        boot()
-        let id: u64 = run("console.log(same('hallo A\u{f8}'))\nawait tick()\nreturn 40 + args.n", one_field("n", 2.0))
-        assert id > 0u64
-        pumps(5u64)
-        assert says(news(), ["log 0 hallo A\u{f8}".clone(), "done 42.0".clone()])
-    }
-}
-
-test "an asynchronous call is resolved later" {
-    provide { Native, TestSymbols, std.sys.Host } {
-        boot()
-        let _ = run("const said = await never()\nreturn said + '!'", no_args())
-        pumps(3u64)
-        assert says(news(), Vec.new<str>())
-        resolve(context(), pm_wire.Value.Text("later".clone()))
-        pumps(3u64)
-        assert says(news(), ["done later!".clone()])
-    }
-}
-
-test "a script that throws fails" {
-    provide { Native, TestSymbols, std.sys.Host } {
-        boot()
-        let _ = run("await tick()\nthrow new Error('it broke')", no_args())
-        pumps(3u64)
-        let broke: Vec<str> = news()
-        assert broke.len() == 1u64 && broke[0].starts_with("failed Error: it broke") && broke[0].contains("<program>:2:")
-        // What the game refuses is thrown in the script, with its name.
-        let _ = run("try { boom() } catch (e) { return e.name + ' ' + e.message }", no_args())
-        pumps(3u64)
-        assert says(news(), ["done RangeError out of the world".clone()])
-        // A compile error arrives as the exit too.
-        let _ = run("return (", no_args())
-        pumps(3u64)
-        let got: Vec<str> = news()
-        assert got.len() == 1u64 && got[0].starts_with("failed ")
-    }
-}
-
-test "a script stopped while it waits says nothing but that its call is dropped" {
-    provide { Native, TestSymbols, std.sys.Host } {
-        boot()
-        let id: u64 = run("await never()\nconsole.log('not reached')", no_args())
-        pumps(3u64)
-        let call: u64 = context()
-        stop(id)
-        let want: str = "cancelled $call"
-        assert says(news(), [move want])
-        // A late answer is nobody's.
-        resolve(call, pm_wire.Value.Null)
-        assert pump(false, 4000u64) == 0u32
-        assert says(news(), Vec.new<str>())
-    }
-}
-
-test "an event reaches who waits for it" {
-    provide { Native, TestSymbols, std.sys.Host } {
-        boot()
-        let _ = run("const e = await next('ping')\nreturn e.x", no_args())
-        pumps(2u64)
-        assert wants("ping") && !wants("pong")
-        let heard: u32 = try { event(0u64, "ping", one_field("x", 5.0))? } catch {
-            pm_wire.WireError.TooDeep { .. } | pm_wire.WireError.TooLong { .. } | pm_wire.WireError.Truncated { .. }
-                | pm_wire.WireError.BadTag { .. } => 0u32,
-        }
-        assert heard == 1u32
-        pumps(3u64)
-        assert says(news(), ["done 5.0".clone()])
-    }
-}
-
-test "a paused script waits" {
-    provide { Native, TestSymbols, std.sys.Host } {
-        boot()
-        let id: u64 = run("await tick()\nreturn 'on'", no_args())
-        pause(id, true)
-        pumps(5u64)
-        assert says(news(), Vec.new<str>())
-        pause(id, false)
-        pumps(3u64)
-        assert says(news(), ["done on".clone()])
-    }
-}
-
-/// Or the script would wait for ever, with the character.
-test "an answer that can't be sent is an error" {
-    provide { Native, TestSymbols, std.sys.Host } {
-        boot()
-        let _ = run("try { await never() } catch (e) { return e.message }", no_args())
-        pumps(2u64)
-        let deep: pm_wire.Value = pm_wire.Value.Null
-        for _ in 0u64..300u64 { deep = pm_wire.Value.List([std.mem.replace(mut deep, pm_wire.Value.Null)]) }
-        resolve(context(), deep)
-        pumps(3u64)
-        assert says(news(), ["done the value is nested too deeply to be sent".clone()])
-    }
-}
-
-test "a large value goes there and back" {
-    provide { Native, TestSymbols, std.sys.Host } {
-        boot()
-        let long: str = "".clone()
-        for _ in 0u64..200000u64 { long.push("x") }
-        let _ = run("return same(args.s).length", pm_wire.Value.Map([
-            pm_wire.Field { key: "s".clone(), value: pm_wire.Value.Text(move long) },
-        ]))
-        pumps(3u64)
-        assert says(news(), ["done 200000.0".clone()])
-    }
-}
-
-test "the game's objects are logged by their text" {
-    provide { Native, TestSymbols, std.sys.Host } {
-        boot()
-        let _ = run("console.warn('at', { a: { $$java: 7 } })", no_args())
-        pumps(3u64)
-        let got: Vec<str> = news()
-        assert got.len() == 2u64
-        assert got[0] == "log 1 at {\"a\":\"object 7\"}"
-    }
-}
-
 // ---------- the type checker ----------
 
 priv fn ts_files(folder: str) -> Vec<str> needs { std.sys.Fs } {
@@ -291,8 +605,8 @@ priv fn read(path: str) -> str needs { std.sys.Fs } {
 }
 
 test "a type error is told" {
-    provide { Native, TestSymbols, std.sys.Host } {
-        boot()
+    provide { Native, std.sys.Host } {
+        let _ = boot()
         let dir: str = var("PM_SCRIPTS")
         let found: str = check(dir, "agent.ts", "player.poss()", "") ?? "not checked".clone()
         assert found.starts_with("1:") && found.contains("poss")
@@ -302,8 +616,8 @@ test "a type error is told" {
 }
 
 test "what comes with the mod has no type errors" {
-    provide { Native, TestSymbols, std.sys.Host } {
-        boot()
+    provide { Native, std.sys.Host } {
+        let _ = boot()
         let dir: str = var("PM_SCRIPTS")
         let checked_files: u64 = 0u64
         for folder in ["", "test/", "live/"] {
