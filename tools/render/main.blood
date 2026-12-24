@@ -46,7 +46,8 @@ const USAGE: str = """
 
     render info FILE.litematic          size, palette and number of blocks of each kind
     render asset GAME.jar MODEL [OUT]   a block model, such as block/furnace, and its textures; OUT.png gets a cube
-    render sample OUT.litematic         writes a schematic with one of every shape, to try `draw` on
+    render sample OUT.litematic [drawn] writes a schematic with one of every shape, to try `draw` on; with `drawn` the
+                                        blocks that the game draws in code: chests, banners, heads and the like
     render states GAME.jar LIST.tsv     compares what it knows of light with a list that the game made (States.java)
     render bench OUT.png [SCALE]        draws 25,000 invented quads at 1600 x 900 and says how long it took
     render help                         this text
@@ -204,8 +205,8 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { st
         std.sys.Stdio.write_out(USAGE)?
         return 0
     }
-    if n == 2 && args[0] == "sample" {
-        std.sys.Fs.write(args[1], render.sample.file())?
+    if (n == 2 || n == 3 && args[2] == "drawn") && args[0] == "sample" {
+        std.sys.Fs.write(args[1], if n == 3 { render.sample.drawn() } else { render.sample.file() })?
         return 0
     }
     if (n == 3 || n == 4) && args[0] == "asset" || n == 3 && args[0] == "states" || n > 0 && args[0] == "draw" {

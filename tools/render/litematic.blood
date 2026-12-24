@@ -26,6 +26,15 @@ pub struct Region {
     pub at: [i64; 3]
     pub palette: Vec<str>
     pub cells: Vec<u32>
+    pub tiles: Vec<Tile>
+}
+
+/// A block with data of its own that changes its looks.
+pub struct Tile {
+    /// Its number among the cells.
+    pub cell: u64
+    /// As `render.shapes.detail` writes it.
+    pub detail: str
 }
 
 /// How many bits a state takes with a palette of `n`: at least 2, as Litematica writes it.
@@ -92,6 +101,32 @@ priv fn state_name(state: render.nbt.Tag) -> str fails { Error } {
     out
 }
 
+/// A whole number of a compound, if it is there.
+priv fn whole(t: render.nbt.Tag, name: str) -> i64 {
+    if t.get(name) is .Some(v) {
+        if v is .Int(n) { return n }
+    }
+    std.i64.MIN
+}
+
+/// The blocks with data that matters here. Their places count from the lowest corner of the region, also if its size is
+/// negative. What is damaged is left out: the block itself is there without it.
+priv fn read_tiles(t: render.nbt.Tag, size: [u64; 3]) -> Vec<Tile> {
+    let out: Vec<Tile> = []
+    let .Some(list) = t.get("TileEntities") else { return out }
+    if list is .List(items) {
+        for i in 0..items.len() {
+            let at: [i64; 3] = [whole(items[i], "x"), whole(items[i], "y"), whole(items[i], "z")]
+            let inside = true
+            for k in 0u64..3 { inside = inside && at[k] >= 0 && at[k] < size[k].to_i64() }
+            if !inside { continue }
+            let detail = render.shapes.detail(items[i])
+            if detail.len() > 0 { out.push(Tile { cell: (at[1].to_u64() * size[2] + at[2].to_u64()) * size[0] + at[0].to_u64(), detail: move detail }) }
+        }
+    }
+    out
+}
+
 priv fn read_region(name: str, t: render.nbt.Tag) -> Region fails { Error } {
     let (x, left) = span(t, "x")?
     let (y, low) = span(t, "y")?
@@ -114,7 +149,7 @@ priv fn read_region(name: str, t: render.nbt.Tag) -> Region fails { Error } {
     for c in cells {
         if c.to_u64() >= palette.len() { fail .BadState }
     }
-    Region { name: name.clone(), size: [x, y, z], at: [left, low, north], palette: move palette, cells: move cells }
+    Region { name: name.clone(), size: [x, y, z], at: [left, low, north], palette: move palette, cells: move cells, tiles: read_tiles(t, [x, y, z]) }
 }
 
 /// Every region of a .litematic, from the bytes of the file.

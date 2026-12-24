@@ -26,9 +26,10 @@ What it draws and what not:
   lists for the rest, for 26.4.1. Unknown blocks count as full ones without light, and the output names them.
 - The darkest places are brighter than in the game, and the night is darker than there: one has to see the plan, and to
   see by its lamps.
-- Blocks that the game draws with code have no model in its jar: chests, banners, shulker boxes, heads, decorated pots
-  and a few more. They become a box with a cross on each side, and the output names them. Blocks that the jar doesn't
-  know become a magenta one.
+- Blocks that the game draws with code have no model in its jar. `shapes.blood` has shapes for chests of all kinds,
+  shulker boxes, banners with their patterns, heads, decorated pots with their sherds, conduits, bells and statues of
+  copper golems, with the numbers of 26.4.1. The few others, such as end portals, become a box with a cross on each side,
+  and the output names them. Blocks that the jar doesn't know become a magenta one.
 - Properties that a file leaves out are taken as the game most likely has them, and the output names those too.
 - Grass, leaves and water have the colours of plains, whatever the biome will be.
 - Water and lava are flat in their block; the game slopes them where they flow.
@@ -51,7 +52,8 @@ The first build fetches Blood's packages `color`, `image`, `math` and `zip` from
 
 After a change to models or cameras, look at the result: `render sample OUT.litematic` writes a schematic with stairs,
 fences, doors, rails and the like in a known order (`sample.blood` lists it). In its north-west corner five red blocks run
-east, two blue ones south and two green ones up, so a mirrored picture shows at once.
+east, two blue ones south and two green ones up, so a mirrored picture shows at once. `render sample OUT.litematic drawn`
+writes one with what the game draws in code: in each row of four they look north, east, south and west.
 
 For a new version of the game, `States.java` asks the game itself about every block state, and
 `render states GAME.jar LIST.tsv` says where `glow.blood` differs. The list is not to be committed.
@@ -64,6 +66,7 @@ For a new version of the game, `States.java` asks the game itself about every bl
 | `state.blood` | Block states, and which models a blockstate file chooses for them |
 | `assets.blood` | Models and textures from a Minecraft jar. Never commit or ship one of them: they are Mojang's |
 | `bake.blood` | A block state as faces: elements, turns, `uvlock`, tints, and the sides that it covers |
+| `rig.blood`, `shapes.blood` | The boxes that the game's code is built of, and with them the blocks without a model |
 | `glow.blood`, `light.blood` | What a block does to light and whether monsters can stand on it; the levels in each cell, soft corners, dark places |
 | `hour.blood` | The colours of light at a time of day, and the sun |
 | `scene.blood` | All regions at their places, without the faces that nobody can see; water; the cut |
