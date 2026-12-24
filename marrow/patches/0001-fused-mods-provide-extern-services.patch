@@ -1,0 +1,547 @@
+From e615957bcfab0e85f114a98dee32d76cd8860016 Mon Sep 17 00:00:00 2001
+From: andresmarpz <78830288+andresmarpz@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 06:09:50 -0300
+Subject: [PATCH] feat(cli, manifest): let fused mods provide their own extern
+ services to hooks
+
+A mod lists them in extern_services. The .bmod entry provides them, their packages get allow_ffi, and
+fusing needs --allow-host-caps.
+---
+ cli/cmd_fuse_inspect.blood           | 80 +++++++++++++++++++++++++++-
+ cli/mod_preflight.blood              | 33 +++++++++++-
+ packages/core/manifest/codegen.blood | 73 ++++++++++++++++++++-----
+ packages/core/manifest/lib.blood     | 29 ++++++++++
+ packages/core/manifest/parser.blood  | 25 ++++++++-
+ packages/core/manifest/tests.blood   | 47 +++++++++++++++-
+ site/content/docs/quickstart.md      | 18 +++++++
+ 7 files changed, 287 insertions(+), 18 deletions(-)
+
+diff --git a/cli/cmd_fuse_inspect.blood b/cli/cmd_fuse_inspect.blood
+index 55d58197..b9d6b470 100644
+--- a/cli/cmd_fuse_inspect.blood
++++ b/cli/cmd_fuse_inspect.blood
+@@ -3730,7 +3730,50 @@ priv fn fuse_workspace_dir(lockfile_text: str, mc_ver: str, salt: u64) -> str ne
+     temp_stage_dir("fuse", h)
+ }
+ 
+-priv fn gen_fused_pack_package(mod_pkg_names: Vec<str>) -> str {
++/// The packages whose C the pack links: those of the listed `extern_services`, and the mods that
++/// list them. A service of a package that is not in the pack is refused.
++priv fn fuse_extern_service_pkgs(
++    mods: Vec<manifest.ModManifest>,
++    order: [u32],
++    mod_namespaces: [str],
++    mod_pkg_names: [str],
++) -> Result<Vec<str>, str> {
++    let out: Vec<str> = []
++    let i: u64 = 0u64
++    while i < order.len() {
++        let idx: u64 = order[i].to_u64()
++        let k: u64 = 0u64
++        while k < mods[idx].extern_services.len() {
++            let svc: str = mods[idx].extern_services[k]
++            let dot: u64 = 0u64
++            while dot < svc.len() && svc.byte(dot) != '.' {
++                dot += 1u64
++            }
++            let pkg: str = svc[0u64..dot].clone()
++            let found: bool = false
++            let p: u64 = 0u64
++            while p < mod_pkg_names.len() {
++                found = found || mod_pkg_names[p] == pkg
++                p += 1u64
++            }
++            if !found {
++                return .Err("mod '${mods[idx].id}' lists extern service '${svc}', but no package '${pkg}' is in the pack (put it in the mods directory)")
++            }
++            if !str_vec_contains(out, pkg) {
++                out.push(move pkg)
++            }
++            if idx < mod_namespaces.len() && mod_namespaces[idx].len() > 0u64 && !str_vec_contains(out, mod_namespaces[idx]) {
++                out.push(mod_namespaces[idx].clone())
++            }
++            k += 1u64
++        }
++        i += 1u64
++    }
++    .Ok(move out)
++}
++
++/// `ffi_pkgs` are the packages whose C the pack links: fused_pack declares them with `allow_ffi`.
++priv fn gen_fused_pack_package(mod_pkg_names: Vec<str>, ffi_pkgs: Vec<str>) -> str {
+     let b: std.bytes.Bytes = std.bytes.Bytes.new()
+     b.push_str("Package {\n")
+     b.push_str("    name: \"fused_pack\"\n")
+@@ -3762,6 +3805,9 @@ priv fn gen_fused_pack_package(mod_pkg_names: Vec<str>) -> str {
+             seen.push(nm.clone())
+             b.push_str("        Dep { name: ")
+             json_push_str(mut b, nm)
++            if str_vec_contains(ffi_pkgs, nm) {
++                b.push_str(", allow_ffi: true")
++            }
+             b.push_str(", caps: [] },\n")
+         }
+         i += 1u64
+@@ -4481,7 +4527,11 @@ priv fn emit_and_build_fused_bmod(
+         all_members.push(FUSE_CONTENT_EXPORTER_PKG.clone())
+     }
+ 
+-    let pkg_src: str = gen_fused_pack_package(mod_pkg_names)
++    let ffi_pkgs: Vec<str> = match fuse_extern_service_pkgs(mods, order, mod_namespaces.view_of(), mod_pkg_names.view_of()) {
++        .Ok { value } => move value,
++        .Err { error } => return .Err(move error),
++    }
++    let pkg_src: str = gen_fused_pack_package(mod_pkg_names, ffi_pkgs)
+     let shim_src: str = match manifest.emit_fused_bmod_shim_checked("fused_pack", pack_id, mods, order, mod_namespaces) {
+         .Ok { value } => move value,
+         .Err { error } => return .Err(move error),
+@@ -5029,6 +5079,13 @@ priv fn compile_mods_to_bmod_with_db(
+         .Err { error } => return .Err(move error),
+     }
+     let allowed_caps: u64 = if allow_host_caps { manifest.CAP_HOST_MASK } else { 0u64 }
++    let n: u64 = 0u64
++    while n < mods.len() {
++        if !allow_host_caps && mods[n].extern_services.len() > 0u64 {
++            return .Err("mod '${mods[n].id}' lists extern_services (native code); pass --allow-host-caps to permit")
++        }
++        n += 1u64
++    }
+     let mc: str = if mc_ver.len() > 0u64 {
+         mc_ver.clone()
+     } else {
+@@ -8925,3 +8982,22 @@ test "cli_issue_65_fuse_inspect_errors_json_and_db_flag" {
+         assert install_capture_take(out_cap).contains("--db <dir>")
+     }
+ }
++
++test "cli_fuse_extern_service_packages_get_allow_ffi" {
++    let m: manifest.ModManifest = manifest.parse_manifest("Mod { id: \"alpha\" version: \"1.0.0\" extern_services: [\"greet.Native\"] }")?
++    let pkgs: Vec<str> = match fuse_extern_service_pkgs([m], [0u32], ["alpha"], ["alpha", "greet", "other"]) {
++        .Ok { value } => move value,
++        .Err { .. } => [],
++    }
++    assert pkgs.len() == 2u64 && str_vec_contains(pkgs, "greet") && str_vec_contains(pkgs, "alpha")
++    let src: str = gen_fused_pack_package(["alpha", "greet", "other"], pkgs)
++    assert src.contains("Dep { name: \"alpha\", allow_ffi: true, caps: [] }")
++    assert src.contains("Dep { name: \"greet\", allow_ffi: true, caps: [] }")
++    assert src.contains("Dep { name: \"other\", caps: [] }")
++
++    let lost: manifest.ModManifest = manifest.parse_manifest("Mod { id: \"alpha\" version: \"1.0.0\" extern_services: [\"gone.Native\"] }")?
++    match fuse_extern_service_pkgs([lost], [0u32], ["alpha"], ["alpha"]) {
++        .Ok { .. } => assert false,
++        .Err { error } => assert error.contains("'gone.Native'") && error.contains("'gone'"),
++    }
++}
+diff --git a/cli/mod_preflight.blood b/cli/mod_preflight.blood
+index 8e817254..8e247169 100644
+--- a/cli/mod_preflight.blood
++++ b/cli/mod_preflight.blood
+@@ -463,6 +463,11 @@ pub fn verify_mod_hook_capabilities(mod_dir: str, m: manifest.ModManifest) -> Re
+                         if manifest.legacy_service_replacement_hint(svc) is .Some(hint) {
+                             return .Err("${file_ref}:${line}: '${fname}' uses legacy service '${svc}'; ${hint}")
+                         }
++                        // Listed services are provided by the fused entry, not by a capability.
++                        if str_vec_contains(m.extern_services, svc) {
++                            ni += 1u64
++                            continue
++                        }
+                         match manifest.svc_bit_from_name(svc) {
+                             .Some(sbit) => {
+                                 if (granted & sbit) == 0u64 {
+@@ -471,7 +476,7 @@ pub fn verify_mod_hook_capabilities(mod_dir: str, m: manifest.ModManifest) -> Re
+                                 }
+                             },
+                             .None => {
+-                                return .Err("${file_ref}:${line}: '${fname}' needs '${svc}', which Marrow does not provide to mod hooks")
++                                return .Err("${file_ref}:${line}: '${fname}' needs '${svc}', which Marrow does not provide to mod hooks (an extern service of your own goes in extern_services in ${manifest_path})")
+                             },
+                         }
+                         ni += 1u64
+@@ -665,3 +670,29 @@ test "cli_mod_preflight_hook_caps_and_examples" {
+         }
+     }
+ }
++
++test "cli_mod_preflight_listed_extern_service" {
++    provide {
++        std.sys.SystemFs,
++        std.sys.SystemEnv,
++        std.sys.Clock.Live,
++        sys.SysC,
++    } {
++        let dir: str = pjoin(std.sys.temp_dir(), "marrow-preflight-extern-${sys.SysC.msys_pid()}-${std.sys.Clock.now()}")
++        fs_remove_tree_quiet(dir)
++        defer { fs_remove_tree_quiet(dir) }
++        mpf_write_case(dir, "", ".ClientTick", "namespace demo\npub fn on_client_tick() needs { greet.Native } {}\n")
++        match check_mod_dir_manifest_hooks(dir) {
++            .Ok { .. } => assert false,
++            .Err { error } => assert error.contains("'greet.Native'") && error.contains("extern_services"),
++        }
++        assert fs_write_text(pjoin(dir, "marrow.blood"), "Mod {\n    id: \"demo\"\n    version: \"0.1.0\"\n    mc: [\"26.4.1\"]\n    hooks: [.ClientTick]\n    extern_services: [\"greet.Native\"]\n}\n")
++        match check_mod_dir_manifest_hooks(dir) {
++            .Ok { .. } => (),
++            .Err { error } => {
++                let _ = dbg(error)
++                assert false
++            },
++        }
++    }
++}
+diff --git a/packages/core/manifest/codegen.blood b/packages/core/manifest/codegen.blood
+index 725923c4..6ace8e7b 100644
+--- a/packages/core/manifest/codegen.blood
++++ b/packages/core/manifest/codegen.blood
+@@ -932,9 +932,11 @@ priv fn push_bmod_shim_prelude(
+ // Emits `bmod_state_save` and `bmod_state_load` for the mods that keep state. The buffer holds one
+ // `slot: u32, len: u32, bytes` record per mod, so it still fits when another mod of the pack starts
+ // or stops keeping state.
+-priv fn push_bmod_state_fns(mut b: std.bytes.Bytes, mods: Vec<ModManifest>, slots: Vec<u32>, slot_ns: Vec<str>) {
++priv fn push_bmod_state_fns(mut b: std.bytes.Bytes, mods: Vec<ModManifest>, slots: Vec<u32>, slot_ns: Vec<str>, extern_needs: str) {
++    b.push_str("\npriv fn bmod_state_save(dst: u64, cap_arg: u64) -> i64 needs { BmodC")
++    b.push_str(extern_needs)
++    b.push_str(" } {\n")
+     b.push_str("""
+-priv fn bmod_state_save(dst: u64, cap_arg: u64) -> i64 needs { BmodC } {
+     let filter_slot: bool = (cap_arg & BMOD_DISPATCH_SLOT_TAG) != 0u64
+     let target_slot: u64 = (cap_arg >> BMOD_DISPATCH_SLOT_SHIFT) & 0xFFu64
+     let cap: u64 = if filter_slot { cap_arg & 0x0000_FFFF_FFFF_FFFFu64 } else { cap_arg }
+@@ -952,7 +954,11 @@ priv fn bmod_state_save(dst: u64, cap_arg: u64) -> i64 needs { BmodC } {
+     out.len().to_i64()
+ }
+ 
+-priv fn bmod_state_load(src: u64, len: u64) -> i64 needs { BmodC } {
++""")
++    b.push_str("\n\npriv fn bmod_state_load(src: u64, len: u64) -> i64 needs { BmodC")
++    b.push_str(extern_needs)
++    b.push_str(" } {\n")
++    b.push_str("""
+     let base_ctx: marrow.VtableCallCtx = bmod_load_ctx()
+     let raw: Vec<u8> = Vec.filled<u8>(len, 0u8)
+     BmodC.mbmod_mem_read(src, mut raw.view_of_mut())
+@@ -1014,14 +1020,18 @@ priv fn push_bmod_state_calls(
+     }
+ }
+ 
+-priv fn push_bmod_entry_fn(mut b: std.bytes.Bytes, clean_hooks: u64, keeps_state: bool) {
++// `extern_needs` is `""` or `, pkg.Service, ...`: the entry is a root, so it alone can provide an
++// `extern service`, and everything down to the hooks needs it.
++priv fn push_bmod_entry_fn(mut b: std.bytes.Bytes, clean_hooks: u64, keeps_state: bool, extern_needs: str) {
+     b.push_str("/// Dynamic `.bmod` C-ABI entrypoint resolved by `msys_dyn_load_slot` in `dynload.c`.\n")
+     b.push_str("@export(\"bmod_entry\")\n")
+     b.push_str("pub fn bmod_entry(op: u64, a0: u64, a1: u64) -> i64 {\n")
+     b.push_str("    match op {\n")
+     b.push_str("        0u64 => if a0 == 1u64 { (marrow.SDK_SCHEMA_HASH & 0x7FFF_FFFF_FFFF_FFFFu64).to_i64() } else { BMOD_ABI_VERSION.to_i64() },\n")
+     b.push_str("        1u64 => {\n")
+-    b.push_str("            provide { BmodC } {\n")
++    b.push_str("            provide { BmodC")
++            b.push_str(extern_needs)
++            b.push_str(" } {\n")
+     b.push_str("                bmod_store_vtable(a1)\n")
+     if (clean_hooks & HOOK_INIT) != 0u64 {
+         b.push_str("                let _rc: i64 = bmod_dispatch_hook(0x0000000000000001u64, a0)\n")
+@@ -1033,7 +1043,9 @@ priv fn push_bmod_entry_fn(mut b: std.bytes.Bytes, clean_hooks: u64, keeps_state
+     b.push_str("        },\n")
+     b.push_str("        2u64 => {\n")
+     if (clean_hooks & HOOK_SHUTDOWN) != 0u64 {
+-        b.push_str("            provide { BmodC } {\n")
++        b.push_str("            provide { BmodC")
++            b.push_str(extern_needs)
++            b.push_str(" } {\n")
+         b.push_str("                let _rc: i64 = bmod_dispatch_hook(0x0000000000000002u64, a0)\n")
+         b.push_str("            }\n")
+     } else {
+@@ -1042,13 +1054,19 @@ priv fn push_bmod_entry_fn(mut b: std.bytes.Bytes, clean_hooks: u64, keeps_state
+     b.push_str("            BMOD_ERR_OK.to_i64()\n")
+     b.push_str("        },\n")
+     b.push_str("        3u64 => {\n")
+-    b.push_str("            provide { BmodC } {\n")
++    b.push_str("            provide { BmodC")
++            b.push_str(extern_needs)
++            b.push_str(" } {\n")
+     b.push_str("                bmod_dispatch_hook(a1, a0)\n")
+     b.push_str("            }\n")
+     b.push_str("        },\n")
+     if keeps_state {
+-        b.push_str("        4u64 => provide { BmodC } { bmod_state_save(a0, a1) },\n")
+-        b.push_str("        5u64 => provide { BmodC } { bmod_state_load(a0, a1) },\n")
++        b.push_str("        4u64 => provide { BmodC")
++        b.push_str(extern_needs)
++        b.push_str(" } { bmod_state_save(a0, a1) },\n")
++        b.push_str("        5u64 => provide { BmodC")
++        b.push_str(extern_needs)
++        b.push_str(" } { bmod_state_load(a0, a1) },\n")
+     } else {
+         b.push_str("        4u64 => {\n")
+         b.push_str("            let _buf: u64 = a0\n")
+@@ -1168,7 +1186,7 @@ pub fn emit_bmod_entry_shim(mod_id: str, hooks_mask: u64, caps_mask: u64, hook_f
+         b.push_str("}\n\n")
+     }
+ 
+-    push_bmod_entry_fn(mut b, clean_hooks, false)
++    push_bmod_entry_fn(mut b, clean_hooks, false, "")
+     finish_utf8(b)
+ }
+ 
+@@ -1237,6 +1255,33 @@ pub fn emit_fused_bmod_shim_checked(
+         .Err { error } => return .Err(move error),
+     }
+ 
++    let extern_needs: str = "".clone()
++    let seen_services: Vec<str> = []
++    let v: u64 = 0u64
++    while v < valid_slots.len() {
++        let midx: u64 = valid_slots[v].to_u64()
++        let k: u64 = 0u64
++        while k < mods[midx].extern_services.len() {
++            let svc: str = mods[midx].extern_services[k]
++            if !is_extern_service_path(svc) {
++                return .Err("mod '${mods[midx].id}': invalid extern_services entry (expected \"pkg.Service\")")
++            }
++            let dup: bool = false
++            let d: u64 = 0u64
++            while d < seen_services.len() {
++                dup = dup || seen_services[d] == svc
++                d += 1u64
++            }
++            if !dup {
++                seen_services.push(svc.clone())
++                extern_needs.push(", ")
++                extern_needs.push(svc)
++            }
++            k += 1u64
++        }
++        v += 1u64
++    }
++
+     let canon_ns: str = if pkg_ns.len() == 0u64 { "fused_pack" } else { pkg_ns }
+     let canon_id: str = if pack_id.len() == 0u64 { canon_ns } else { pack_id }
+     let b: std.bytes.Bytes = std.bytes.Bytes.new()
+@@ -1250,7 +1295,9 @@ pub fn emit_fused_bmod_shim_checked(
+         BMOD_FN_DISPATCH_PER_SLOT,
+     )
+ 
+-    b.push_str("priv fn bmod_dispatch_hook(hook_arg: u64, frame_addr: u64) -> i64 needs { BmodC } {\n")
++    b.push_str("priv fn bmod_dispatch_hook(hook_arg: u64, frame_addr: u64) -> i64 needs { BmodC")
++    b.push_str(extern_needs)
++    b.push_str(" } {\n")
+     b.push_str("    let _frame: u64 = frame_addr\n")
+     if union_hooks == 0u64 {
+         b.push_str("    let _hook_arg: u64 = hook_arg\n")
+@@ -1321,8 +1368,8 @@ pub fn emit_fused_bmod_shim_checked(
+     }
+ 
+     if keeps_state {
+-        push_bmod_state_fns(mut b, mods, valid_slots, slot_ns)
++        push_bmod_state_fns(mut b, mods, valid_slots, slot_ns, extern_needs)
+     }
+-    push_bmod_entry_fn(mut b, union_hooks, keeps_state)
++    push_bmod_entry_fn(mut b, union_hooks, keeps_state, extern_needs)
+     .Ok(finish_utf8(b))
+ }
+\ No newline at end of file
+diff --git a/packages/core/manifest/lib.blood b/packages/core/manifest/lib.blood
+index 47220112..4f928a12 100644
+--- a/packages/core/manifest/lib.blood
++++ b/packages/core/manifest/lib.blood
+@@ -74,6 +74,9 @@ pub struct ModManifest {
+     pub keeps_state: bool = false
+     /// Optional Marrow SDK SemVer requirement (for example `"^0.3.1"`; empty skips check during `0.3.x`).
+     pub sdk: str = ""
++    /// `extern service`s of the pack's own packages that the `.bmod` entry provides to hooks, as
++    /// `pkg.Service`. Native code, so fusing needs `--allow-host-caps`.
++    pub extern_services: Vec<str> = []
+ }
+ 
+ /// Errors produced while parsing or resolving Marrow mod manifests.
+@@ -273,9 +276,35 @@ pub fn clone_manifest(m: ModManifest) -> ModManifest {
+         allow_caps: m.allow_caps
+         keeps_state: m.keeps_state
+         sdk: m.sdk.clone()
++        extern_services: clone_str_vec(m.extern_services)
+     }
+ }
+ 
++/// `true` when `path` names a service inside a package: two or more identifiers joined by dots.
++/// Such a path is written into generated source, so nothing else is accepted.
++pub fn is_extern_service_path(path: str) -> bool {
++    let i: u64 = 0u64
++    let dots: u64 = 0u64
++    let at_start: bool = true
++    while i < path.len() {
++        let c: u8 = path.byte(i)
++        let letter: bool = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
++        if c == '.' {
++            if at_start {
++                return false
++            }
++            dots += 1u64
++            at_start = true
++        } else if letter || (!at_start && c >= '0' && c <= '9') {
++            at_start = false
++        } else {
++            return false
++        }
++        i += 1u64
++    }
++    dots > 0u64 && !at_start
++}
++
+ /// Returns `true` if `a` is strictly less than `b` in unsigned UTF-8 byte order.
+ priv fn str_lt(a: str, b: str) -> bool {
+     let la: u64 = a.len()
+diff --git a/packages/core/manifest/parser.blood b/packages/core/manifest/parser.blood
+index 3577ac36..f30f1ab6 100644
+--- a/packages/core/manifest/parser.blood
++++ b/packages/core/manifest/parser.blood
+@@ -517,6 +517,7 @@ priv fn parse_manifest_impl(src: str, collect: bool, mut detail: str) -> ModMani
+     let allow_caps: u64 = 0u64
+     let keeps_state: bool = false
+     let sdk_req: str = ""
++    let extern_services: Vec<str> = []
+ 
+     let has_id: bool = false
+     let has_name: bool = false
+@@ -537,6 +538,7 @@ priv fn parse_manifest_impl(src: str, collect: bool, mut detail: str) -> ModMani
+     let has_allow_caps: bool = false
+     let has_keeps_state: bool = false
+     let has_sdk: bool = false
++    let has_extern_services: bool = false
+ 
+     let id_line: u32 = start_line
+     let version_line: u32 = start_line
+@@ -691,6 +693,22 @@ priv fn parse_manifest_impl(src: str, collect: bool, mut detail: str) -> ModMani
+             }
+             keeps_state = word == "true"
+             has_keeps_state = true
++        } else if key == "extern_services" {
++            if has_extern_services {
++                fail_dup_field(collect, mut detail, head, "extern_services", field_line)?
++            }
++            extern_services = parse_str_list(src, mut pos, mut line)?
++            let e: u64 = 0u64
++            while e < extern_services.len() {
++                if !is_extern_service_path(extern_services[e]) {
++                    if collect {
++                        detail = "invalid extern_services entry at line ${field_line} (expected \"pkg.Service\")"
++                    }
++                    fail ManifestError.Syntax { line: field_line }
++                }
++                e += 1u64
++            }
++            has_extern_services = true
+         } else {
+             if collect {
+                 detail = "unknown ${head} field '${key}' at line ${field_line} (valid: ${VALID_MOD_FIELDS})"
+@@ -782,6 +800,7 @@ priv fn parse_manifest_impl(src: str, collect: bool, mut detail: str) -> ModMani
+         allow_caps: allow_caps
+         keeps_state: keeps_state
+         sdk: move sdk_req
++        extern_services: move extern_services
+     }
+ }
+ 
+@@ -847,6 +866,10 @@ pub fn format_manifest(m: ModManifest) -> str {
+     if m.keeps_state {
+         b.push_str("\n    keeps_state: true")
+     }
++    if m.extern_services.len() > 0u64 {
++        b.push_str("\n    extern_services: ")
++        push_str_list(mut b, m.extern_services)
++    }
+     b.push_str("\n}\n")
+     finish_utf8(b)
+ }
+@@ -855,7 +878,7 @@ priv const VALID_HEADINGS: str = "Mod, Library, Kit, Pack"
+ priv const VALID_SIDE_VARIANTS: str = ".Client, .Server, .Both"
+ priv const VALID_KIND_VARIANTS: str = ".Mod, .Library, .Kit, .Pack"
+ priv const VALID_DEP_FIELDS: str = "id, req"
+-priv const VALID_MOD_FIELDS: str = "id, name, version, side, mc, caps, hooks, deps, kind, provides, optional_deps, breaks, license, authors, repo, exports, allow_caps, keeps_state, sdk"
++priv const VALID_MOD_FIELDS: str = "id, name, version, side, mc, caps, hooks, deps, kind, provides, optional_deps, breaks, license, authors, repo, exports, allow_caps, keeps_state, sdk, extern_services"
+ priv const MAX_ERROR_SNIPPET_LEN: u64 = 120u64
+ 
+ priv fn strip_outer_brackets(s: str) -> str {
+diff --git a/packages/core/manifest/tests.blood b/packages/core/manifest/tests.blood
+index 8eac387e..f5e735bb 100644
+--- a/packages/core/manifest/tests.blood
++++ b/packages/core/manifest/tests.blood
+@@ -2184,4 +2184,49 @@ test "explain_manifest_error names offending fields hooks caps and variants" {
+     assert explain_of("Mod {\n    id: \"ok\"\n    version: \"1\"\n") == "syntax error at line 4"
+     assert explain_manifest_error("", ManifestError.Syntax { line: 0u32 }) == "syntax error at line 0"
+     assert explain_manifest_error("", ManifestError.Cycle { mod_idx: 2u32 }) == "dependency cycle involving mod #2"
+-}
+\ No newline at end of file
++}
++
++test "extern_services parses, round-trips and refuses anything but pkg.Service" {
++    let src: str = "Mod {\n    id: \"a\"\n    version: \"1.0.0\"\n    extern_services: [\"greet.Native\", \"a.sub.Native\"]\n}\n"
++    let m: ModManifest = parse_manifest(src)?
++    assert m.extern_services.len() == 2u64 && m.extern_services[1u64] == "a.sub.Native"
++    let again: ModManifest = parse_manifest(format_manifest(m))?
++    assert again.extern_services.len() == 2u64 && again.extern_services[0u64] == "greet.Native"
++    assert clone_manifest(m).extern_services.len() == 2u64
++
++    assert is_extern_service_path("a.B") && is_extern_service_path("_a.b2.C_")
++    for bad in ["Native", "a.", ".B", "a..B", "a.2B", "a.B }", "a.B, std.Unsafe", "a-b.C", ""] {
++        assert !is_extern_service_path(bad)
++    }
++    let refused: bool = try {
++        let _ = parse_manifest("Mod { id: \"a\" version: \"1.0.0\" extern_services: [\"a.B } x\"] }")?
++        false
++    } catch {
++        ManifestError.Syntax { .. } => true,
++        _ => false,
++    }
++    assert refused
++}
++
++test "emit_fused_bmod_shim provides listed extern services at the entry and passes them down" {
++    let a: ModManifest = make_mod("alpha", 0u64, HOOK_INIT | HOOK_CLIENT_TICK, [])
++    a.extern_services = ["greet.Native", "alpha.Native"]
++    a.keeps_state = true
++    let b: ModManifest = make_mod("beta", 0u64, HOOK_CLIENT_TICK | HOOK_SHUTDOWN, [])
++    b.extern_services = ["greet.Native"]
++    let shim: str = emit_fused_bmod_shim("fused_pack", "fused_pack", [a, b], [0u32, 1u32], ["alpha", "beta"])
++    assert shim.contains("fn bmod_dispatch_hook(hook_arg: u64, frame_addr: u64) -> i64 needs { BmodC, greet.Native, alpha.Native }")
++    assert shim.contains("fn bmod_state_save(dst: u64, cap_arg: u64) -> i64 needs { BmodC, greet.Native, alpha.Native }")
++    assert shim.contains("fn bmod_state_load(src: u64, len: u64) -> i64 needs { BmodC, greet.Native, alpha.Native }")
++    assert shim.contains("4u64 => provide { BmodC, greet.Native, alpha.Native } { bmod_state_save(a0, a1) }")
++    assert shim.contains("5u64 => provide { BmodC, greet.Native, alpha.Native } { bmod_state_load(a0, a1) }")
++    // Init, shutdown and dispatch.
++    assert !shim.contains("provide { BmodC }")
++
++    let plain: str = emit_fused_bmod_shim("fused_pack", "fused_pack", [make_mod("alpha", 0u64, HOOK_INIT, [])], [0u32], [])
++    assert plain.contains("needs { BmodC }") && plain.contains("provide { BmodC }")
++
++    let bad: ModManifest = make_mod("alpha", 0u64, HOOK_INIT, [])
++    bad.extern_services = ["a.B } evil"]
++    assert emit_fused_bmod_shim("fused_pack", "fused_pack", [bad], [0u32], []) == ""
++}
+diff --git a/site/content/docs/quickstart.md b/site/content/docs/quickstart.md
+index ff68e216..333f3abd 100644
+--- a/site/content/docs/quickstart.md
++++ b/site/content/docs/quickstart.md
+@@ -71,6 +71,24 @@ When you launch Minecraft with `--agent --headless`, `marrow drive` can open you
+ 
+ Unmodified vanilla Minecraft 26.1.2 title screen with the standalone Marrow overlay.
+ 
++## Native code in a fused mod {#native-code}
++
++A hook gets the `marrow.*` services its capabilities grant. To call your own C from a hook, declare it as an `extern service` with `ffi` in `package.blood`, and list the service in `marrow.blood`:
++
++```text
++Mod {
++    id: "mymod"
++    version: "0.1.0"
++    hooks: [.ClientTick]
++    extern_services: ["mymod.Native"]
++}
++```
++
++- Name each service as `package.Service`, and write it the same way in the hook's `needs`.
++- A shared library package goes in the mods folder next to the mod, with a `marrow.blood` that starts with `Library`.
++- The `.bmod` entry provides every listed service to the hooks of the pack. Its package gets `allow_ffi`.
++- It is native code with the game's full rights, so `marrow fuse --compile` needs `--allow-host-caps`.
++
+ ## All 46 CLI commands {#commands}
+ 
+ Everything ships in one native binary. Pass `-h` or `--help` to view flags, or `-V` for the version.
