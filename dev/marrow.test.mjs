@@ -83,6 +83,7 @@ test('the mod is built in a workspace with their packages and ours, and nothing 
   put(join(src, 'packages', 'sdk', 'package.blood'), 'theirs')
   put(join(root, 'marrow', 'packages', 'pm_act', 'package.blood'), 'ours')
   put(join(root, 'marrow', 'packages', 'pm_engine', 'marrow.blood'), 'library')
+  put(join(root, 'marrow', 'golden', 'schematic.txt'), 'golden')
   put(join(root, 'marrow', 'psychomode', 'marrow.blood'), 'mod')
   put(join(root, 'src', 'main', 'resources', 'psychomode', 'scripts', 'lib.ts'), 'bundled')
   put(join(root, 'src', 'main', 'resources', 'psychomode', 'api.d.ts'), 'api')
