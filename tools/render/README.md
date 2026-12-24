@@ -9,7 +9,9 @@ what it designs. It draws on the processor: no GPU, browser or window. It is wri
                                                                       above layer 3
     render draw GAME.jar FILE.litematic OUT.png --from 2.5,2.6,9.5 --to 8,2,3    from a point to a point
 
-`render help` has the rest: sides and corners, the angle, the size, and commands to look into files.
+`render help` has the rest: sides and corners, the angle, the size, coordinates of the world (`--origin`), names at blocks
+(`--label`), and commands to look into files. All that it says about a picture, such as where the eye is and which names
+are hidden, it writes to its output.
 
 What it draws and what not:
 

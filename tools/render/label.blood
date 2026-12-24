@@ -98,8 +98,8 @@ priv fn place(x: i64, y: i64, w: i64, h: i64, gap: i64, picture: render.font.Box
 }
 
 /// Writes the names with a mark at each point, and a line to it where the name had to move away. `taken` is where nothing
-/// may be written. A hidden one is grey, with a hollow mark, and says so.
-pub fn paint(mut c: render.raster.Canvas, f: render.font.Font, spots: Vec<Spot>, taken: Vec<render.font.Box>, scale: i64) {
+/// may be written. A hidden one is grey, with a hollow mark, and says so. Gives back where the names are.
+pub fn paint(mut c: render.raster.Canvas, f: render.font.Font, spots: Vec<Spot>, taken: Vec<render.font.Box>, scale: i64) -> Vec<render.font.Box> {
     let full = taken.clone()
     let r = 2 * scale
     let picture = render.font.Box { x: 0, y: 0, w: c.w.to_i64(), h: c.h.to_i64() }
@@ -140,4 +140,5 @@ pub fn paint(mut c: render.raster.Canvas, f: render.font.Font, spots: Vec<Spot>,
         render.font.fill(mut c, b, GROUND, 225)
         f.write(mut c, b.x + 3 * scale, b.y + 2 * scale + f.rise(texts[i], scale), texts[i], scale, if hidden { GREY } else { WHITE })
     }
+    boxes
 }

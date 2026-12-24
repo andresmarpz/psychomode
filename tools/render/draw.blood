@@ -7,6 +7,8 @@ const FINE: u64 = 2
 const MAX_SIDE: u64 = 4096
 /// The farthest that a place in the world can be, along each axis.
 const WORLD: i64 = 30_000_000
+/// The longest name of a label, in bytes.
+const LONGEST: u64 = 60
 
 pub struct Options {
     pub jar: str
@@ -23,8 +25,12 @@ pub struct Options {
     pub grid: bool = false
     /// Blocks between two lines of the grid, if not chosen by the size.
     pub step: Option<i64> = Option.None
-    /// Where the lowest north-west corner of the build is in the world. All coordinates, in and out, then are the world's.
+    /// Where the lowest north-west corner of the build is in the world. All coordinates then are those of the world.
     pub origin: Option<[i64; 3]> = Option.None
+    /// Names at blocks, in the coordinates of the player.
+    pub labels: Vec<render.label.Label> = Vec.new()
+    /// A file with more of them; whoever reads files adds them with `more_labels`.
+    pub label_file: Option<str> = Option.None
 }
 
 priv fn bad(why: str) -> render.Bad { render.Bad { why: why.clone() } }
@@ -64,6 +70,28 @@ priv fn block(text: str, name: str) -> [i64; 3] fails { render.Bad } {
     out
 }
 
+/// A name at a block, written as x,y,z=text.
+priv fn label(text: str, name: str) -> render.label.Label fails { render.Bad } {
+    let at = text.find("=") catch { _ => fail bad("$name takes a block and a name for it as x,y,z=text, such as 12,3,8=FORGE, not \"$text\"") }
+    let words = text[at + 1..].trim().clone()
+    if words.len() == 0 || words.len() > LONGEST { fail bad("the name in $name \"$text\" is empty or longer than $LONGEST letters") }
+    render.label.Label { at: block(text[..at].clone(), name)?, text: move words }
+}
+
+/// Adds the labels of a file: one in each line. Empty lines and those that begin with # are left out.
+pub fn more_labels(mut o: Options, path: str, file: [u8]) fails { render.Bad } {
+    // Some editors on Windows begin a file with this mark.
+    let start: u64 = if file.len() >= 3 && file[0] == 0xef && file[1] == 0xbb && file[2] == 0xbf { 3 } else { 0 }
+    let text = std.text.from_utf8_slice(file[start..]) catch { _ => fail bad("$path is no text in UTF-8") }
+    let n: u64 = 0
+    for line in text.lines() {
+        n += 1
+        let l = line.trim().clone()
+        if l.len() == 0 || l.starts_with("#") { continue }
+        o.labels.push(label(l, "$path, line $n,")?)
+    }
+}
+
 /// Reads what follows `draw` on the command line.
 pub fn options(args: Vec<str>) -> Options fails { render.Bad } {
     let names: Vec<str> = []
@@ -90,7 +118,7 @@ pub fn options(args: Vec<str>) -> Options fails { render.Bad } {
             }
             continue
         }
-        if !(a is "--view" | "--from" | "--to" | "--size" | "--cut" | "--fov" | "--pitch" | "--origin") {
+        if !(a is "--view" | "--from" | "--to" | "--size" | "--cut" | "--fov" | "--pitch" | "--origin" | "--label" | "--labels") {
             fail bad("there is no option $a; `render help` lists them all")
         }
         if i == args.len() { fail bad("$a needs a value after it; see `render help`") }
@@ -119,6 +147,11 @@ pub fn options(args: Vec<str>) -> Options fails { render.Bad } {
             let parsed: Option<i64> = try std.num.parse_i64(v)
             let .Some(y) = parsed else { fail bad("--cut takes a whole number, the highest layer to draw, not \"$v\"") }
             o.cut = .Some(y)
+        } else if a == "--label" {
+            o.labels.push(label(v, a)?)
+        } else if a == "--labels" {
+            if o.label_file.is_some() { fail bad("--labels takes one file; use --label for single ones beside it") }
+            o.label_file = .Some(move v)
         } else if a == "--origin" {
             o.origin = .Some(block(v, a)?)
         } else if a == "--fov" {
@@ -180,7 +213,8 @@ priv fn spot(o: Options, v: math.Vec3) -> str {
     "${short(v.x.to_f64() + b[0].to_f64())},${short(v.y.to_f64() + b[1].to_f64())},${short(v.z.to_f64() + b[2].to_f64())}"
 }
 
-/// The camera that the options ask for, and a sentence about it. A map leaves `rim` free around it, as parts of the picture.
+/// The camera that the options ask for, and a sentence about it. A map leaves `rim` free around it, as parts of the
+/// picture.
 pub fn camera(o: Options, d: render.scene.Drawing, rim: (f32, f32)) -> (render.camera.Camera, str) fails { render.Bad } {
     let aspect = o.w.to_f32() / o.h.to_f32()
     let low = vec(d.low)
@@ -275,7 +309,7 @@ pub fn picture(o: Options, jar: [u8], file: [u8]) -> (render.raster.Canvas, str)
     let regions = render.litematic.read(file) catch { e => fail bad("${o.file}: ${render.litematic_error(e)}") }
     let files = render.assets.open(jar)?
     let font: Option<render.font.Font> = .None
-    if o.grid { font = .Some(render.font.open(files)?) }
+    if o.grid || o.labels.len() > 0 { font = .Some(render.font.open(files)?) }
     let l = render.bake.Library.new(move files)
     let b = base(o)
     let s = render.scene.build(mut l, move regions, if o.cut is .Some(y) { y - b[1] } else { std.i64.MAX })?
@@ -297,6 +331,23 @@ pub fn picture(o: Options, jar: [u8], file: [u8]) -> (render.raster.Canvas, str)
     render.raster.draw(mut big, d.quads, l.textures, c.matrix)
     let spots: Vec<render.label.Spot> = []
     let outside: Vec<str> = []
+    let covered: Vec<str> = []
+    let strange: Vec<str> = []
+    for name in o.labels {
+        let at: [i64; 3] = [name.at[0] - b[0], name.at[1] - b[1], name.at[2] - b[2]]
+        for i in 0u64..3 {
+            if at[i] < 0 || at[i] >= s.size[i].to_i64() {
+                strange.push("${name.text} at ${triple(name.at)}")
+                break
+            }
+        }
+        if render.label.find(big, c, render.label.Label { at, text: name.text.clone() }) is .Some(found) {
+            if found.hidden { covered.push(name.text.clone()) }
+            spots.push(move found)
+        } else {
+            outside.push(name.text.clone())
+        }
+    }
     if o.grid && !ruled {
         for name in corners(o, s, d) {
             if render.label.find(big, c, name) is .Some(at) { spots.push(move at) } else { outside.push(name.text.clone()) }
@@ -331,11 +382,13 @@ pub fn picture(o: Options, jar: [u8], file: [u8]) -> (render.raster.Canvas, str)
             let (rulers, how) = render.grid.paint(mut small, letters, extent, map_box(c, d, o), scale, o.step)
             taken = move rulers
             out.push(how)
-        } else {
+        } else if o.grid {
             out.push("corners: each name is the x,y,z of the top block of the ground at a corner of what is drawn\n")
         }
         render.label.paint(mut small, letters, spots, taken, scale)
     }
+    if covered.len() > 0 { out.push("hidden behind other blocks, and marked so: ${std.text.join(covered, "; ")}\n") }
+    if strange.len() > 0 { out.push("careful: labels outside of the build: ${std.text.join(strange, "; ")}\n") }
     if outside.len() > 0 { out.push("not in this picture: ${std.text.join(outside, "; ")}\n") }
     out.push(doubts(s, l))
     (move small, move out)

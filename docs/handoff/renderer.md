@@ -1,8 +1,9 @@
 # renderer: pictures of schematics, in Blood
 
 `tools/render` draws a .litematic with the models and textures of the player's own jar: from a corner or side that fits the
-whole build, from a point to a point, or from above, with a cut to see inside. Its README says how to build and use it. Light
-is not written yet.
+whole build, from a point to a point, or from above, with a cut to see inside. A map can have a grid with rulers, other
+views the coordinates of their corners, and all of them names at blocks. Its README says how to build and use it. Light is
+not written yet.
 
 ## Verified
 
@@ -11,13 +12,15 @@ half.
 
 | | |
 |---|---|
-| Tests | 40 in Blood, on a jar and schematics that they make: choice of models, turns, `uvlock`, hidden faces, regions with negative sizes, the cut, views that fit, options. With a mirror planted in the picture two of them fail |
+| Tests | 53 in Blood, on a jar and schematics that they make: choice of models, turns, `uvlock`, hidden faces, regions with negative sizes, the cut, views that fit, water and glass, font, rulers, labels, options. With a mirror planted in the picture two of them fail |
+| Coordinates | Tests ask in all nine views what lies at the point of a name: a block off the diagonal, one in a corner, one under another. The rulers are compared with the pixels of such a block, with an origin below zero; rulers planted one block off fail. By eye: the sample's magenta box at 13,32 of the world, and a pool of the real build at the same place as on a map that another program made |
+| Water | The colour of 330 columns of a real lake: before, only the bed decided it, and one block and seven over sand were the same; now each block of depth is darker than the last over the same bed |
 | Shapes | `render sample`, looked at from two corners, from above and from close by, with a 26.4.1 jar: stairs in all turns, halves and corners, slabs, logs, fences and walls with arms, gates, furnaces, doors, trapdoors, rails, ladder, torches, lanterns, carpet, leaves, plants, glass, water |
 | A real build | 48 x 24 x 40 with 295 states, drawn from the eye points of an earlier renderer in three.js: every edge in the same place |
-| One picture | 1600 x 900 of that build, from the start of the program to the PNG on the disk: 0.37 to 0.70 s in seven runs by its own clock |
+| One picture | 1600 x 900 of that build, from the start of the program to the PNG on the disk, nine runs each by its own clock: the whole 0.35 to 0.57 s, a map with grid and five labels 0.31 to 0.44 s, a lake close by 0.40 to 0.73 s. The version before was not faster in the same minutes |
 | Drawing alone | 25,000 quads at 3200 x 1800: best 106 ms, median 161 ms |
 | `info` | The same, byte for byte, as a separate reader in Node on four real files |
-| `render.exe` | 1.9 MB; cold build 63 s, one line changed 8 to 9 s |
+| `render.exe` | 2.0 MB; cold build 63 s, one line changed 8 to 9 s |
 
 ## Not verified
 
@@ -26,6 +29,9 @@ half.
 - A region with a negative size that Litematica itself wrote; the rule is the one that the mod's own reader has.
 - Very large builds: every face takes about 100 bytes, and nothing limits their number.
 - Properties that a file leaves out: the usual values are a list in `state.blood`, not read from the game.
+- Fonts of resource packs with finer letters: such a picture is passed over, and its letters become question marks. So do
+  letters that are not in the jar, such as Chinese ones, which the game loads from elsewhere.
+- Whether an agent reads the numbers without mistakes: only people-sized letters and the pixels were checked.
 
 ## What looks different from the game
 
@@ -36,7 +42,11 @@ half.
 - Plants stand in the middle of their block; the game moves some of them a little aside.
 - Of several looks of a block (grass, stone turned about) one is chosen by its place, but not the same as the game's.
 - Far textures are not smoothed beyond the four pixels that are mixed, so a very large build has some grain.
-- Water of one block and of ten look the same, and it has no surface from below.
+- Water is darker the more of it one looks through. The game does this with its light, so the shades are not the same. It
+  has no surface from below.
+- Between blocks the order of glass and water is exact. Inside one block its clear faces are sorted by their middles, which
+  can be wrong where they cross.
+- A name counts as hidden if less than a tenth of its block's sides can be seen. Leaves hide by their pixels, not whole.
 
 ## Blood, as it was
 
@@ -46,7 +56,8 @@ half.
 - **The program needs `VCRUNTIME140.dll`**, which Windows doesn't bring by itself. See "How agents get it".
 - **Awkward:** `region` is a reserved word; `catch` can't bind an error by its type (`e: Error`); what a slice of a text
   gives has to be copied with `.clone()` wherever it is kept; `[a, b].contains(x)` works on a `Vec` only, for which
-  `x is "a" | "b"` is the way out. The messages named the line and mostly the fix.
+  `x is "a" | "b"` is the way out; there are no patterns for ranges; the letters of a text are a narrower type than `u32`
+  and need a `let code: u32 = c` to be kept as one. The messages named the line and mostly the fix.
 - `blood lint` also prints advice about the fetched packages, which hides its advice about this one.
 - Blood can't install a second version by itself on Windows yet; its installer can, with a folder of its own.
 
@@ -60,8 +71,8 @@ What the reader showed, for whoever writes these files from the mod:
 - **Not known is not air.** A cell is an index into the palette and nothing else, so "not known" needs a palette entry
   of its own or a list beside the regions. The renderer can draw such cells as a hatched block or leave them out, if it
   can tell.
-- **Origin in the world.** The reader ignores `Metadata`; `draw` counts from the lowest corner of the build. For a grid with
-  real coordinates it needs the origin as three numbers in a fixed place, not in a text.
+- **Origin in the world.** The reader ignores `Metadata`; `draw` counts from the lowest corner of the build unless it is
+  given `--origin`. To take it from the file it needs three numbers in a fixed place, not in a text.
 - **Properties:** state by name, never by their order: files differ in it. Write all of them: what is missing is guessed.
 - **Width of a state:** at least 2 bits, else as few as the palette needs, packed without gaps across the longs.
 - **Limits of the reader:** 256 MB unzipped, 67,108,864 blocks in a region, 512 levels of nesting.
@@ -72,11 +83,8 @@ What the reader showed, for whoever writes these files from the mod:
 
 1. **Light.** Soft corners (ambient occlusion), light from lamps spread through the blocks; then the sun's shadow with a
    depth picture from the sun. `Shape.covers` in `bake.blood` already says which sides are closed.
-2. **Grid and labels.** Coordinates along the edges of the views from above, and names at places that the caller gives.
-   Needs a font: the player's jar has the game's own as PNG.
-3. **What is no block model.** Block entities that the game draws in code: chests, banners with their patterns, shulker
+2. **What is no block model.** Block entities that the game draws in code: chests, banners with their patterns, shulker
    boxes, heads. Then villagers and other entities, whose shapes are not in the jar as data and have to be written here.
-4. **Water and glass** drawn after all others, far ones first, so that several behind each other count.
 
 ## How agents get it
 

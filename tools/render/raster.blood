@@ -1,5 +1,5 @@
-/// Draws textured quads on the processor: near and side clipping, a depth buffer, perspective-correct textures, and what
-/// one can look through.
+/// Draws textured quads on the processor: near and side clipping, a depth buffer, perspective-correct textures, and
+/// what one can look through.
 namespace render.raster
 
 /// Screen positions are whole 1/256 pixels, so that two faces that share an edge leave no gap and never overlap.
@@ -11,8 +11,9 @@ const HOLE: u32 = 26
 /// Steps of the tables of `Lens` for a block of water, and how many blocks they reach.
 const FINE_WATER: f32 = 16.0
 const DEEPEST: u64 = 64
-/// How fast water takes away what lies in it, and its own light, for each block that one looks through. The game does this
-/// with its light, which falls by a step for each block of depth. Without it, water of one block and of ten look alike.
+/// How fast water takes away what lies in it, and its own light, for each block that one looks through. The game does
+/// this with its light, which falls by a step for each block of depth. Without it, water of one block and of ten look
+/// alike.
 const MURK: f32 = 0.16
 const GLOOM: f32 = 0.2
 /// What is left of the light of water without end.

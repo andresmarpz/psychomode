@@ -12,12 +12,14 @@ const FIELD: i64 = 5
 const GAP: i64 = 2
 
 /// What the rulers show: blocks `low` up to and without `high`, in the numbers of the player.
+@derive(Copy)
 pub struct Extent {
     pub low: [i64; 3]
     pub high: [i64; 3]
 }
 
 /// One of the rulers: which blocks have a line, and which of those a number.
+@derive(Copy)
 struct Plan {
     lines: i64
     numbers: i64
