@@ -34,14 +34,22 @@ every function, and editors such as VS Code use it for completion. When you star
 its log; it runs all the same.
 
 ```ts
-// @name Tree cutter
-// @description Cuts trees until there is enough wood.
-// @param count number 32 How many logs
-import { gather } from './lib.ts'
-
-on('hurt', () => ui.toast('Ouch'))
-await gather('*_log', args.count, { onProgress: (n) => ui.status(`${n} logs`, n / args.count) })
+// @name Potato farmer
+// @description Harvests ripe potatoes and plants them again.
+// @param range number 16 How far to look
+const ripe = await world.find('potatoes[age=7]', { range: args.range, limit: 200 })
+let done = 0
+for (const at of ripe) {
+  await player.goTo(at, { reach: 1 })
+  await player.mine(at)
+  await until(() => inventory.count('potato') > 0, 40)   // picked up, within 2 seconds
+  await player.place(at, 'potatoes')
+  ui.status(`${++done} of ${ripe.length}`, done / ripe.length)
+}
 ```
+
+A script can rely on what is in `api.d.ts`. `lib.ts` and `base.ts` belong to the scripts that come with the mod and may
+change with every version: copy what you need from them instead of importing it.
 
 These come with it:
 

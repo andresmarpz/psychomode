@@ -62,8 +62,9 @@ The two keys are there too; a key that something else uses as well is yellow, an
 
 3. It appears in the panel. Save the file again after a change, and run it again; the game stays open.
 
-`api.d.ts` in the same folder says what scripts can do, and the scripts beside it are examples. A bundled script that
-you edit stays as you left it when the mod is updated.
+`api.d.ts` in the same folder says what scripts can do, and the scripts beside it are examples. Don't import
+`lib.ts` or `base.ts` in your own, as they may change with every version; copy what you need. A bundled script that you
+edit stays as you left it when the mod is updated.
 
 ## 7. Let an agent write them
 

@@ -1,6 +1,6 @@
 // @library
-// Bigger steps made of the game's functions, for other scripts: import { gather, make } from './lib.ts'
-// To change it, copy it under another name; this one is replaced by updates while it is unchanged.
+// Bigger steps made of the game's functions, for the scripts that come with the mod. What it exports may change with every
+// version, and updates replace it while it is unchanged: for a script of your own, copy what you need.
 
 export const FILLERS = ['dirt', 'cobblestone', 'cobbled_deepslate', 'netherrack', 'andesite', 'diorite', 'granite', 'tuff']
 
