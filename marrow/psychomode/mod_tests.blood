@@ -433,11 +433,13 @@ test "goTo with dig breaks what is in the way and says how much" {
     for _ in 0i32..200i32 {
         let _ = tick(state, mut w)
         if given(state) != "nothing" { break }
-        if w.host.calls.legs.trips[0u64].mining is .Some(r) {
-            // Somebody else has it broken at once.
-            let (x, y, z): (i32, i32, i32) = (r.bx, r.by, r.bz)
-            w.host.calls.legs.trips[0u64].mining = .Some(move r)
-            put_blocks(w, (x, y, z), (x, y, z), 0u32)
+        // Somebody else has it broken at once.
+        let broken: Option<(i32, i32, i32)> = match w.host.calls.legs.trips[0u64].mining {
+            .Some(r) => .Some((r.bx, r.by, r.bz)),
+            .None => .None,
+        }
+        if broken is .Some(b) {
+            put_blocks(w, b, b, 0u32)
             asked += 1u64
         }
         let n: u64 = w.host.calls.legs.walker.path.len()
