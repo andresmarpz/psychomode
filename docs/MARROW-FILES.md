@@ -1,25 +1,20 @@
 # Scripts, memory and agents on Marrow
 
-A design. Read from Marrow's `edfdfcdb` and from the pin `1663bc51`; nothing of it has run yet.
+A design. Read from Marrow's `edfdfcdb` and from the pin `1663bc51`. Only the bundled scripts have run (`sources.blood`).
 
 ## Where scripts come from
 
-- **Bundled** (the 19 of `scripts/index.txt`, `api.d.ts`, `agent-tools.json`): assets of the mod, read with
-  `marrow.Assets.read_asset` (cap `.Assets`). The build copies them into the mod's `assets/psychomode/`. To check in the
-  first slice: that `fuse` puts them in the pack and under which name. If not, a generated `.blood` file of texts, as
-  `names.blood` is made.
-- **The player's own**: a mod has no way to a file today. `Assets` reads only the pack that was built, `Save` only its
-  own blobs and config, and the config is loaded once, at the start. `.Fs` is a capability that a user's root pack can
-  grant, but no service of the SDK stands behind it, and `std.sys`'s file layer is native calls (#212). Not tried, and
-  not to be used.
-- **Today, without a change in Marrow**: `psychomode-mcp` runs outside the game, so it can read the folder, send what
-  changed through the agent (below) and write what an agent saves. The mod keeps each script it got with `cfg_set`
-  (64 KiB each; `lib.ts` is 48 and `base.ts` 56) so that it is there without the proxy. It needs the agent switched on and
-  a program running, so it is for agent users, not the answer for everybody.
-- **What to ask for** (text below): one folder of the mod's own, read only.
-- **For `pm_script`** (not my part): `Engine.load` takes a folder, which only the Rust engine can read. A pure engine
-  needs the mod to hand it the source of an import, as a step or with `load`.
-
+- **Bundled** (the 19 of `scripts/index.txt`, `api.d.ts`): assets of the mod, read with `marrow.Assets.read_asset` (cap
+  `.Assets`); `assets/psychomode/scripts/x.ts` in the mod is `psychomode:scripts/x.ts`. Seen in the game. `sources.blood`
+  is the one place that knows where a script comes from. Test games get the scripts of the live tests the same way.
+- **The player's own**: `marrow.Files` (Marrow #262, merged as #279; cap `.Files`), one more source behind that
+  function. It reads `config/psychomode/`: `list(dir, out)` gives each entry's kind, size, change time and name, and
+  `read(path, out)` a file; 1 MiB a file, 1,024 entries a folder, links are not followed, and the folder is never
+  created, so the player makes it. There is no watcher: the change times are looked at now and then, sparingly. Not
+  built: the pinned Marrow does not have it yet.
+- **What an agent saves**: the proxy runs outside the game and writes into that folder itself, so no script has to be
+  sent through the agent and kept with `cfg_set`.
+- **For `pm_script`** (not my part): the mod hands it the source of each import as (path, text).
 ## Memory and store
 
 - **Memory and places**: one `save_blob` of the whole memory as JSON, at most 250,000 letters as now. Marrow keeps it
@@ -46,26 +41,14 @@ No socket, but the way in and out is there: Marrow's agent (`-Dmarrow.agent=true
 - **`agent.ask` / `tell`**: the mod takes an agent to be there while a proxy has said hello in the last seconds; with
   none, `ask` gives `otherwise` at once, as with agents off now.
 - **psychomode-mcp**: finds the game folder (an argument) and reads `control.json` instead of `agent.json`; carries
-  its own `agent-tools.json`, as the mod can't write it; speaks `/config` and `/logs` instead of `POST /mcp`; reads and
-  writes script files itself. The tools' work (`agent/Tools.java`) is the mod's. The player installs the proxy by hand.
+  its own `agent-tools.json`, as the mod can't write it; speaks `/config` and `/logs` instead of `POST /mcp`, in a file
+  of its own on both sides; reads and writes script files itself. The tools' work (`agent/Tools.java`) is the mod's.
+  The player installs the proxy by hand.
 - **To know**: that token can do more than Psychomode's, `POST /act` runs commands as the operator of a world of one's
   own. And the player has to add a JVM argument.
 
-## The request to Marrow
-
-> **[feat] A folder a client mod may read: files the player edits**
->
-> A mod whose behaviour the player writes (scripts, layouts, lists) has no way to read them. `Assets` is the built pack,
-> `Save.cfg_get` is loaded once before `on_init` and written over by the mod, and `.Fs` has no service.
->
-> Smallest form: a client-only capability (say `.Files`) with two calls, confined to `<game_dir>/<mod_id>/`:
-> `files_list(dir) -> names, sizes, change times` and `files_read(path, mut out) -> i64`. No writing, nothing outside
-> the folder (no `..`, absolute paths or links that lead out), a size limit for a file, `SimHost` with files in memory.
-> A mod looks at the change times once a second and reloads what changed.
->
-> Serves: script mods, custom HUD layouts, waypoint or filter lists kept in a text editor or in git.
-
 ## Built without waiting for an answer
 
-`scripts.*` over bundled scripts and those kept by the mod, `body.*` and the priorities (`pm_act`'s Turns), memory,
-places and store, `agent.*` against the hello and the log lines. The player's folder comes when there is a way.
+`scripts.*` over the bundled scripts, `body.*` and the priorities (`pm_act`'s Turns), memory,
+places and store, `agent.*` against the hello and the log lines. The player's folder comes when the pin has
+`marrow.Files`.

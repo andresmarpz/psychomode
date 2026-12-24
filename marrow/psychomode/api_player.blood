@@ -10,7 +10,7 @@ pub fn player_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_
 {
     match name {
         "player.pos" => .Some(at_feet(|pos, v| -> pm_host.Answer { done(point(pos.0, pos.1, pos.2)) })),
-        "player.state" => .Some(state()),
+        "player.state" => .Some(state(c.paused)),
         "player.hold" => .Some(hold_call(mut c, arg(args, 0u64))),
         "player.chat" => .Some(say(mut c, arg(args, 0u64), "")),
         "player.command" => .Some(say(mut c, arg(args, 0u64), "/")),
@@ -72,7 +72,7 @@ fn at_feet(then: ((f64, f64, f64), Option<marrow.PlayerVitals>) -> pm_host.Answe
 }
 
 /// What `player_vitals` and the view give; the other fields of `api.d.ts` are not there yet.
-fn state() -> pm_host.Answer needs { marrow.Input, marrow.WorldRead } {
+fn state(paused: bool) -> pm_host.Answer needs { marrow.Input, marrow.WorldRead } {
     let (yaw, pitch): (f32, f32) = marrow.Input.view_angles()
     let slot: u32 = marrow.WorldRead.player_selected_slot(0u64)
     at_feet(|pos, vitals| -> pm_host.Answer {
@@ -98,6 +98,7 @@ fn state() -> pm_host.Answer needs { marrow.Input, marrow.WorldRead } {
         put(mut out, "flying", flag((v.flags & marrow.PLAYER_FLAG_FLYING) != 0u32))
         put(mut out, "sleeping", flag((v.flags & marrow.PLAYER_FLAG_SLEEPING) != 0u32))
         put(mut out, "dead", flag((v.flags & marrow.PLAYER_FLAG_DEAD) != 0u32))
+        put(mut out, "paused", flag(paused))
         let motion = point(v.vx, v.vy, v.vz)
         put(mut out, "motion", move motion)
         done(record(move out))

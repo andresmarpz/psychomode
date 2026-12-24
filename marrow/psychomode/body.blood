@@ -10,8 +10,8 @@ pub const USES_HANDS: u32 = 1u32
 pub const USES_LEGS: u32 = 2u32
 pub const USES_HEAD: u32 = 4u32
 
-/// `SDL` code of the key that takes the controls back and forth, H.
-const HAND_KEY: u32 = 104u32
+/// The key that takes the controls and gives them back.
+const HAND_KEY: u32 = marrow.KEY_H
 
 /// What `Turns` tells, to be done when it has returned.
 priv enum Effect {
