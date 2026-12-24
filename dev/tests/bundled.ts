@@ -76,7 +76,13 @@ await check('backs off and eats when hurt', async () => {
   return bread < 8 && !player.state().dead || [before.health, before.food, s.health, s.food, bread]
 })
 
-const villager = (offers: string) => command(`summon villager 203.5 101 200.5 {attributes:[{id:"movement_speed",base:0}],Brain:{memories:{"minecraft:job_site":{value:{pos:[I;202,101,200],dimension:"minecraft:overworld"}}}},VillagerData:{profession:"librarian",level:1,type:"plains"}${offers}}`)
+// A player's command may have 256 characters, too few for all of him at once: the job site comes with him, so that he
+// never has a profession without one.
+const him = 'data merge entity @e[type=villager,sort=nearest,limit=1]'
+const villager = (offers: string) => command(
+  'summon villager 203.5 101 200.5 {attributes:[{id:"movement_speed",base:0}],Brain:{memories:{"minecraft:job_site":{value:{pos:[I;202,101,200],dimension:"minecraft:overworld"}}}}}',
+  `${him} {VillagerData:{profession:"librarian",level:1,type:"plains"}}`,
+  ...(offers ? [`${him} {${offers.slice(1)}}`] : []))
 /** Until the game here knows of him: a server that stands still tells late. */
 const seen = async (profession = '*') => { if (!(await until(() => world.entities({ type: 'villager', range: 10 }).some((v) => profession === '*' || v.profession === profession), 600))) throw new Error('no villager came') }
 const cell = () => command('fill 202 101 199 204 103 201 glass hollow', 'fill 203 101 200 203 102 200 air', 'setblock 202 101 200 lectern', 'setblock 202 102 200 air')
