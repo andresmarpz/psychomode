@@ -296,7 +296,8 @@ async function marrowMod(words, { test = true, testkit = false } = {}) {
   await marrowBuild()
   await take('build')
   try {
-    setPriority(constants.priority.PRIORITY_LOW)
+    // At the lowest priority the tests got 12 s of the processor in 9 minutes beside another program, and ran out of time.
+    setPriority(constants.priority.PRIORITY_BELOW_NORMAL)
     await marrow.makeMod(marrow.plan(root), join(root, 'run', 'build.log'), { test, check, testkit })
     // `marrow mod` also tests what only test games get.
     if (test && !check && !testkit) await marrow.makeMod(marrow.plan(root), join(root, 'run', 'build-testkit.log'), { test, testkit: true })
