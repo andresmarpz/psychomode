@@ -396,6 +396,42 @@ test "with an origin the eye, its aim and the cut are given in the world" {
     assert low.0.colour == same.0.colour
 }
 
+test "labels are found by the coordinates of the player, and those that can't be seen are told" {
+    let o = args(["--view", "top", "--origin", "100,64,-22", "--label", "105,65,-20=green", "--label", "105,64,-20 = under it", "--label", "5,1,2=lost"])?
+    more_labels(mut o, "l.txt", std.bytes.of_str("\u{feff}# rooms\r\n\r\n101,64,-19=a floor = b\r\n"))?
+    assert o.labels.len() == 4 && o.labels[3].text == "a floor = b" && o.labels[3].at == [101i64, 64, -19]
+    let (_, said) = picture(o, small_jar()?, stage())?
+    assert said.contains("marked so: under it\n")
+    assert said.contains("outside of the build: lost at 5,1,2\n")
+    assert said.contains("not in this picture: lost\n")
+}
+
+test "what lies in water or behind glass is not hidden" {
+    for cover in ["water", "blue_glass"] {
+        let (_, said) = picture(args(["--view", "top", "--label", "0,0,0=bed"])?, small_jar()?, one([0, 0, 0], [1, 2, 1], ["die[facing=north]", cover.clone()]))?
+        assert !said.contains("hidden")
+    }
+}
+
+test "names don't lie on each other, nor on a ruler, and stay in the picture" {
+    let f = render.font.open(render.assets.open(small_jar()?)?)?
+    let c = render.raster.Canvas.new(200, 120, SKY)
+    let ruler = render.font.Box { x: 0, y: 0, w: 200, h: 20 }
+    let spots: Vec<render.label.Spot> = []
+    // Five at nearly one place, and one in a corner.
+    for i in 0u64..5 { spots.push(render.label.Spot { x: 0.5 + i.to_f32() * 0.01, y: 0.5, hidden: i == 2, text: "14141414" }) }
+    spots.push(render.label.Spot { x: 0.999, y: 0.999, hidden: false, text: "14141414" })
+    let boxes = render.label.paint(mut c, f, spots, [ruler], 1)
+    assert boxes.len() == 6
+    for i in 0..boxes.len() {
+        let b = boxes[i]
+        assert b.x >= 0 && b.y >= 0 && b.x + b.w <= 200 && b.y + b.h <= 120
+        assert b.shares(ruler) == 0
+        for j in 0..i { assert b.shares(boxes[j]) == 0 }
+    }
+    assert boxes[2].w > boxes[1].w
+}
+
 priv fn refused(list: Vec<str>) -> str {
     try {
         let _ = options(list)?
@@ -417,6 +453,9 @@ test "wrong options are refused with what is right" {
     assert refused(["a", "b", "c.png", "--cut", "63", "--origin", "0,64,0"]).contains("lowest layer is 64")
     assert refused(["a", "b", "c.png", "--cut", "-3", "--origin", "0,-60,0"]) == ""
     assert refused(["a", "b", "c.png", "--origin", "1.5,2,3"]).contains("whole numbers")
+    assert refused(["a", "b", "c.png", "--label", "FORGE"]).contains("x,y,z=text")
+    assert refused(["a", "b", "c.png", "--label", "1,2=FORGE"]).contains("whole numbers")
+    assert refused(["a", "b", "c.png", "--label", "1,2,3="]).contains("empty")
     assert refused(["a", "b", "c.png", "--grid", "5"]).contains("--view top")
     assert refused(["a", "b", "c.png", "--grid", "0", "--view", "top"]).contains("1 to 10000")
     // The number may be left out, and what follows is an option or a file then.

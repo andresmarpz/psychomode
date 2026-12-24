@@ -88,8 +88,8 @@ pub fn fit(low: math.Vec3, high: math.Vec3, ahead: math.Vec3, fov: f32, aspect: 
     look(eye, ahead, fov, aspect)
 }
 
-/// Straight from above without perspective, as a map: north at the top. `beside` and `over` are the parts of the picture
-/// that at least stay free at each side, and at the top and bottom.
+/// Straight from above without perspective, as a map: north at the top. `beside` and `over` are the parts of the
+/// picture that at least stay free at each side, and at the top and bottom.
 pub fn above(low: math.Vec3, high: math.Vec3, aspect: f32, beside: f32, over: f32) -> Camera {
     let (right, up) = basis(math.Vec3.NEG_Y)
     let d = high.sub(low)
@@ -102,8 +102,8 @@ pub fn above(low: math.Vec3, high: math.Vec3, aspect: f32, beside: f32, over: f3
     Camera { matrix: lens.mul(math.Mat4.look_to_rh(eye, math.Vec3.NEG_Y, up)), eye, right, up, ahead: math.Vec3.NEG_Y, flat: true }
 }
 
-/// Where a point is in the picture: x from 0 at the left to 1 at the right, y from 0 at the top to 1 at the bottom, and in z
-/// what the depth buffer would hold. None if it is behind the eye.
+/// Where a point is in the picture: x from 0 at the left to 1 at the right, y from 0 at the top to 1 at the bottom, and
+/// in z what the depth buffer would hold. None if it is behind the eye.
 pub fn Camera.project(c: Camera, p: math.Vec3) -> Option<math.Vec3> {
     let v = c.matrix.mul_vec4(p.extend(1.0))
     if v.z < 0.0 || v.w <= 0.0 { return .None }

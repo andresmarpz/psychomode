@@ -17,6 +17,9 @@ const USAGE: str = """
         --grid [N]       with --view top: lines over the map and numbers around it, every N blocks or as many as fit.
                          A number names the block at the white field beside it; its line is that block's west or north
                          edge. In other views: the coordinates of the ground at the corners of the build
+        --label "X,Y,Z=TEXT"   a name at a block, as often as you like. If other blocks hide that block, the name is still
+                         there, but grey and with "(hidden)" behind it; glass and water hide nothing
+        --labels FILE    more of them from a text file, one X,Y,Z=TEXT in each line; lines with # are left out
         --origin X,Y,Z   the place in the world of the lowest north-west corner of the build, if it has one
         --fov DEGREES    the angle from the top to the bottom of the picture: 40, or 70 with --from
         --size WxH       size of the picture: 1600x900 if left out, at most 4096x4096
@@ -30,6 +33,7 @@ const USAGE: str = """
         render draw 26.4.1.jar house.litematic house.png
         render draw 26.4.1.jar house.litematic floor.png --view top --cut 3 --grid
         render draw 26.4.1.jar house.litematic floor.png --view top --cut 67 --grid --origin 100,64,-200
+        render draw 26.4.1.jar house.litematic rooms.png --label "4,1,3=KITCHEN" --label "9,1,3=HALL"
         render draw 26.4.1.jar house.litematic hall.png --from 2.5,2.6,9.5 --to 8,2,3
 
     render info FILE.litematic          size, palette and number of blocks of each kind
@@ -122,6 +126,7 @@ priv fn draw(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys
     let o = render.draw.options(args.slice(1, args.len()))?
     let jar = std.sys.Fs.read(o.jar)?
     let file = std.sys.Fs.read(o.file)?
+    if o.label_file.clone() is .Some(path) { render.draw.more_labels(mut o, path, std.sys.Fs.read(path)?)? }
     let (c, said) = render.draw.picture(o, jar, file)?
     save(c, o.out)?
     said.push("wrote ${o.out}, ${o.w} x ${o.h}, in ${render.bench.ms(std.perf.now_ns() - t)}\n")
