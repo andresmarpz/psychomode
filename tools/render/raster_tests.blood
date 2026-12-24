@@ -114,6 +114,24 @@ test "holes in a texture show what is behind them" {
     assert c.colour[8 * 16 + 13] == SKY
 }
 
+test "half-transparent faces cover a part of the pixels, and more with more alpha" {
+    let count: Vec<u64> = []
+    for alpha in [40u32, 128, 180, 240] {
+        let c = Canvas.new(16, 16, SKY)
+        draw(mut c, [wall(-1.0, -1.0, 1.0, 1.0, -1.0, 0)], [plain(alpha << 24 | 255)], flat())
+        count.push(c.written)
+    }
+    assert count == [64, 128, 192, 256]
+}
+
+test "without perspective the nearer face wins too, and of two in one place the later" {
+    let c = Canvas.new(8, 8, SKY)
+    draw(mut c, [wall(-1.0, -1.0, 1.0, 1.0, -2.0, 0), wall(-1.0, -1.0, 1.0, 1.0, -5.0, 1)], [plain(RED), plain(BLUE)], flat())
+    assert c.colour[27] == RED
+    draw(mut c, [wall(-1.0, -1.0, 1.0, 1.0, -2.0, 1)], [plain(RED), plain(BLUE)], flat())
+    assert c.colour[27] == BLUE
+}
+
 test "shrinking mixes light, and leaves a plain picture as it was" {
     let c = Canvas.new(8, 8, 0xff336699)
     for p in shrink(c, 2).colour { assert p == 0xff336699 }

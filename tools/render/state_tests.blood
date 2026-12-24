@@ -1,0 +1,47 @@
+/// Which models a state gets, on small blockstate files.
+namespace render.state
+
+const STAIRS: str = "{\"variants\":{\"facing=north,half=bottom\":{\"model\":\"a\"},\"facing=east,half=bottom\":{\"model\":\"a\",\"y\":90,\"uvlock\":true},\"facing=east,half=top\":[{\"model\":\"b\",\"x\":180,\"weight\":3},{\"model\":\"c\"}]}}"
+const FENCE: str = "{\"multipart\":[{\"apply\":{\"model\":\"post\"}},{\"when\":{\"north\":\"true\"},\"apply\":{\"model\":\"arm\"}},{\"when\":{\"OR\":[{\"east\":\"low|tall\"},{\"west\":\"true\",\"up\":\"true\"}]},\"apply\":{\"model\":\"side\",\"y\":270}},{\"when\":{\"AND\":[{\"north\":\"!true\"},{\"up\":\"true\"}]},\"apply\":{\"model\":\"cap\"}}]}"
+
+priv fn names(c: Chosen) -> str {
+    let out: Vec<str> = []
+    for p in c.parts { out.push(p[0].model.clone()) }
+    std.text.join(out, " ")
+}
+
+test "a state is read with its properties, and other mods keep their name" {
+    let s = parse("minecraft:oak_stairs[facing=east,half=top]")
+    assert s.id == "oak_stairs"
+    assert s.has("facing", "east") && s.has("half", "top")
+    assert s.value("shape") is .None
+    assert parse("minecraft:stone").props.len() == 0
+    assert parse("mod:lamp[lit=true]").id == "mod:lamp"
+}
+
+test "the variant that fits is taken, with its turns and its choices" {
+    let east = choose(std.bytes.of_str(STAIRS), parse("s[half=bottom,facing=east]"))?
+    assert east.parts.len() == 1
+    assert east.parts[0][0].model == "a" && east.parts[0][0].y == 1 && east.parts[0][0].uvlock
+    assert east.assumed.len() == 0
+    let top = choose(std.bytes.of_str(STAIRS), parse("s[facing=east,half=top]"))?
+    assert top.parts[0].len() == 2
+    assert top.parts[0][0].x == 2 && top.parts[0][0].weight == 3 && top.parts[0][1].weight == 1
+}
+
+test "what a schematic leaves out is assumed aloud" {
+    let c = choose(std.bytes.of_str(STAIRS), parse("s[facing=east]"))?
+    assert c.parts.len() == 1 && c.parts[0][0].model == "a"
+    assert c.assumed == ["half=bottom"]
+}
+
+test "a value that the game doesn't know gives no model, not another one" {
+    assert choose(std.bytes.of_str(STAIRS), parse("s[facing=up,half=bottom]"))?.parts.len() == 0
+}
+
+test "all parts whose condition holds are drawn" {
+    let json = std.bytes.of_str(FENCE)
+    assert names(choose(json, parse("f[north=true,east=none,west=false,up=true]"))?) == "post arm"
+    assert names(choose(json, parse("f[north=false,east=tall,west=false,up=false]"))?) == "post side"
+    assert names(choose(json, parse("f[north=false,east=none,west=true,up=true]"))?) == "post side cap"
+}

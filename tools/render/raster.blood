@@ -5,6 +5,8 @@ namespace render.raster
 const SUB: i64 = 256
 /// Quads are cut at this many times the width and height of the picture, which keeps positions small enough for an i64.
 const GUARD: f32 = 4.0
+/// The alpha above which a pixel is drawn, for each of the four in a square.
+const SIEVE: [u32; 4] = [31, 159, 223, 95]
 
 /// Pixels are 0xAABBGGRR, as they lie in a PNG.
 pub struct Texture {
@@ -17,7 +19,7 @@ pub struct Canvas {
     pub w: u64
     pub h: u64
     pub colour: Vec<u32>
-    /// One over the distance: 0 is infinitely far.
+    /// Larger is nearer, 0 is infinitely far. With perspective it is one over the distance.
     pub depth: Vec<f32>
     /// Pixels written, also those that a nearer face wrote over later.
     pub written: u64
@@ -49,12 +51,14 @@ struct Clip {
     v: f32
 }
 
-/// A corner on the screen: x and y in 1/SUB pixels, and what runs straight over it: 1/w, u/w and v/w.
+/// A corner on the screen: x and y in 1/SUB pixels, and what runs straight over it: 1/w, the depth, u/w and v/w.
 @derive(Copy)
 struct Spot {
     x: i64
     y: i64
     near: f32
+    /// What the depth buffer holds.
+    front: f32
     u: f32
     v: f32
 }
@@ -195,6 +199,7 @@ priv fn triangle(mut c: Canvas, a: Spot, b: Spot, d: Spot, t: Texture, light: u3
     if twice <= 0 { return }
     let area = twice.to_f32() / (SUB * SUB).to_f32()
     let near = plane_of(a, b, d, a.near, b.near, d.near, area)
+    let front = plane_of(a, b, d, a.front, b.front, d.front, area)
     let us = plane_of(a, b, d, a.u, b.u, d.u, area)
     let vs = plane_of(a, b, d, a.v, b.v, d.v, area)
     let top = std.num.max(floor_div(std.num.min(a.y, std.num.min(b.y, d.y)), SUB), 0)
@@ -228,19 +233,22 @@ priv fn triangle(mut c: Canvas, a: Spot, b: Spot, d: Spot, t: Texture, light: u3
         let fy = y.to_f32()
         let fx = from.to_f32()
         let n0 = near.base + near.dy * fy + near.dx * fx
+        let f0 = front.base + front.dy * fy + front.dx * fx
         let u0 = us.base + us.dy * fy + us.dx * fx
         let v0 = vs.base + vs.dy * fy + vs.dx * fx
         for i in 0..depth.len() {
             let k = i.to_f32()
-            let n = n0 + near.dx * k
-            if n > depth[i] {
-                let w = 1.0 / n
+            let f = f0 + front.dx * k
+            // Of two faces in one place the later counts: the game lays coloured grass over the side of its block so.
+            if f >= depth[i] {
+                let w = 1.0 / (n0 + near.dx * k)
                 let tx = std.num.clamp(((u0 + us.dx * k) * w * tw).to_i64(), 0, last_x)
                 let ty = std.num.clamp(((v0 + vs.dx * k) * w * th).to_i64(), 0, last_y)
                 let texel = texels[(ty * (last_x + 1) + tx).to_u64()]
-                // Leaves, glass panes and flowers have holes.
-                if texel >= 0x80000000 {
-                    depth[i] = n
+                // Leaves, glass panes and flowers have holes. Water and coloured glass are drawn on some of the pixels
+                // only, and the rest shows what is behind; shrinking the picture mixes the two.
+                if texel >= 0xff000000 || (texel >> 24) > SIEVE[((y & 1) * 2 + ((from + i.to_i64()) & 1)).to_u64()] {
+                    depth[i] = f
                     colour[i] = light_of(texel, light)
                     written += 1
                 }
@@ -258,6 +266,8 @@ pub fn draw(mut c: Canvas, quads: [Quad], textures: [Texture], camera: math.Mat4
     let half_w = c.w.to_f32() * 0.5
     let half_h = c.h.to_f32() * 0.5
     let sub = SUB.to_f32()
+    // Without perspective every w is 1 and says nothing of the distance.
+    let flat = camera.x_axis.w == 0.0 && camera.y_axis.w == 0.0 && camera.z_axis.w == 0.0
     for q in quads {
         poly.clear()
         for i in 0u64..4 {
@@ -276,6 +286,7 @@ pub fn draw(mut c: Canvas, quads: [Quad], textures: [Texture], camera: math.Mat4
                 x: ((p.x * near + 1.0) * half_w * sub).round().to_i64()
                 y: ((1.0 - p.y * near) * half_h * sub).round().to_i64()
                 near
+                front: if flat { 2.0 - p.z } else { near }
                 u: p.u * near
                 v: p.v * near
             })

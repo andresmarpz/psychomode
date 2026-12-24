@@ -22,6 +22,8 @@ pub enum Error {
 pub struct Region {
     pub name: str
     pub size: [u64; 3]
+    /// Its lowest corner, where the first cell lies.
+    pub at: [i64; 3]
     pub palette: Vec<str>
     pub cells: Vec<u32>
 }
@@ -56,13 +58,20 @@ priv fn need(t: render.nbt.Tag, name: str) -> view render.nbt.Tag from { t } fai
     v
 }
 
-priv fn side(size: render.nbt.Tag, axis: str) -> u64 fails { Error } {
-    if need(size, axis)? is .Int(n) {
-        // A region that was dragged the other way has a negative size.
-        let len = if n < 0 { 0 - n } else { n }
-        return len.to_u64()
+priv fn number(t: render.nbt.Tag, name: str, axis: str) -> i64 fails { Error } {
+    if need(need(t, name)?, axis)? is .Int(n) {
+        // The format has 32 bits for it; more would overflow what is reckoned with it.
+        if n >= -2_147_483_648 && n <= 2_147_483_647 { return n }
     }
-    fail Error.Missing { what: axis.clone() }
+    fail Error.Missing { what: "$name, $axis" }
+}
+
+/// The length of a region along an axis, and its lowest corner there. A region that was dragged the other way has a
+/// negative size: it reaches back from its position, which it includes.
+priv fn span(t: render.nbt.Tag, axis: str) -> (u64, i64) fails { Error } {
+    let size = number(t, "Size", axis)?
+    let at = number(t, "Position", axis)?
+    if size < 0 { ((0 - size).to_u64(), at + size + 1) } else { (size.to_u64(), at) }
 }
 
 /// `minecraft:chest[facing=north,type=single]`, the properties in the order of the file.
@@ -84,10 +93,9 @@ priv fn state_name(state: render.nbt.Tag) -> str fails { Error } {
 }
 
 priv fn read_region(name: str, t: render.nbt.Tag) -> Region fails { Error } {
-    let size = need(t, "Size")?
-    let x = side(size, "x")?
-    let y = side(size, "y")?
-    let z = side(size, "z")?
+    let (x, left) = span(t, "x")?
+    let (y, low) = span(t, "y")?
+    let (z, north) = span(t, "z")?
     // Each side first, so that their product can't overflow.
     if x > MAX_BLOCKS || y > MAX_BLOCKS || z > MAX_BLOCKS { fail .TooLarge }
     if x * z > MAX_BLOCKS || x * z * y > MAX_BLOCKS { fail .TooLarge }
@@ -106,7 +114,7 @@ priv fn read_region(name: str, t: render.nbt.Tag) -> Region fails { Error } {
     for c in cells {
         if c.to_u64() >= palette.len() { fail .BadState }
     }
-    Region { name: name.clone(), size: [x, y, z], palette: move palette, cells: move cells }
+    Region { name: name.clone(), size: [x, y, z], at: [left, low, north], palette: move palette, cells: move cells }
 }
 
 /// Every region of a .litematic, from the bytes of the file.
