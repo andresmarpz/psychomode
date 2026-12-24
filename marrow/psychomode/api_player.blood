@@ -125,7 +125,7 @@ fn say(mut c: Calls, what: pm_host.Value, lead: str) -> pm_host.Answer needs { m
     let since: f64 = if recall(c, "player.talked") is .Number(n) { c.tick.to_f64() - n } else { 0.0 }
     let left: f64 = level - since / TALK_EVERY_TICKS.to_f64()
     let used: f64 = if left > 0.0 { left } else { 0.0 }
-    if used + 1.0 > TALK_AT_ONCE.to_f64() {
+    if TALK_LIMITED && used + 1.0 > TALK_AT_ONCE.to_f64() {
         return fails_with("TooMany", "scripts may send 5 chat messages or commands at once, then one every 3 seconds")
     }
     if !marrow.Ui.send_chat(full) {

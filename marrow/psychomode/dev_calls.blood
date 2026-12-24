@@ -5,4 +5,8 @@ namespace psychomode
 /// Functions beside those of `NAMES`, in its form.
 pub const DEV_NAMES: str = ""
 
+/// Whether chat and commands are held to the limit. The Fabric mod lifts it in a world of one's own, which a mod for
+/// Marrow can't tell, so here it always holds.
+pub const TALK_LIMITED: bool = true
+
 pub fn dev_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } { .None }

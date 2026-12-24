@@ -4,6 +4,9 @@ namespace psychomode
 
 pub const DEV_NAMES: str = "s psychomodeDev.command\n"
 
+/// A test game is a world of one's own, where the Fabric mod has no limit on chat and commands either.
+pub const TALK_LIMITED: bool = false
+
 /// Two values the player's `max_health` takes in turn, so that the mod sees when the server has run a command.
 const MARKS: [f64; 2] = [20.001953125, 20.00390625]
 
