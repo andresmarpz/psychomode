@@ -192,6 +192,39 @@ test "the corners of a face are darker beside blocks, a fifth for each that touc
     assert near(across[0], 0.8) && near(across[1], 1.0)
 }
 
+/// A map in the light of a time, 16 pixels for each block.
+priv fn seen(layers: Vec<str>, time: str, size: str) -> (render.raster.Canvas, str) fails { render.Bad, render.assets.Error, zip.Error, image.Error } {
+    let o = render.draw.options(["g.jar", "a.litematic", "a.png", "--view", "top", "--size", size.clone(), "--time", time.clone()])?
+    render.draw.picture(o, jar()?, file(layers))?
+}
+
+/// Red, green and blue in the middle of a block of the map.
+priv fn at(c: render.raster.Canvas, x: u64, z: u64) -> [i64; 3] {
+    let p = c.colour[(z * 16 + 8) * c.w + x * 16 + 8]
+    [(p & 255).to_i64(), ((p >> 8) & 255).to_i64(), ((p >> 16) & 255).to_i64()]
+}
+
+test "a post throws its shadow away from the sun: to the north-west by day, to the east at dusk, nowhere at night" {
+    let row = "#########"
+    let ground = "$row/$row/$row/$row/$row/$row/$row/$row/$row"
+    let bare = "........."
+    let post = "$bare/$bare/$bare/$bare/....#..../$bare/$bare/$bare/$bare"
+    let (day, _) = seen([ground.clone(), post.clone(), post.clone()], "day", "144x144")?
+    assert at(day, 5, 5)[0] > at(day, 3, 3)[0] + 15
+    let (dusk, _) = seen([ground.clone(), post.clone(), post.clone()], "dusk", "144x144")?
+    assert at(dusk, 3, 4)[0] > at(dusk, 5, 4)[0] + 15
+    let (night, _) = seen([ground.clone(), post.clone(), post.clone()], "night", "144x144")?
+    assert (at(night, 5, 5)[2] - at(night, 3, 3)[2]).abs() <= 2 && (at(night, 3, 4)[2] - at(night, 5, 4)[2]).abs() <= 2
+}
+
+test "at night a lamp is what one sees by, and its light is warm" {
+    let (c, _) = seen(["##############", "t............."], "night", "224x16")?
+    let close = at(c, 1, 0)
+    let far = at(c, 13, 0)
+    assert close[0] > far[0] * 2
+    assert close[0] > close[2] && far[2] > far[0]
+}
+
 test "blocks that no list knows are named with what was taken for them" {
     let b = render.sample.begin()
     render.sample.put_region(mut b, "one", [0, 0, 0], [2, 1, 1], ["stone", "other:lamp"])
