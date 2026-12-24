@@ -3,7 +3,8 @@
 `tools/render` draws a .litematic with the models and textures of the player's own jar: from a corner or side that fits the
 whole build, from a point to a point, or from above, with a cut to see inside. A map can have a grid with rulers, other
 views the coordinates of their corners, and all of them names at blocks. It has the light of the game, a sun with shadows,
-three times of day, and marks where monsters can appear. Its README says how to build and use it.
+three times of day, and marks where monsters can appear. Chests, banners, heads and the like, villagers and other entities,
+and the words on signs are drawn from numbers written here, as the jar has no models for them. Its README says how to build and use it.
 
 ## Verified
 
@@ -12,7 +13,7 @@ half.
 
 | | |
 |---|---|
-| Tests | 66 in Blood, on a jar and schematics that they make: choice of models, turns, `uvlock`, hidden faces, regions with negative sizes, the cut, views that fit, water and glass, font, rulers, labels, options. With a mirror planted in the picture two of them fail |
+| Tests | 88 in Blood, on a jar and schematics that they make: choice of models, turns, `uvlock`, hidden faces, regions with negative sizes, the cut, views that fit, water and glass, font, rulers, labels, options. With a mirror planted in the picture two of them fail |
 | Coordinates | Tests ask in all nine views what lies at the point of a name: a block off the diagonal, one in a corner, one under another. The rulers are compared with the pixels of such a block, with an origin below zero; rulers planted one block off fail. By eye: the sample's magenta box at 13,32 of the world, and a pool of the real build at the same place as on a map that another program made |
 | Water | The colour of 330 columns of a real lake: before, only the bed decided it, and one block and seven over sand were the same; now each block of depth is darker than the last over the same bed |
 | Shapes | `render sample`, looked at from two corners, from above and from close by, with a 26.4.1 jar: stairs in all turns, halves and corners, slabs, logs, fences and walls with arms, gates, furnaces, doors, trapdoors, rails, ladder, torches, lanterns, carpet, leaves, plants, glass, water |
@@ -23,13 +24,22 @@ half.
 | What blocks do to light | Compared with the game's own classes for all 37,840 states: 26 differ, of short piston heads (their sides), and of `resin_clump` and `sculk_vein` on no side at all, which don't occur |
 | Sun and night | Tests: a post darkens the block to its north-west by day and to its east at dusk, none at night; at night the ground by a torch is more than twice as bright as far from it, and warmer. By eye: the real build by day from two corners, at dusk, at night, from a point inside at dusk, the map |
 | Dark places | A test with a row of 23 blocks, among them slabs, glass, leaves and stone under water: exactly the five expected. On the real build it names 8 blocks |
+| Blocks that the game draws in code | `render sample OUT.litematic drawn`, looked at from several sides with a 26.4.1 jar: chests of all kinds, shulker boxes, banners with patterns, heads, pots with sherds, conduit, bells, copper golems, signs; the kinds with a direction in all four. Tests for the sides of each; swapped halves of chests, banners turned round, signs turned the wrong way and signs with their sides swapped each fail |
+| What is still a box | A schematic with one state of each of the game's 1310 blocks: `end_portal`, `end_gateway`, `moving_piston`, and the upper half of a young `pitcher_crop` |
+| Entities | `render sample OUT.litematic entities`, looked at as a whole and from close by: villagers of all biomes, trades and levels, children, a trader, frames on all six sides and in all eight turns, stands, boats, carts, a painting. Tests: place with fractions, angle, cut, light, a region with a negative size, names, `--no-entities` |
+| Villagers in the real build | 28, written into a copy of the file: in the same places, looking the same way as in the pictures of the three.js renderer |
 | `--flat` | Three views of the real build, byte for byte as before there was light |
 | Time with light | The real build, 1600 x 900, nine runs in turn with the version before, middle values: whole 412 ms before, 691 by day, 432 at night; map 350, 581, 438; from inside 382, 750, 474. `--flat` 386, 436 and 402 |
+| Time with shapes | The real build, 1600 x 900, nine runs in turn with the version before them, middle values, on a processor that others kept fully busy: whole 680 ms before, 786 after, 729 with 28 villagers; map 872, 834, 1012; from inside 788, 769, 735. The spread between runs is larger than these differences |
 | `info` | The same, byte for byte, as a separate reader in Node on four real files |
 | `render.exe` | 2.0 MB; cold build 63 s, one line changed 8 to 9 s |
 
 ## Not verified
 
+- A file with entities that Litematica itself wrote. The tests, the sample and the real build with villagers were all
+  written by programs of this project.
+- The shapes beside the game itself: their numbers come from its classes, the look was judged by eye.
+- Signs as files before 1.21.5 and before 1.20 have them: only from texts made for the tests.
 - Dark places against a real game: whether monsters do appear there. The rules were read from its classes; whether the box of
   a monster fits beside a block with an odd shape is taken from the middle of its place only.
 - Pictures beside screenshots of the game in the same place and time.
@@ -53,9 +63,17 @@ half.
 - At the edge of the file the sky shines on the cut sides of the ground, down to the lowest layer, and lamps shine out there.
 - With `--cut` the sky shines into what is opened; lamps above the cut still shine.
 - Lamps don't flicker, and fire and lava light like any other lamp.
-- In 26.4.1 these have no model and are boxes: banners, chests of all kinds, shulker boxes, heads and skulls, decorated pots,
-  conduits, copper golem statues, end portals and gateways, moving pistons. Signs and beds do have models now.
-- A box is nearly as large as a block, so a banner on a wall hides more than it does in the game.
+- End portals and gateways and moving pistons are boxes. So is the upper half of a young pitcher crop, where the game shows
+  nothing: its model is empty, and the program takes that for a shape that it lacks.
+- Of the entities only villagers, wandering traders, frames, armor stands, boats, minecarts and paintings have a shape. All
+  others are a box of their size, those of other mods one of the size of a player.
+- Nothing moves: banners hang straight, chests are shut, villagers stand still. Chests have no Christmas look.
+- Player heads have the usual face. Lecterns and enchanting tables lack their book, stands what they wear and hold, boats
+  and carts their riders, maps in frames their picture, and frames their shield. All but the first are named as missing,
+  and the heads as not quite right.
+- Minecarts look where the file says. The game turns and tilts them with the rail, so on a slope they lie wrong.
+- An entity is lit as a whole from the place of its eyes, as in the game, but gets the shadow of the sun like a block.
+- Colours of single words on a sign are left out, and a text that is translated shows its key.
 - Plants stand in the middle of their block; the game moves some of them a little aside.
 - Of several looks of a block (grass, stone turned about) one is chosen by its place, but not the same as the game's.
 - Far textures are not smoothed beyond the four pixels that are mixed, so a very large build has some grain.
@@ -98,8 +116,10 @@ What the reader showed, for whoever writes these files from the mod:
 
 ## Next slice
 
-1. **What is no block model.** Block entities that the game draws in code: chests, banners with their patterns, shulker
-   boxes, heads. Then villagers and other entities, whose shapes are not in the jar as data and have to be written here.
+1. **A file from Litematica itself with entities**, and pictures beside screenshots of the game: both need a game.
+2. **Small gaps**, by use: nothing instead of a box where a model is empty, carts on slopes, books on lecterns, armour on
+   stands. Animals only if someone needs more than their size.
+3. **Getting it to agents**, below.
 
 ## How agents get it
 
