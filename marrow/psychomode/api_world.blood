@@ -18,8 +18,9 @@ pub fn world_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_h
         "world.sees" => .Some(sees_call(arg(args, 0u64))),
         "world.entity" => .Some(entity(mut c, arg(args, 0u64))),
         "world.biome" => .Some(fails_with("NotThere", "world.biome: Marrow gives no names of biomes")),
-        "world.time" => .Some(fails_with("NotThere", "world.time: Marrow is not told the time or the weather")),
-        "world.info" => .Some(fails_with("NotThere", "world.info: Marrow is not told the server, difficulty or height of the world")),
+        "world.time" => .Some(time()),
+        "world.sign" => .Some(sign(arg(args, 0u64))),
+        "world.info" => .Some(info()),
         "world.players" => .Some(fails_with("NotThere", "world.players: Marrow knows only the players that are loaded")),
         _ => .None,
     }
@@ -175,6 +176,70 @@ fn is_block(at: pm_host.Value, wanted: pm_host.Value) -> pm_host.Answer needs { 
     let .Some(state) = state_text(state_at(own_dim(), bx, by, bz)) else { return done(flag(false)) }
     done(flag(is_sought(wish, state)))
 }
+// ---------- time, info and signs ----------
+
+/// A server's client hears only of the dimension it is in.
+fn info_of(dim: i32) -> Option<marrow.WorldInfo> needs { marrow.WorldRead } { marrow.WorldRead.world_info(dim) }
+
+fn time() -> pm_host.Answer needs { marrow.WorldRead } {
+    // The clock is the overworld's; rain and thunder are of where the player is.
+    let .Some(over) = info_of(0i32) else {
+        return fails_with("NotThere", "world.time: Marrow is told the time of the overworld only while the player is in it")
+    }
+    let here_info: marrow.WorldInfo = info_of(own_dim()) ?? over
+    let ticks: i64 = over.day_time
+    let in_day: i64 = ticks % 24000i64
+    let out = object()
+    put(mut out, "time", num(in_day.to_f64()))
+    put(mut out, "day", num((ticks / 24000i64).to_f64()))
+    put(mut out, "dark", flag(in_day >= 13000i64 && in_day < 23000i64))
+    // As `Level.isRaining` and `isThundering` judge the strengths.
+    put(mut out, "raining", flag(here_info.rain > 0.2f32))
+    put(mut out, "thundering", flag(here_info.thunder > 0.9f32))
+    done(record(move out))
+}
+
+fn info() -> pm_host.Answer needs { marrow.Ui, marrow.WorldRead } {
+    let .Some(w) = info_of(own_dim()) else { return fails_with("NoWorld", "the game has not told of the world yet") }
+    let bytes: Vec<u8> = Vec.filled<u8>(256u64, 0u8)
+    let n: u64 = std.num.min(marrow.Ui.server_address(mut bytes.view_of_mut()).to_u64(), 256u64)
+    let difficulty: str = if w.difficulty == marrow.DIFFICULTY_PEACEFUL {
+        "peaceful".clone()
+    } else if w.difficulty == 1u8 {
+        "easy".clone()
+    } else if w.difficulty == 2u8 {
+        "normal".clone()
+    } else {
+        "hard".clone()
+    }
+    let out = object()
+    put(mut out, "server", if n == 0u64 { pm_host.Value.Null } else { text(std.text.from_utf8_lossy(bytes.view_of()[0u64..n])) })
+    put(mut out, "difficulty", text(difficulty))
+    put(mut out, "minY", num(w.min_y.to_f64()))
+    put(mut out, "maxY", num((w.min_y + w.height - 1i32).to_f64()))
+    done(record(move out))
+}
+
+fn sign(at: pm_host.Value) -> pm_host.Answer needs { marrow.WorldRead } {
+    let .Some((bx, by, bz)) = cell(at) else { return fails_with("TypeError", "world.sign takes a position") }
+    if !is_there(bx, bz) { return fails_with("NotLoaded", "that block is in no loaded chunk") }
+    let dim: i32 = own_dim()
+    let out = object()
+    for front in [true, false] {
+        let lines: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+        for line in 0u32..4u32 {
+            let bytes: Vec<u8> = Vec.filled<u8>(1024u64, 0u8)
+            let .Some(long) = marrow.WorldRead.sign_text(dim, bx, by, bz, front, line, mut bytes.view_of_mut()) else {
+                return done(pm_host.Value.Null)
+            }
+            let n: u64 = std.num.min(long.to_u64(), 1024u64)
+            lines.push(text(std.text.from_utf8_lossy(bytes.view_of()[0u64..n])))
+        }
+        put(mut out, if front { "front" } else { "back" }, pm_host.Value.List(move lines))
+    }
+    done(record(move out))
+}
+
 // ---------- ray and height ----------
 
 /// The longest line `ray` takes, in blocks.

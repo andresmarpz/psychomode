@@ -339,3 +339,34 @@ test "settled is true at once with nothing done, and 40 ticks after the last lin
     }
     marrow.sim_close(move sim)
 }
+
+test "time, info and signs come from what the game tells of the world" {
+    let sim = small_world()
+    let w = marrow.world_info_empty()
+    w.day_time = 37000i64
+    w.rain = 1.0f32
+    w.difficulty = 2u8
+    w.min_y = -64i32
+    w.height = 384i32
+    let written = marrow.SimSignEntry.new(0i32, 2i32, 64i32, 0i32)
+    written.lines[0u64].push('h')
+    written.lines[0u64].push('i')
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.world_info.push(marrow.SimWorldInfoEntry { dim: 0i32, info: w })
+    })
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.signs.push(written.clone())
+    })
+    provide { marrow.SimHost(sim) } {
+        let _ = marrow.WorldWrite.chunk_force(0i32, 0i32, 0i32, true)
+        assert asked("world.time", Vec.new<pm_host.Value>())
+            == "{time:13000,day:1,dark:true,raining:true,thundering:false}"
+        assert asked("world.info", Vec.new<pm_host.Value>())
+            == "{server:null,difficulty:\"normal\",minY:-64,maxY:319}"
+        assert asked("world.sign", only(spot(2.0, 64.0, 0.0)))
+            == "{front:[\"hi\",\"\",\"\",\"\"],back:[\"\",\"\",\"\",\"\"]}"
+        assert asked("world.sign", only(spot(3.0, 64.0, 0.0))) == "null"
+        assert asked("player.respawn", Vec.new<pm_host.Value>()) == "null"
+    }
+    marrow.sim_close(move sim)
+}
