@@ -84,6 +84,25 @@ pub fn build(mut l: render.bake.Library, move regions: Vec<render.litematic.Regi
             counts[n.to_u64()] += 1
             cells.push(n)
         }
+        // A block with data that shows has a shape of its own.
+        for t in r.tiles {
+            let name = r.palette[r.cells[t.cell].to_u64()].clone()
+            let key = "$name\n${t.detail}"
+            let n = match known.lookup(key) {
+                .Some(have) => have
+                .None => {
+                    let next = shapes.len().to_u32()
+                    shapes.push(render.bake.shape_with(mut l, name, t.detail)?)
+                    counts.push(0)
+                    known.insert(move key, next)
+                    next
+                }
+            }
+            if cells[t.cell] == NOTHING { continue }
+            counts[cells[t.cell].to_u64()] -= 1
+            counts[n.to_u64()] += 1
+            cells[t.cell] = n
+        }
         parts.push(Part { at: [r.at[0] - low[0], r.at[1] - low[1], r.at[2] - low[2]], size: r.size, cells: move cells })
     }
     let size: [u64; 3] = [(high[0] - low[0]).to_u64(), (high[1] - low[1]).to_u64(), (high[2] - low[2]).to_u64()]

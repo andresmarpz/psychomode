@@ -1,0 +1,106 @@
+/// Boxes as the game's code builds them for all that has no block model: each lies in a pose of its own and has its six
+/// sides laid out in the texture round its front. Sizes are in sixteenths of a block, a pose is in blocks.
+namespace render.rig
+
+const RAD: f32 = 0.017_453_292
+
+/// Boxes that share a texture. `w` and `h` are the size that the texture has for the game's code; the picture itself may
+/// be larger.
+pub struct Rig {
+    pub faces: Vec<render.bake.Face>
+    pub texture: u64
+    w: f32
+    h: f32
+}
+
+pub fn Rig.new(texture: u64, w: f32, h: f32) -> Rig { Rig { faces: [], texture, w, h } }
+
+/// Moves by sixteenths, then turns by degrees: about z, y and x, the last one first, as the game does it.
+pub fn pose(m: math.Mat4, at: [f32; 3], turn: [f32; 3]) -> math.Mat4 {
+    let out = m.mul(math.Mat4.from_translation(math.Vec3.new(at[0], at[1], at[2]).scale(0.0625)))
+    if turn[2] != 0.0 { out = out.mul(math.Mat4.from_rotation_z(turn[2] * RAD)) }
+    if turn[1] != 0.0 { out = out.mul(math.Mat4.from_rotation_y(turn[1] * RAD)) }
+    if turn[0] != 0.0 { out = out.mul(math.Mat4.from_rotation_x(turn[0] * RAD)) }
+    out
+}
+
+/// A place in blocks, and a turn about the upright axis there.
+pub fn stand(x: f32, y: f32, z: f32, degrees: f32) -> math.Mat4 {
+    math.Mat4.from_translation(math.Vec3.new(x, y, z)).mul(math.Mat4.from_rotation_y(degrees * RAD))
+}
+
+pub fn scaled(m: math.Mat4, x: f32, y: f32, z: f32) -> math.Mat4 { m.mul(math.Mat4.from_scale(math.Vec3.new(x, y, z))) }
+
+/// How bright the game draws a side of such a box, of 256: two lamps shine on it from above, whatever the hour.
+pub fn shade(n: math.Vec3) -> u32 {
+    let a = math.Vec3.new(0.2, 1.0, -0.7).normalize_or_zero().dot(n)
+    let b = math.Vec3.new(-0.2, 1.0, 0.7).normalize_or_zero().dot(n)
+    (std.f32.min(0.4 + 0.6 * (std.f32.max(a, 0.0) + std.f32.max(b, 0.0)), 1.0) * 256.0).to_u32()
+}
+
+/// A box from its lowest corner and its size, with the place of its sides in the texture.
+pub fn Rig.cube(mut r: Rig, m: math.Mat4, at: [f32; 3], size: [f32; 3], uv: [f32; 2]) {
+    r.cube_with(m, at, size, uv, 0.0, false, "")
+}
+
+/// The same, larger by `grow` on every side; with its sides mirrored; and without those that `without` names.
+pub fn Rig.cube_with(mut r: Rig, m: math.Mat4, at: [f32; 3], size: [f32; 3], uv: [f32; 2], grow: f32, mirror: bool, without: str) {
+    let low = math.Vec3.new(at[0] - grow, at[1] - grow, at[2] - grow).scale(0.0625)
+    let high = math.Vec3.new(at[0] + size[0] + grow, at[1] + size[1] + grow, at[2] + size[2] + grow).scale(0.0625)
+    let x0 = if mirror { high.x } else { low.x }
+    let x1 = if mirror { low.x } else { high.x }
+    let (y0, y1) = (low.y, high.y)
+    let (z0, z1) = (low.z, high.z)
+    let (w, h, d) = (size[0], size[1], size[2])
+    for side in 0u64..6 {
+        let name = render.assets.SIDES[side]
+        if without.contains(name) { continue }
+        // In the texture: the first and last column, the first and last row. The models of the game stand on their heads, so
+        // the first row is at the low end.
+        let part: [f32; 4] = match side {
+            0 => [d, 0.0, d + w, d]
+            1 => [d + w, d, d + w + w, 0.0]
+            2 => [d, d, d + w, d + h]
+            3 => [d + w + d, d, d + w + d + w, d + h]
+            4 => [0.0, d, d, d + h]
+            _ => [d + w, d, d + w + d, d + h]
+        }
+        let p: [math.Vec3; 4] = match side {
+            0 => [math.Vec3.new(x1, y0, z1), math.Vec3.new(x0, y0, z1), math.Vec3.new(x0, y0, z0), math.Vec3.new(x1, y0, z0)]
+            1 => [math.Vec3.new(x1, y1, z0), math.Vec3.new(x0, y1, z0), math.Vec3.new(x0, y1, z1), math.Vec3.new(x1, y1, z1)]
+            2 => [math.Vec3.new(x1, y0, z0), math.Vec3.new(x0, y0, z0), math.Vec3.new(x0, y1, z0), math.Vec3.new(x1, y1, z0)]
+            3 => [math.Vec3.new(x0, y0, z1), math.Vec3.new(x1, y0, z1), math.Vec3.new(x1, y1, z1), math.Vec3.new(x0, y1, z1)]
+            4 => [math.Vec3.new(x0, y0, z0), math.Vec3.new(x0, y0, z1), math.Vec3.new(x0, y1, z1), math.Vec3.new(x0, y1, z0)]
+            _ => [math.Vec3.new(x1, y0, z1), math.Vec3.new(x1, y0, z0), math.Vec3.new(x1, y1, z0), math.Vec3.new(x1, y1, z1)]
+        }
+        let u: [f32; 4] = [part[2], part[0], part[0], part[2]]
+        let v: [f32; 4] = [part[1], part[1], part[3], part[3]]
+        let k: [render.raster.Corner; 4] = [
+            render.raster.Corner { at: p[0], u: 0.0, v: 0.0 }
+            render.raster.Corner { at: p[1], u: 0.0, v: 0.0 }
+            render.raster.Corner { at: p[2], u: 0.0, v: 0.0 }
+            render.raster.Corner { at: p[3], u: 0.0, v: 0.0 }
+        ]
+        for i in 0u64..4 {
+            // Mirrored the corners run the other way round, so they are taken backwards.
+            let j = if mirror { 3 - i } else { i }
+            k[i] = render.raster.Corner { at: m.transform_point3(p[j]), u: (uv[0] + u[j]) / r.w, v: (uv[1] + v[j]) / r.h }
+        }
+        r.push(k)
+    }
+}
+
+/// Four corners as a face, if they have an area at all: flat boxes have only two sides.
+pub fn Rig.push(mut r: Rig, k: [render.raster.Corner; 4]) {
+    let n = k[1].at.sub(k[0].at).cross(k[2].at.sub(k[0].at))
+    if n.length() < 0.000_001 { return }
+    r.faces.push(render.bake.Face {
+        corners: k
+        texture: r.texture
+        light: shade(n.normalize_or_zero())
+        edge: render.bake.INSIDE
+        side: render.bake.facing([k[0].at, k[1].at, k[2].at, k[3].at])
+        soft: false
+        glow: 0
+    })
+}

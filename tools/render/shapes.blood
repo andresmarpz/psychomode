@@ -1,0 +1,358 @@
+/// Blocks that the game draws in code: the jar has their textures but no shapes. The numbers here are those of the game's own
+/// classes in 26.4.1 (`ChestModel`, `BannerModel`, `SkullModel`, `DecoratedPotRenderer` and their like), written anew.
+namespace render.shapes
+
+/// What dye makes of a grey banner, 0xBBGGRR.
+const DYES: [(str, u32); 16] = [
+    ("white", 0xfefff9)
+    ("orange", 0x1d80f9)
+    ("magenta", 0xbd4ec7)
+    ("light_blue", 0xdab33a)
+    ("yellow", 0x3dd8fe)
+    ("lime", 0x1fc780)
+    ("pink", 0xaa8bf3)
+    ("gray", 0x524f47)
+    ("light_gray", 0x979d9d)
+    ("cyan", 0x9c9c16)
+    ("purple", 0xb83289)
+    ("blue", 0xaa443c)
+    ("brown", 0x325483)
+    ("green", 0x167c5e)
+    ("red", 0x262eb0)
+    ("black", 0x211d1d)
+]
+const WHITE: u32 = 0xffffff
+/// The most patterns that the game shows on a banner.
+const PATTERNS: u64 = 16
+/// The sides of a pot, in the order in which older files list them.
+const POT: [str; 4] = ["back", "left", "right", "front"]
+
+pub fn dye(name: str) -> u32 {
+    for d in DYES {
+        if d.0 == name { return d.1 }
+    }
+    WHITE
+}
+
+/// How far a block is turned that looks there, in degrees from south over west, as the game counts.
+pub fn yaw(facing: str) -> f32 {
+    match facing {
+        "west" => 90.0
+        "north" => 180.0
+        "east" => 270.0
+        _ => 0.0
+    }
+}
+
+/// A name in a tag: a text, or a compound with it under one of these keys.
+priv fn named(t: render.nbt.Tag) -> str {
+    if t is .Text(name) { return render.state.bare(name) }
+    for key in ["id", "asset_id"] {
+        if t.get(key) is .Some(v) {
+            if v is .Text(name) { return render.state.bare(name.clone()) }
+        }
+    }
+    ""
+}
+
+/// What the data of a block says about its looks, as lines: first of what, then what there is. Empty for most blocks.
+pub fn detail(t: render.nbt.Tag) -> str {
+    let out: Vec<str> = []
+    if t.get("patterns") is .Some(list) {
+        if list is .List(items) {
+            for i in 0..std.num.min(items.len(), PATTERNS) {
+                let pattern = if items[i].get("pattern") is .Some(p) { named(p) } else { "" }
+                let colour = if items[i].get("color") is .Some(c) { named(c) } else { "" }
+                if pattern.len() > 0 { out.push("$pattern $colour") }
+            }
+            if out.len() > 0 { return "banner\n${std.text.join(out, "\n")}" }
+        }
+    }
+    if t.get("sherds") is .Some(sherds) {
+        let any = false
+        for i in 0u64..4 {
+            let name = ""
+            if sherds is .List(items) {
+                if i < items.len() { name = named(items[i]) }
+            } else if sherds.get(POT[i]) is .Some(item) {
+                name = named(item)
+            }
+            any = any || name.ends_with("_pottery_sherd")
+            out.push(move name)
+        }
+        if any { return "pot\n${std.text.join(out, "\n")}" }
+    }
+    ""
+}
+
+/// The lines behind the first, if the detail is of that kind.
+priv fn lines(detail: str, kind: str) -> Vec<str> {
+    let all = detail.split("\n")
+    if all.len() < 2 || all[0] != kind { return [] }
+    all.slice(1, all.len())
+}
+
+/// A property, or what the game takes for it, which is told then.
+priv fn want(s: render.state.State, key: str, usual: str, mut assumed: Vec<str>) -> str {
+    if s.value(key) is .Some(v) { return v.clone() }
+    let word = "$key=$usual"
+    if !assumed.contains(word) { assumed.push(move word) }
+    usual.clone()
+}
+
+priv fn chest(mut l: render.bake.Library, name: str, facing: str, half: str) -> Vec<render.bake.Face> fails { render.assets.Error } {
+    let ending = if half == "single" { "" } else { "_$half" }
+    let r = render.rig.Rig.new(render.bake.texture(mut l, "entity/chest/$name$ending", WHITE)?, 64.0, 64.0)
+    let m = render.rig.stand(0.5, 0.0, 0.5, 0.0 - yaw(facing)).mul(math.Mat4.from_translation(math.Vec3.new(-0.5, 0.0, -0.5)))
+    // Two halves meet where neither has a side: the left one of a chest that looks south at its west.
+    let x: f32 = if half == "left" { 0.0 } else { 1.0 }
+    let w: f32 = if half == "single" { 14.0 } else { 15.0 }
+    let joint = if half == "left" { "west" } else if half == "right" { "east" } else { "" }
+    let lock: [f32; 2] = if half == "left" { [0.0, 1.0] } else if half == "right" { [15.0, 1.0] } else { [7.0, 2.0] }
+    let top = render.rig.pose(m, [0.0, 9.0, 1.0], [0.0, 0.0, 0.0])
+    r.cube_with(m, [x, 0.0, 1.0], [w, 10.0, 14.0], [0.0, 19.0], 0.0, false, joint)
+    r.cube_with(top, [x, 0.0, 0.0], [w, 5.0, 14.0], [0.0, 0.0], 0.0, false, joint)
+    r.cube_with(top, [lock[0], -2.0, 14.0], [lock[1], 4.0, 1.0], [0.0, 0.0], 0.0, false, joint)
+    r.faces
+}
+
+priv fn shulker(mut l: render.bake.Library, colour: str, facing: str) -> Vec<render.bake.Face> fails { render.assets.Error } {
+    let name = if colour.len() == 0 { "shulker" } else { "shulker_$colour" }
+    let r = render.rig.Rig.new(render.bake.texture(mut l, "entity/shulker/$name", WHITE)?, 64.0, 64.0)
+    let (x, y, z) = (math.Vec3.X, math.Vec3.Y, math.Vec3.Z)
+    // Where its three axes go. The lid is at the low end of the model.
+    let turn = match facing {
+        "down" => math.Mat3.from_cols(x, y, z)
+        "north" => math.Mat3.from_cols(x.neg(), z, y)
+        "south" => math.Mat3.from_cols(x, z.neg(), y)
+        "west" => math.Mat3.from_cols(z, x, y)
+        "east" => math.Mat3.from_cols(z.neg(), x.neg(), y)
+        _ => math.Mat3.from_cols(x, y.neg(), z.neg())
+    }
+    // A little smaller than its block, as in the game.
+    let m = render.rig.scaled(math.Mat4.from_mat3_translation(turn, math.Vec3.splat(0.5)), 0.9995, 0.9995, 0.9995)
+    m = render.rig.pose(m, [0.0, 8.0, 0.0], [0.0, 0.0, 0.0])
+    r.cube(m, [-8.0, -16.0, -8.0], [16.0, 12.0, 16.0], [0.0, 0.0])
+    r.cube(m, [-8.0, -8.0, -8.0], [16.0, 8.0, 16.0], [0.0, 28.0])
+    r.faces
+}
+
+/// A banner on a pole at `turn` degrees, or on a wall.
+priv fn banner(mut l: render.bake.Library, colour: str, turn: f32, wall: bool, patterns: Vec<str>) -> Vec<render.bake.Face> fails { render.assets.Error } {
+    let bare = render.bake.texture(mut l, "entity/banner/banner_base", WHITE)?
+    let layers: Vec<(str, u32)> = [("entity/banner/banner_base", WHITE), ("entity/banner/base", dye(colour))]
+    for line in patterns {
+        let words = line.split(" ")
+        if words.len() != 2 { continue }
+        let at = words[0].find(":") ?? words[0].len()
+        let path = if at < words[0].len() { "${words[0][..at]}:entity/banner/${words[0][at + 1..]}" } else { "entity/banner/${words[0]}" }
+        layers.push((move path, dye(words[1])))
+    }
+    let two: f32 = 2.0 / 3.0
+    let m = render.rig.scaled(render.rig.stand(0.5, 0.0, 0.5, 0.0 - turn), two, 0.0 - two, 0.0 - two)
+    let none: [f32; 3] = [0.0, 0.0, 0.0]
+    let frame = render.rig.Rig.new(bare, 64.0, 64.0)
+    let cloth = render.rig.Rig.new(render.bake.layered(mut l, layers)?, 64.0, 64.0)
+    let hang: [f32; 3] = if wall { [0.0, -20.5, 10.5] } else { [0.0, -44.0, 0.0] }
+    if wall {
+        frame.cube(m, [-10.0, -20.5, 9.5], [20.0, 2.0, 2.0], [0.0, 42.0])
+    } else {
+        frame.cube(render.rig.pose(m, none, none), [-1.0, -42.0, -1.0], [2.0, 42.0, 2.0], [44.0, 0.0])
+        frame.cube(m, [-10.0, -44.0, -1.0], [20.0, 2.0, 2.0], [0.0, 42.0])
+    }
+    // It sways in the game; this is the middle of its way.
+    cloth.cube(render.rig.pose(m, hang, [-2.25, 0.0, 0.0]), [-10.0, 0.0, -2.0], [20.0, 40.0, 1.0], [0.0, 0.0])
+    frame.faces.append_cloned(cloth.faces)
+    frame.faces
+}
+
+/// The head of that kind; `m` is at the middle of its neck, with the model on its head.
+pub fn head(mut l: render.bake.Library, kind: str, m: math.Mat4) -> Vec<render.bake.Face> fails { render.assets.Error } {
+    let name = match kind {
+        "skeleton" => "skeleton/skeleton"
+        "wither_skeleton" => "skeleton/wither_skeleton"
+        "zombie" => "zombie/zombie"
+        "creeper" => "creeper/creeper"
+        "piglin" => "piglin/piglin"
+        "dragon" => "enderdragon/dragon"
+        _ => "player/slim/steve"
+    }
+    let texture = render.bake.texture(mut l, "entity/$name", WHITE)?
+    if kind == "dragon" {
+        let r = render.rig.Rig.new(texture, 256.0, 256.0)
+        let k = render.rig.scaled(render.rig.pose(m, [0.0, -5.99, 0.0], [0.0, 0.0, 0.0]), 0.75, 0.75, 0.75)
+        r.cube(k, [-6.0, -1.0, -24.0], [12.0, 5.0, 16.0], [176.0, 44.0])
+        r.cube(k, [-8.0, -8.0, -10.0], [16.0, 16.0, 16.0], [112.0, 30.0])
+        r.cube_with(k, [-5.0, -12.0, -4.0], [2.0, 4.0, 6.0], [0.0, 0.0], 0.0, true, "")
+        r.cube_with(k, [-5.0, -3.0, -22.0], [2.0, 2.0, 4.0], [112.0, 0.0], 0.0, true, "")
+        r.cube(k, [3.0, -12.0, -4.0], [2.0, 4.0, 6.0], [0.0, 0.0])
+        r.cube(k, [3.0, -3.0, -22.0], [2.0, 2.0, 4.0], [112.0, 0.0])
+        // Its mouth stands a little open.
+        r.cube(render.rig.pose(k, [0.0, 4.0, -8.0], [11.459, 0.0, 0.0]), [-6.0, 0.0, -16.0], [12.0, 4.0, 16.0], [176.0, 65.0])
+        return r.faces
+    }
+    if kind == "piglin" {
+        let r = render.rig.Rig.new(texture, 64.0, 64.0)
+        r.cube(m, [-5.0, -8.0, -4.0], [10.0, 8.0, 8.0], [0.0, 0.0])
+        r.cube(m, [-2.0, -4.0, -5.0], [4.0, 4.0, 1.0], [31.0, 1.0])
+        r.cube(m, [2.0, -2.0, -5.0], [1.0, 2.0, 1.0], [2.0, 4.0])
+        r.cube(m, [-3.0, -2.0, -5.0], [1.0, 2.0, 1.0], [2.0, 0.0])
+        r.cube(render.rig.pose(m, [-4.5, -6.0, 0.0], [0.0, 0.0, 40.107]), [-1.0, 0.0, -2.0], [1.0, 5.0, 4.0], [39.0, 6.0])
+        r.cube(render.rig.pose(m, [4.5, -6.0, 0.0], [0.0, 0.0, -40.107]), [0.0, 0.0, -2.0], [1.0, 5.0, 4.0], [51.0, 6.0])
+        return r.faces
+    }
+    let person = kind == "zombie" || kind == "player"
+    let r = render.rig.Rig.new(texture, 64.0, if person { 64.0 } else { 32.0 })
+    r.cube(m, [-4.0, -8.0, -4.0], [8.0, 8.0, 8.0], [0.0, 0.0])
+    if person { r.cube_with(m, [-4.0, -8.0, -4.0], [8.0, 8.0, 8.0], [32.0, 0.0], 0.25, false, "") }
+    r.faces
+}
+
+priv fn pot(mut l: render.bake.Library, facing: str, sherds: Vec<str>) -> Vec<render.bake.Face> fails { render.assets.Error } {
+    let m = render.rig.stand(0.5, 0.0, 0.5, 180.0 - yaw(facing)).mul(math.Mat4.from_translation(math.Vec3.new(-0.5, 0.0, -0.5)))
+    let none: [f32; 3] = [0.0, 0.0, 0.0]
+    let r = render.rig.Rig.new(render.bake.texture(mut l, "entity/decorated_pot/decorated_pot_base", WHITE)?, 32.0, 32.0)
+    let neck = render.rig.pose(m, [0.0, 37.0, 16.0], [180.0, 0.0, 0.0])
+    r.cube_with(neck, [4.0, 17.0, 4.0], [8.0, 3.0, 8.0], [0.0, 0.0], -0.1, false, "")
+    r.cube_with(neck, [5.0, 20.0, 5.0], [6.0, 1.0, 6.0], [0.0, 5.0], 0.2, false, "")
+    r.cube(render.rig.pose(m, [1.0, 16.0, 1.0], none), none, [14.0, 0.0, 14.0], [-14.0, 13.0])
+    r.cube(render.rig.pose(m, [1.0, 0.0, 1.0], none), none, [14.0, 0.0, 14.0], [-14.0, 13.0])
+    let places: [([f32; 3], [f32; 3]); 4] = [
+        ([15.0, 16.0, 1.0], [0.0, 0.0, 180.0])
+        ([1.0, 16.0, 1.0], [0.0, -90.0, 180.0])
+        ([15.0, 16.0, 15.0], [0.0, 90.0, 180.0])
+        ([1.0, 16.0, 15.0], [180.0, 0.0, 0.0])
+    ]
+    for i in 0u64..4 {
+        let name = "decorated_pot_side"
+        // A brick in place of a sherd is a plain side.
+        if i < sherds.len() && sherds[i].ends_with("_sherd") { name = sherds[i].replace("_sherd", "_pattern") }
+        let side = render.rig.Rig.new(render.bake.texture(mut l, "entity/decorated_pot/$name", WHITE)?, 16.0, 16.0)
+        side.cube_with(render.rig.pose(m, places[i].0, places[i].1), none, [14.0, 16.0, 0.0], [1.0, 0.0], 0.0, false, "down up south west east")
+        r.faces.append_cloned(side.faces)
+    }
+    r.faces
+}
+
+/// A golem that stands, sits, runs or makes a star of itself.
+priv fn statue(mut l: render.bake.Library, age: str, facing: str, posture: str) -> Vec<render.bake.Face> fails { render.assets.Error } {
+    let r = render.rig.Rig.new(render.bake.texture(mut l, "entity/copper_golem/copper_golem$age", WHITE)?, 64.0, 64.0)
+    let none: [f32; 3] = [0.0, 0.0, 0.0]
+    let m = render.rig.pose(render.rig.stand(0.5, 0.0, 0.5, 180.0 - yaw(facing)), none, [0.0, 0.0, 180.0])
+    let leg: [f32; 3] = [4.0, 5.0, 4.0]
+    let arm: [f32; 3] = [3.0, 10.0, 4.0]
+    if posture == "sitting" {
+        r.cube(render.rig.pose(render.rig.pose(m, [2.0, -2.0, -2.075], none), [0.05, -2.0, 1.075], [-90.0, 0.0, 0.0]), [-2.0, 0.975, 0.0], leg, [16.0, 27.0])
+        r.cube(render.rig.pose(render.rig.pose(m, [-2.1, -2.1, -2.075], none), [0.05, -1.9, 1.075], [-90.0, 0.0, 0.0]), [-2.0, 0.975, 0.0], leg, [0.0, 27.0])
+        let body = render.rig.pose(m, [0.0, -3.0, 2.325], none)
+        r.cube(body, [-3.0, -4.0, -4.525], [6.0, 1.0, 6.0], [3.0, 19.0])
+        r.cube(body, [-4.0, -3.0, -3.525], [8.0, 6.0, 6.0], [0.0, 15.0])
+        r.cube(render.rig.pose(body, [0.0, -1.0, -4.325], [0.0, 0.0, 180.0]), [-4.0, -3.0, -2.2], [8.0, 6.0, 3.0], [3.0, 18.0])
+        let top = render.rig.pose(body, [0.0, -6.0, -0.2], none)
+        r.cube_with(top, [-1.0, -7.0, -3.3], [2.0, 4.0, 2.0], [37.0, 8.0], -0.015, false, "")
+        r.cube_with(top, [-2.0, -11.0, -4.3], [4.0, 4.0, 4.0], [37.0, 0.0], -0.015, false, "")
+        r.cube(top, [-4.0, -3.0, -7.325], [8.0, 5.0, 10.0], [0.0, 0.0])
+        r.cube(top, [-1.0, 0.0, -8.325], [2.0, 3.0, 2.0], [56.0, 0.0])
+        let right = render.rig.pose(render.rig.pose(body, [-4.0, -5.6, -1.8], [25.0, 0.0, 0.0]), [0.0, 0.0893, 0.1198], [-60.0, 0.0, 0.0])
+        r.cube(right, [-3.075, -0.9733, -1.9966], arm, [36.0, 16.0])
+        let left = render.rig.pose(render.rig.pose(body, [4.0, -5.6, -1.7], [25.0, 0.0, 0.0]), [0.0, -0.0015, -0.0808], [-60.0, 0.0, 0.0])
+        r.cube(left, [0.075, -1.0443, -1.8997], arm, [50.0, 16.0])
+        return r.faces
+    }
+    let running = posture == "running"
+    let star = posture == "star"
+    let body = render.rig.pose(m, if running { [-1.064, -5.0, 0.0] } else { [0.0, -5.0, 0.0] }, none)
+    let top = render.rig.pose(body, if running { [0.7, -5.6, -1.8] } else { [0.0, -6.0, 0.0] }, none)
+    r.cube(top, [-4.0, -5.0, -5.0], [8.0, 5.0, 10.0], [0.0, 0.0])
+    r.cube(top, [-1.0, -2.0, -6.0], [2.0, 3.0, 2.0], [56.0, 0.0])
+    r.cube_with(top, [-1.0, -9.0, -1.0], [2.0, 4.0, 2.0], [37.0, 8.0], -0.015, false, "")
+    r.cube_with(top, [-2.0, -13.0, -2.0], [4.0, 4.0, 4.0], [37.0, 0.0], -0.015, false, "")
+    let right = render.rig.pose(body, [-4.0, -6.0, 0.0], none)
+    let left = render.rig.pose(body, [4.0, -6.0, 0.0], none)
+    if running {
+        r.cube(render.rig.pose(render.rig.pose(m, [0.936, -5.0, 0.0], none), [1.0, 0.0, 0.0], [45.0, 0.0, 0.0]), [-2.088, -0.1, -2.0], leg, [16.0, 27.0])
+        r.cube(render.rig.pose(render.rig.pose(m, [-3.064, -5.0, 0.0], none), [1.048, 0.0, -0.9], [-50.0, 0.0, 0.0]), [-1.856, -0.1, -1.09], leg, [0.0, 27.0])
+        r.cube(render.rig.pose(body, [1.1, 0.1, 0.7], [6.8984, -0.3667, -4.4633]), [-4.02, -6.116, -3.5], [8.0, 6.0, 6.0], [0.0, 15.0])
+        r.cube(render.rig.pose(right, [0.7, -0.248, -1.62], [57.5, 0.0, 0.0]), [-3.052, -1.11, -2.036], arm, [36.0, 16.0])
+        r.cube(render.rig.pose(left, [0.732, 0.0, 0.0], [-49.9333, -3.0653, -2.5726]), [0.032, -1.1, -2.0], arm, [50.0, 16.0])
+        return r.faces
+    }
+    r.cube(body, [-4.0, -6.0, -3.0], [8.0, 6.0, 6.0], [0.0, 15.0])
+    if star {
+        r.cube(render.rig.pose(render.rig.pose(m, [1.0, -5.0, 0.0], none), [1.65, 2.0, 0.0], [0.0, 0.0, -15.0]), [-2.0, -2.5, -2.0], leg, [16.0, 27.0])
+        r.cube(render.rig.pose(render.rig.pose(m, [-3.0, -5.0, 0.0], none), [0.35, 2.0, 0.01], [0.0, 0.0, 15.0]), [-2.0, -2.5, -2.0], leg, [0.0, 27.0])
+        r.cube(render.rig.pose(right, [1.0, 1.0, 0.0], [0.0, 0.0, 110.0]), [-1.5, -5.0, -2.0], arm, [36.0, 16.0])
+        r.cube(render.rig.pose(left, [-1.0, 1.0, 0.0], [0.0, 0.0, -110.0]), [-1.5, -5.0, -2.0], arm, [50.0, 16.0])
+        return r.faces
+    }
+    r.cube(body, [0.0, 0.0, -2.0], leg, [16.0, 27.0])
+    r.cube(body, [-4.0, 0.0, -2.0], leg, [0.0, 27.0])
+    r.cube(right, [-3.0, -1.0, -2.0], arm, [36.0, 16.0])
+    r.cube(left, [0.0, -1.0, -2.0], arm, [50.0, 16.0])
+    r.faces
+}
+
+/// How far copper has weathered, by the name of its block.
+priv fn age(id: str) -> str {
+    for a in ["exposed", "weathered", "oxidized"] {
+        if id.starts_with("${a}_") || id.starts_with("waxed_${a}_") { return "_$a" }
+    }
+    ""
+}
+
+/// The faces of a block that the game draws in code, in part or as a whole. None: there is no shape for it here.
+pub fn special(mut l: render.bake.Library, s: render.state.State, detail: str, mut assumed: Vec<str>) -> Option<Vec<render.bake.Face>> fails { render.assets.Error } {
+    let id = s.id
+    // Another mod's chest has textures of its own.
+    if id.contains(":") { return .None }
+    if id == "ender_chest" { return .Some(chest(mut l, "ender", want(s, "facing", "north", mut assumed), "single")?) }
+    if id is "chest" | "trapped_chest" || id.ends_with("copper_chest") {
+        let name = if id == "chest" { "normal" } else if id == "trapped_chest" { "trapped" } else { "copper${age(id)}" }
+        return .Some(chest(mut l, name, want(s, "facing", "north", mut assumed), want(s, "type", "single", mut assumed))?)
+    }
+    if id == "shulker_box" { return .Some(shulker(mut l, "", want(s, "facing", "up", mut assumed))?) }
+    if id.ends_with("_shulker_box") { return .Some(shulker(mut l, id.replace("_shulker_box", ""), want(s, "facing", "up", mut assumed))?) }
+    if id.ends_with("_wall_banner") {
+        return .Some(banner(mut l, id.replace("_wall_banner", ""), yaw(want(s, "facing", "north", mut assumed)), true, lines(detail, "banner"))?)
+    }
+    if id.ends_with("_banner") {
+        let turn = std.num.parse_u64(want(s, "rotation", "0", mut assumed)) ?? 0
+        return .Some(banner(mut l, id.replace("_banner", ""), (turn % 16).to_f32() * 22.5, false, lines(detail, "banner"))?)
+    }
+    if id is "skeleton_wall_skull" | "wither_skeleton_wall_skull" || id.ends_with("_wall_head") {
+        let turn = yaw(want(s, "facing", "north", mut assumed))
+        // A quarter of a block from the middle towards the wall behind it.
+        let (x, z): (f32, f32) = if turn == 0.0 { (0.5, 0.25) } else if turn == 90.0 { (0.75, 0.5) } else if turn == 180.0 { (0.5, 0.75) } else { (0.25, 0.5) }
+        let m = render.rig.scaled(render.rig.stand(x, 0.25, z, 180.0 - turn), -1.0, -1.0, 1.0)
+        return .Some(head(mut l, id.replace("_wall_skull", "").replace("_wall_head", ""), m)?)
+    }
+    if id is "skeleton_skull" | "wither_skeleton_skull" || id is "player_head" | "zombie_head" | "creeper_head" | "piglin_head" | "dragon_head" {
+        let turn = std.num.parse_u64(want(s, "rotation", "0", mut assumed)) ?? 0
+        let m = render.rig.scaled(render.rig.stand(0.5, 0.0, 0.5, (turn % 16).to_f32() * -22.5), -1.0, -1.0, 1.0)
+        return .Some(head(mut l, id.replace("_skull", "").replace("_head", ""), m)?)
+    }
+    if id == "decorated_pot" { return .Some(pot(mut l, want(s, "facing", "north", mut assumed), lines(detail, "pot"))?) }
+    if id.ends_with("copper_golem_statue") {
+        return .Some(statue(mut l, age(id), want(s, "facing", "north", mut assumed), want(s, "copper_golem_pose", "standing", mut assumed))?)
+    }
+    if id == "conduit" {
+        // As it is without its frame of prismarine: a closed shell.
+        let r = render.rig.Rig.new(render.bake.texture(mut l, "entity/conduit/base", WHITE)?, 32.0, 16.0)
+        r.cube(render.rig.stand(0.5, 0.5, 0.5, 0.0), [-3.0, -3.0, -3.0], [6.0, 6.0, 6.0], [0.0, 0.0])
+        return .Some(r.faces)
+    }
+    if id == "bell" {
+        let r = render.rig.Rig.new(render.bake.texture(mut l, "entity/bell/bell_body", WHITE)?, 32.0, 32.0)
+        r.cube(math.Mat4.IDENTITY, [5.0, 6.0, 5.0], [6.0, 7.0, 6.0], [0.0, 0.0])
+        r.cube(math.Mat4.IDENTITY, [4.0, 4.0, 4.0], [8.0, 2.0, 8.0], [0.0, 13.0])
+        return .Some(r.faces)
+    }
+    .None
+}
+
+/// What of a block is missing in the picture or not as in the game, though it has a shape. Empty for nearly all.
+pub fn lack(s: render.state.State) -> str {
+    if s.id is "player_head" | "player_wall_head" { return "always the usual face, not that of its player" }
+    if s.id == "enchanting_table" || s.id == "lectern" && s.has("has_book", "true") { return "without its book" }
+    ""
+}

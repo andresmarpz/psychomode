@@ -277,6 +277,17 @@ priv fn doubts(s: render.scene.Scene, l: render.bake.Library, lit: bool) -> str 
     if unknown.len() > 0 { out.push("magenta boxes, as the jar doesn't know such a block or state: $unknown\n") }
     let unseen = list(s, .Invisible)
     if unseen.len() > 0 { out.push("not drawn, as nobody sees them in the game: $unseen\n") }
+    let lacking: Map<str, u64> = Map.new()
+    for i in 0..s.shapes.len() {
+        let shape = s.shapes[i]
+        if shape.lacks.len() == 0 || s.counts[i] == 0 { continue }
+        let key = "${shape.id} (${shape.lacks})"
+        let before = lacking.lookup(key) ?? 0
+        lacking.insert(move key, before + s.counts[i])
+    }
+    let words: Vec<str> = []
+    for key in lacking.keys() { words.push("${lacking.lookup(key) ?? 0} $key") }
+    if words.len() > 0 { out.push("not quite as in the game: ${std.text.join(words, ", ")}\n") }
     // By block, as one with many properties may come in many states.
     let taken: Map<str, Vec<str>> = Map.new()
     for shape in s.shapes {

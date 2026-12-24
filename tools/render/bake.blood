@@ -70,6 +70,8 @@ pub struct Shape {
     pub fluid: Fluid
     pub height: f32
     pub assumed: Vec<str>
+    /// What the picture doesn't show of it, though it has a shape. Mostly empty.
+    pub lacks: str
     /// What it does to light.
     pub body: render.glow.Body
 }
@@ -132,6 +134,45 @@ pub fn texture(mut l: Library, name: str, tint: u32) -> u64 fails { render.asset
         for p in mut t.texels { p = (p & 0xff000000) | channel(p, tint, 0) | channel(p, tint, 8) | channel(p, tint, 16) }
     }
     keep(mut l, move key, move t)
+}
+
+/// Several textures on top of each other as one, each with its colour. What the jar lacks is left out and named.
+pub fn layered(mut l: Library, layers: Vec<(str, u32)>) -> u64 fails { render.assets.Error } {
+    let key = "layers"
+    for x in layers { key.push("#${x.0}#${x.1}") }
+    if l.by_name.lookup(key) is .Some(n) { return n }
+    let out = render.raster.Texture { w: 0, h: 0, texels: [] }
+    for x in layers {
+        let t = render.assets.texture(l.jar, x.0) catch {
+            render.assets.Error.Missing { path } => {
+                if !l.missing.contains(path) { l.missing.push(path.clone()) }
+                continue
+            }
+            _ => ?
+        }
+        // They may differ in size, if a pack has finer ones of some.
+        let w = std.num.max(out.w, t.w)
+        let h = std.num.max(out.h, t.h)
+        let texels: Vec<u32> = Vec.with_capacity(w * h)
+        for j in 0..h {
+            for i in 0..w {
+                let under: u32 = if out.w == 0 { 0 } else { out.texels[j * out.h / h * out.w + i * out.w / w] }
+                let p = t.texels[j * t.h / h * t.w + i * t.w / w]
+                let over = channel(p, x.1, 0) | channel(p, x.1, 8) | channel(p, x.1, 16)
+                let alpha = p >> 24
+                texels.push(if alpha == 0 {
+                    under
+                } else if under >> 24 == 0 {
+                    alpha << 24 | over
+                } else {
+                    std.num.max(alpha, under >> 24) << 24 | render.raster.mix(under, over, 256 - alpha - (alpha >> 7)) & 0xffffff
+                })
+            }
+        }
+        out = render.raster.Texture { w, h, texels: move texels }
+    }
+    if out.w == 0 { out = absent() }
+    keep(mut l, move key, move out)
 }
 
 /// The texture of the boxes that stand for blocks without a model: one colour with a dark rim and a cross, so that nobody
@@ -272,7 +313,7 @@ priv fn matrix(t: render.assets.Turn) -> math.Mat3 {
 }
 
 /// The side that a face looks to most. The first of equals counts, as in the game.
-priv fn facing(p: [math.Vec3; 4]) -> u64 {
+pub fn facing(p: [math.Vec3; 4]) -> u64 {
     let n = p[1].sub(p[0]).cross(p[2].sub(p[0])).normalize_or_zero()
     let along: [f32; 6] = [-n.y, n.y, -n.z, n.z, -n.x, n.x]
     let best: u64 = 1
@@ -399,12 +440,15 @@ priv fn always_wet(id: str) -> bool {
 
 priv fn empty(move id: str, move known: Known) -> Shape {
     let none: [bool; 6] = [false, false, false, false, false, false]
-    Shape { id: move id, known, parts: [], covers: none, fills: none, fluid: .None, height: 0.0, assumed: [], body: render.glow.nothing() }
+    Shape { id: move id, known, parts: [], covers: none, fills: none, fluid: .None, height: 0.0, assumed: [], lacks: "", body: render.glow.nothing() }
 }
 
 /// How a block state looks, whatever stands around it, and what it does to light.
-pub fn shape(mut l: Library, text: str) -> Shape fails { render.assets.Error } {
-    let out = looks(mut l, text)?
+pub fn shape(mut l: Library, text: str) -> Shape fails { render.assets.Error } { shape_with(mut l, text, "")? }
+
+/// The same for one with data of its own, such as the patterns of a banner, as `render.shapes.detail` writes them.
+pub fn shape_with(mut l: Library, text: str, detail: str) -> Shape fails { render.assets.Error } {
+    let out = looks(mut l, text, detail)?
     // The light of a furnace depends on the properties too that its file left out.
     let s = render.state.parse(text)
     for a in out.assumed {
@@ -414,7 +458,7 @@ pub fn shape(mut l: Library, text: str) -> Shape fails { render.assets.Error } {
     out
 }
 
-priv fn looks(mut l: Library, text: str) -> Shape fails { render.assets.Error } {
+priv fn looks(mut l: Library, text: str, detail: str) -> Shape fails { render.assets.Error } {
     let s = render.state.parse(text)
     let out = empty(s.id.clone(), .Model)
     if s.id == "air" || s.id == "cave_air" || s.id == "void_air" {
@@ -469,6 +513,17 @@ priv fn looks(mut l: Library, text: str) -> Shape fails { render.assets.Error } 
             ways.push(Way { weight: c.weight, faces: move faces })
         }
         out.parts.push(move ways)
+    }
+    out.lacks = render.shapes.lack(s)
+    if chosen.parts.len() > 0 {
+        if render.shapes.special(mut l, s, detail, mut out.assumed)? is .Some(faces) {
+            let ways: Vec<Way> = []
+            ways.push(Way { weight: 1, faces: move faces })
+            // Without a model the parts are empty, and light and the feet of monsters ask for the first.
+            if !any { out.parts.clear() }
+            out.parts.push(move ways)
+            if !any { return out }
+        }
     }
     if !any {
         out.known = if chosen.parts.len() == 0 { .Unknown } else { .NoModel }
