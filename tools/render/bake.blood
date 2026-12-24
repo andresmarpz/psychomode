@@ -538,11 +538,12 @@ pub fn shape_with(mut l: Library, text: str, detail: str) -> Shape fails { rende
 priv fn looks(mut l: Library, text: str, detail: str) -> Shape fails { render.assets.Error } {
     let s = render.state.parse(text)
     let out = empty(s.id.clone(), .Model)
-    if s.id == "air" || s.id == "cave_air" || s.id == "void_air" {
+    // With `structure_void` a file says nothing of a cell, so there is nothing to draw, to count or to name.
+    if s.id == "air" || s.id == "cave_air" || s.id == "void_air" || s.id == "structure_void" {
         out.known = .Air
         return out
     }
-    if s.id == "barrier" || s.id == "light" || s.id == "structure_void" {
+    if s.id == "barrier" || s.id == "light" {
         out.known = .Invisible
         return out
     }

@@ -4,8 +4,7 @@ namespace render.draw
 /// Drawn at this many times the size and then shrunk, for smooth edges.
 const FINE: u64 = 2
 const MAX_SIDE: u64 = 4096
-/// The farthest that a place in the world can be, along each axis.
-const WORLD: i64 = 30_000_000
+const WORLD: i64 = render.litematic.WORLD
 /// The longest name of a label, in bytes.
 const LONGEST: u64 = 60
 /// How many dark places the output names.
@@ -36,6 +35,7 @@ pub struct Options {
     /// Blocks between two lines of the grid, if not chosen by the size.
     pub step: Option<i64> = Option.None
     /// Where the lowest north-west corner of the build is in the world. All coordinates then are those of the world.
+    /// If left out, `picture` takes it from the file.
     pub origin: Option<[i64; 3]> = Option.None
     /// Names at blocks, in the coordinates of the player.
     pub labels: Vec<render.label.Label> = Vec.new()
@@ -192,13 +192,6 @@ pub fn options(args: Vec<str>) -> Options fails { render.Bad } {
     if o.from.is_some() != o.to.is_some() { fail bad("--from and --to belong together: where the eye is, and the point that it looks at") }
     if o.from.is_some() && (viewed || o.pitch.is_some()) { fail bad("--view and --pitch choose the place of the eye by themselves; leave them out with --from and --to") }
     if o.flat && o.time.is_some() { fail bad("--flat draws without light, so --time does nothing there; leave one of them out") }
-    if o.cut is .Some(y) {
-        let least = base(o)[1]
-        if y < least {
-            let why = if o.origin.is_some() { "with --origin it is the height in the world" } else { "it counts from the lowest layer of the build" }
-            fail bad("--cut $y leaves nothing: $why, and the lowest layer is $least")
-        }
-    }
     if o.step.is_some() && o.view != "top" { fail bad("--grid takes a number only with --view top, for the lines on the map; the other views get no lines, but the names of their corners") }
     if o.view == "top" && (o.pitch.is_some() || o.fov.is_some()) { fail bad("--view top looks straight down without perspective; --pitch and --fov do nothing there") }
     o.jar = names[0].clone()
@@ -395,8 +388,22 @@ priv fn shine(d: render.scene.Drawing, textures: Vec<render.raster.Texture>, hou
 }
 
 /// Everything from the bytes of the files to the picture, with what there is to say about it.
-pub fn picture(o: Options, jar: [u8], file: [u8]) -> (render.raster.Canvas, str) fails { render.Bad, render.assets.Error } {
-    let regions = render.litematic.read(file) catch { e => fail bad("${o.file}: ${render.litematic_error(e)}") }
+pub fn picture(given: Options, jar: [u8], file: [u8]) -> (render.raster.Canvas, str) fails { render.Bad, render.assets.Error } {
+    let o = given.clone()
+    let read = render.litematic.open(file) catch { e => fail bad("${o.file}: ${render.litematic_error(e)}") }
+    if o.origin is .None && read.origin is .Some(p) {
+        let low = render.litematic.lowest(read.regions)
+        o.origin = .Some([p[0] + low[0], p[1] + low[1], p[2] + low[2]])
+    }
+    let regions = move read.regions
+    // Only now it is known what the layers are called.
+    if o.cut is .Some(y) {
+        let least = base(o)[1]
+        if y < least {
+            let why = if given.origin.is_some() { "with --origin it is the height in the world" } else if o.origin.is_some() { "the file says where it stood, so it is the height in the world" } else { "it counts from the lowest layer of the build" }
+            fail bad("--cut $y leaves nothing: $why, and the lowest layer is $least")
+        }
+    }
     if o.empty {
         for r in mut regions { r.entities.clear() }
     }
@@ -468,7 +475,7 @@ pub fn picture(o: Options, jar: [u8], file: [u8]) -> (render.raster.Canvas, str)
     }
     let last = outer(o, [s.size[0].to_i64() - 1, s.size[1].to_i64() - 1, s.size[2].to_i64() - 1])
     let out = "build: ${s.size[0]} x ${s.size[1]} x ${s.size[2]}; its blocks are x ${b[0]} to ${last[0]} (east), y ${b[1]} to ${last[1]} (up), z ${b[2]} to ${last[2]} (south)\n"
-    out.push(if o.origin.is_some() { "coordinates: of the world, as --origin puts the lowest north-west corner of the build at ${triple(b)}" } else { "coordinates: counted from the lowest north-west corner of the build, which is 0,0,0; not of the world" })
+    out.push(if given.origin.is_some() { "coordinates: of the world, as --origin puts the lowest north-west corner of the build at ${triple(b)}" } else if o.origin.is_some() { "coordinates: of the world, as the file says that it stood there, with the lowest north-west corner of the build at ${triple(b)}" } else { "coordinates: counted from the lowest north-west corner of the build, which is 0,0,0; not of the world" })
     if s.origin[0] != 0 || s.origin[1] != 0 || s.origin[2] != 0 {
         out.push(", which the file has at ${s.origin[0]},${s.origin[1]},${s.origin[2]}")
     }

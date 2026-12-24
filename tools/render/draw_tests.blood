@@ -399,6 +399,50 @@ test "with an origin the eye, its aim and the cut are given in the world" {
     assert low.0.colour == same.0.colour
 }
 
+/// Two regions, the lower one given from its far corner, so that the lowest corner of the build is at 8,2,-3 of the file.
+priv fn stood_there(more: str) -> Vec<u8> {
+    let b = render.sample.begin()
+    render.sample.put_region(mut b, "a", [10, 5, 1], [1, 1, 1], ["all_blue"])
+    render.sample.put_region(mut b, "b", [9, 2, -2], [-2, 1, -2], ["die[facing=north]", "die[facing=north]", "die[facing=north]", "all_green"])
+    render.sample.close_with(mut b, more)
+}
+
+test "without --origin the place comes from the file, and --origin wins over it" {
+    let there = "{'Psychomode':{'Origin':{'x':100,'y':60,'z':-200}}}"
+    // Position 0,0,0 of the file was at 100,60,-200, so its lowest corner was at 108,62,-203.
+    let (c, said) = picture(args(["--view", "top", "--label", "109,62,-202=green"])?, small_jar()?, stood_there(there))?
+    assert said.contains("x 108 to 110 (east), y 62 to 65 (up), z -203 to -199 (south)")
+    assert said.contains("of the world, as the file says") && said.contains("at 108,62,-203, which the file has at 8,2,-3")
+    assert !said.contains("outside of the build") && !said.contains("hidden")
+    // With --origin the file is not asked, and the picture stays the same.
+    let (same, told) = picture(args(["--view", "top", "--origin", "0,10,0", "--label", "1,10,1=green"])?, small_jar()?, stood_there(there))?
+    assert told.contains("x 0 to 2 (east), y 10 to 13 (up), z 0 to 4 (south)") && told.contains("as --origin puts")
+    assert !told.contains("outside of the build") && same.colour == c.colour
+    // A file that doesn't say it counts from its lowest corner.
+    let (_, plain) = picture(args(["--view", "top"])?, small_jar()?, stood_there("{}"))?
+    assert plain.contains("x 0 to 2 (east), y 0 to 3 (up), z 0 to 4 (south)") && plain.contains("not of the world")
+}
+
+test "a cut is a height in the world if the file says where it stood" {
+    let there = stood_there("{'Psychomode':{'Origin':{'x':100,'y':60,'z':-200}}}")
+    let (low, _) = picture(args(["--cut", "62"])?, small_jar()?, there)?
+    let (same, _) = picture(args(["--cut", "0"])?, small_jar()?, stood_there("{}"))?
+    assert low.colour == same.colour
+    assert cut_refused("61", there)?.contains("the file says where it stood") && cut_refused("61", there)?.contains("lowest layer is 62")
+}
+
+test "of a cell with structure_void nothing is said, and what lies there in another region is seen" {
+    assert quads([2, 1, 1], ["die[facing=north]", "structure_void"], 9)? == 6
+    let (_, said) = picture(args([])?, small_jar()?, one([0, 0, 0], [2, 1, 1], ["die[facing=north]", "structure_void"]))?
+    assert !said.contains("structure_void") && !said.contains("not drawn")
+    let b = render.sample.begin()
+    render.sample.put_region(mut b, "a", [0, 0, 0], [1, 1, 1], ["die[facing=north]"])
+    render.sample.put_region(mut b, "b", [0, 0, 0], [1, 1, 1], ["structure_void"])
+    let l = render.bake.Library.new(render.assets.open(small_jar()?)?)
+    let s = render.scene.build(mut l, render.litematic.read(render.sample.close(mut b))?, 9)?
+    assert s.shapes[s.at(0, 0, 0).to_u64()].id == "die" && s.draw(mut l)?.quads.len() == 6
+}
+
 test "labels are found by the coordinates of the player, and those that can't be seen are told" {
     let o = args(["--view", "top", "--origin", "100,64,-22", "--label", "105,65,-20=green", "--label", "105,64,-20 = under it", "--label", "5,1,2=lost"])?
     more_labels(mut o, "l.txt", std.bytes.of_str("\u{feff}# rooms\r\n\r\n101,64,-19=a floor = b\r\n"))?
@@ -442,6 +486,27 @@ priv fn refused(list: Vec<str>) -> str {
     } catch { render.Bad { why } => why.clone() }
 }
 
+/// What is said against a cut, which only the file can decide; more options may follow the height.
+priv fn cut_refused(cut: str, file: Vec<u8>) -> str fails { render.Bad, render.assets.Error, zip.Error, image.Error } {
+    let list: Vec<str> = ["--cut"]
+    for word in cut.split(" ") { list.push(word.clone()) }
+    let o = args(list)?
+    let jar = small_jar()?
+    try {
+        let _ = picture(o, jar, file)?
+        ""
+    } catch {
+        render.Bad { why } => why.clone()
+        _ => ?
+    }
+}
+
+test "a cut below the lowest layer is refused with the height of that layer" {
+    assert cut_refused("-1", stage())?.contains("lowest layer is 0")
+    assert cut_refused("63 --origin 0,64,0", stage())?.contains("lowest layer is 64")
+    assert cut_refused("-60 --origin 0,-60,0", stage())? == ""
+}
+
 test "wrong options are refused with what is right" {
     assert refused(["a.jar", "b.litematic"]).contains("GAME.jar FILE.litematic OUT.png")
     assert refused(["a.jar", "b.litematic", "c.jpg"]).contains(".png")
@@ -452,9 +517,6 @@ test "wrong options are refused with what is right" {
     assert refused(["a", "b", "c.png", "--cut"]).contains("needs a value")
     assert refused(["a", "b", "c.png", "--fov", "nan"]).contains("from")
     assert refused(["a", "b", "c.png", "--view", "top", "--cut", "3"]) == ""
-    assert refused(["a", "b", "c.png", "--cut", "-1"]).contains("lowest layer is 0")
-    assert refused(["a", "b", "c.png", "--cut", "63", "--origin", "0,64,0"]).contains("lowest layer is 64")
-    assert refused(["a", "b", "c.png", "--cut", "-3", "--origin", "0,-60,0"]) == ""
     assert refused(["a", "b", "c.png", "--origin", "1.5,2,3"]).contains("whole numbers")
     assert refused(["a", "b", "c.png", "--label", "FORGE"]).contains("x,y,z=text")
     assert refused(["a", "b", "c.png", "--label", "1,2=FORGE"]).contains("whole numbers")

@@ -96,6 +96,25 @@ test "a small schematic comes back as it was written" {
     for n in r.counts() { assert n == 9 }
 }
 
+/// Where a file with this beside its regions says that it stood.
+priv fn origin_of(more: str) -> Option<[i64; 3]> fails { Error } {
+    let b = render.sample.begin()
+    render.sample.put_region(mut b, "one", [0, 0, 0], [1, 1, 1], ["stone"])
+    open(render.sample.close_with(mut b, more))?.origin
+}
+
+test "a file says where it stood with three whole numbers, or not at all" {
+    assert origin_of("{'Psychomode':{'Origin':{'x':-120,'y':-60,'z':3000},'Dimension':'minecraft:overworld'}}")? == .Some([-120i64, -60, 3000])
+    assert origin_of("{}")? == .None
+    // Never from the text for people, nor from a place that is not whole or in no world.
+    assert origin_of("{'Metadata':{'Description':'1 2 3','Origin':{'x':1,'y':2,'z':3}}}")? == .None
+    assert origin_of("{'Psychomode':{'Dimension':'minecraft:overworld'}}")? == .None
+    assert origin_of("{'Psychomode':{'Origin':{'x':1,'y':2}}}")? == .None
+    assert origin_of("{'Psychomode':{'Origin':{'x':1,'y':'2','z':3}}}")? == .None
+    assert origin_of("{'Psychomode':{'Origin':{'x':1,'y':2,'z':30000001}}}")? == .None
+    assert origin_of("{'Psychomode':3}")? == .None
+}
+
 test "states of every width survive the borders of the longs" {
     for bits in 2u64..=17 {
         let cells: Vec<u32> = []
