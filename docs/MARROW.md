@@ -61,6 +61,8 @@ Each needs the one before it. What is not proven here is not begun by many at on
 
 ## Working on it
 
+- `node dev/game.mjs marrow build` builds the fork's runtime, command line and host jars into `run/marrow/out`. It takes
+  the folders of Blood and LLVM from `BLOOD_HOME` and `LLVM_HOME`, and does nothing while the sources are the same.
 - Blood and Clang are in no PATH. Every `blood` or `clang` call that compiles, checks or tests goes through
   `node dev/game.mjs room <program> <args>`, which waits for the one place for builds on this computer.
 - Give every `blood` call its own `--db` folder for the worktree, or they wait for each other's lock.

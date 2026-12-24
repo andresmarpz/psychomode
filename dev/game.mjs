@@ -15,6 +15,8 @@
 //                                                 player's own mods; for the other commands set PSYCHOMODE_RUN=run/installed;
 //                                                 `installed clean`: only with Fabric API, as on the first start of
 //                                                 a new player, in run/clean, which it empties
+//   node dev/game.mjs marrow build                builds Marrow as in marrow/UPSTREAM with marrow/patches, unless that is done;
+//                                                 BLOOD_HOME and LLVM_HOME are the folders of Blood and LLVM
 //   node dev/game.mjs down                        stops it, and no other game
 //   node dev/game.mjs run <file.ts> [seconds]     runs a file as an agent would
 //   node dev/game.mjs script <name> [args] [seconds]   runs a saved script; args are JSON
@@ -35,6 +37,7 @@ import { constants, setPriority, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import * as marrow from './marrow.mjs'
 import { write as schematics } from './schematics.mjs'
 import { EULA, accepted, state, tell } from './server.mjs'
 
@@ -221,6 +224,24 @@ async function build(words) {
   try {
     process.exitCode = await gradle(tasks.length ? tasks : ['build']) ? 0 : 1
   } finally {
+    give('build')
+  }
+}
+
+/** Builds Marrow, all of it in one turn, and only if its sources changed. */
+async function marrowBuild() {
+  if (marrow.built(marrow.plan(root))) return console.log('Marrow is built already')
+  await take('build')
+  try {
+    // What it builds is what is there now, not what was there before the wait.
+    const p = marrow.plan(root)
+    if (marrow.built(p)) return console.log('Marrow is built already')
+    mkdirSync(join(root, 'run'), { recursive: true })
+    // What this starts begins with its priority.
+    setPriority(constants.priority.PRIORITY_LOW)
+    await marrow.make(p, join(root, 'run', 'build.log'))
+  } finally {
+    if (windows) setPriority(constants.priority.PRIORITY_BELOW_NORMAL)
     give('build')
   }
 }
@@ -731,8 +752,13 @@ async function test(words) {
 // The player's own game comes first.
 setPriority(constants.priority.PRIORITY_BELOW_NORMAL)
 const [what, ...rest] = process.argv.slice(2)
+const marrowCommands = { build: marrowBuild }
 const commands = {
   build: () => build(rest),
+  marrow: () => {
+    if (!marrowCommands[rest[0]]) throw new Error(`marrow knows: ${Object.keys(marrowCommands).join(', ')}`)
+    return marrowCommands[rest[0]](rest.slice(1))
+  },
   room: () => room(rest),
   up: () => up(rest),
   installed: () => up([]),
@@ -752,7 +778,7 @@ const commands = {
   test: () => test(rest),
 }
 if (!commands[what]) {
-  console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 30).map((l) => l.slice(3)).join('\n'))
+  console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 32).map((l) => l.slice(3)).join('\n'))
   process.exit(what ? 1 : 0)
 }
 await commands[what]()
