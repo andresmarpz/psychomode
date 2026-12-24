@@ -2,15 +2,38 @@
 namespace render
 
 const USAGE: str = """
-    render info FILE.litematic          size, palette and number of blocks of each kind
-    render asset GAME.jar MODEL [OUT]   a block model of the player's own game, such as block/furnace, and its textures;
-                                        OUT.png gets a cube with the first of them
-    render bench OUT.png [SCALE]        draws 25,000 invented quads at 1600 x 900 and says how long it took
-    """
+    Pictures of Minecraft schematics, with the models and textures of the player's own game.
 
+    render draw GAME.jar FILE.litematic OUT.png [options]
+        Draws the schematic. With no option: from above its south-east corner, just far enough away to fit all of it.
+        GAME.jar is the game itself, such as .minecraft/versions/26.4.1/26.4.1.jar.
+
+        --view NAME      where to look from: south-east, south-west, north-east, north-west (corners),
+                         north, south, west, east (sides), or top (straight down, as a map with north at the top)
+        --pitch DEGREES  how steeply a corner or side view looks down: 35 for corners and 20 for sides if left out
+        --from X,Y,Z     put the eye here instead, and
+        --to X,Y,Z       look at this point. Both count in blocks from the lowest north-west corner of the build:
+                         x to the east, y up, z to the south. 5.5,2.6,8.5 are the eyes of a player on the block 5,0,8
+        --cut Y          leave out all above layer Y, to see inside. The lowest layer is 0
+        --fov DEGREES    the angle from the top to the bottom of the picture: 40, or 70 with --from
+        --size WxH       size of the picture: 1600x900 if left out, at most 4096x4096
+
+        It says where the eye is, which way east, south and up run in the picture, and which blocks it could not draw as
+        the game shows them. Those are boxes with a cross on each side, never left out. Light and shadows are not drawn.
+
+        render draw 26.4.1.jar house.litematic house.png
+        render draw 26.4.1.jar house.litematic floor.png --view top --cut 3
+        render draw 26.4.1.jar house.litematic hall.png --from 2.5,2.6,9.5 --to 8,2,3
+
+    render info FILE.litematic          size, palette and number of blocks of each kind
+    render asset GAME.jar MODEL [OUT]   a block model, such as block/furnace, and its textures; OUT.png gets a cube
+    render sample OUT.litematic         writes a schematic with one of every shape, to try `draw` on
+    render bench OUT.png [SCALE]        draws 25,000 invented quads at 1600 x 900 and says how long it took
+    render help                         this text
+    """
 pub struct Bad { pub why: str }
 
-priv fn litematic_error(e: render.litematic.Error) -> str {
+pub fn litematic_error(e: render.litematic.Error) -> str {
     match e {
         .Gzip => "it is not gzipped, or damaged"
         .Nbt => "it holds no NBT, or a damaged one"
@@ -87,6 +110,17 @@ priv fn asset(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { std.sy
     std.sys.Stdio.write_out(out)?
 }
 
+priv fn draw(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, Bad, render.assets.Error } {
+    let t = std.perf.now_ns()
+    let o = render.draw.options(args.slice(1, args.len()))?
+    let jar = std.sys.Fs.read(o.jar)?
+    let file = std.sys.Fs.read(o.file)?
+    let (c, said) = render.draw.picture(o, jar, file)?
+    save(c, o.out)?
+    said.push("wrote ${o.out}, ${o.w} x ${o.h}, in ${render.bench.ms(std.perf.now_ns() - t)}\n")
+    std.sys.Stdio.write_out(said)?
+}
+
 priv fn bench(path: str, scale: u64) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, Bad } {
     let (c, report) = render.bench.run(1600, 900, scale, 25_000, 21)
     let t = std.perf.now_ns()
@@ -101,8 +135,18 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { st
         info(args[1])?
         return 0
     }
-    if (n == 3 || n == 4) && args[0] == "asset" {
-        asset(args) catch {
+    if n == 1 && (args[0] is "help" | "--help" | "-h") {
+        std.sys.Stdio.write_out(USAGE)?
+        return 0
+    }
+    if n == 2 && args[0] == "sample" {
+        std.sys.Fs.write(args[1], render.sample.file())?
+        return 0
+    }
+    if (n == 3 || n == 4) && args[0] == "asset" || n > 0 && args[0] == "draw" {
+        try {
+            if args[0] == "draw" { draw(args)? } else { asset(args)? }
+        } catch {
             render.assets.Error.Zip => fail Bad { why: "the jar is no zip, or damaged" }
             render.assets.Error.Missing { path } => fail Bad { why: "the jar has no $path" }
             render.assets.Error.Damaged { path } => fail Bad { why: "$path in the jar is damaged" }
