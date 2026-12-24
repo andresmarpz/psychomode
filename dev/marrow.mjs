@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { inflateRawSync } from 'node:zlib'
 
 /** What a build makes; all of it lies in run/marrow/out. */
 export const OUTPUTS = ['marrow.dll', 'marrow.exe', 'marrow-agent-core.jar', 'marrow-bridge-core.jar']
@@ -12,7 +13,59 @@ const RECIPE = 1
 /** The libraries of the game that Marrow's typed adapter is compiled against, as in its release workflow. */
 const ADAPTER = ['failureaccess', 'guava', 'brigadier', 'datafixerupper', 'netty-buffer', 'netty-common', 'fastutil', 'joml', 'lwjgl', 'lwjgl-sdl', 'lwjgl-spvc', 'lwjgl-shaderc']
 
+/** The class of the host that hides SDL's windows. Without it a game of 26.4 comes up over what the player does. */
+export const SDL_CLASS = 'com/marrow/hostcore/HeadlessSdl'
+
 const sha1 = (data) => createHash('sha1').update(data).digest('hex')
+
+/** The files in a jar, each with a way to read it. */
+function entries(jar) {
+  const zip = readFileSync(jar), end = zip.lastIndexOf('PK\x05\x06', zip.length, 'latin1'), all = new Map()
+  if (end < 0) throw new Error(`${jar} is no jar`)
+  for (let at = zip.readUInt32LE(end + 16), left = zip.readUInt16LE(end + 10); left--;) {
+    const name = zip.toString('utf8', at + 46, at + 46 + zip.readUInt16LE(at + 28))
+    const method = zip.readUInt16LE(at + 10), size = zip.readUInt32LE(at + 20), header = zip.readUInt32LE(at + 42)
+    all.set(name, () => {
+      const from = header + 30 + zip.readUInt16LE(header + 26) + zip.readUInt16LE(header + 28), data = zip.subarray(from, from + size)
+      return method ? inflateRawSync(data) : data
+    })
+    at += 46 + zip.readUInt16LE(at + 28) + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32)
+  }
+  return all
+}
+
+/**
+ * Why a game with this host jar would show its window, or null when the jar has the class that hides it: one that names
+ * SDL's `SDL_ShowWindow` and that another class of the jar uses. It reads the jar, not the game, so it can't tell
+ * whether the transform works.
+ */
+export function unhidden(jar) {
+  const all = entries(jar), own = (name) => name === `${SDL_CLASS}.class` || name.startsWith(`${SDL_CLASS}$`)
+  const classes = [...all.keys()].filter((n) => n.endsWith('.class'))
+  if (!all.has(`${SDL_CLASS}.class`)) return `${jar} has no ${SDL_CLASS}: nothing in it hides SDL windows`
+  const code = Buffer.concat(classes.filter(own).map((n) => all.get(n)()))
+  const unnamed = ['org/lwjgl/sdl/SDLVideo', 'SDL_ShowWindow'].filter((s) => !code.includes(s))
+  if (unnamed.length) return `${SDL_CLASS} of ${jar} does not name ${unnamed.join(' or ')}`
+  if (!classes.some((n) => !own(n) && all.get(n)().includes(SDL_CLASS))) return `nothing in ${jar} uses ${SDL_CLASS}`
+  return null
+}
+
+/** How the game starts with Marrow, its folder `dir` and the host's files in `host`: java, and its arguments. */
+export function launch({ mc }, dir, host) {
+  const natives = (name) => join(dir, 'natives', name)
+  const args = [
+    '-Xmx3G', '-Xss8m', '--enable-native-access=ALL-UNNAMED', '--add-exports', 'java.base/jdk.internal.misc=ALL-UNNAMED',
+    ...['java.library.path=java', 'jna.tmpdir=jna', 'org.lwjgl.system.SharedLibraryExtractPath=lwjgl', 'io.netty.native.workdir=netty'].map((w) => `-D${w.split('=')[0]}=${natives(w.split('=')[1])}`),
+    `-javaagent:${join(host, 'marrow-agent-core.jar')}`,
+    `-Dmarrow.gamedir=${dir}`, `-Dmarrow.dll=${join(host, 'marrow.dll')}`, `-Dmarrow.mc=${mc.version}`, '-Dmarrow.agent=true',
+    // Never off: a test game stays out of the player's way.
+    '-Dmarrow.headless=true',
+    '-cp', [...mc.libraries.map((l) => l.path), mc.client].join(';'), mc.main,
+    '--username', 'Tester', '--version', mc.version, '--versionType', 'release', '--gameDir', dir, '--assetsDir', mc.assets, '--assetIndex', mc.index,
+    '--uuid', '00000000000040008000000000000001', '--accessToken', '0', '--width', '1280', '--height', '720', '--quickPlaySingleplayer', 'psychotest',
+  ]
+  return { java: join(process.env.JAVA_HOME, 'bin', 'java.exe'), args }
+}
 
 /** A tool's folder from the environment, and the program in it. */
 function tool(variable, program, what) {

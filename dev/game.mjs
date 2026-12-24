@@ -17,6 +17,8 @@
 //                                                 a new player, in run/clean, which it empties
 //   node dev/game.mjs marrow build                builds Marrow as in marrow/UPSTREAM with marrow/patches, unless that is done;
 //                                                 BLOOD_HOME and LLVM_HOME are the folders of Blood and LLVM
+//   node dev/game.mjs marrow up [dry] [now]       builds Marrow and starts the game with it, hidden, in run/marrow/game; with
+//                                                 dry only says how. It refuses while Marrow can't hide its window
 //   node dev/game.mjs down                        stops it, and no other game
 //   node dev/game.mjs run <file.ts> [seconds]     runs a file as an agent would
 //   node dev/game.mjs script <name> [args] [seconds]   runs a saved script; args are JSON
@@ -46,7 +48,10 @@ const installed = process.argv[2] === 'installed', clean = installed && process.
 const run = installed ? join(root, 'run', clean ? 'clean' : 'installed') : resolve(root, process.env.PSYCHOMODE_RUN ?? 'run'), log = join(run, 'client.log')
 const windows = process.platform === 'win32'
 /** The games of a whole suite have a folder and a place each; any other is the one game of this copy. */
-const suites = join(root, 'run', 'suite'), more = join(suites, 'more'), me = run.startsWith(suites) ? run : root
+const suites = join(root, 'run', 'suite'), more = join(suites, 'more')
+/** The game with Marrow has a folder and a place of its own, beside the Fabric game of this copy. */
+const marrowGame = join(run, 'marrow', 'game')
+const me = run.startsWith(suites) ? run : process.argv[2] === 'marrow' && process.argv[3] === 'up' ? marrowGame : root
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
 async function call(name, args = {}) {
@@ -147,7 +152,9 @@ const give = (kind) => { for (const file of places(kind)) if (holder(file)?.root
 
 /** The processes of a folder's game: its command line names both the folder and the test world. Those of a suite are not the copy's own. */
 function games(root = me) {
-  const others = (line) => !root.includes(join('run', 'suite')) && line.toLowerCase().replaceAll('\\', '/').includes(`${root.toLowerCase().replaceAll('\\', '/')}/run/suite/`)
+  // A game with Marrow is not the Fabric game of the folder it lies in. Older copies don't know that and count it.
+  const marrows = (line) => !root.endsWith(join('marrow', 'game')) && line.includes('-Dpsychomode.marrow')
+  const others = (line) => marrows(line) || !root.includes(join('run', 'suite')) && line.toLowerCase().replaceAll('\\', '/').includes(`${root.toLowerCase().replaceAll('\\', '/')}/run/suite/`)
   return gamesBelow(root, others)
 }
 function gamesBelow(root, others) {
@@ -243,6 +250,62 @@ async function marrowBuild() {
   } finally {
     if (windows) setPriority(constants.priority.PRIORITY_BELOW_NORMAL)
     give('build')
+  }
+}
+
+/** Silence, and none of the player's own variables for Java: the last of them could show the window. */
+const MARROW_SETTINGS = ['ALSOFT_DRIVERS=null', '_JAVA_OPTIONS=', 'JAVA_TOOL_OPTIONS=', 'JDK_JAVA_OPTIONS=']
+
+/** Starts the game with Marrow and waits until it is in the test world; with `dry` it only says how. */
+async function marrowUp(words) {
+  const unknown = words.filter((w) => w !== 'dry' && w !== 'now')
+  if (unknown.length) throw new Error(`marrow up knows dry and now, not ${unknown.join(' ')}`)
+  if (!windows) throw new Error('marrow up is only for Windows so far')
+  await marrowBuild()
+  const p = marrow.plan(root), dir = marrowGame, host = join(dir, 'host'), list = join(dir, 'java.args'), said = join(dir, 'client.log')
+  const { java, args } = marrow.launch(p, dir, host)
+  // By these the game is found again, and not taken for the Fabric one.
+  const own = ['-Dpsychomode.world=psychotest', '-Dpsychomode.marrow=true', `@${list}`]
+  const line = commandLine(java, own, MARROW_SETTINGS), jar = 'marrow-agent-core.jar'
+  const shows = marrow.unhidden(join(p.out, jar))
+  const world = join(dir, 'saves', 'psychotest'), from = join(root, 'run', 'saves', 'psychotest')
+  const worldless = !existsSync(world) && !existsSync(from) && 'there is no test world yet; `node dev/game.mjs up` makes it once'
+  if (words.includes('dry')) {
+    console.log([`in ${dir}:`, line, '', `${list}:`, ...args].join('\n'))
+    for (const why of [shows, worldless]) if (why) console.log(`\nwithout dry it would not start: ${why}`)
+    return
+  }
+  if (shows) throw new Error(`not started: ${shows}`)
+  if (worldless) throw new Error(worldless)
+  if (games(dir).length) throw new Error(`a game with Marrow runs in ${dir} already, process ${games(dir).join(', ')}`)
+  if (!await take('game', { now: words.includes('now') })) process.exit(3)
+  try {
+    mkdirSync(host, { recursive: true })
+    // Copies, so that the next build does not find its own files held by the game.
+    for (const file of marrow.OUTPUTS) copyFileSync(join(p.out, file), join(host, file))
+    const still = marrow.unhidden(join(host, jar))
+    if (still) throw new Error(`not started: ${still}`)
+    if (!existsSync(world)) cpSync(from, world, { recursive: true, filter: (f) => !f.endsWith('session.lock') })
+    silence(join(dir, 'options.txt'))
+    for (const n of ['java', 'jna', 'lwjgl', 'netty']) mkdirSync(join(dir, 'natives', n), { recursive: true })
+    writeFileSync(list, args.map((a) => `"${a.replaceAll('\\', '\\\\')}"`).join('\n'))
+    writeFileSync(said, '')
+    const begun = Date.now()
+    create(line, dir)
+    while (Date.now() - begun < 300_000) {
+      await wait(1000)
+      const log = readFileSync(said, 'utf8')
+      if (/Game crashed|has crashed|---- Minecraft Crash|Exception in thread "main"|HostCoreAgent\.premain failed|^Error: /m.test(log)) {
+        throw new Error(`it did not come up:\n${log.split('\n').filter((l) => /Marrow|ERROR|Exception/.test(l)).slice(0, 60).join('\n')}`)
+      }
+      if (/Using graphics backend (?!OpenGL)/.test(log)) throw new Error('it started without OpenGL and was stopped; try once more')
+      if (/Tester joined the game/.test(log)) return console.log(`up after ${Math.round((Date.now() - begun) / 1000)} s, process ${games(dir).join(', ')}`)
+    }
+    throw new Error(`not up:\n${readFileSync(said, 'utf8').slice(-1500)}`)
+  } catch (e) {
+    for (const pid of games(dir)) process.kill(pid, 'SIGKILL')
+    give('game')
+    throw e
   }
 }
 
@@ -345,7 +408,11 @@ function quiet() {
   for (const file of ['MouseMixin', 'WindowMixin']) {
     if (!existsSync(join(root, 'src/dev/java/dev/psychomode/dev/mixin', `${file}.java`))) throw new Error(`${file} is missing: the game would take the mouse`)
   }
-  const file = join(run, 'options.txt')
+  silence(join(run, 'options.txt'))
+}
+
+/** OpenGL and no sound, in the options of a test game. */
+function silence(file) {
   let options = existsSync(file) ? readFileSync(file, 'utf8') : 'version:5141\npreferredGraphicsBackend:"opengl"\nrenderDistance:8\nmaxFps:60\nguiScale:2\npauseOnLostFocus:false\nonboardAccessibility:false\n'
   // Vulkan crashed the driver once, and the player's own game with it.
   options = options.replace(/^preferredGraphicsBackend:.*/m, 'preferredGraphicsBackend:"opengl"')
@@ -400,7 +467,7 @@ function startInstalled() {
   spawn(join(process.env.JAVA_HOME, 'bin/java.exe'), ['-Dpsychomode.world=psychotest', '-Dpsychomode.fps=0', `@${list}`], { cwd: run, detached: true, windowsHide: true, stdio: ['ignore', out, out] }).unref()
 }
 
-/** Starts what Gradle has built. Made by Windows itself, it outlives the shell this runs in, and its console stays hidden. */
+/** Starts what Gradle has built. */
 function startBuilt(fps) {
   const { java, args } = JSON.parse(readFileSync(join(root, 'build', 'launch.json'), 'utf8')), list = join(run, 'java.args')
   const now = args.map((a) => fps !== undefined && a.startsWith('-Dpsychomode.fps=') ? `-Dpsychomode.fps=${fps}` : a)
@@ -408,10 +475,20 @@ function startBuilt(fps) {
   // By these two the game is found again.
   const own = ['-Dpsychomode.world=psychotest', `@${list}`]
   if (!windows) return spawn(java, own, { cwd: run, detached: true, stdio: ['ignore', openSync(log, 'w'), openSync(log, 'a')] }).unref()
+  create(commandLine(java, own), run)
+}
+
+/** What Windows runs, in the folder of a game; `settings` are variables as `NAME=value`. */
+function commandLine(java, own, settings = []) {
+  const set = settings.map((s) => `set "${s}"&& `).join('')
+  return `cmd /c "${set}start "psychomode" /belownormal /b /wait "${java}" ${own.map((a) => `"${a}"`).join(' ')} > client.log 2>&1"`
+}
+
+/** Made by Windows itself, the process outlives the shell this runs in, and its console stays hidden. */
+function create(line, dir) {
   const quote = (s) => `'${s.replaceAll("'", "''")}'`
-  const line = `cmd /c "start "psychomode" /belownormal /b /wait "${java}" ${own.map((a) => `"${a}"`).join(' ')} > client.log 2>&1"`
   const start = `$s = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }
-    (Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = ${quote(line)}; CurrentDirectory = ${quote(run)}; ProcessStartupInformation = $s }).ReturnValue`
+    (Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = ${quote(line)}; CurrentDirectory = ${quote(dir)}; ProcessStartupInformation = $s }).ReturnValue`
   const failed = execFileSync('powershell', ['-NoProfile', '-Command', start], { windowsHide: true }).toString().trim()
   if (failed !== '0') throw new Error(`Windows did not start it: ${failed}`)
 }
@@ -752,7 +829,7 @@ async function test(words) {
 // The player's own game comes first.
 setPriority(constants.priority.PRIORITY_BELOW_NORMAL)
 const [what, ...rest] = process.argv.slice(2)
-const marrowCommands = { build: marrowBuild }
+const marrowCommands = { build: marrowBuild, up: marrowUp }
 const commands = {
   build: () => build(rest),
   marrow: () => {
@@ -778,7 +855,7 @@ const commands = {
   test: () => test(rest),
 }
 if (!commands[what]) {
-  console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 32).map((l) => l.slice(3)).join('\n'))
+  console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 34).map((l) => l.slice(3)).join('\n'))
   process.exit(what ? 1 : 0)
 }
 await commands[what]()
