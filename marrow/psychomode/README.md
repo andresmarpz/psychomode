@@ -12,3 +12,21 @@ Edit only `api_<first word>.blood`, for example `world.time`; `args` are the scr
 
 Run `node dev/game.mjs marrow mod`, then in a game (`marrow up`) `node dev/game.mjs marrow run <file.ts>`.
 A service that `Game` lacks also goes into the `needs` of the hooks (`engine.blood`) and `caps` (`marrow.blood`).
+
+## Actions: calls that use the character
+
+A call goes through `act(mut c, uses, data, until)` (`body.blood`) instead of `wait` when it moves the character or
+uses its hands: walking, looking, mining, placing, using, eating, pressing keys, clicking in a menu, moving items.
+`uses` is what it needs, of `USES_HANDS`, `USES_LEGS` and `USES_HEAD`. A call that only reads needs none of this.
+
+- Its `<part>_job` is asked each tick only while the script has the character. While the player has the controls, or a
+  script with a higher priority the character, it is not asked: keys are let go at once, and it goes on when the turn
+  comes back. That holds for background scripts too.
+- Count ticks with `j.age`, which stands still meanwhile, never with `c.tick`. Look at the game again each time: after
+  a pause the character may be elsewhere and the menu closed.
+- Say the keys anew each tick with `press_keys`; what is not asked again is let go.
+- A newer action of the same script that uses the same ends the older one with `Replaced`; death ends it with `Died`.
+- To finish, return `.Some(value)` from `<part>_job`; to give up, `.Some(pm_host.Value.Error { name, message })`, which
+  the script's call throws.
+- `<part>_drop` runs once when the job goes, however it went, also after it succeeded: let go there of what the job
+  holds (a stack on the cursor, what is kept in `Calls`), and do nothing if there is nothing left.

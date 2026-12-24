@@ -1,0 +1,64 @@
+// `store.*`: what a script remembers from one run to the next, in any world. Each script has one JSON object in the
+// mod's config, which holds 64 KiB for each.
+namespace psychomode
+
+const STORE_BYTES: u64 = 65536u64
+
+/// The config key of the script that calls.
+fn store_key(c: Calls) -> str {
+    let script: str = if run_at(c, c.script) is .Some(i) { c.runs[i].script.clone() } else { "script".clone() }
+    let out: str = "store."
+    for i in 0u64..script.len() {
+        let b: u8 = script.byte(i)
+        let word: bool = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+        if word { out.push(script[i..i + 1u64].clone()) } else { out.push("_") }
+    }
+    out
+}
+
+/// The script's object, read once.
+fn stored(mut c: Calls, key: str) -> pm_host.Value needs { marrow.Save } {
+    let kept: pm_host.Value = recall(c, key)
+    if kept is .Map(_) { return kept }
+    let read: pm_host.Value = from_json(marrow.Save.cfg_get(key, "{}")) ?? record(object())
+    let fresh: pm_host.Value = if read is .Map(_) { read.clone() } else { record(object()) }
+    remember(mut c, key, fresh.clone())
+    fresh
+}
+
+pub fn store_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } {
+    match name {
+        "store.get" => .Some(store_get(mut c, args)),
+        "store.set" => .Some(store_set(mut c, arg(args, 0u64), arg(args, 1u64))),
+        _ => .None,
+    }
+}
+
+fn store_get(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { marrow.Save } {
+    let key: str = store_key(c)
+    let all: pm_host.Value = stored(mut c, key)
+    let .Text(wanted) = arg(args, 0u64) else { return done(move all) }
+    let found: pm_host.Value = get(all, wanted)
+    done(if found is .Undefined { arg(args, 1u64) } else { move found })
+}
+
+fn store_set(mut c: Calls, wanted: pm_host.Value, value: pm_host.Value) -> pm_host.Answer needs { marrow.Save } {
+    let .Text(field) = wanted else { return fails_with("TypeError", "store.set takes a key as text") }
+    let key: str = store_key(c)
+    let all: pm_host.Value = stored(mut c, key)
+    let .Map(fields) = all else { return done(pm_host.Value.Null) }
+    let next: Vec<pm_host.Field> = object()
+    for f in fields {
+        if f.key != field { put(mut next, f.key, f.value.clone()) }
+    }
+    if !(value is .Undefined || value is .Null) { put(mut next, field, value.clone()) }
+    next.sort_by(|a: pm_host.Field, b: pm_host.Field| -> Ordering { std.bytes.cmp(a.key, b.key) })
+    let kept: pm_host.Value = record(move next)
+    let .Some(json) = to_json(kept) else { return fails_with("TypeError", "store.set: \"${field}\" can't be kept") }
+    if json.len() > STORE_BYTES {
+        return fails_with("Full", "the store of this script holds 64 KiB, and \"${field}\" does not fit")
+    }
+    marrow.Save.cfg_set(key, json)
+    remember(mut c, key, move kept)
+    done(pm_host.Value.Null)
+}

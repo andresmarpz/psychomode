@@ -1,6 +1,117 @@
-// `memory.*`. Nothing of it is there yet.
+// `memory.*` and `places.*`. The memory itself is in memory.blood.
 namespace psychomode
 
-pub fn memory_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } { .None }
+pub fn memory_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } {
+    let answered: Option<pm_host.Answer> = try {
+        match name {
+            "memory.get" => .Some(done(memory_get(c, args))),
+            "memory.set" => .Some(memory_set(mut c, args)?),
+            "memory.chests" => .Some(chests_call(mut c, arg(args, 0u64))?),
+            "memory.failed" => .Some(done(failed_call(mut c, args)?)),
+            "memory.failure" => .Some(done(failure_call(mut c, args)?)),
+            "memory.worked" => .Some(worked_call(mut c, args)?),
+            "places.set" => .Some(done(place_set(mut c, args)?)),
+            "places.get" => .Some(done(get_place(c.mem, a_text(args, 0u64)?))),
+            "places.list" => .Some(done(list_places(c.mem))),
+            "places.forget" => .Some(done(flag(forget_place(mut c.mem, a_text(args, 0u64)?)?))),
+            "places.allows" => .Some(allows_call(mut c, args)?),
+            _ => .None,
+        }
+    } catch {
+        Wrong { name, message } => .Some(fails_with(name, message)),
+    }
+    answered
+}
+
 pub fn memory_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } { .Some(pm_host.Value.Undefined) }
 pub fn memory_drop(mut c: Calls, j: Job) needs { Game } {}
+
+fn a_text(args: [pm_host.Value], i: u64) -> str fails { Wrong } {
+    let .Text(s) = arg(args, i) else {
+        fail Wrong { name: "TypeError".clone(), message: "argument ${i + 1u64} has to be a text".clone() }
+    }
+    s.clone()
+}
+
+fn a_block(args: [pm_host.Value], i: u64) -> (f64, f64, f64) fails { Wrong } {
+    let .Some(at) = block_at(arg(args, i)) else {
+        fail Wrong { name: "TypeError".clone(), message: "a position such as { x: 1, y: 64, z: 1 } is needed".clone() }
+    }
+    at
+}
+
+fn memory_get(c: Calls, args: [pm_host.Value]) -> pm_host.Value {
+    let .Text(key) = arg(args, 0u64) else { return c.mem.all() }
+    c.mem.get(key) ?? arg(args, 1u64)
+}
+
+fn memory_set(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Game } fails { Wrong } {
+    let key: str = a_text(args, 0u64)?
+    c.mem.set(key, arg(args, 1u64))?
+    if open_menu().is_some() { c.mem.learned = true }
+    done(pm_host.Value.Null)
+}
+
+fn chests_call(mut c: Calls, options: pm_host.Value) -> pm_host.Answer needs { Game } fails { Wrong } {
+    known_options(options, "item")?
+    let item = get(options, "item")
+    if item is .Undefined || item is .Null { return done(seen_chests(c, .None)) }
+    load_catalog(mut c)
+    let which: Wanted = wanted(c, item)?
+    done(seen_chests(c, .Some(move which)))
+}
+
+fn failed_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Value needs { Game } fails { Wrong } {
+    let at: (f64, f64, f64) = a_block(args, 0u64)?
+    let dimension: str = dimension_of(arg(args, 0u64))?
+    let what: str = a_text(args, 1u64)?
+    let why: str = a_text(args, 2u64)?
+    note_failure(mut c.mem, dimension, at, what, why, c.unix.to_f64())?
+}
+
+fn failure_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Value needs { Game } fails { Wrong } {
+    let at: (f64, f64, f64) = a_block(args, 0u64)?
+    let dimension: str = dimension_of(arg(args, 0u64))?
+    let what: str = a_text(args, 1u64)?
+    failure_at(c.mem, dimension, at, what, c.unix.to_f64())?
+}
+
+fn worked_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Game } fails { Wrong } {
+    let at: (f64, f64, f64) = a_block(args, 0u64)?
+    let dimension: str = dimension_of(arg(args, 0u64))?
+    let what: str = a_text(args, 1u64)?
+    forget_failure(mut c.mem, dimension, at, what)?
+    done(pm_host.Value.Null)
+}
+
+fn place_set(mut c: Calls, args: [pm_host.Value]) -> pm_host.Value needs { Game } fails { Wrong } {
+    let name: str = a_text(args, 0u64)?
+    let given = arg(args, 1u64)
+    let at: (f64, f64, f64) = if given is .Undefined || given is .Null {
+        let .Some(feet) = block_at(feet_now()) else {
+            fail Wrong { name: "NoWorld".clone(), message: "the game has not told of the player yet".clone() }
+        }
+        feet
+    } else {
+        a_block(args, 1u64)?
+    }
+    // What places.get gives can be put under another name, also from another dimension.
+    let dimension: str = dimension_of(given)?
+    set_place(mut c.mem, name, dimension, at, c.unix)?
+}
+
+fn allows_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Game } fails { Wrong } {
+    let at: (f64, f64, f64) = a_block(args, 0u64)?
+    let dimension: str = dimension_of(arg(args, 0u64))?
+    let wanted_use: str = a_text(args, 1u64)?
+    done(flag(allows(c.mem, wanted_use, dimension, at)?))
+}
+
+/// Where the player stands, as `player.pos` gives it.
+fn feet_now() -> pm_host.Value needs { marrow.WorldRead } {
+    let answered: pm_host.Answer = at_feet(|pos, _vitals| -> pm_host.Answer { done(point(pos.0, pos.1, pos.2)) })
+    match move answered {
+        .Done(v) => v,
+        _ => pm_host.Value.Undefined,
+    }
+}

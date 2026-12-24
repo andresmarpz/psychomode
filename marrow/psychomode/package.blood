@@ -10,6 +10,7 @@ Package {
         Dep { name: "resource", caps: [] },
         Dep { name: "pm_act", caps: [] },
         Dep { name: "pm_host", caps: [] },
+        Dep { name: "pm_text", caps: [] },
         Dep { name: "pm_engine", caps: [], allow_ffi: true },
     ]
 }

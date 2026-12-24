@@ -1,6 +1,7 @@
 # Scripts, memory and agents on Marrow
 
-A design. Read from Marrow's `edfdfcdb` and from the pin `1663bc51`. Only the bundled scripts have run (`sources.blood`).
+A design. Read from Marrow's `edfdfcdb` and from the pin `1663bc51`. Built and seen in the game: the bundled scripts,
+memory, places and store.
 
 ## Where scripts come from
 
@@ -17,17 +18,21 @@ A design. Read from Marrow's `edfdfcdb` and from the pin `1663bc51`. Only the bu
 - **For `pm_script`** (not my part): the mod hands it the source of each import as (path, text).
 ## Memory and store
 
-- **Memory and places**: one `save_blob` of the whole memory as JSON, at most 250,000 letters as now. Marrow keeps it
-  in the world's own folder, and for a server under `.marrow/servers/<address>-<hash>/`, so it is per world and server
-  with no key of ours. Java's "another world had this name" can't happen, and a moved world takes its memory along.
-- Read when a world is entered. Written in a tick after a change, at most once a second; the host puts it on disk within
-  2 s and on leaving. A save after leaving is refused, so at most the last second is lost. A blob that can't be read
-  leaves memory unsaved and tells the player; one that is no JSON is kept under another key, and the player is told.
-- **Store** (any world): `cfg_set("store.<script>", json)`, in `config/psychomode.bcfg`. A script's store over 64 KiB
-  fails with `Full` (Java has no limit). 1,024 entries in the mod.
-- Cap `.Save` is new in `marrow.blood`. Fabric's memory files can't be read, so nothing moves over.
-- Not verified: that the blob is bound at the first client tick of a world, on a remote server and a Realm.
-
+- **Memory and places** (`memory.blood`): one `save_blob` of the whole memory as JSON, at most 250,000 letters as in
+  Java. Marrow keeps it with the world (`saves/<world>/data/marrow/psychomode.msav`), and for a server apart, so it is
+  per world and server with no key of ours. Java's "another world had this name" can't happen.
+- Read when a world is entered. A read says "nothing" while the world's storage is not there yet, so a probe blob is
+  written first, and nothing is read or written over until that succeeds.
+- Written at most once a second after a change, at once when a script ends, and when a menu closes during which a
+  script remembered something. A blob that can't be read leaves memory unsaved; one that is no JSON is kept aside.
+  The player is told in the log only: Marrow has no line of chat that a mod can show to its own player.
+- **Store** (any world): `cfg_set("store.<script>", json)` in `config/psychomode.bcfg`. Over 64 KiB it fails with
+  `Full` (Java has no limit). 1,024 entries in the mod.
+- **The date**: Marrow gives a mod no clock of the calendar (`wall_time_ns` counts from the start of the game). The
+  engine's C file has `pm_unix_seconds` for it.
+- Caps `.Save` in `marrow.blood`. Fabric's memory files can't be read, so nothing moves over.
+- Not ported: noting what the player sees in chests by hand (Java's `ByHand`), which needs names of blocks.
+- Not verified: a remote server and a Realm.
 ## Agents
 
 No socket, but the way in and out is there: Marrow's agent (`-Dmarrow.agent=true`, port and token in

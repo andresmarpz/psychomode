@@ -99,6 +99,7 @@ fn state(paused: bool) -> pm_host.Answer needs { marrow.Input, marrow.WorldRead 
         put(mut out, "sleeping", flag((v.flags & marrow.PLAYER_FLAG_SLEEPING) != 0u32))
         put(mut out, "dead", flag((v.flags & marrow.PLAYER_FLAG_DEAD) != 0u32))
         put(mut out, "paused", flag(paused))
+        put(mut out, "dimension", text(here()))
         let motion = point(v.vx, v.vy, v.vz)
         put(mut out, "motion", move motion)
         done(record(move out))

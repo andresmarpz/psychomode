@@ -1,0 +1,127 @@
+// What was seen in chests, and what did not work at which place, as the memory has them (Java's api/Chests and
+// api/Failures).
+namespace psychomode
+
+/// Slots of a chest that is not a double one.
+const SINGLE_SLOTS: f64 = 27.0
+
+/// The chests that hold something of `item` (all without it), those seen last first. One in an area to keep out of is
+/// left out, by the areas as they are now.
+pub fn seen_chests(c: Calls, item: Option<Wanted>) -> pm_host.Value needs { marrow.Data } {
+    let keep_out: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    for a in areas(c.mem) {
+        if get(a, "use") is .Text(s) && s == "keep out" { keep_out.push(a.clone()) }
+    }
+    let found: Vec<(f64, pm_host.Value)> = Vec.new<(f64, pm_host.Value)>()
+    for e in c.mem.entries {
+        if !std.text.starts_with(e.key, "chest ") { continue }
+        // chest <dimension> <x> <y> <z>
+        let parts: Vec<str> = std.text.split(e.key, " ")
+        let chest: pm_host.Value = e.value.clone()
+        if parts.len() != 5u64 { continue }
+        let .Some(at) = position(chest) else { continue }
+        let .Map(items) = get(chest, "items") else { continue }
+        let time: f64 = seen_time(e.key, chest)
+        if time <= 0.0 { continue }
+        // Only one half of a double chest is noted, and not to which side the other is, which may be the one inside.
+        let more: f64 = if get(chest, "size") is .Number(n) && n > SINGLE_SLOTS { 1.0 } else { 0.0 }
+        let out_of_it: bool = false
+        for a in keep_out {
+            if in_area(a, parts[1u64], at, more) { out_of_it = true }
+        }
+        if out_of_it { continue }
+        if item is .Some(wanted_items) {
+            let has: bool = false
+            for one in items {
+                // What a stack is called begins with its id: "enchanted_book mending 1".
+                let words: Vec<str> = std.text.split(one.key, " ")
+                if words.len() > 0u64 && matches(c, wanted_items, id_hash(words[0u64])) { has = true }
+            }
+            if !has { continue }
+        }
+        let .Map(fields) = chest else { continue }
+        let out: Vec<pm_host.Field> = object()
+        for f in fields {
+            if f.key != "dimension" { put(mut out, f.key, f.value.clone()) }
+        }
+        put(mut out, "dimension", text(parts[1u64]))
+        found.push((time, record(move out)))
+    }
+    found.sort_by(|a: (f64, pm_host.Value), b: (f64, pm_host.Value)| -> Ordering {
+        if a.0 > b.0 { Ordering.Less } else if a.0 < b.0 { Ordering.Greater } else { Ordering.Equal }
+    })
+    let out: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    for one in found { out.push(one.1.clone()) }
+    pm_host.Value.List(move out)
+}
+
+// ---------- failures ----------
+
+const MOST_FAILURES: u64 = 500u64
+/// In seconds, as all times in the memory.
+const DAY: f64 = 86400.0
+const WHAT_LETTERS: u64 = 40u64
+const WHY_LETTERS: i64 = 200
+
+fn failure_key(dimension: str, at: (f64, f64, f64), what: str) -> str fails { Wrong } {
+    let clean: str = pm_text.Text.from_str(what).trim().to_str()
+    let plain: bool = true
+    for i in 0u64..what.len() {
+        if what.byte(i) < 32u8 || what.byte(i) == 127u8 { plain = false }
+    }
+    if clean == "" || pm_text.Text.from_str(what).len() > WHAT_LETTERS || !plain {
+        fail Wrong { name: "TypeError".clone(), message: "what was tried has 1 to 40 letters, such as \"open\"".clone() }
+    }
+    "failed ${dimension} ${shown(num(at.0), 0u64)} ${shown(num(at.1), 0u64)} ${shown(num(at.2), 0u64)} ${clean}"
+}
+
+/// One of the future is old too: the clock of the computer was set back, and it would stay for who knows how long.
+fn is_old(failure: pm_host.Value, now: f64) -> bool {
+    let .Number(n) = get(failure, "time") else { return true }
+    now - n > DAY || n > now + DAY
+}
+
+/// What is known of it, or null when nothing is, or nothing of today.
+pub fn failure_at(m: Memory, dimension: str, at: (f64, f64, f64), what: str, now: f64) -> pm_host.Value
+    fails { Wrong }
+{
+    let key: str = failure_key(dimension, at, what)?
+    if m.get(key) is .Some(v) && !is_old(v, now) { return v.clone() }
+    pm_host.Value.Null
+}
+
+fn failures_room(mut m: Memory, except: str, now: f64) {
+    let old: Vec<str> = Vec.new<str>()
+    let left: Vec<(str, f64)> = Vec.new<(str, f64)>()
+    for e in m.entries {
+        if !std.text.starts_with(e.key, "failed ") || e.key == except { continue }
+        if is_old(e.value, now) { old.push(e.key.clone()) } else { left.push((e.key.clone(), seen_time(e.key, e.value))) }
+    }
+    for key in old { m.forget(key) }
+    if left.len() < MOST_FAILURES { return }
+    left.sort_by(|a: (str, f64), b: (str, f64)| -> Ordering {
+        if a.1 < b.1 { Ordering.Less } else if a.1 > b.1 { Ordering.Greater } else { Ordering.Equal }
+    })
+    for i in 0u64..left.len() - MOST_FAILURES + 1u64 { m.forget(left[i].0) }
+}
+
+pub fn note_failure(mut m: Memory, dimension: str, at: (f64, f64, f64), what: str, why: str, now: f64) -> pm_host.Value
+    fails { Wrong }
+{
+    let key: str = failure_key(dimension, at, what)?
+    let before: pm_host.Value = failure_at(m, dimension, at, what, now)?
+    if before is .Null { failures_room(mut m, key, now) }
+    let times: f64 = if get(before, "times") is .Number(n) { n + 1.0 } else { 1.0 }
+    let out: Vec<pm_host.Field> = object()
+    let reason: pm_text.Text = pm_text.Text.from_str(why)
+    put(mut out, "why", text(reason.slice(0, WHY_LETTERS).to_str()))
+    put(mut out, "time", num(now))
+    put(mut out, "times", num(times))
+    let failure: pm_host.Value = record(move out)
+    m.set(key, failure)?
+    failure
+}
+
+pub fn forget_failure(mut m: Memory, dimension: str, at: (f64, f64, f64), what: str) fails { Wrong } {
+    m.forget(failure_key(dimension, at, what)?)
+}

@@ -30,7 +30,11 @@ pub extern service Native {
     fn open_requests() -> u32 = "pm_open_requests"
     fn check(dir: [u8], name: [u8], code: [u8], args: [u8]) -> i64 = "pm_check"
     fn checked(mut out: [u8]) = "pm_checked"
+    fn unix_seconds() -> u64 = "pm_unix_seconds"
 }
+
+/// Seconds since 1970, which Marrow gives no hook.
+pub fn unix_seconds() -> u64 needs { Native } { Native.unix_seconds() }
 
 // ---------- starting ----------
 

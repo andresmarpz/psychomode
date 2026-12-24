@@ -246,6 +246,7 @@ pub fn host_tick(mut h: Host) needs { Game, pm_host.Engine } {
     // A script does not go on in another world, or without one.
     if h.in_world && !in_world && alive_count(h.calls) > 0u64 { stop_all(mut h.calls) }
     h.in_world = in_world
+    memory_tick(mut h.calls, in_world)
     host_ask(mut h)
     if alive_count(h.calls) == 0u64 {
         h.calls.keys = 0u32

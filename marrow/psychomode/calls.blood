@@ -5,7 +5,7 @@ namespace psychomode
 
 /// The services of the game that parts may use. A part that needs one that is not here adds it, and to `caps` in
 /// marrow.blood and to the `needs` of the hooks in engine.blood (Marrow does not read a bundle there).
-pub bundle Game = { marrow.Assets, marrow.Core, marrow.Data, marrow.Input, marrow.InputWrite, marrow.MenuWrite, marrow.Ui, marrow.WorldRead }
+pub bundle Game = { marrow.Assets, marrow.Core, marrow.Data, marrow.Input, marrow.InputWrite, marrow.MenuWrite, marrow.Save, marrow.Ui, marrow.WorldRead }
 
 /// An asynchronous call that goes on: its part looks at it every tick until it gives the answer.
 pub struct Job {
@@ -55,6 +55,10 @@ pub struct Calls {
     pub paused: bool = false
     /// How many calls were answered, for the line about what scripts cost.
     pub answered: u64 = 0u64
+    /// Seconds since 1970, set by the hooks.
+    pub unix: u64 = 0u64
+    /// What is remembered of this world.
+    pub mem: Memory
 }
 
 pub fn Calls.new() -> Calls {
@@ -70,6 +74,7 @@ pub fn Calls.new() -> Calls {
         runs: Vec.new<Run>(),
         files: Vec.new<ScriptFile>(),
         turns: pm_act.Turns.new(),
+        mem: Memory.new(),
     }
 }
 

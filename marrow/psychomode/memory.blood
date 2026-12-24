@@ -1,0 +1,236 @@
+// What all scripts together remember of one world or server (Java's api/Memory). Marrow keeps a mod's blob with the
+// world, and with each server apart, so there is no file and no key of ours. The areas that the player marked are in
+// it, so it is never written over before it has been read.
+namespace psychomode
+
+/// Letters in all of it, counted as JavaScript counts them.
+pub const MEMORY_LIMIT: u64 = 250000u64
+
+const MEMORY_BLOB: u64 = 1u64
+/// Written to learn whether the world's storage is there: until then a read says that nothing was kept.
+const PROBE_BLOB: u64 = 2u64
+/// What could not be read is set aside here.
+const BROKEN_BLOB: u64 = 3u64
+/// Ticks between two writes.
+const SAVE_TICKS: u64 = 20u64
+/// Ticks to wait for the world's storage.
+const BOUND_TICKS: u64 = 200u64
+/// More bytes than were ever written are not ours.
+const MOST_BYTES: i64 = 1000000i64
+
+pub struct Kept {
+    pub key: str
+    pub value: pm_host.Value
+    /// The value as it is written, so that writing needs no more than to put it together.
+    pub json: str
+    pub cost: u64
+}
+
+@derive(Copy, Eq)
+pub enum MemoryState {
+    /// Nothing was read yet.
+    Unread,
+    Ready,
+    /// It could not be read, so it is left alone and nothing is kept.
+    Closed,
+}
+
+pub struct Memory {
+    /// By key.
+    pub entries: Vec<Kept>
+    pub size: u64 = 0u64
+    pub state: MemoryState
+    pub unsaved: bool = false
+    pub saved_at: u64 = 0u64
+    /// Something was noted while a menu was open: written as soon as it closes.
+    pub learned: bool = false
+    pub tries: u64 = 0u64
+}
+
+pub fn Memory.new() -> Memory {
+    Memory { entries: Vec.new<Kept>(), state: MemoryState.Unread }
+}
+
+/// Where the key is, or where it belongs.
+fn mem_spot(m: Memory, key: str) -> (bool, u64) {
+    let low: u64 = 0u64
+    let high: u64 = m.entries.len()
+    while low < high {
+        let middle: u64 = (low + high) / 2u64
+        let order: Ordering = std.bytes.cmp(m.entries[middle].key, key)
+        if order is .Equal { return (true, middle) }
+        if order is .Less { low = middle + 1u64 } else { high = middle }
+    }
+    (false, low)
+}
+
+pub fn Memory.get(m: Memory, key: str) -> Option<pm_host.Value> {
+    let (there, i): (bool, u64) = mem_spot(m, key)
+    if there { .Some(m.entries[i].value.clone()) } else { .None }
+}
+
+pub fn Memory.all(m: Memory) -> pm_host.Value {
+    let out: Vec<pm_host.Field> = object()
+    for e in m.entries { put(mut out, e.key, e.value.clone()) }
+    record(move out)
+}
+
+pub fn Memory.forget(mut m: Memory, key: str) {
+    let (there, i): (bool, u64) = mem_spot(m, key)
+    if !there { return }
+    if m.entries.try_remove(i) is .Some(old) { m.size -= old.cost }
+    m.unsaved = true
+}
+
+fn letters(s: str) -> u64 { pm_text.Text.from_str(s).len() }
+
+/// Without a value it is forgotten. When it is full, the chests and failures from longest ago go. Fails when it is full
+/// of other things, or the value can't be kept.
+pub fn Memory.set(mut m: Memory, key: str, value: pm_host.Value) fails { Wrong } {
+    if value is .Undefined || value is .Null {
+        m.forget(key)
+        return
+    }
+    let .Some(json) = to_json(value) else {
+        fail Wrong { name: "TypeError".clone(), message: "memory.set: \"${key}\" can't be kept".clone() }
+    }
+    let cost: u64 = letters(key) + letters(json) + 5u64
+    let (there, i): (bool, u64) = mem_spot(m, key)
+    if there && m.entries[i].json == json { return }
+    let before: u64 = if there { m.entries[i].cost } else { 0u64 }
+    if cost > before && m.size + cost - before > MEMORY_LIMIT { make_room(mut m, key, cost - before)? }
+    m.put_kept(Kept { key: key.clone(), value: value.clone(), json: move json, cost: cost })
+    m.unsaved = true
+}
+
+fn Memory.put_kept(mut m: Memory, move kept: Kept) {
+    let (there, i): (bool, u64) = mem_spot(m, kept.key)
+    m.size += kept.cost
+    if there {
+        m.size -= m.entries[i].cost
+        m.entries[i] = move kept
+    } else {
+        // `i` is at most the length, so this can't fail.
+        try { m.entries.insert(i, move kept)? } catch { std.NotFound { .. } => {} }
+    }
+}
+
+/// When a chest was seen, or something failed.
+pub fn seen_time(key: str, value: pm_host.Value) -> f64 {
+    let at: pm_host.Value = get(value, if std.text.starts_with(key, "failed ") { "time" } else { "seen" })
+    if at is .Number(n) { n } else { 0.0 }
+}
+
+fn make_room(mut m: Memory, key: str, more: u64) fails { Wrong } {
+    let old: Vec<(str, f64)> = Vec.new<(str, f64)>()
+    let most: u64 = 0u64
+    for e in m.entries {
+        if !(std.text.starts_with(e.key, "chest ") || std.text.starts_with(e.key, "failed ")) || e.key == key { continue }
+        old.push((e.key.clone(), seen_time(e.key, e.value)))
+        most += e.cost
+    }
+    if m.size - most + more > MEMORY_LIMIT {
+        fail Wrong {
+            name: "Full".clone(),
+            message: "the memory of this world is full, and \"${key}\" is not in it: only chests and failures are dropped by themselves. Forget something with memory.set(key)".clone(),
+        }
+    }
+    old.sort_by(|a: (str, f64), b: (str, f64)| -> Ordering {
+        if a.1 < b.1 { Ordering.Less } else if a.1 > b.1 { Ordering.Greater } else { Ordering.Equal }
+    })
+    // Some more than needed, or the next one would have to look for the oldest again.
+    for one in old {
+        if (m.size + more) * 10u64 <= MEMORY_LIMIT * 9u64 { break }
+        m.forget(one.0)
+    }
+}
+
+// ---------- the blob ----------
+
+fn written(m: Memory) -> str {
+    let out: str = "{"
+    let first: bool = true
+    for e in m.entries {
+        if !first { out.push(",") }
+        first = false
+        let name: str = to_json(text(e.key)) ?? "\"\"".clone()
+        out.push("\n${name}:${e.json}")
+    }
+    out.push("\n}\n")
+    out
+}
+
+/// Takes up what was kept; what was set before it could be read stays. False when the text is not ours.
+pub fn Memory.read(mut m: Memory, s: str) -> bool {
+    let .Some(all) = from_json(s) else { return false }
+    let .Map(fields) = all else { return false }
+    for f in fields {
+        let (there, _) = mem_spot(m, f.key)
+        if there { continue }
+        let .Some(json) = to_json(f.value) else { continue }
+        let cost: u64 = letters(f.key) + letters(json) + 5u64
+        m.put_kept(Kept { key: f.key.clone(), value: f.value.clone(), json: move json, cost: cost })
+    }
+    true
+}
+
+fn load_memory(mut c: Calls) needs { marrow.Core, marrow.Save } {
+    let probe: [u8; 1] = [1u8]
+    if !marrow.Save.save_blob(PROBE_BLOB, probe) {
+        c.mem.tries += 1u64
+        if c.mem.tries >= BOUND_TICKS { close_memory(mut c, "the world's storage is not there") }
+        return
+    }
+    let nothing: Vec<u8> = Vec.new<u8>()
+    let total: i64 = marrow.Save.load_blob(MEMORY_BLOB, mut nothing.view_of_mut())
+    if total == -1i64 {
+        c.mem.state = MemoryState.Ready
+        return
+    }
+    if total < 0i64 || total > MOST_BYTES {
+        close_memory(mut c, "it could not be read")
+        return
+    }
+    let bytes: Vec<u8> = Vec.filled<u8>(total.to_u64(), 0u8)
+    if marrow.Save.load_blob(MEMORY_BLOB, mut bytes.view_of_mut()) != total {
+        close_memory(mut c, "it could not be read")
+        return
+    }
+    c.mem.state = MemoryState.Ready
+    let s: str = std.text.from_utf8_lossy(bytes.view_of())
+    if !c.mem.read(s) {
+        let _ = marrow.Save.save_blob(BROKEN_BLOB, bytes.view_of())
+        c.mem.unsaved = true
+        marrow.Core.log(.Warn, "psychomode: the memory of this world is damaged and set aside; marked areas are unknown")
+    }
+}
+
+fn close_memory(mut c: Calls, why: str) needs { marrow.Core } {
+    c.mem.state = MemoryState.Closed
+    marrow.Core.log(.Warn, "psychomode: nothing is remembered in this world, ${why}; marked areas may be unknown")
+}
+
+/// Writes what is new, now.
+pub fn memory_flush(mut c: Calls) needs { marrow.Save } {
+    if c.mem.state != MemoryState.Ready || !c.mem.unsaved { return }
+    let s: str = written(c.mem)
+    let bytes: [u8] = s
+    c.mem.saved_at = c.tick
+    if marrow.Save.save_blob(MEMORY_BLOB, bytes) {
+        c.mem.unsaved = false
+        c.mem.learned = false
+    }
+}
+
+/// Every tick, with or without scripts: reads the memory of a world that was entered, and writes it after a change.
+pub fn memory_tick(mut c: Calls, in_world: bool) needs { Game } {
+    if !in_world {
+        // What could not be written by now never can: the world is gone.
+        if c.mem.state != MemoryState.Unread || c.mem.entries.len() > 0u64 { c.mem = Memory.new() }
+        return
+    }
+    if c.mem.state == MemoryState.Unread { load_memory(mut c) }
+    if !c.mem.unsaved { return }
+    let closed: bool = c.mem.learned && open_menu().is_none()
+    if closed || c.tick >= c.mem.saved_at + SAVE_TICKS { memory_flush(mut c) }
+}

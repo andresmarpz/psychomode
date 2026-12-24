@@ -1,0 +1,199 @@
+// Places of a world by name, such as "home" (Java's api/Places). The areas that the player marked have names too, and
+// share them: a name never means two things.
+namespace psychomode
+
+const MOST_PLACES: u64 = 200u64
+const PLACE_LETTERS: u64 = 40u64
+
+/// What an area can be for, beside "keep out".
+const USES: str = "storage, gather, farm, build, trade"
+
+fn refuse(name: str, message: str) -> Wrong { Wrong { name: name.clone(), message: message.clone() } }
+
+fn trimmed(s: str) -> str { pm_text.Text.from_str(s).trim().to_str() }
+
+fn place_key(name: str) -> str { "place ${lower(trimmed(name))}" }
+
+/// The block a position is in: `{x, y, z}` or a list of three numbers.
+pub fn block_at(v: pm_host.Value) -> Option<(f64, f64, f64)> {
+    let .Some((x, y, z)) = position(v) else { return .None }
+    .Some((std.f64.floor(x), std.f64.floor(y), std.f64.floor(z)))
+}
+
+/// "overworld", "the_nether" or "the_end", as the game names them without "minecraft:".
+pub fn here() -> str needs { marrow.WorldRead } {
+    dimension_name(marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID))
+}
+
+pub fn dimension_name(dim: i32) -> str {
+    if dim == 0i32 { return "overworld".clone() }
+    if dim == -1i32 { return "the_nether".clone() }
+    if dim == 1i32 { return "the_end".clone() }
+    "dimension:${dim}"
+}
+
+/// The dimension that a position names, as those of places and chests do, or else where the player is.
+pub fn dimension_of(at: pm_host.Value) -> str needs { marrow.WorldRead } fails { Wrong } {
+    let .Text(given) = get(at, "dimension") else { return here() }
+    let name: str = if std.text.starts_with(given, "minecraft:") { given[10u64..given.len()].clone() } else { given.clone() }
+    let ok: bool = name.len() > 0u64
+    for i in 0u64..name.len() {
+        let b: u8 = name.byte(i)
+        let fine: bool = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_' || b == '-' || b == '.' || b == '/' || b == ':'
+        if !fine { ok = false }
+    }
+    if !ok {
+        fail refuse("TypeError", "\"${given}\" is no dimension; they are called \"overworld\", \"the_nether\" and \"the_end\"")
+    }
+    name
+}
+
+/// Scripts can write anything under any key.
+fn is_place(v: pm_host.Value) -> bool {
+    get(v, "name") is .Text(_) && get(v, "dimension") is .Text(_) && position(v).is_some()
+}
+
+/// The areas as the script Areas keeps them; what is not one is left out.
+pub fn areas(m: Memory) -> Vec<pm_host.Value> {
+    let out: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    let .Some(all) = m.get("areas") else { return out }
+    let .List(items) = all else { return out }
+    for a in items {
+        if get(a, "name") is .Text(_) && position(get(a, "from")).is_some() && position(get(a, "to")).is_some() {
+            out.push(a.clone())
+        }
+    }
+    out
+}
+
+/// An area as a place: the middle of its floor is where it is.
+fn as_place(a: pm_host.Value) -> Option<pm_host.Value> {
+    let .Some((ax, ay, az)) = position(get(a, "from")) else { return .None }
+    let .Some((bx, _, bz)) = position(get(a, "to")) else { return .None }
+    let out: Vec<pm_host.Field> = object()
+    put(mut out, "name", get(a, "name"))
+    put(mut out, "dimension", get(a, "dimension"))
+    put(mut out, "x", num(std.f64.floor((ax + bx) / 2.0)))
+    put(mut out, "y", num(std.f64.floor(ay)))
+    put(mut out, "z", num(std.f64.floor((az + bz) / 2.0)))
+    put(mut out, "use", get(a, "use"))
+    put(mut out, "from", get(a, "from"))
+    put(mut out, "to", get(a, "to"))
+    .Some(record(move out))
+}
+
+fn area_named(m: Memory, name: str) -> Option<pm_host.Value> {
+    let wanted: str = lower(trimmed(name))
+    for a in areas(m) {
+        if get(a, "name") is .Text(n) && lower(trimmed(n)) == wanted { return as_place(a) }
+    }
+    .None
+}
+
+fn own_places(m: Memory) -> Vec<pm_host.Value> {
+    let out: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    for e in m.entries {
+        if std.text.starts_with(e.key, "place ") && is_place(e.value) { out.push(e.value.clone()) }
+    }
+    out
+}
+
+fn check_name(name: str) fails { Wrong } {
+    let count: u64 = 0u64
+    let letter: bool = false
+    let plain: bool = true
+    for i in 0u64..name.len() {
+        let b: u8 = name.byte(i)
+        // Each letter begins with one byte that is not a continuation.
+        if b < 128u8 || b >= 192u8 { count += 1u64 }
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b >= 128u8 { letter = true }
+        if b < 32u8 || b == 127u8 { plain = false }
+    }
+    if count == 0u64 || count > PLACE_LETTERS { fail refuse("TypeError", "the name of a place has 1 to 40 letters") }
+    // Agents read names, and a line of its own could look like something else to them.
+    if !plain { fail refuse("TypeError", "the name of a place is one line of plain letters") }
+    // Where a script takes a place, it takes "10 64 -20" as well.
+    if !letter { fail refuse("TypeError", "the name of a place needs a letter in it, or it looks like a position") }
+}
+
+pub fn set_place(mut m: Memory, name: str, dimension: str, at: (f64, f64, f64), time: u64) -> pm_host.Value
+    fails { Wrong }
+{
+    let clean: str = trimmed(name)
+    check_name(clean)?
+    if area_named(m, clean).is_some() { fail refuse("Error", "\"${clean}\" is the name of an area already") }
+    if m.get(place_key(clean)).is_none() && own_places(m).len() >= MOST_PLACES {
+        fail refuse("Full", "there are 200 places in this world already; forget one first")
+    }
+    let out: Vec<pm_host.Field> = object()
+    put(mut out, "name", text(clean))
+    put(mut out, "dimension", text(dimension))
+    put(mut out, "x", num(at.0))
+    put(mut out, "y", num(at.1))
+    put(mut out, "z", num(at.2))
+    put(mut out, "time", num(time.to_f64()))
+    let place: pm_host.Value = record(move out)
+    m.set(place_key(clean), place)?
+    place
+}
+
+/// The place or area of that name, or null.
+pub fn get_place(m: Memory, name: str) -> pm_host.Value {
+    if m.get(place_key(name)) is .Some(v) && is_place(v) { return v.clone() }
+    if area_named(m, name) is .Some(a) { return a.clone() }
+    pm_host.Value.Null
+}
+
+/// Places and areas, by name.
+pub fn list_places(m: Memory) -> pm_host.Value {
+    let all: Vec<pm_host.Value> = own_places(m)
+    for a in areas(m) {
+        if as_place(a) is .Some(p) { all.push(p.clone()) }
+    }
+    all.sort_by(|a: pm_host.Value, b: pm_host.Value| -> Ordering { std.bytes.cmp(sort_name(a), sort_name(b)) })
+    pm_host.Value.List(move all)
+}
+
+fn sort_name(place: pm_host.Value) -> str {
+    if get(place, "name") is .Text(n) { lower(n) } else { "".clone() }
+}
+
+/// Gives whether there was one.
+pub fn forget_place(mut m: Memory, name: str) -> bool fails { Wrong } {
+    let key: str = place_key(name)
+    if m.get(key).is_none() {
+        if area_named(m, name).is_some() {
+            fail refuse("Error", "\"${trimmed(name)}\" is an area: remove it with the script Areas")
+        }
+        return false
+    }
+    m.forget(key)
+    true
+}
+
+/// Whether a block lies in the box of an area, widened sideways by `more`.
+pub fn in_area(area: pm_host.Value, dimension: str, at: (f64, f64, f64), more: f64) -> bool {
+    let .Text(d) = get(area, "dimension") else { return false }
+    let .Some((ax, ay, az)) = position(get(area, "from")) else { return false }
+    let .Some((bx, by, bz)) = position(get(area, "to")) else { return false }
+    d == dimension && at.0 >= ax - more && at.0 <= bx + more && at.1 >= ay && at.1 <= by
+        && at.2 >= az - more && at.2 <= bz + more
+}
+
+fn use_of(area: pm_host.Value) -> str {
+    if get(area, "use") is .Text(s) { s.clone() } else { "".clone() }
+}
+
+/// Whether a block is in an area for this use, and in none to keep out of.
+pub fn allows(m: Memory, wanted: str, dimension: str, at: (f64, f64, f64)) -> bool fails { Wrong } {
+    if !std.text.split(USES, ", ").contains(wanted.clone()) {
+        fail refuse("TypeError", "\"${wanted}\" is no use of an area; ask for one of ${USES}")
+    }
+    let allowed: bool = false
+    for a in areas(m) {
+        if !in_area(a, dimension, at, 0.0) { continue }
+        if use_of(a) == "keep out" { return false }
+        if use_of(a) == wanted { allowed = true }
+    }
+    allowed
+}

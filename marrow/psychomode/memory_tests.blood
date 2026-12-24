@@ -1,0 +1,210 @@
+// `memory.*`, `places.*` and `store.*`, through the host against the scripted engine and the simulated game.
+namespace psychomode
+
+/// The arguments of a call, written as a JSON list.
+priv fn given_args(json: str) -> Vec<pm_host.Value> {
+    let out: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    if from_json(json) is .Some(v) {
+        if v is .List(items) {
+            for item in items { out.push(item.clone()) }
+        }
+    }
+    out
+}
+
+/// What a script gets for one call, as text.
+priv fn told(
+    state: std.sync.Mutex<pm_host.Script>, sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host,
+    name: str, json: str,
+) -> str {
+    make_call(state, sim, mut h, 1u64, name, 0u64, given_args(json))
+    last_given(state)
+}
+
+priv fn mem_tick(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host, ticks: u64) {
+    provide { marrow.SimHost(sim) } {
+        for _ in 0u64..ticks {
+            h.calls.tick += 1u64
+            memory_tick(mut h.calls, true)
+        }
+    }
+}
+
+/// A host that has read the memory of the world.
+priv fn mem_host(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> Host {
+    let h = Host.new("")
+    h.calls.unix = 1000000u64
+    mem_tick(sim, mut h, 1u64)
+    h
+}
+
+test "what is remembered can be read, and is there for the next host" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = mem_host(sim)
+    assert told(state, sim, mut h, "memory.get", "[\"a\", 5]") == "5"
+    told(state, sim, mut h, "memory.set", "[\"b\", {\"n\": 1.5, \"list\": [true, null, \"ü\"]}]")
+    told(state, sim, mut h, "memory.set", "[\"a\", 2]")
+    assert told(state, sim, mut h, "memory.get", "[]") == "{a:2,b:{n:1.5,list:[true,null,\"ü\"]}}"
+    mem_tick(sim, mut h, 30u64)
+    let again = mem_host(sim)
+    assert told(state, sim, mut again, "memory.get", "[\"b\"]") == "{n:1.5,list:[true,null,\"ü\"]}"
+    told(state, sim, mut again, "memory.set", "[\"a\"]")
+    assert told(state, sim, mut again, "memory.get", "[\"a\"]") == "undefined"
+    marrow.sim_close(move sim)
+    spent(move state)
+}
+
+test "a memory is written at most once a second, and at once when a script ends" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = mem_host(sim)
+    make_call(state, sim, mut h, 0u64, "scripts.run", 0u64, words("job"))
+    told(state, sim, mut h, "memory.set", "[\"a\", 1]")
+    mem_tick(sim, mut h, 25u64)
+    told(state, sim, mut h, "memory.set", "[\"a\", 2]")
+    mem_tick(sim, mut h, 2u64)
+    let early = mem_host(sim)
+    assert told(state, sim, mut early, "memory.get", "[\"a\"]") == "2" || told(state, sim, mut early, "memory.get", "[\"a\"]") == "1"
+    told(state, sim, mut h, "memory.set", "[\"a\", 3]")
+    make_call(state, sim, mut h, 0u64, "scripts.stop", 0u64, words("job"))
+    let after = mem_host(sim)
+    assert told(state, sim, mut after, "memory.get", "[\"a\"]") == "3"
+    marrow.sim_close(move sim)
+    spent(move state)
+}
+
+test "a damaged memory is set aside and the world begins without it" {
+    let sim = scripted_world()
+    let state = new_state()
+    provide { marrow.SimHost(sim) } {
+        let junk: [u8] = "{\"areas\": "
+        assert marrow.Save.save_blob(1u64, junk)
+    }
+    let h = mem_host(sim)
+    assert told(state, sim, mut h, "memory.get", "[]") == "{}"
+    provide { marrow.SimHost(sim) } {
+        let nothing: Vec<u8> = Vec.new<u8>()
+        assert marrow.Save.load_blob(3u64, mut nothing.view_of_mut()) == 10i64
+    }
+    marrow.sim_close(move sim)
+    spent(move state)
+}
+
+test "a full memory drops the chests seen longest ago, and nothing else" {
+    let m = Memory.new()
+    let big: str = "x"
+    for _ in 0u64..16u64 { big = "${big}${big}" }
+    let older: Vec<pm_host.Field> = object()
+    put(mut older, "seen", num(1.0))
+    put(mut older, "pad", text(big))
+    let newer: Vec<pm_host.Field> = object()
+    put(mut newer, "seen", num(2.0))
+    put(mut newer, "pad", text(big))
+    let failed: bool = false
+    try {
+        m.set("chest overworld 2 0 0", record(move newer))?
+        m.set("chest overworld 1 0 0", record(move older))?
+        m.set("mine", text(big))?
+        m.set("more", text(big))?
+    } catch {
+        Wrong { .. } => { failed = true }
+    }
+    assert !failed
+    assert m.get("chest overworld 1 0 0").is_none() && m.get("chest overworld 2 0 0").is_some()
+    try {
+        m.set("yet more", text(big))?
+        m.set("too much", text(big))?
+    } catch {
+        Wrong { name, .. } => { failed = name == "Full" }
+    }
+    assert failed && m.size <= MEMORY_LIMIT && m.get("mine").is_some()
+}
+
+test "places are set, found by name in any case, listed with the areas, and forgotten" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = mem_host(sim)
+    assert told(state, sim, mut h, "places.set", "[\" Home \"]") == "{name:\"Home\",dimension:\"overworld\",x:1,y:64,z:-3,time:1000000}"
+    told(state, sim, mut h, "memory.set", "[\"areas\", [{\"name\": \"Barn\", \"use\": \"storage\", \"dimension\": \"overworld\", \"from\": {\"x\": 0, \"y\": 60, \"z\": 0}, \"to\": {\"x\": 10, \"y\": 70, \"z\": 10}}, {\"name\": \"no\", \"use\": \"keep out\", \"dimension\": \"overworld\", \"from\": [0, 60, 0], \"to\": [1, 70, 1]}]]")
+    assert told(state, sim, mut h, "places.get", "[\"HOME\"]") == "{name:\"Home\",dimension:\"overworld\",x:1,y:64,z:-3,time:1000000}"
+    assert told(state, sim, mut h, "places.get", "[\"barn\"]") == "{name:\"Barn\",dimension:\"overworld\",x:5,y:60,z:5,use:\"storage\",from:{x:0,y:60,z:0},to:{x:10,y:70,z:10}}"
+    assert told(state, sim, mut h, "places.get", "[\"nowhere\"]") == "null"
+    let all: str = told(state, sim, mut h, "places.list", "[]")
+    assert std.text.starts_with(all, "[{name:\"Barn\"") && std.text.contains(all, "name:\"Home\"")
+    assert told(state, sim, mut h, "places.set", "[\"barn\"]") == "Error: \"barn\" is the name of an area already"
+    assert told(state, sim, mut h, "places.set", "[\"10 64\"]") == "TypeError: the name of a place needs a letter in it, or it looks like a position"
+    assert told(state, sim, mut h, "places.set", "[\"mine\", {\"x\": 1.9, \"y\": -2.5, \"z\": 0, \"dimension\": \"minecraft:the_nether\"}]") == "{name:\"mine\",dimension:\"the_nether\",x:1,y:-3,z:0,time:1000000}"
+    assert told(state, sim, mut h, "places.allows", "[[5, 64, 5], \"storage\"]") == "true"
+    assert told(state, sim, mut h, "places.allows", "[[1, 64, 1], \"storage\"]") == "false"
+    assert told(state, sim, mut h, "places.allows", "[[5, 64, 5], \"farm\"]") == "false"
+    assert std.text.starts_with(told(state, sim, mut h, "places.allows", "[[5, 64, 5], \"loot\"]"), "TypeError")
+    assert told(state, sim, mut h, "places.forget", "[\"home\"]") == "true"
+    assert told(state, sim, mut h, "places.forget", "[\"home\"]") == "false"
+    assert std.text.starts_with(told(state, sim, mut h, "places.forget", "[\"barn\"]"), "Error")
+    marrow.sim_close(move sim)
+    spent(move state)
+}
+
+test "a failure is known for a day, and until it works" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = mem_host(sim)
+    assert told(state, sim, mut h, "memory.failed", "[[1, 2, 3], \"open\", \"no way\"]") == "{why:\"no way\",time:1000000,times:1}"
+    assert told(state, sim, mut h, "memory.failed", "[{\"x\": 1.5, \"y\": 2, \"z\": 3}, \"open\", \"still\"]") == "{why:\"still\",time:1000000,times:2}"
+    assert told(state, sim, mut h, "memory.failure", "[[1, 2, 3], \"open\"]") == "{why:\"still\",time:1000000,times:2}"
+    h.calls.unix += 90000u64
+    assert told(state, sim, mut h, "memory.failure", "[[1, 2, 3], \"open\"]") == "null"
+    h.calls.unix -= 90000u64
+    told(state, sim, mut h, "memory.worked", "[[1, 2, 3], \"open\"]")
+    assert told(state, sim, mut h, "memory.failure", "[[1, 2, 3], \"open\"]") == "null"
+    assert std.text.starts_with(told(state, sim, mut h, "memory.failed", "[[1, 2, 3], \" \", \"x\"]"), "TypeError")
+    marrow.sim_close(move sim)
+    spent(move state)
+}
+
+test "chests are told of newest first, by item, and never from an area to keep out of" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = mem_host(sim)
+    told(state, sim, mut h, "memory.set", "[\"chest overworld 1 64 1\", {\"x\": 1, \"y\": 64, \"z\": 1, \"size\": 27, \"items\": {\"dirt\": 3}, \"seen\": 5}]")
+    told(state, sim, mut h, "memory.set", "[\"chest the_end 9 64 9\", {\"x\": 9, \"y\": 64, \"z\": 9, \"size\": 27, \"items\": {\"enchanted_book mending 1\": 1}, \"seen\": 9}]")
+    told(state, sim, mut h, "memory.set", "[\"chest overworld 3 64 3\", {\"x\": 3, \"y\": 64, \"z\": 3, \"size\": 54, \"items\": {\"dirt\": 1}, \"seen\": 7}]")
+    let all: str = told(state, sim, mut h, "memory.chests", "[]")
+    assert std.text.starts_with(all, "[{x:9,") && std.text.contains(all, "dimension:\"the_end\"")
+    assert std.text.starts_with(told(state, sim, mut h, "memory.chests", "[{\"item\": \"dirt\"}]"), "[{x:3,")
+    assert std.text.starts_with(told(state, sim, mut h, "memory.chests", "[{\"item\": \"enchanted_book\"}]"), "[{x:9,")
+    // The double chest may reach one block into the area.
+    told(state, sim, mut h, "memory.set", "[\"areas\", [{\"name\": \"no\", \"use\": \"keep out\", \"dimension\": \"overworld\", \"from\": [4, 60, 3], \"to\": [6, 70, 3]}]]")
+    let left: str = told(state, sim, mut h, "memory.chests", "[{\"item\": \"dirt\"}]")
+    assert std.text.starts_with(left, "[{x:1,") && !std.text.contains(left, "x:3,")
+    marrow.sim_close(move sim)
+    spent(move state)
+}
+
+test "each script has its own store, which the next host reads" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = mem_host(sim)
+    make_call(state, sim, mut h, 0u64, "scripts.run", 0u64, words("job"))
+    make_call(state, sim, mut h, 0u64, "scripts.run", 0u64, words("help"))
+    make_call(state, sim, mut h, 1u64, "store.set", 0u64, given_args("[\"b\", [1, 2]]"))
+    make_call(state, sim, mut h, 1u64, "store.set", 0u64, given_args("[\"a\", \"x\"]"))
+    make_call(state, sim, mut h, 2u64, "store.get", 0u64, given_args("[\"a\", 7]"))
+    assert last_given(state) == "7"
+    let again = mem_host(sim)
+    make_call(state, sim, mut again, 0u64, "scripts.run", 0u64, words("job"))
+    make_call(state, sim, mut again, 3u64, "store.get", 0u64, given_args("[]"))
+    assert last_given(state) == "{a:\"x\",b:[1,2]}"
+    make_call(state, sim, mut again, 3u64, "store.set", 0u64, given_args("[\"a\"]"))
+    make_call(state, sim, mut again, 3u64, "store.get", 0u64, given_args("[]"))
+    assert last_given(state) == "{b:[1,2]}"
+    let long: str = "y"
+    for _ in 0u64..17u64 { long = "${long}${long}" }
+    let args: Vec<pm_host.Value> = words("big")
+    args.push(text(long))
+    make_call(state, sim, mut again, 3u64, "store.set", 0u64, move args)
+    assert std.text.starts_with(last_given(state), "Full")
+    marrow.sim_close(move sim)
+    spent(move state)
+}

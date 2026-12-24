@@ -376,6 +376,18 @@ uint32_t pm_pump(uint32_t kind, uint64_t budget_us) {
 }
 uint64_t pm_returned(void) { return mine ? mine->returned : 0; }
 
+/* Seconds since 1970: Marrow has no clock of the calendar for a mod. */
+uint64_t pm_unix_seconds(void) {
+#ifdef _WIN32
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    uint64_t ticks = ((uint64_t)now.dwHighDateTime << 32) | now.dwLowDateTime;
+    return ticks / 10000000u - 11644473600ull;
+#else
+    return (uint64_t)time(NULL);
+#endif
+}
+
 void pm_pause(uint64_t script, uint32_t paused) {
     if (mine) finished(mine, command(mine, OP_PAUSE, script, paused, NULL, 0, NULL, 0, NULL, 0));
 }

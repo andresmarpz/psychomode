@@ -1,0 +1,97 @@
+// What a script gives and gets, as the JSON that memory and store are kept in.
+namespace psychomode
+
+/// The text of a value, or `.None` when it can't be kept: a number that is none, an error, or nested too deeply. A field
+/// without a value is left out, as JavaScript does.
+pub fn to_json(v: pm_host.Value) -> Option<str> {
+    let w = pm_text.JsonWriter.new(pm_text.Text.new())
+    let fits: bool = try {
+        write_json(mut w, v)?
+    } catch {
+        pm_text.JsonError.Syntax { .. } => false,
+        pm_text.JsonError.TooDeep => false,
+        pm_text.JsonError.TooLong => false,
+    }
+    if !fits { return .None }
+    .Some(w.out.to_str())
+}
+
+fn write_json(mut w: pm_text.JsonWriter, v: pm_host.Value) -> bool fails { pm_text.JsonError } {
+    match v {
+        .Undefined => { w.null()? }
+        .Null => { w.null()? }
+        .Bool(b) => { w.boolean(b)? }
+        .Number(n) => {
+            if !std.f64.is_finite(n) { return false }
+            w.number(n)?
+        }
+        .Text(s) => { w.string(pm_text.Text.from_str(s))? }
+        .List(items) => {
+            w.begin_array()?
+            for item in items {
+                if !write_json(mut w, item)? { return false }
+            }
+            w.end()
+        }
+        .Map(fields) => {
+            w.begin_object()?
+            for f in fields {
+                if f.value is .Undefined { continue }
+                w.key(pm_text.Text.from_str(f.key))?
+                if !write_json(mut w, f.value)? { return false }
+            }
+            w.end()
+        }
+        .Bytes(bytes) => {
+            w.begin_array()?
+            for b in bytes { w.number(b.to_f64())? }
+            w.end()
+        }
+        .Ints(numbers) => {
+            w.begin_array()?
+            for n in numbers { w.number(n.to_f64())? }
+            w.end()
+        }
+        .Error { .. } => return false,
+    }
+    true
+}
+
+pub fn from_json(s: str) -> Option<pm_host.Value> {
+    let nodes: Vec<pm_text.JsonNode> = try {
+        pm_text.json_read(pm_text.Text.from_str(s))?
+    } catch {
+        pm_text.JsonError.Syntax { .. } => return .None,
+        pm_text.JsonError.TooDeep => return .None,
+        pm_text.JsonError.TooLong => return .None,
+    }
+    if nodes.len() == 0u64 { return .None }
+    .Some(node_value(nodes, 0u64))
+}
+
+fn node_value(nodes: [pm_text.JsonNode], at: u64) -> pm_host.Value {
+    match nodes[at].kind {
+        .Null => pm_host.Value.Null,
+        .Bool(b) => pm_host.Value.Bool(b),
+        .Number(n) => pm_host.Value.Number(n),
+        .Text(t) => pm_host.Value.Text(t.to_str()),
+        .Array(n) => {
+            let out: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+            let child: u64 = at + 1u64
+            for _ in 0u64..n {
+                out.push(node_value(nodes, child))
+                child = nodes[child].end
+            }
+            pm_host.Value.List(move out)
+        }
+        .Object(n) => {
+            let out: Vec<pm_host.Field> = object()
+            let child: u64 = at + 1u64
+            for _ in 0u64..n {
+                put(mut out, nodes[child].key.to_str(), node_value(nodes, child))
+                child = nodes[child].end
+            }
+            record(move out)
+        }
+    }
+}
