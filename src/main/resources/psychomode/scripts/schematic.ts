@@ -69,6 +69,9 @@ function remember(blocks: Pos[]) {
   if (helpers.size > before) store.set(memory, [...helpers.values()])
 }
 let hungry = true, lost = 0
+/** Why a block could not be placed when it was last tried, and why the last walk led nowhere. */
+const reasons = new Map<string, string>()
+let noWay = ''
 /** Blocks that were there before, where the schematic has none. */
 const foreign = new Set<string>()
 /** Blocks that were there before in the place of others, and stay. */
@@ -110,6 +113,7 @@ async function reach(to: any, how: { touch?: boolean; build?: boolean } = {}) {
     }
     if (had > 23 || !(await moreBlocks())) break
   }
+  noWay = why
   const { x, y, z } = player.state().at, [first] = [to].flat()
   console.log(`no way from ${x} ${y} ${z} to ${key(first)}: ${why}`)
   return false
@@ -305,7 +309,10 @@ async function build(fluid: 'water' | 'lava' | null) {
       for (const b of wrong) if (world.is(b, 'ice')) froze.set(key(b), (froze.get(key(b)) ?? 0) + 1)
       await clear(wrong)
       // Where it freezes again and again it is too cold for open water.
-      for (const b of wrong) if (!world.is(b, FREE) || (froze.get(key(b)) ?? 0) > 2) given.add(key(b))
+      for (const b of wrong) if (!world.is(b, FREE) || (froze.get(key(b)) ?? 0) > 2) {
+        given.add(key(b))
+        reasons.set(key(b), world.is(b, FREE) ? 'it freezes there' : 'what stands there could not be taken away')
+      }
       continue
     }
     const props = fluid ? [] : propped().filter(open)
@@ -338,7 +345,10 @@ async function build(fluid: 'water' | 'lava' | null) {
         await supply(need())
         continue
       }
-      if (!(await hold(ready))) given.add(key(ready[0]))
+      if (!(await hold(ready))) {
+        given.add(key(ready[0]))
+        reasons.set(key(ready[0]), 'there is nothing beside it to place it on')
+      }
       continue
     }
     // What is far from all that can be placed would only lead astray.
@@ -368,6 +378,7 @@ async function build(fluid: 'water' | 'lava' | null) {
       if (await brace(stuck)) { failures.delete(k); continue }
     }
     given.add(k)
+    reasons.set(k, there ? 'no click from where it stood gave it' : noWay)
   }
 }
 
@@ -409,6 +420,9 @@ for (let fewest = Infinity, idle = 0; idle < 2;) {
 if (!standing().length) store.set(memory)
 const { left } = schematic.todo(plan, { limit: 1, extra: false })
 show(left)
+for (const b of left ? schematic.todo(plan, { limit: 20, extra: false }).blocks : []) {
+  console.warn(`missing ${b.state} at ${key(b)}: ${kept.has(key(b)) ? 'another block stands there' : reasons.get(key(b)) ?? 'not tried'}`)
+}
 const held = plan.supports.filter((p) => world.is(p, FILLERS)).length
 if (held) console.log(`left ${held} blocks standing that the schematic does not have, as others would break without them`)
 const own = standing()
