@@ -72,16 +72,20 @@ public final class Bridge {
 		}
 	}
 
-	/** At this port or one of the next. It is written by hand in the settings, so it may be none at all. */
+	/**
+	 * At this port or one of the next, or else at any that is free: agent.json says which. It is written by hand in the
+	 * settings, so it may be none at all.
+	 */
 	public static HttpServer open(int port) throws IOException {
 		int first = port < 1 || port > LAST ? USUAL : Math.min(port, LAST - PORTS + 1);
-		for (int i = 0; ; i++) {
+		for (int i = 0; i < PORTS; i++) {
 			try {
 				return HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), first + i), 0);
-			} catch (BindException e) {
-				if (i == PORTS - 1) throw e;
+			} catch (BindException ignored) {
+				// Another game has it, or any other program.
 			}
 		}
+		return HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
 	}
 
 	public static synchronized void stop() {
