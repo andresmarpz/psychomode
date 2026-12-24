@@ -227,6 +227,9 @@ fn say(mut c: Calls, what: pm_host.Value, lead: str) -> pm_host.Answer needs { m
     if TALK_LIMITED && used + 1.0 > TALK_AT_ONCE.to_f64() {
         return fails_with("TooMany", "scripts may send 5 chat messages or commands at once, then one every 3 seconds")
     }
+    if full.len() > marrow.CHAT_MAX_BYTES {
+        return fails_with("Refused", "too long: ${full.len()} of ${marrow.CHAT_MAX_BYTES}")
+    }
     if !marrow.Ui.send_chat(full) {
         return fails_with("Refused", "the game takes no such line, or there is no server")
     }

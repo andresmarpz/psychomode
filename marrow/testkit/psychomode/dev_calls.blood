@@ -97,6 +97,9 @@ fn operator(mut c: Calls, what: pm_host.Value) -> pm_host.Answer needs { marrow.
         marrow.Core.log(.Warn, "psychomode: this game has no test command '${line}'")
         return done(pm_host.Value.Null)
     }
+    if line.len() + 1u64 > marrow.CHAT_MAX_BYTES {
+        return fails_with("Refused", "too long: ${line.len() + 1u64} of ${marrow.CHAT_MAX_BYTES}: ${line}")
+    }
     if !marrow.Ui.send_chat("/${line}") { return fails_with("Refused", "the game takes no such command now: ${line}") }
     done(pm_host.Value.Null)
 }
