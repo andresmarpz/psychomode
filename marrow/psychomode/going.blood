@@ -43,6 +43,8 @@ pub struct Trip {
     /// Ends where the hand can get at one of the blocks. A column and an entity have none.
     pub touch: bool = false
     spots: Option<Spots> = .None
+    /// Cells the walk came to rest in and could not get at anything from after all.
+    bad: Vec<pm_nav.Pos> = []
     /// No cell there is from which one of the blocks can be got at.
     nowhere: bool = false
     /// The block the entity was in when the way to it was last planned, and the age of the job then.
@@ -105,6 +107,10 @@ fn goal_of(t: Trip, mut world: pm_walk.LevelTerrain<Cache>) -> Target needs { ma
         for i in 0u64..found.cells.len() {
             let c = found.cells[i]
             spots.insert(pm_nav.block_key(c.x, c.y, c.z), true)
+        }
+        for i in 0u64..t.bad.len() {
+            let c = t.bad[i]
+            let _ = spots.remove(pm_nav.block_key(c.x, c.y, c.z))
         }
         for i in 0u64..found.far.len() { far.push(found.far[i]) }
         for i in 0u64..t.targets.len() { hand.push(t.targets[i]) }
@@ -277,9 +283,9 @@ fn think(mut c: Calls, i: u64, age: u64, s: pm_walk.Sense) needs { marrow.Core, 
     }
     let begun = marrow.Core.monotonic_ns()
     if by_hand(c.legs.trips[i]) {
-        if c.legs.trips[i].spots is .None { c.legs.trips[i].spots = .Some(Spots.new(s.dim)) }
+        if c.legs.trips[i].spots is .None { c.legs.trips[i].spots = .Some(Spots.new(s.dim, c.legs.trips[i].targets.view_of(), s)) }
         if c.legs.trips[i].spots.take() is .Some(found) {
-            if !found.done { look_for_spots(mut found, c.legs.trips[i].targets.view_of(), s.dim, begun + SEARCH_NS) }
+            if !found.done { look_for_spots(mut found, s.dim, in_creative(), begun + SEARCH_NS) }
             let done: bool = found.done
             let none: bool = done && found.cells.len() == 0u64 && found.far.len() == 0u64
             c.legs.trips[i].spots = .Some(move found)
@@ -334,6 +340,13 @@ fn think(mut c: Calls, i: u64, age: u64, s: pm_walk.Sense) needs { marrow.Core, 
     }
     if done is .Some(found) {
         c.legs.search = .None
+        // None of the cells found so far can be reached: those around the other blocks are still to be looked for.
+        if found is .None && by_hand(c.legs.trips[i]) && c.legs.trips[i].spots.take() is .Some(spots) {
+            let more: bool = spots.more()
+            if more { spots.widen() }
+            c.legs.trips[i].spots = .Some(move spots)
+            if more { return }
+        }
         // No way to where an entity has gone to is no reason to stop on the way to where it was.
         if found is .None && c.legs.walker.found && c.legs.trips[i].entity is .Some(_) {
             c.legs.walker.asks = .None
@@ -451,6 +464,8 @@ pub fn walk_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
             // It came to rest off the middle, or a block has only now loaded: once more, to the middle of a cell.
             c.legs.trips[i].moves += 1i32
             if c.legs.trips[i].moves > MOST_MOVES { return walk_error("NoPath", NOWHERE) }
+            // Already to the middle of this cell: it has to be another.
+            if c.legs.trips[i].exact { c.legs.trips[i].bad.push(pm_walk.feet_cell(s)) }
             c.legs.trips[i].exact = true
             c.legs.active = 0u64
             .None

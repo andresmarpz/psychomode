@@ -2,8 +2,6 @@
 // planner may not read the game, so the cells it may end in are looked for first, some of them each tick.
 namespace psychomode
 
-/// As Java: a little short of the hand's reach, as a walk ends near the middle of a cell and not on it.
-const TOUCH_REACH: f64 = 4.2
 /// How far from the middle of its cell a body may have come to rest.
 const OFF_MIDDLE: f64 = 0.12
 /// The cells tried around a block: so many across, and from so far below it upwards.
@@ -11,6 +9,8 @@ const ACROSS_SPOTS: u64 = 11u64
 const BELOW: i32 = 7i32
 const HIGH: u64 = 12u64
 const AROUND: u64 = ACROSS_SPOTS * ACROSS_SPOTS * HIGH
+/// After so many ticks a walk sets off for what has been found, without looking round the blocks that are left.
+const ENOUGH_TICKS: i32 = 5i32
 
 /// The cells a walk with `touch` may end in, and how far the looking for them is.
 pub struct Spots {
@@ -19,47 +19,88 @@ pub struct Spots {
     seen: Map<u64, bool>
     /// Blocks in no loaded chunk: walked towards, and looked at again from near.
     pub far: Vec<pm_nav.Pos>
+    /// The blocks, the nearest first.
+    order: Vec<pm_nav.Pos>
     /// The next cell to try, counted over all the blocks.
     next: u64 = 0u64
+    pub ticks: i32 = 0i32
+    /// The most that one tick spent looking, and all of it, in nanoseconds.
+    longest: u64 = 0u64
+    spent: u64 = 0u64
     pub done: bool = false
 }
 
-pub fn Spots.new(dim: i32) -> Spots {
+pub fn Spots.new(dim: i32, targets: [pm_nav.Pos], s: pm_walk.Sense) -> Spots {
     let blocks = Cache.new()
     blocks.clear(dim)
+    let order: Vec<pm_nav.Pos> = Vec.new<pm_nav.Pos>()
+    let far: Vec<f64> = Vec.new<f64>()
+    for p in targets {
+        let dx: f64 = p.x.to_f64() + 0.5 - s.x
+        let dy: f64 = p.y.to_f64() + 0.5 - s.y
+        let dz: f64 = p.z.to_f64() + 0.5 - s.z
+        let d: f64 = dx * dx + dy * dy + dz * dz
+        order.push(p)
+        far.push(d)
+        let i: u64 = order.len() - 1u64
+        while i > 0u64 && far[i - 1u64] > d {
+            order[i] = order[i - 1u64]
+            far[i] = far[i - 1u64]
+            i -= 1u64
+        }
+        order[i] = p
+        far[i] = d
+    }
     Spots {
         near: pm_walk.LevelTerrain.new(move blocks),
         cells: Vec.new<pm_nav.Pos>(),
         seen: Map.new<u64, bool>(),
         far: Vec.new<pm_nav.Pos>(),
+        order,
     }
 }
 
-/// Whether the block can be got at from wherever in this cell the walk comes to rest.
-fn sure_from(mut s: Spots, dim: i32, t: pm_nav.Pos, x: i32, y: i32, z: i32) -> bool needs { marrow.WorldRead } {
+/// Whether blocks are left that nothing was looked for around yet.
+pub fn Spots.more(s: Spots) -> bool { s.next < s.order.len() * AROUND }
+
+/// Goes on with the blocks that are left, as the cells found so far led nowhere.
+pub fn Spots.widen(mut s: Spots) {
+    s.done = false
+    s.ticks = 0i32
+}
+
+/// Whether the block can be got at from wherever in this cell the walk comes to rest. `cast` is set when that took
+/// looking, which costs: a cell that is too far off or holds nobody does not.
+fn sure_from(mut s: Spots, dim: i32, t: pm_nav.Pos, x: i32, y: i32, z: i32, creative: bool, mut cast: bool) -> bool
+    needs { marrow.WorldRead }
+{
     // Not from on top of it: breaking it would drop the player.
     if t.x == x && t.z == z && t.y == y - 1i32 { return false }
     let (dx, dz): (f64, f64) = ((t.x - x).to_f64(), (t.z - z).to_f64())
     let dy: f64 = t.y.to_f64() + 0.5 - y.to_f64() - 1.62
     // A cheap look first: the floor of a cell is at most a block off its bottom.
-    if std.f64.hypot(std.f64.hypot(dx, dz), std.f64.max(0.0, std.f64.abs(dy) - 1.0)) > TOUCH_REACH + 0.7 { return false }
+    if std.f64.hypot(std.f64.hypot(dx, dz), std.f64.max(0.0, std.f64.abs(dy) - 1.0)) > hand_reach(creative) + 0.7 { return false }
     if !pm_nav.Terrain.stand(mut s.near, x, y, z) { return false }
-    let up: f64 = y.to_f64() + pm_nav.Terrain.floor(mut s.near, x, y, z) + 1.62
+    cast = true
+    let floor: f64 = y.to_f64() + pm_nav.Terrain.floor(mut s.near, x, y, z)
     let off: [(f64, f64); 5] = [(0.0, 0.0), (OFF_MIDDLE, OFF_MIDDLE), (-OFF_MIDDLE, OFF_MIDDLE), (OFF_MIDDLE, -OFF_MIDDLE), (-OFF_MIDDLE, -OFF_MIDDLE)]
     for o in off {
-        let eye = pm_act.Point { x: x.to_f64() + 0.5 + o.0, y: up, z: z.to_f64() + 0.5 + o.1 }
-        if point_within(dim, eye, t.x, t.y, t.z, TOUCH_REACH) is .None { return false }
+        let eye = eye_over(x.to_f64() + 0.5 + o.0, floor, z.to_f64() + 0.5 + o.1)
+        if reach_point(dim, eye, t.x, t.y, t.z, creative) is .None { return false }
     }
     true
 }
 
 /// Looks on for cells until it is through them all, or `until` on the clock. `done` says which.
-pub fn look_for_spots(mut s: Spots, targets: [pm_nav.Pos], dim: i32, until: u64) needs { marrow.Core, marrow.WorldRead } {
-    let all: u64 = targets.len() * AROUND
+pub fn look_for_spots(mut s: Spots, dim: i32, creative: bool, until: u64) needs { marrow.Core, marrow.WorldRead } {
+    let begun: u64 = marrow.Core.monotonic_ns()
+    s.ticks += 1i32
+    let all: u64 = s.order.len() * AROUND
     while s.next < all {
-        let t = targets[s.next / AROUND]
+        let t = s.order[s.next / AROUND]
         let k: u64 = s.next % AROUND
         if k == 0u64 {
+            if s.ticks > ENOUGH_TICKS && s.cells.len() > 0u64 { break }
             let state: u32 = marrow.WorldRead.get_block(dim, t.x, t.y, t.z)
             if state == marrow.BLOCK_UNLOADED && !marrow.WorldRead.is_loaded(dim, t.x >> 4i32, t.z >> 4i32) {
                 s.far.push(t)
@@ -67,8 +108,9 @@ pub fn look_for_spots(mut s: Spots, targets: [pm_nav.Pos], dim: i32, until: u64)
                 continue
             }
             // Nothing there to get at.
-            if state == marrow.BLOCK_UNLOADED || air(kind_of(state)) {
+            if state == marrow.BLOCK_UNLOADED || state == 0u32 {
                 s.next += AROUND
+                if marrow.Core.monotonic_ns() >= until { break }
                 continue
             }
             s.near.blocks.need(t.x - 6i32, t.y - BELOW - 1i32, t.z - 6i32, t.x + 6i32, t.y + 6i32, t.z + 6i32, false)
@@ -79,12 +121,20 @@ pub fn look_for_spots(mut s: Spots, targets: [pm_nav.Pos], dim: i32, until: u64)
         let y: i32 = t.y - BELOW + (k / (ACROSS_SPOTS * ACROSS_SPOTS)).to_i64().to_i32()
         let key: u64 = pm_nav.block_key(x, y, z)
         if s.seen.lookup(key) is .Some(_) { continue }
-        if !sure_from(mut s, dim, t, x, y, z) { continue }
-        s.seen.insert(key, true)
-        s.cells.push(pm_nav.Pos { x, y, z })
-        if marrow.Core.monotonic_ns() >= until { return }
+        let cast = false
+        if sure_from(mut s, dim, t, x, y, z, creative, mut cast) {
+            s.seen.insert(key, true)
+            s.cells.push(pm_nav.Pos { x, y, z })
+        }
+        if cast && marrow.Core.monotonic_ns() >= until { break }
     }
-    s.done = true
+    s.done = s.next >= all || (s.cells.len() > 0u64 && s.ticks > ENOUGH_TICKS && s.next % AROUND == 0u64)
+    let took: u64 = marrow.Core.monotonic_ns() - begun
+    s.spent += took
+    s.longest = std.num.max(s.longest, took)
+    if s.done {
+        marrow.Core.log(.Info, "psychomode: ${s.cells.len()} cells to touch from, ${s.next / AROUND} of ${s.order.len()} blocks looked round in ${s.ticks} ticks, ${s.spent / 1000u64} us, at most ${s.longest / 1000u64} us a tick")
+    }
 }
 
 /// Java's `within`: how far a cell is at least from one that is in reach of a block.
@@ -103,9 +153,13 @@ pub fn short_of_reach(x: i32, y: i32, z: i32, targets: [pm_nav.Pos], slope: pm_w
     least
 }
 
+pub fn in_creative() -> bool needs { marrow.WorldRead } {
+    marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) is .Some(v) && v.game_mode == 1u8
+}
+
 /// The first of the blocks that the hand can get at from where the body now is.
 pub fn at_hand(s: pm_walk.Sense, targets: [pm_nav.Pos]) -> Option<pm_nav.Pos> needs { marrow.WorldRead } {
-    let creative: bool = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) is .Some(v) && v.game_mode == 1u8
+    let creative: bool = in_creative()
     let eye = pm_act.Point { x: s.x, y: s.y + s.eye, z: s.z }
     for t in targets {
         if reach_point(s.dim, eye, t.x, t.y, t.z, creative) is .Some(_) { return .Some(t) }
