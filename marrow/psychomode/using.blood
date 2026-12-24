@@ -1,0 +1,83 @@
+// `player.use`: Java's Hands.Use. Marrow does not say whether an item is in use, so one that is held "until it is used
+// up" is let go of when the stack in the hand or the hunger changes.
+namespace psychomode
+
+/// Ticks use is held for an item that nothing is seen to be used up of.
+const LONGEST_USE: u64 = 200u64
+/// Ticks to get ready to click: to sneak, or to look away from whoever would take the click.
+const BEFORE_USE: u64 = 40u64
+
+/// What of the hand and the body changes when an item is used up.
+priv fn used_mark() -> [u64; 5] needs { marrow.WorldRead } {
+    let h: Held = held(marrow.WorldRead.player_selected_slot(0u64).to_u64())
+    let food: u32 = if marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) is .Some(v) { v.food } else { 0u32 }
+    [h.hash, h.count.to_u64(), (h.about.damage ?? 0u32).to_u64(), if h.about.plain { 1u64 } else { 0u64 }, food.to_u64()]
+}
+
+/// Whether the click would open or work what the crosshair is on.
+priv fn on_something_that_opens(me: Stance) -> bool needs { marrow.WorldRead } {
+    let v = me.vitals
+    if v.target_kind != marrow.TARGET_BLOCK { return false }
+    let state: u32 = marrow.WorldRead.get_block(me.dim, v.target_bx, v.target_by, v.target_bz)
+    if state == marrow.BLOCK_UNLOADED { return false }
+    pm_act.opens(kind_of(state)) || (facts_of(state).flags & marrow.BLOCK_ENTITY) != 0u32
+}
+
+priv fn use_step(mut c: Calls, mut r: Reach) -> Option<pm_host.Value> needs { Game } fails { Wrong } {
+    let .Some(me) = body_now() else { fail Wrong { name: "NoWorld".clone(), message: "there is no world".clone() } }
+    // Once the button is down, a screen that the item opens is its own.
+    if !r.clicked && (screen_in_the_way(mut c) || hands_busy(c)) { return .None }
+    if r.age == 0u64 {
+        r.age = 1u64
+        if r.tool is .Text(item) {
+            take_up(mut c, pm_host.Value.Text(item.clone()))?
+            if hands_busy(c) { return .None }
+        }
+    }
+    r.age += 1u64
+    if !r.clicked {
+        if on_something_that_opens(me) {
+            press_keys(mut c, 1u32 << marrow.ACTION_SNEAK)
+            if (me.flags & marrow.PLAYER_FLAG_SNEAKING) == 0u32 {
+                if r.age > BEFORE_USE { fail Wrong { name: "Error".clone(), message: "that can't be used here".clone() } }
+                return .None
+            }
+        }
+        // A villager or an animal would take a long use for itself.
+        if r.ticks < 0i64 && r.age < 20u64 && me.vitals.target_kind == marrow.TARGET_ENTITY {
+            let turn: f64 = me.yaw * std.f64.PI / 180.0
+            aim(mut c, r.call, HANDLES, pm_act.Point { x: me.eye.x - std.f64.sin(turn) * 4.0, y: me.eye.y + 6.9, z: me.eye.z + std.f64.cos(turn) * 4.0 })
+            return .None
+        }
+        r.mark = used_mark()
+        marrow.InputWrite.action_click(marrow.ACTION_USE)
+        menu_asked_by(mut c, r.script, false)
+        if r.ticks == 0i64 { return .Some(pm_host.Value.Bool(true)) }
+        r.clicked = true
+        r.clicked_at = r.age
+    }
+    let held_for: u64 = r.age - r.clicked_at
+    if r.ticks > 0i64 {
+        if held_for >= r.ticks.to_u64() { return .Some(pm_host.Value.Bool(true)) }
+    } else {
+        let now = used_mark()
+        // Hunger that falls while one eats says nothing.
+        if now[0u64] != r.mark[0u64] || now[1u64] != r.mark[1u64] || now[2u64] != r.mark[2u64] || now[3u64] != r.mark[3u64] || now[4u64] > r.mark[4u64] {
+            return .Some(pm_host.Value.Bool(true))
+        }
+        if held_for >= LONGEST_USE { return .Some(pm_host.Value.Bool(false)) }
+    }
+    press_keys(mut c, 1u32 << marrow.ACTION_USE)
+    .None
+}
+
+pub fn use_call(mut c: Calls, options: pm_host.Value) -> pm_host.Answer needs { Game, pm_host.Engine } {
+    let r: Reach = Reach.new(c.call)
+    r.script = c.script
+    r.tool = get(options, "item")
+    if get(options, "ticks") is .Number(n) && std.f64.is_finite(n) {
+        r.ticks = if n < 0.0 { -1i64 } else { std.f64.min(n, 72000.0).to_i64() }
+    }
+    c.arms.reaches.push(move r)
+    act(mut c, USES_HANDS, pm_host.Value.Null, 0u64)
+}

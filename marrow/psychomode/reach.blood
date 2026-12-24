@@ -53,6 +53,9 @@ pub struct Reach {
     clicked_at: u64 = 0u64
     tries: u64 = 0u64
     filled: Option<u64> = .None
+    /// Of `use`: the ticks to hold the button, -1 until the item is used up, and what was in the hand when it went down.
+    ticks: i64 = 0i64
+    mark: [u64; 5] = [0u64; 5]
 }
 
 pub fn Reach.new(call: u64) -> Reach {
@@ -669,6 +672,7 @@ pub fn reach_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
         match j.name {
             "player.mine" => mine_step(mut c, mut r)?,
             "player.interact" => interact_step(mut c, mut r)?,
+            "player.use" => use_step(mut c, mut r)?,
             _ => look_step(mut c, mut r)?,
         }
     } catch {

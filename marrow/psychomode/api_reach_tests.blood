@@ -551,3 +551,59 @@ test "air that is wanted where there is air is there already" {
     let (said, made) = building("player.build", one(pm_host.Value.List(move blocks)), 0u64, STONE)
     assert said == "{placed:0,left:0,total:1,missing:[],refused:[]}" && made.len() == 0u64
 }
+
+/// Uses an item in a game that eats one of it after 32 ticks of use held. Gives the answer, the clicks and the ticks
+/// that the button was held.
+priv fn using_bread(ticks: f64, eats: bool) -> (str, u64, u64) {
+    let game = carrying()
+    let said: str = "".clone()
+    let clicks: u64 = 0u64
+    let held_for: u64 = 0u64
+    provide { marrow.SimHost(game) } {
+        let w = terrain()
+        standing(game, mut w)
+        give(game, 0u64, stack("bread", 5i64, 0u64))
+        tell(game)
+        let h = Host.new("")
+        h.calls.tick = 10u64
+        let options = object()
+        put(mut options, "ticks", num(ticks))
+        let state = calling("player.use", 5u64, one(record(move options)))
+        drive_scripted(state, mut h)
+        let progress: u32 = 0u32
+        for _ in 0u32..300u32 {
+            if h.calls.jobs.len() == 0u64 { break }
+            pass(game, mut w, state, mut h, mut progress)
+            if (marrow.sim_action_clicks(game) & (1u32 << marrow.ACTION_USE)) != 0u32 {
+                clicks += 1u64
+                std.sync.Shared.with_mutex<marrow.SimState, ()>(game, |mut st: marrow.SimState| { st.action_clicks = 0u32 })
+            }
+            if (w.held & (1u32 << marrow.ACTION_USE)) != 0u32 {
+                held_for += 1u64
+                if eats && held_for == 32u64 {
+                    give(game, 0u64, stack("bread", 4i64, 0u64))
+                    tell(game)
+                }
+            }
+        }
+        assert h.calls.jobs.len() == 0u64
+        let after = std.sync.Mutex.into_inner(move state)
+        said = shown(after.given[after.given.len() - 1u64], 0u64)
+    }
+    marrow.sim_close(move game)
+    (said, clicks, held_for)
+}
+
+test "use is one click, or held for its ticks" {
+    let (said, clicks, held_for) = using_bread(0.0, false)
+    assert said == "true" && clicks == 1u64 && held_for == 0u64
+    let (long, once, twenty) = using_bread(20.0, false)
+    assert long == "true" && once == 1u64 && twenty == 20u64
+}
+
+test "use until it is used up lets go when the stack shrinks, or gives up" {
+    let (said, _, held_for) = using_bread(-1.0, true)
+    assert said == "true" && held_for < 40u64
+    let (nothing, _, long) = using_bread(-1.0, false)
+    assert nothing == "false" && long == 200u64
+}
