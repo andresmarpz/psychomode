@@ -294,3 +294,35 @@ test "sneaks rather than slide off an edge, and jumps for air" {
     s.air = 100i32
     assert pm_walk.reflexes(mut near, s, pm_walk.Keys.none(), true).jump
 }
+
+test "gets out of a waterfall to the side, and does not let it carry the body into lava" {
+    let w = flat()
+    w.fill(-5i32, 80i32, -5i32, 5i32, 100i32, 5i32, .Air)
+    let near = pm_walk.LevelTerrain.new(w)
+    // Sim water is still; the facts of running water are those without a source.
+    let s = pm_walk.Sense { x: 0.5, y: 90.0, z: 0.5, in_water: true, looks_at: .None }
+    let falls = pm_walk.LevelTerrain.new(Falls { floor: -1i32, lava: false })
+    assert pm_walk.reflexes(mut falls, s, pm_walk.Keys.none(), true).sneak
+    let burns = pm_walk.LevelTerrain.new(Falls { floor: -1i32, lava: true })
+    assert pm_walk.reflexes(mut burns, s, pm_walk.Keys.none(), true).jump
+    // A floor one down to the east: looking south, that is to the left.
+    let ledge = pm_walk.LevelTerrain.new(Falls { floor: 89i32, lava: true })
+    let out = pm_walk.reflexes(mut ledge, s, pm_walk.Keys.none(), true)
+    assert out.left && !out.jump && !out.sneak
+}
+
+/// A column of running water at x 0, z 0, a floor at one height east of it, and lava or nothing far below.
+struct Falls { floor: i32, lava: bool }
+
+impl pm_walk.Blocks for Falls {
+    fn block(mut f: Falls, x: i32, y: i32, z: i32) -> Option<pm_walk.Block> {
+        if x == 0i32 && z == 0i32 && y > 40i32 {
+            let water = pm_walk.Block.empty()
+            water.fluid = .Water
+            return .Some(water)
+        }
+        if f.lava && x == 0i32 && z == 0i32 { return .Some(facts(.Lava)) }
+        if x == 1i32 && z == 0i32 && y == f.floor { return .Some(facts(.Stone)) }
+        .Some(facts(.Air))
+    }
+}

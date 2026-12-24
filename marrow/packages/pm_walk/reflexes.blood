@@ -46,13 +46,78 @@ pub fn in_waterfall<B: Blocks>(mut near: LevelTerrain<B>, s: Sense) -> bool {
     !s.on_ground && !still(under) && under.top == 0.0f32
 }
 
+/// Neither fluid nor anything solid.
+fn clear(b: Option<Block>) -> bool {
+    match b {
+        .Some(b) => b.fluid == .None && b.top == 0.0f32,
+        .None => false,
+    }
+}
+
+/// The middle of a place next to the waterfall with air for the head and a floor not far down.
+fn beside_waterfall<B: Blocks>(mut near: LevelTerrain<B>, s: Sense) -> Option<(f64, f64)> {
+    let fx = floor_of(s.x)
+    let y = floor_of(s.y)
+    let fz = floor_of(s.z)
+    let best: Option<(f64, f64)> = .None
+    let least = std.f64.MAX
+    for side in 0i32..4i32 {
+        let x = fx + (if side == 0i32 { 1i32 } else if side == 1i32 { -1i32 } else { 0i32 })
+        let z = fz + (if side == 2i32 { 1i32 } else if side == 3i32 { -1i32 } else { 0i32 })
+        let at = near.blocks.block(x, y, z)
+        // At the bottom the water runs on over the floor, but no longer over the head.
+        let shallow = match near.blocks.block(x, y - 1i32, z) {
+            .Some(under) => runs(at) && under.top > 0.0f32,
+            .None => false,
+        }
+        if !clear(at) && !shallow || !clear(near.blocks.block(x, y + 1i32, z)) { continue }
+        for down in 1i32..4i32 {
+            let floor = near.blocks.block(x, y - down, z)
+            if clear(floor) { continue }
+            let mx = x.to_f64() + 0.5
+            let mz = z.to_f64() + 0.5
+            let far = (mx - s.x) * (mx - s.x) + (mz - s.z) * (mz - s.z)
+            let holds = match floor {
+                .Some(b) => b.fluid == .None,
+                .None => false,
+            }
+            if holds && far < least {
+                least = far
+                best = .Some((mx, mz))
+            }
+            break
+        }
+    }
+    best
+}
+
+/// Whether lava is what the water would carry the body down to.
+fn lava_below<B: Blocks>(mut near: LevelTerrain<B>, s: Sense) -> bool {
+    let x = floor_of(s.x)
+    let y = floor_of(s.y)
+    let z = floor_of(s.z)
+    for down in 1i32..65i32 {
+        let .Some(b) = near.blocks.block(x, y - down, z) else { return false }
+        if b.fluid == .Lava { return true }
+        if still(b) || b.top > 0.0f32 { return false }
+    }
+    false
+}
+
 /// The keys that keep the body safe, in place of or beside those it holds. `stands` is whether nothing moves it.
 pub fn reflexes<B: Blocks>(mut near: LevelTerrain<B>, s: Sense, keys: Keys, stands: bool) -> Keys {
     let out = keys
     if in_waterfall(mut near, s) {
-        // Down with the water: swimming only keeps it hanging there until it drowns.
+        // Swimming only keeps it hanging in there until it drowns: aside where there is a floor, or else down with the
+        // water, but not into lava.
         out = Keys.none()
-        out.sneak = true
+        if beside_waterfall(mut near, s) is .Some((x, z)) {
+            towards(mut out, s.yaw, x - s.x, z - s.z)
+        } else if lava_below(mut near, s) {
+            out.jump = true
+        } else {
+            out.sneak = true
+        }
         return out
     }
     if stands && slides_off(mut near, s) { out.sneak = true }
