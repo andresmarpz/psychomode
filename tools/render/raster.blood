@@ -1,0 +1,315 @@
+/// Draws textured quads on the processor: near and side clipping, a depth buffer, perspective-correct textures.
+namespace render.raster
+
+/// Screen positions are whole 1/256 pixels, so that two faces that share an edge leave no gap and never overlap.
+const SUB: i64 = 256
+/// Quads are cut at this many times the width and height of the picture, which keeps positions small enough for an i64.
+const GUARD: f32 = 4.0
+
+/// Pixels are 0xAABBGGRR, as they lie in a PNG.
+pub struct Texture {
+    pub w: u64
+    pub h: u64
+    pub texels: Vec<u32>
+}
+
+pub struct Canvas {
+    pub w: u64
+    pub h: u64
+    pub colour: Vec<u32>
+    /// One over the distance: 0 is infinitely far.
+    pub depth: Vec<f32>
+    /// Pixels written, also those that a nearer face wrote over later.
+    pub written: u64
+}
+
+/// A corner: its place in the world, and in its texture from 0 to 1.
+@derive(Copy)
+pub struct Corner {
+    pub at: math.Vec3
+    pub u: f32
+    pub v: f32
+}
+
+/// Four corners, anticlockwise as seen from its front. `light` is 0 to 256.
+pub struct Quad {
+    pub corners: [Corner; 4]
+    pub texture: u64
+    pub light: u32
+}
+
+/// A corner after the camera, before the division by `w`.
+@derive(Copy)
+struct Clip {
+    x: f32
+    y: f32
+    z: f32
+    w: f32
+    u: f32
+    v: f32
+}
+
+/// A corner on the screen: x and y in 1/SUB pixels, and what runs straight over it: 1/w, u/w and v/w.
+@derive(Copy)
+struct Spot {
+    x: i64
+    y: i64
+    near: f32
+    u: f32
+    v: f32
+}
+
+/// A value that runs straight over the screen: at pixel (0, 0), and its change per pixel.
+@derive(Copy)
+struct Plane {
+    base: f32
+    dx: f32
+    dy: f32
+}
+
+pub fn Canvas.new(w: u64, h: u64, sky: u32) -> Canvas {
+    Canvas { w, h, colour: Vec.filled(w * h, sky), depth: Vec.filled(w * h, 0.0), written: 0 }
+}
+
+pub fn Canvas.clear(mut c: Canvas, sky: u32) {
+    std.slice.fill(mut c.colour.view_of_mut(), sky)
+    std.slice.fill(mut c.depth.view_of_mut(), 0.0)
+    c.written = 0
+}
+
+/// The picture as RGBA bytes.
+pub fn Canvas.image(c: Canvas) -> image.Image {
+    let out: Vec<u8> = Vec.filled(c.w * c.h * 4, 0)
+    let to = out.view_of_mut()
+    for i in 0..c.colour.len() {
+        let p = c.colour[i]
+        to[i * 4] = p.to_u8()
+        to[i * 4 + 1] = (p >> 8).to_u8()
+        to[i * 4 + 2] = (p >> 16).to_u8()
+        to[i * 4 + 3] = (p >> 24).to_u8()
+    }
+    image.Image { w: c.w.to_u32(), h: c.h.to_u32(), pixels: move out }
+}
+
+/// How far a corner is inside one of the five planes; below 0 is outside.
+@inline
+priv fn inside(p: Clip, plane: u64) -> f32 {
+    match plane {
+        0 => p.z
+        1 => p.x + GUARD * p.w
+        2 => GUARD * p.w - p.x
+        3 => p.y + GUARD * p.w
+        _ => GUARD * p.w - p.y
+    }
+}
+
+@inline
+priv fn between(a: Clip, b: Clip, t: f32) -> Clip {
+    Clip {
+        x: a.x + (b.x - a.x) * t
+        y: a.y + (b.y - a.y) * t
+        z: a.z + (b.z - a.z) * t
+        w: a.w + (b.w - a.w) * t
+        u: a.u + (b.u - a.u) * t
+        v: a.v + (b.v - a.v) * t
+    }
+}
+
+/// Cuts a polygon at every plane it crosses. A quad ends with 9 corners at most, one more for each plane.
+priv fn cut(mut poly: Vec<Clip>, mut spare: Vec<Clip>) {
+    for plane in 0u64..5 {
+        let out = false
+        for p in poly {
+            if inside(p, plane) < 0.0 { out = true }
+        }
+        if out {
+            spare.clear()
+            let n = poly.len()
+            for i in 0..n {
+                let a = poly[i]
+                let b = poly[(i + 1) % n]
+                let da = inside(a, plane)
+                let db = inside(b, plane)
+                if da >= 0.0 { spare.push(a) }
+                if (da < 0.0) != (db < 0.0) { spare.push(between(a, b, da / (da - db))) }
+            }
+            std.mem.swap(mut poly, mut spare)
+        }
+    }
+}
+
+/// Twice the area of a-b-p in 1/SUB pixels, above 0 when p is on the inner side of a-b.
+@inline
+priv fn edge(a: Spot, b: Spot, x: i64, y: i64) -> i64 {
+    (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)
+}
+
+/// A pixel right on an edge belongs to the one face that has it as its left or top edge.
+@inline
+priv fn bias(a: Spot, b: Spot) -> i64 {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    if dy < 0 || (dy == 0 && dx > 0) { 0 } else { -1 }
+}
+
+priv fn plane_of(a: Spot, b: Spot, c: Spot, fa: f32, fb: f32, fc: f32, area: f32) -> Plane {
+    let sub = SUB.to_f32()
+    let x1 = (b.x - a.x).to_f32() / sub
+    let y1 = (b.y - a.y).to_f32() / sub
+    let x2 = (c.x - a.x).to_f32() / sub
+    let y2 = (c.y - a.y).to_f32() / sub
+    let dx = ((fb - fa) * y2 - (fc - fa) * y1) / area
+    let dy = ((fc - fa) * x1 - (fb - fa) * x2) / area
+    // Pixels are asked at their middle.
+    let base = fa + dx * (0.5 - a.x.to_f32() / sub) + dy * (0.5 - a.y.to_f32() / sub)
+    Plane { base, dx, dy }
+}
+
+priv fn floor_div(a: i64, b: i64) -> i64 {
+    let q = a / b
+    if a % b != 0 && (a < 0) != (b < 0) { q - 1 } else { q }
+}
+
+/// Narrows the pixels [from, to) of a row to those where `e + step * x >= 0`.
+@inline
+priv fn narrow(e: i64, step: i64, mut from: i64, mut to: i64) {
+    if step > 0 {
+        let first = 0 - floor_div(e, step)
+        if first > from { from = first }
+    } else if step < 0 {
+        let end = floor_div(e, 0 - step) + 1
+        if end < to { to = end }
+    } else if e < 0 {
+        to = from
+    }
+}
+
+priv fn light_of(texel: u32, light: u32) -> u32 {
+    let rb = ((texel & 0xff00ff) * light >> 8) & 0xff00ff
+    let g = ((texel & 0xff00) * light >> 8) & 0xff00
+    0xff000000 | rb | g
+}
+
+priv fn triangle(mut c: Canvas, a: Spot, b: Spot, d: Spot, t: Texture, light: u32) {
+    let twice = edge(a, b, d.x, d.y)
+    if twice <= 0 { return }
+    let area = twice.to_f32() / (SUB * SUB).to_f32()
+    let near = plane_of(a, b, d, a.near, b.near, d.near, area)
+    let us = plane_of(a, b, d, a.u, b.u, d.u, area)
+    let vs = plane_of(a, b, d, a.v, b.v, d.v, area)
+    let top = std.num.max(floor_div(std.num.min(a.y, std.num.min(b.y, d.y)), SUB), 0)
+    let end = std.num.min(floor_div(std.num.max(a.y, std.num.max(b.y, d.y)), SUB) + 1, c.h.to_i64())
+    let left = std.num.max(floor_div(std.num.min(a.x, std.num.min(b.x, d.x)), SUB), 0)
+    let right = std.num.min(floor_div(std.num.max(a.x, std.num.max(b.x, d.x)), SUB) + 1, c.w.to_i64())
+    if top >= end || left >= right { return }
+    let half = SUB / 2
+    let s0 = (a.y - b.y) * SUB
+    let s1 = (b.y - d.y) * SUB
+    let s2 = (d.y - a.y) * SUB
+    let tw = t.w.to_f32()
+    let th = t.h.to_f32()
+    let last_x = t.w.to_i64() - 1
+    let last_y = t.h.to_i64() - 1
+    let texels = t.texels.view_of()
+    let written: u64 = 0
+    for y in top..end {
+        let py = y * SUB + half
+        let from = left
+        let to = right
+        narrow(edge(a, b, half, py) + bias(a, b), s0, mut from, mut to)
+        narrow(edge(b, d, half, py) + bias(b, d), s1, mut from, mut to)
+        narrow(edge(d, a, half, py) + bias(d, a), s2, mut from, mut to)
+        if from >= to { continue }
+        let row = y.to_u64() * c.w
+        let begin = row + from.to_u64()
+        let stop = row + to.to_u64()
+        let depth = c.depth.slice_mut(begin, stop)
+        let colour = c.colour.slice_mut(begin, stop)
+        let fy = y.to_f32()
+        let fx = from.to_f32()
+        let n0 = near.base + near.dy * fy + near.dx * fx
+        let u0 = us.base + us.dy * fy + us.dx * fx
+        let v0 = vs.base + vs.dy * fy + vs.dx * fx
+        for i in 0..depth.len() {
+            let k = i.to_f32()
+            let n = n0 + near.dx * k
+            if n > depth[i] {
+                let w = 1.0 / n
+                let tx = std.num.clamp(((u0 + us.dx * k) * w * tw).to_i64(), 0, last_x)
+                let ty = std.num.clamp(((v0 + vs.dx * k) * w * th).to_i64(), 0, last_y)
+                let texel = texels[(ty * (last_x + 1) + tx).to_u64()]
+                // Leaves, glass panes and flowers have holes.
+                if texel >= 0x80000000 {
+                    depth[i] = n
+                    colour[i] = light_of(texel, light)
+                    written += 1
+                }
+            }
+        }
+    }
+    c.written += written
+}
+
+/// Draws every quad that faces the camera.
+pub fn draw(mut c: Canvas, quads: [Quad], textures: [Texture], camera: math.Mat4) {
+    let poly: Vec<Clip> = Vec.with_capacity(16)
+    let spare: Vec<Clip> = Vec.with_capacity(16)
+    let spots: Vec<Spot> = Vec.with_capacity(16)
+    let half_w = c.w.to_f32() * 0.5
+    let half_h = c.h.to_f32() * 0.5
+    let sub = SUB.to_f32()
+    for q in quads {
+        poly.clear()
+        for i in 0u64..4 {
+            let k = q.corners[i]
+            let p = camera.mul_vec4(k.at.extend(1.0))
+            poly.push(Clip { x: p.x, y: p.y, z: p.z, w: p.w, u: k.u, v: k.v })
+        }
+        cut(mut poly, mut spare)
+        if poly.len() < 3 { continue }
+        spots.clear()
+        // Backwards: the screen's y runs down, which turns the corners round.
+        for i in 0..poly.len() {
+            let p = poly[poly.len() - 1 - i]
+            let near = 1.0 / p.w
+            spots.push(Spot {
+                x: ((p.x * near + 1.0) * half_w * sub).round().to_i64()
+                y: ((1.0 - p.y * near) * half_h * sub).round().to_i64()
+                near
+                u: p.u * near
+                v: p.v * near
+            })
+        }
+        for i in 2..spots.len() {
+            triangle(mut c, spots[0], spots[i - 1], spots[i], textures[q.texture], q.light)
+        }
+    }
+}
+
+/// A picture `n` times smaller each way. Colours are mixed as light, not as the numbers in the file.
+pub fn shrink(c: Canvas, n: u64) -> Canvas {
+    let light: Vec<f32> = []
+    for i in 0u64..256 { light.push(color.from_srgb_u8(i.to_u8())) }
+    let back: Vec<u32> = []
+    for i in 0u64..=4096 { back.push(color.to_srgb_u8(i.to_f32() / 4096.0).to_u32()) }
+    let out = Canvas.new(c.w / n, c.h / n, 0)
+    let scale = 4096.0 / (n * n).to_f32()
+    for y in 0..out.h {
+        for x in 0..out.w {
+            let r: f32 = 0.0
+            let g: f32 = 0.0
+            let b: f32 = 0.0
+            for j in 0..n {
+                for i in 0..n {
+                    let p = c.colour[(y * n + j) * c.w + x * n + i]
+                    r += light[(p & 255).to_u64()]
+                    g += light[((p >> 8) & 255).to_u64()]
+                    b += light[((p >> 16) & 255).to_u64()]
+                }
+            }
+            let at = y * out.w + x
+            out.colour[at] = 0xff000000 | back[(r * scale + 0.5).to_u64()] | back[(g * scale + 0.5).to_u64()] << 8 | back[(b * scale + 0.5).to_u64()] << 16
+        }
+    }
+    out
+}

@@ -123,6 +123,14 @@ test "too few longs are refused" {
     assert r.is_err()
 }
 
+test "nesting as deep as the game allows is read" {
+    let b = std.bytes.Bytes.new()
+    for _ in 0u64..500 { put_name(mut b, 10, "") }
+    for _ in 0u64..500 { b.push_byte(0) }
+    let r = try render.nbt.read(b)
+    assert r.is_ok()
+}
+
 test "nesting without end is refused" {
     let b = std.bytes.Bytes.new()
     put_name(mut b, 10, "")

@@ -1,7 +1,12 @@
-/// The command line: `render info FILE`.
+/// The command line. What it can do is in `USAGE`.
 namespace render
 
-priv const USAGE: str = "render info FILE.litematic    size, palette and number of blocks of each kind\n"
+const USAGE: str = """
+    render info FILE.litematic          size, palette and number of blocks of each kind
+    render asset GAME.jar MODEL [OUT]   a block model of the player's own game, such as block/furnace, and its textures;
+                                        OUT.png gets a cube with the first of them
+    render bench OUT.png [SCALE]        draws 25,000 invented quads at 1600 x 900 and says how long it took
+    """
 
 pub struct Bad { pub why: str }
 
@@ -27,9 +32,88 @@ pub fn info(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoErr
     std.sys.Stdio.write_out(out)?
 }
 
+priv fn save(c: render.raster.Canvas, path: str) needs { std.sys.Fs } fails { std.sys.IoError, Bad } {
+    let png = image.png_encode(c.image()) catch { _ => fail Bad { why: "the picture could not be encoded" } }
+    std.sys.Fs.write(path, png)?
+}
+
+/// A cube seen from above a corner.
+priv fn cube(move texture: render.raster.Texture) -> render.raster.Canvas {
+    let x = math.Vec3.new(1.0, 0.0, 0.0)
+    let y = math.Vec3.new(0.0, 1.0, 0.0)
+    let z = math.Vec3.new(0.0, 0.0, 1.0)
+    let quads = [
+        render.bench.face(z, x, y, 0, 204)
+        render.bench.face(x.add(z), z.neg(), y, 0, 153)
+        render.bench.face(y.add(z), x, z.neg(), 0, 256)
+    ]
+    let eye = math.Mat4.look_at_rh(math.Vec3.new(2.2, 2.0, 2.6), math.Vec3.splat(0.5), y)
+    let c = render.raster.Canvas.new(512, 512, 0xfff0c99c)
+    render.raster.draw(mut c, quads, [move texture], math.Mat4.perspective_rh_zo(0.6, 1.0, 0.05, 100.0).mul(eye))
+    c
+}
+
+priv fn asset(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, Bad, render.assets.Error } {
+    let t0 = std.perf.now_ns()
+    let file = std.sys.Fs.read(args[1])?
+    let t1 = std.perf.now_ns()
+    let jar = render.assets.open(file)?
+    let t2 = std.perf.now_ns()
+    let model = render.assets.model(jar, args[2])?
+    let out = "jar: ${jar.entries().len()} files, read ${render.bench.ms(t1 - t0)}, opened ${render.bench.ms(t2 - t1)}\n"
+    out.push("${args[2]}: parent ${model.parent ?? "none"}\n")
+    let drawn = false
+    for slot in model.textures {
+        out.push("${slot.0}: ${slot.1}")
+        if !slot.1.starts_with("#") {
+            let t = render.assets.texture(jar, slot.1)?
+            let r: u64 = 0
+            let g: u64 = 0
+            let b: u64 = 0
+            for p in t.texels {
+                r += (p & 255).to_u64()
+                g += ((p >> 8) & 255).to_u64()
+                b += ((p >> 16) & 255).to_u64()
+            }
+            let n = t.texels.len()
+            out.push(", ${t.w} x ${t.h}, mean ${r / n} ${g / n} ${b / n}")
+            if args.len() == 4 && !drawn {
+                save(cube(move t), args[3])?
+                drawn = true
+            }
+        }
+        out.push("\n")
+    }
+    std.sys.Stdio.write_out(out)?
+}
+
+priv fn bench(path: str, scale: u64) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, Bad } {
+    let (c, report) = render.bench.run(1600, 900, scale, 25_000, 21)
+    let t = std.perf.now_ns()
+    save(c, path)?
+    report.push("png: ${render.bench.ms(std.perf.now_ns() - t)}\n")
+    std.sys.Stdio.write_out(report)?
+}
+
 priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, Bad } {
-    if args.len() == 2 && args[0] == "info" {
+    let n = args.len()
+    if n == 2 && args[0] == "info" {
         info(args[1])?
+        return 0
+    }
+    if (n == 3 || n == 4) && args[0] == "asset" {
+        asset(args) catch {
+            render.assets.Error.Zip => fail Bad { why: "the jar is no zip, or damaged" }
+            render.assets.Error.Missing { path } => fail Bad { why: "the jar has no $path" }
+            render.assets.Error.Damaged { path } => fail Bad { why: "$path in the jar is damaged" }
+            _ => ?
+        }
+        return 0
+    }
+    if (n == 2 || n == 3) && args[0] == "bench" {
+        let scale = if n == 3 { std.num.parse_u64(args[2]) ?? 0 } else { 1 }
+        if scale < 1 || scale > 4 { fail Bad { why: "SCALE is 1 to 4" } }
+        bench(args[1], scale)?
         return 0
     }
     std.sys.Stdio.eprintln(USAGE)
