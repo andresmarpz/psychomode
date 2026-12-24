@@ -7,8 +7,7 @@ What comes next, in order. A finished item is deleted here; the git log has it.
 `0.1.0-alpha.1`. Its text is in `.github/release-notes.md`; `.github/workflows/release.yml` makes a draft of it, and has
 never run. What is left before it is published:
 
-- The full live suite, once, on the commit that is released: `making`, `things` and the tests of Materials, Organise,
-  Areas, Find and Jobs have not run since the planner and `Turns` changed.
+- The full live suite, once, on the commit that is released. On `e27007c` all passed but `making`, repaired since.
 - The real jar in a real `.minecraft`, started by the launcher, with a real agent program.
 - The jar for all systems, built and tried from that commit. It needs a run with macOS, and with that the user's word.
 - The user's word on the version, on the text, and on where it is published. The repository is private: the links to the
