@@ -360,8 +360,18 @@ export async function make(p, log) {
 /** What ends a game with Marrow that shows itself; it runs beside the game, started before it. */
 export const WATCHDOG = join(dirname(fileURLToPath(import.meta.url)), 'marrow-watchdog.ps1')
 export const watchdog = (dir, ...more) => ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', WATCHDOG, '-Dir', dir, ...more]
-/** What the watchdog of a game's folder has written. */
-export const watched = (dir) => existsSync(join(dir, 'watchdog.log')) ? readFileSync(join(dir, 'watchdog.log'), 'utf8') : ''
+/** What the watchdog of a game's folder has written. While it writes, nobody else can open the file: try again then. */
+export function watched(dir) {
+  const file = join(dir, 'watchdog.log')
+  for (let left = 50; ; left--) {
+    try {
+      return existsSync(file) ? readFileSync(file, 'utf8') : ''
+    } catch (error) {
+      if (error.code !== 'EBUSY' || !left) throw error
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
+    }
+  }
+}
 
 /**
  * Asks Marrow's agent in the game of `dir`: with a body it posts that. The port and the token are the game's own, from
