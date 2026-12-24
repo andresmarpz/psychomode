@@ -14,7 +14,7 @@ suite.
 |---|---|
 | Panel, settings, overlay, commands, keys that clash, also with MaLiLib's | Live `panel`, `bundled` |
 | Taking over and giving back, walking, digging, edges | Live `takeover`, `ways`, `edges` |
-| The view turns as a hand does: no jumps in the walk and the wall, 720 degrees a second at most | `dev/bench/motion.ts`, 3 runs each; [the numbers](BENCHMARKS.md#how-it-moves) |
+| The view turns as a hand does: no jumps in the walk and the wall, 720 degrees a second at most at the usual camera speed of 24 | `dev/bench/motion.ts`, 3 runs each; [the numbers](BENCHMARKS.md#how-it-moves) |
 | Guard, gather, wall, librarian roller | Live `bundled`, `gather`, `disturbed`. The guard won 18 of 18 test fights. Gather that gets nothing fails and says why |
 | Crafting, smelting, menus, signs, books | Live `making`, `smelting`, `furnaces`, `menus`, `things`. Crafting goes on when a table opens a second time: `late` |
 | Nothing left behind with a late server: `world.settled()`, `pickUp` | Live `left`, `late`; unit tests |
@@ -100,7 +100,7 @@ while walking. A long search for a way costs about 3 ms a second, as it has a th
 | `gather` | the stone under water | see above |
 | `edges` | "does not lean out through a closed door" | 2 of 2 right after `ways` in the same game, never otherwise |
 | `edges` | the first leaps, `NoPath` | once, right after a farm had stood in the same world |
-| `keeper` | "rests, and fills up again" | 3 of 4, before `2cd5e0d` repaired it |
+| `keeper` | "rests, and fills up again" | 3 of 4 before `2cd5e0d`, which repairs the cause that was found |
 | `things` | boat, fishing, elytra; once "enchants it" | they wait fixed ticks for the server |
 | `bundled` | "a wall": 20 of 32 blocks | once at 1x, whole in 23 tries at 4x; it stopped while building |
 | `bundled` | "backs off and eats when hurt" | once at 1x: dead before `guard` began |

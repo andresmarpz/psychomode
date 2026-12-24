@@ -68,12 +68,16 @@ Between actions `Body` still sneaks at edges and swims up for air, as long as th
 ## What it does
 
 - **View.** An action says what to look at with `Camera.aim` and a priority; `act/Camera.java` turns there in each
-  frame, at the speed that `act/Wrist.java` gives. `act/Sight.java` picks the point, and tells what the crosshair is on.
+  frame, at the speed that `act/Wrist.java` gives. `act/Sight.java` picks the point on a block or on what is hit, and
+  tells what the crosshair is on; `Walk` picks its own along the way, and `Hands.Look` goes to the eyes. The highest
+  priority has the view: the walk 1, `Look` 5, the hands 10.
 - **Walking.** `nav/Walk.java` makes a goal (`nav/Goals.java`) and has `nav/Planner.java` search, on cells of the world
   that `nav/LevelTerrain.java` sorts into kinds. Then it follows the steps with the keys, digs, places and opens doors
   on the way, and searches again when it is off the way or stuck, up to 5 times.
 - **Mining.** `Hands.Mine` in `act/Hands.java` takes the tool, looks, and holds the attack button once the crosshair is
-  on the block. It ends when the client shows the block gone. What it drops comes later, from the server.
+  on the block. It ends when the client shows the block gone; the server may still put it back. What it drops comes
+  later. It fails with `NoTool`, `Unreachable` when the crosshair does not get there, `Unsafe` when the block holds the
+  player up over a fall of more than 3, or `Timeout` after a minute.
 - **Placing.** `act/Build.java` chooses the next block, `act/Placing.java` the click that makes it come out as asked.
 - **Menus.** `Hands.Interact` clicks and waits. `Body.watchMenu` keeps apart whose menu opened: a script's own is closed
   when the hands are needed, the player's never. Moving, trading and crafting are in `act/Menus.java`.
@@ -122,18 +126,19 @@ world and adds `/dev` commands and `psychomodeDev` for tests; none of it is in t
 
 ## To change something
 
-Unit tests in Java are in `src/test/java/dev/psychomode`; live tests are the names for `node dev/game.mjs test`.
+A benchmark runs with `node dev/game.mjs run dev/bench/<name>.ts <seconds>`; its first lines say what it needs. Unit
+tests in Java are in `src/test/java/dev/psychomode`; live tests are the names for `node dev/game.mjs test`.
 
 | To change | Begin in | Test with |
 |---|---|---|
-| How the view turns | `act/Wrist.java` for the speed, `act/Camera.java`; `act/Sight.java` for the point | `WristTest`; `takeover`, `edges`, `disturbed`; before and after with `dev/bench/motion.ts` |
+| How the view turns | `act/Wrist.java` for the speed, `act/Camera.java`; `act/Sight.java`, `nav/Walk.java` for the point | `WristTest`; `takeover`, `edges`, `disturbed`; before and after with `dev/bench/motion.ts` |
 | Which ways are found | `nav/Planner.java`, `nav/LevelTerrain.java`, `nav/Goals.java` | `PlannerTest`, `dev/tear` planner; `ways`, `edges`; one whole job |
 | How it walks them | `nav/Walk.java` | `ways`, `edges`, `takeover`, `server/danger`; `dev/bench/motion.ts`; one whole job |
 | Mining, using, hitting | `act/Hands.java` | `edges`, `disturbed`, `bundled`, `gather` |
 | Placing, the builder | `act/Build.java`, `act/Placing.java`, `scripts/schematic.ts` | `edges`, `builder`; `dev/bench/schematic.ts` |
 | Menus, crafting | `act/Menus.java`, `act/Body.java`, `act/CraftPlan.java` | `CraftPlanTest`, `RealRecipesTest`; `menus`, `late`, `making`, `disturbed`, `storing`, `things`, `server/menus`, `server/items` |
 | Waiting for the server | `act/Server.java`, `settled` in `api/WorldApi.java` | `ServerTest`; `late`, `left` |
-| Picking up, gathering: `pickUp`, `gather` | `scripts/lib.ts` | Node tests; `left`, `gather`, `bundled`, `making`; also `keeper` and `builder`, which use `pickUp` |
+| Picking up, gathering: `pickUp`, `gather` | `scripts/lib.ts` | Node tests; `left`, `gather`, `bundled`, `making`; also `keeper`, `autopilot` and `builder`, whose jobs use `pickUp`, and `smelting`, `furnaces` when `station` changed |
 | Who has the character | `act/Turns.java`, `act/Body.java`, `act/Keys.java` | `dev/tear` turns; `takeover`, `calls`, `disturbed` |
 | A function for scripts | Its file in `api/`, and `api.d.ts` | `ScriptTest`, which compares the two; `names`, and the live test that has its like |
 | `until`, `on` and the like, the engine | `native/src/prelude.js`, `native/src/engine.rs` | `native/tests`, `EngineTest`; `calls` |
