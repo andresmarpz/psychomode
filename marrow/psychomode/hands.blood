@@ -1,0 +1,353 @@
+// What the player does with their own inventory: swapping, wearing and taking into the hand. Marrow clicks only in a
+// screen that is open, so this opens the inventory with its key, clicks, and closes it again, over several ticks. The
+// calls of a script return before that is done, as `api.d.ts` has them answer at once.
+namespace psychomode
+
+/// Between two clicks.
+const HAND_TICKS: u64 = 2u64
+/// The game takes no key while a screen is just closed.
+const AFTER_CLOSE_TICKS: u64 = 3u64
+/// The inventory should be open long before this.
+const OPEN_TICKS: u64 = 20u64
+
+const SWAP_TASK: u32 = 0u32
+const WEAR_TASK: u32 = 1u32
+
+const REST: u32 = 0u32
+const OPENING: u32 = 1u32
+const CLICKING: u32 = 2u32
+
+pub struct Task {
+    pub kind: u32
+    pub slot: u64
+    pub to: u64
+}
+
+pub struct Press {
+    pub slot: u64
+    pub button: i32
+    pub kind: u32
+}
+
+pub struct Hands {
+    pub tasks: Vec<Task>
+    /// The clicks of the task at hand, the next one first.
+    pub clicks: Vec<Press>
+    pub phase: u32 = REST
+    pub due: u64 = 0u64
+    pub since: u64 = 0u64
+    /// The hotbar slot to select when all the clicks are done.
+    pub select: Option<u64> = .None
+    /// The last tick in which a click was made, and in which a screen was closed.
+    pub clicked_at: u64 = 0u64
+    pub closed_at: u64 = 0u64
+    /// `container.close` waits for the cursor to be empty.
+    pub closing: bool = false
+}
+
+pub fn Hands.new() -> Hands { Hands { tasks: Vec.new<Task>(), clicks: Vec.new<Press>() } }
+
+/// Whether the hand is still on its way to what a script asked for. Whatever acts with the hand waits for this.
+pub fn hands_busy(c: Calls) -> bool { c.hands.phase != REST || c.hands.tasks.len() > 0u64 || c.hands.select.is_some() }
+
+/// The slot of the inventory screen that shows this slot of the inventory.
+fn own_menu_slot(slot: u64) -> u64 {
+    if slot < 9u64 { return 36u64 + slot }
+    if slot < 36u64 { return slot }
+    // 36 is the boots and 39 the helmet, which the screen has the other way round.
+    if slot < 40u64 { return 8u64 - (slot - 36u64) }
+    45u64
+}
+
+fn own_menu() -> Option<marrow.MenuInfo> needs { marrow.Ui } {
+    let .Some(info) = marrow.Ui.menu_info() else { return .None }
+    if info.menu_type_hash != 0u64 || info.slot_count != 46u32 { return .None }
+    .Some(info)
+}
+
+fn press_on(mut clicks: Vec<Press>, slot: u64, button: i32, kind: u32) {
+    clicks.push(Press { slot: own_menu_slot(slot), button: button, kind: kind })
+}
+
+/// The clicks of a task, from how things are now.
+fn clicks_of(task: Task) -> Vec<Press> needs { marrow.WorldRead } {
+    let out: Vec<Press> = Vec.new<Press>()
+    if task.kind == SWAP_TASK {
+        if task.slot != task.to { press_on(mut out, task.slot, task.to.to_u32().to_i32(), marrow.MENU_CLICK_SWAP) }
+    } else if held(task.slot).hash != 0u64 && task.slot != task.to {
+        press_on(mut out, task.slot, 0i32, marrow.MENU_CLICK_PICKUP)
+        press_on(mut out, task.to, 0i32, marrow.MENU_CLICK_PICKUP)
+        // What was worn comes off with it.
+        if held(task.to).hash != 0u64 { press_on(mut out, task.slot, 0i32, marrow.MENU_CLICK_PICKUP) }
+    }
+    out
+}
+
+fn give_up(mut c: Calls, why: str) needs { marrow.Core } {
+    marrow.Core.log(.Warn, "psychomode: hands: ${why}")
+    c.hands.tasks.clear()
+    c.hands.clicks.clear()
+    c.hands.select = .None
+    c.hands.phase = REST
+}
+
+/// One step of what the hands are at, at most one click.
+pub fn hands_tick(mut c: Calls) needs { Game } {
+    if !hands_busy(c) { return }
+    if marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID).is_none() {
+        give_up(mut c, "the world is gone")
+        return
+    }
+    if c.hands.phase == REST {
+        if c.tick < c.hands.closed_at + AFTER_CLOSE_TICKS { return }
+        if c.hands.tasks.len() == 0u64 {
+            if c.hands.select is .Some(slot) {
+                c.hands.select = .None
+                if !marrow.Ui.gui_screen_open() {
+                    marrow.InputWrite.action_click(marrow.ACTION_HOTBAR_1 + slot.to_u32())
+                }
+            }
+            return
+        }
+        if marrow.Ui.gui_screen_open() {
+            give_up(mut c, "a menu is open")
+            return
+        }
+        marrow.InputWrite.action_click(marrow.ACTION_INVENTORY)
+        c.hands.phase = OPENING
+        c.hands.since = c.tick
+    } else if c.hands.phase == OPENING {
+        if own_menu().is_some() {
+            c.hands.phase = CLICKING
+            c.hands.due = c.tick + HAND_TICKS
+        } else if c.tick > c.hands.since + OPEN_TICKS {
+            give_up(mut c, "the inventory did not open")
+        }
+    } else {
+        let .Some(info) = own_menu() else {
+            give_up(mut c, "the inventory was closed")
+            return
+        }
+        if c.tick < c.hands.due { return }
+        while c.hands.clicks.len() == 0u64 && c.hands.tasks.len() > 0u64 {
+            if c.hands.tasks.try_remove(0u64) is .Some(task) { c.hands.clicks = clicks_of(task) }
+        }
+        if c.hands.clicks.try_remove(0u64) is .Some(p) {
+            let _ = marrow.MenuWrite.menu_click(info.container_id, p.slot.to_u32().to_i32(), p.button, p.kind)
+            c.hands.clicked_at = c.tick
+            c.hands.due = c.tick + HAND_TICKS
+            return
+        }
+        if marrow.Ui.menu_carried().amount > 0i64 {
+            // A click that the game did not take left something on the cursor: it goes to an empty slot.
+            for slot in 0u64..CARRIED_SLOTS {
+                if held(slot).hash == 0u64 {
+                    let _ = marrow.MenuWrite.menu_click(info.container_id, own_menu_slot(slot).to_u32().to_i32(), 0i32, marrow.MENU_CLICK_PICKUP)
+                    c.hands.clicked_at = c.tick
+                    c.hands.due = c.tick + HAND_TICKS
+                    return
+                }
+            }
+        }
+        let _ = marrow.Ui.close_local_screen()
+        c.hands.closed_at = c.tick
+        c.hands.phase = REST
+    }
+}
+
+// ---------- the calls ----------
+
+fn creative() -> bool needs { marrow.WorldRead } {
+    let .Some(v) = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) else { return false }
+    v.game_mode == 1u8
+}
+
+/// Adds a click task; the inventory can only be opened when no other screen is.
+fn plan_task(mut c: Calls, kind: u32, slot: u64, to: u64) needs { marrow.Ui, marrow.WorldRead } fails { Wrong } {
+    if c.hands.phase == REST && marrow.Ui.gui_screen_open() {
+        fail Wrong { name: "Refused".clone(), message: "a menu is open; call container.close() first".clone() }
+    }
+    if creative() {
+        fail Wrong { name: "NotThere".clone(), message: "the creative inventory can't be clicked on Marrow yet".clone() }
+    }
+    c.hands.tasks.push(Task { kind: kind, slot: slot, to: to })
+}
+
+/// Whether the stack in a slot is as it was made. Damage, a name and enchantments all make it not so.
+fn plain(slot: u64) -> bool needs { marrow.WorldRead } { held(slot).meta == 0u64 }
+
+/// The slot to hold one of them from: the hand's if it is plain, else a plain one, else one of a kind that does not
+/// stack, as a tool that has been used. A stack that has something else about it is not taken by its name.
+fn to_hold(c: Calls, which: Wanted) -> Option<u64> needs { marrow.Data, marrow.WorldRead } fails { Wrong } {
+    let selected: u64 = marrow.WorldRead.player_selected_slot(0u64).to_u64()
+    if matches(c, which, held(selected).hash) && plain(selected) { return .Some(selected) }
+    let used: Option<u64> = .None
+    let other: bool = false
+    for slot in 0u64..CARRIED_SLOTS {
+        let h = held(slot)
+        if !matches(c, which, h.hash) { continue }
+        if h.meta == 0u64 { return .Some(slot) }
+        if c.catalog.items.get_view(h.hash) is .Some(known) && known.stack == 1u32 {
+            if used.is_none() || slot == selected { used = .Some(slot) }
+        } else {
+            other = true
+        }
+    }
+    if used.is_none() && other {
+        fail Wrong { name: "Refused".clone(), message: "the stack has a name or something else about it, and Marrow does not say what; hold it by its slot".clone() }
+    }
+    used
+}
+
+/// The hotbar slot that a stack from further back goes into: the hand's or the next empty one, else the hand's.
+fn free_hotbar() -> u64 needs { marrow.WorldRead } {
+    let selected: u64 = marrow.WorldRead.player_selected_slot(0u64).to_u64()
+    for i in 0u64..9u64 {
+        let slot: u64 = (selected + i) % 9u64
+        if held(slot).hash == 0u64 { return slot }
+    }
+    for i in 0u64..9u64 {
+        let slot: u64 = (selected + i) % 9u64
+        if plain(slot) { return slot }
+    }
+    selected
+}
+
+/// `player.hold`: an item, or what is in a slot from 0 to 35.
+pub fn hold_call(mut c: Calls, what: pm_host.Value) -> pm_host.Answer needs { Game } {
+    try {
+        need_player()?
+        load_catalog(mut c)
+        let slot: u64 = if what is .Number(_) {
+            let .Some(n) = whole(what, CARRIED_SLOTS) else {
+                fail Wrong { name: "TypeError".clone(), message: "player.hold takes an item, or a slot from 0 to 35".clone() }
+            }
+            n
+        } else {
+            let which = wanted(c, what)?
+            let .Some(found) = to_hold(c, which)? else {
+                let shown_as: str = if what is .Text(s) { s.clone() } else { "of those".clone() }
+                fail Wrong { name: "NoItem".clone(), message: "no ${shown_as} in the inventory" }
+            }
+            found
+        }
+        if slot < 9u64 {
+            if slot == marrow.WorldRead.player_selected_slot(0u64).to_u64() && c.hands.select.is_none() {
+                return done(flag(true))
+            }
+            if c.hands.phase == REST && marrow.Ui.gui_screen_open() {
+                fail Wrong { name: "Refused".clone(), message: "a menu is open; call container.close() first".clone() }
+            }
+            c.hands.select = .Some(slot)
+            // At once when nothing is in the way, else when the clicks are done.
+            if c.hands.tasks.len() == 0u64 && c.hands.phase == REST { hands_tick(mut c) }
+        } else {
+            let to: u64 = free_hotbar()
+            plan_task(mut c, SWAP_TASK, slot, to)?
+            c.hands.select = .Some(to)
+        }
+        done(flag(true))
+    } catch {
+        Wrong { name, message } => fails_with(name, message),
+    }
+}
+
+/// Where an item is put on, by the tags of the game.
+fn worn_slot(c: Calls, hash: u64) -> Option<u64> needs { marrow.Data } {
+    let key = resource.key_from_bits(hash)
+    if marrow.Data.tag_has(id_hash("foot_armor"), key) { return .Some(36u64) }
+    if marrow.Data.tag_has(id_hash("leg_armor"), key) { return .Some(37u64) }
+    if marrow.Data.tag_has(id_hash("chest_armor"), key) || hash == id_hash("elytra") { return .Some(38u64) }
+    if marrow.Data.tag_has(id_hash("head_armor"), key) || marrow.Data.tag_has(id_hash("skulls"), key) || hash == id_hash("carved_pumpkin") {
+        return .Some(39u64)
+    }
+    if hash == id_hash("shield") { return .Some(40u64) }
+    .None
+}
+
+/// `inventory.swap(slot, hotbar)`.
+pub fn swap_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Game } fails { Wrong } {
+    need_player()?
+    let .Some(slot) = whole(arg(args, 0u64), ALL_SLOTS) else { fail bad("expected a slot from 0 to 40") }
+    let to: pm_host.Value = arg(args, 1u64)
+    let hotbar: u64 = match whole(to, ALL_SLOTS) {
+        .Some(n) => n,
+        .None => fail bad("expected a hotbar slot from 0 to 8, or 40 for the other hand"),
+    }
+    if hotbar > 8u64 && hotbar != 40u64 { fail bad("expected a hotbar slot from 0 to 8, or 40 for the other hand") }
+    plan_task(mut c, SWAP_TASK, slot, hotbar)?
+    done(pm_host.Value.Null)
+}
+
+/// `inventory.wear(item | slot)`.
+pub fn wear_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Game } fails { Wrong } {
+    need_player()?
+    load_catalog(mut c)
+    let what = arg(args, 0u64)
+    let from: u64 = if what is .Number(_) {
+        let .Some(n) = whole(what, ALL_SLOTS) else { fail bad("expected an item, or a slot from 0 to 40") }
+        n
+    } else {
+        let which = wanted(c, what)?
+        let found: Option<u64> = .None
+        let other: bool = false
+        for slot in 0u64..CARRIED_SLOTS {
+            let h = held(slot)
+            if !matches(c, which, h.hash) { continue }
+            if h.meta == 0u64 {
+                found = .Some(slot)
+                break
+            }
+            other = true
+        }
+        let shown_as: str = if what is .Text(s) { s.clone() } else { "of those".clone() }
+        match found {
+            .Some(slot) => slot,
+            .None => if other {
+                fail Wrong { name: "Refused".clone(), message: "the ${shown_as} has damage, a name or enchantments, and Marrow does not say which; wear it by its slot" }
+            } else {
+                fail Wrong { name: "NoItem".clone(), message: "no ${shown_as} in the inventory" }
+            },
+        }
+    }
+    let h = held(from)
+    if h.hash == 0u64 { fail Wrong { name: "NoItem".clone(), message: "slot ${from} is empty" } }
+    let .Some(to) = worn_slot(c, h.hash) else { fail bad("that can't be worn") }
+    if from != to { plan_task(mut c, WEAR_TASK, from, to)? }
+    done(pm_host.Value.Null)
+}
+
+// ---------- container.close ----------
+
+/// Closes the menu, if it can be done now without anything falling out: no click in this tick, nothing on the cursor.
+pub fn close_tick(mut c: Calls) needs { Game } {
+    if !c.hands.closing { return }
+    let now: Option<View> = view()
+    let .Some(v) = now else {
+        c.hands.closing = false
+        return
+    }
+    // A move ends itself first, and clicks queued in this tick would be dropped with the menu.
+    if c.moving.is_some() || c.tick <= c.hands.clicked_at { return }
+    if v.cursor.count > 0u32 {
+        if anywhere(c, v, Vec.new<u64>()) is .Some(t) {
+            let _ = click(v, t, 0i32, marrow.MENU_CLICK_PICKUP)
+            c.hands.clicked_at = c.tick
+            return
+        }
+    }
+    let _ = marrow.Ui.close_local_screen()
+    c.hands.closed_at = c.tick
+    c.hands.closing = false
+}
+
+pub fn close_call(mut c: Calls) -> pm_host.Answer needs { Game } fails { Wrong } {
+    let now: Option<View> = view()
+    let .Some(v) = now else { return done(pm_host.Value.Null) }
+    if c.moving.is_none() && v.cursor.count > 0u32 && anywhere(c, v, Vec.new<u64>()).is_none() {
+        fail Wrong { name: "Full".clone(), message: "what is on the cursor fits nowhere, so the menu stays open".clone() }
+    }
+    c.hands.closing = true
+    close_tick(mut c)
+    done(pm_host.Value.Null)
+}

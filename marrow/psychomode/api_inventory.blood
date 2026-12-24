@@ -33,6 +33,10 @@ pub fn inventory_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<
             "inventory.worn" => .Some(done(slots(mut c, CARRIED_SLOTS, ALL_SLOTS)?)),
             "inventory.count" => .Some(done(num(count(mut c, arg(args, 0u64))?.to_f64()))),
             "inventory.free" => .Some(done(num(empty()?.to_f64()))),
+            "inventory.swap" => .Some(swap_call(mut c, args)?),
+            "inventory.wear" => .Some(wear_call(mut c, args)?),
+            // Nothing is thrown away while a plain item can't be told from one with a name or enchantments.
+            "inventory.drop" => .Some(fails_with("NotThere", "inventory.drop: Marrow can't yet tell a plain item from a named or enchanted one, so nothing is thrown away")),
             _ => .None,
         }
     } catch {
@@ -76,44 +80,6 @@ fn empty() -> u64 needs { marrow.WorldRead } fails { Wrong } {
     n
 }
 
-// ---------- player.hold ----------
-
-/// The first slot with one of them: the one in the hand before all others.
-pub fn find(c: Calls, which: Wanted) -> Option<u64> needs { marrow.Data, marrow.WorldRead } {
-    let selected: u64 = marrow.WorldRead.player_selected_slot(0u64).to_u64()
-    if matches(c, which, held(selected).hash) { return .Some(selected) }
-    for slot in 0u64..CARRIED_SLOTS {
-        if matches(c, which, held(slot).hash) { return .Some(slot) }
-    }
-    .None
-}
-
-/// Takes an item, or what is in a slot, into the hand. As yet Marrow presses no hotbar key, so this can only say yes
-/// to what is in the hand already.
-pub fn hold_call(mut c: Calls, what: pm_host.Value) -> pm_host.Answer needs { Game } {
-    try {
-        need_player()?
-        load_catalog(mut c)
-        let slot: u64 = if what is .Number(n) {
-            if !(n >= 0.0 && n < CARRIED_SLOTS.to_f64()) || n != std.f64.floor(n) {
-                fail Wrong { name: "TypeError".clone(), message: "player.hold takes an item, or a slot from 0 to 35".clone() }
-            }
-            n.to_i32().to_u32().to_u64()
-        } else {
-            let which = wanted(c, what)?
-            let .Some(found) = find(c, which) else {
-                let shown_as: str = if what is .Text(s) { s.clone() } else { "of those".clone() }
-                fail Wrong { name: "NoItem".clone(), message: "no ${shown_as} in the inventory" }
-            }
-            found
-        }
-        if slot == marrow.WorldRead.player_selected_slot(0u64).to_u64() { return done(flag(true)) }
-        fails_with("NotThere", "taking another slot into the hand needs a newer Marrow")
-    } catch {
-        Wrong { name, message } => fails_with(name, message),
-    }
-}
-
 pub fn inventory_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } { .Some(pm_host.Value.Undefined) }
 pub fn inventory_drop(mut c: Calls, j: Job) needs { Game } {}
-pub fn inventory_tick(mut c: Calls) needs { Game } {}
+pub fn inventory_tick(mut c: Calls) needs { Game } { hands_tick(mut c) }

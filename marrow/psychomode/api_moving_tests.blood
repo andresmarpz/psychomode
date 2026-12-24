@@ -229,6 +229,30 @@ test "the plain ones go and the others stay" {
     marrow.sim_close(move sim)
 }
 
+test "what a furnace burns at once still counts as put" {
+    let sim = carrying()
+    let slots = empty_slots(3u64)
+    slots[3u64] = stack("stone", 5i64, 0u64)
+    show_menu(sim, "furnace", 36u32, slots, Vec.new<i32>())
+    let _ = play(sim)
+    let state = calling("container.put", 5u64, into_slot("stone", 2.0, 1.0))
+    let h = Host.new("")
+    provide { marrow.SimHost(sim) } { drive_scripted(state, mut h) }
+    for _ in 0u64..200u64 {
+        if h.calls.jobs.len() == 0u64 { break }
+        h.calls.tick += 1u64
+        provide { marrow.SimHost(sim) } { finish_scripted(state, mut h) }
+        let _ = play(sim)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.menu_slots[1u64] = marrow.stack_handle_empty()
+        })
+    }
+    let after = std.sync.Mutex.into_inner(move state)
+    assert shown(after.given[after.given.len() - 1u64], 0u64) == "2"
+    assert in_menu(sim, 3u64) == "3" && on_cursor(sim) == 0i64
+    marrow.sim_close(move sim)
+}
+
 test "take out of one slot of the menu" {
     let chest = of(stack_of("stone", 5i64))
     chest.push(stack_of("stone", 7i64))

@@ -267,7 +267,12 @@ pub fn host_tick(mut h: Host) needs { Game, pm_host.Engine } {
     if h.in_world && !in_world && h.running.len() > 0u64 { stop_all(mut h) }
     h.in_world = in_world
     host_ask(mut h)
-    if h.running.len() == 0u64 { return }
+    if h.running.len() == 0u64 {
+        // What a script left the hands at is finished, so that no screen stays open.
+        inventory_tick(mut h.calls)
+        container_tick(mut h.calls)
+        return
+    }
     watch(mut h.calls)
     send_events(mut h)
     finish_jobs(mut h)

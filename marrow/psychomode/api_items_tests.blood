@@ -167,19 +167,6 @@ test "a star fits any run of letters" {
     assert !fits("oak_log", "*_wood") && !fits("oak_log", "log*") && !fits("oak", "oak_*")
 }
 
-test "what is in the hand is held, and what can't be taken yet says so" {
-    let sim = carrying()
-    give(sim, 0u64, stack("oak_log", 5i64, 0u64))
-    give(sim, 3u64, stack("stone", 1i64, 0u64))
-    let h = Host.new("")
-    assert asks(sim, mut h, "player.hold", one(text("oak_log"))) == "true"
-    assert asks(sim, mut h, "player.hold", one(num(0.0))) == "true"
-    assert asks(sim, mut h, "player.hold", one(text("stone"))) == "NotThere: taking another slot into the hand needs a newer Marrow"
-    assert asks(sim, mut h, "player.hold", one(text("birch_log"))) == "NoItem: no birch_log in the inventory"
-    assert asks(sim, mut h, "player.hold", one(num(36.0))) == "TypeError: player.hold takes an item, or a slot from 0 to 35"
-    marrow.sim_close(move sim)
-}
-
 // ---------- container ----------
 
 priv fn show_menu(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, type_name: str, own_slots: u32, slots: Vec<marrow.StackHandle>, data: Vec<i32>) {

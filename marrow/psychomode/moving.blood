@@ -203,8 +203,9 @@ fn choose(mut c: Calls, mut m: Move, v: View) -> Option<u64> needs { Game } {
 }
 
 /// Counts what a placing click put down.
-fn placed(mut m: Move, there: u64, cursor: u64) {
-    let gone: u64 = if there > m.before { there - m.before } else { 0u64 }
+/// By what left the cursor, not by what the slot gained: a furnace burns its fuel before the next look.
+fn placed(mut m: Move, cursor: u64) {
+    let gone: u64 = if m.held > cursor { m.held - cursor } else { 0u64 }
     m.moved += gone
     m.left = if gone < m.left { m.left - gone } else { 0u64 }
     if gone == 0u64 {
@@ -227,7 +228,7 @@ fn step(mut c: Calls, mut m: Move, v: View) -> Step needs { Game } {
             m.had
         }
         // Within its own side a stack only changes places, as between inventory and hotbar.
-        if gone > 0u64 && side_count(v, !m.take, m.hash) > m.before {
+        if gone > 0u64 && side_count(v, m.take, m.hash) < m.before {
             m.moved += gone
             m.left = if gone < m.left { m.left - gone } else { 0u64 }
             if gone < m.had { m.dead_sources.push(m.source) }
@@ -250,10 +251,9 @@ fn step(mut c: Calls, mut m: Move, v: View) -> Step needs { Game } {
             m.phase = UNDO
             return .Go
         }
-        placed(mut m, there, cursor)
+        placed(mut m, cursor)
     } else if m.phase == UNDO {
-        let there: u64 = if v.slots[m.target].hash == m.hash { v.slots[m.target].count.to_u64() } else { 0u64 }
-        placed(mut m, there, cursor)
+        placed(mut m, cursor)
     } else if m.phase == PUT_BACK {
         m.phase = IDLE
         if cursor > 0u64 { m.dead_sources.push(m.target) }
@@ -315,7 +315,7 @@ fn step(mut c: Calls, mut m: Move, v: View) -> Step needs { Game } {
     m.hash = v.slots[source].hash
     m.had = v.slots[source].count.to_u64()
     if m.had <= m.left && m.into.is_none() {
-        m.before = side_count(v, !m.take, m.hash)
+        m.before = side_count(v, m.take, m.hash)
         if !click(v, source, LEFT, marrow.MENU_CLICK_QUICK_MOVE) { return .End }
         m.phase = QUICK
     } else {
@@ -351,6 +351,7 @@ pub fn move_step(mut c: Calls, mut m: Move) -> Option<pm_host.Value> needs { Gam
     match step(mut c, mut m, v) {
         .Go => {
             m.clicked = true
+            c.hands.clicked_at = c.tick
             m.due = c.tick + CLICK_TICKS
             .None
         }
@@ -375,7 +376,7 @@ fn outcome(m: Move, moved: u64) -> pm_host.Value {
 }
 
 /// The script waits no longer: nothing stays on the cursor.
-pub fn move_stop(c: Calls, m: Move) needs { Game } {
+pub fn move_stop(mut c: Calls, m: Move) needs { Game } {
     let now: Option<View> = view()
     let .Some(v) = now else { return }
     if v.id != m.menu || v.cursor.count == 0u32 { return }
@@ -385,5 +386,8 @@ pub fn move_stop(c: Calls, m: Move) needs { Game } {
     } else {
         anywhere(c, v, Vec.new<u64>())
     }
-    if back is .Some(t) { let _ = click(v, t, LEFT, marrow.MENU_CLICK_PICKUP) }
+    if back is .Some(t) {
+        let _ = click(v, t, LEFT, marrow.MENU_CLICK_PICKUP)
+        c.hands.clicked_at = c.tick
+    }
 }

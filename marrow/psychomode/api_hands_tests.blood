@@ -1,0 +1,193 @@
+// `player.hold`, `inventory.swap`, `wear` and `drop` and `container.close`, against a simulated game that opens the
+// inventory for its key, takes clicks there and selects a slot for a hotbar key.
+namespace psychomode
+
+/// What the game does with what was pressed and clicked since the last time; gives the number of clicks.
+priv fn game_tick(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> u64 {
+    let pressed: u32 = marrow.sim_action_clicks(sim)
+    let n: u64 = std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut st: marrow.SimState| -> u64 {
+        st.action_clicks = 0u32
+        let n: u64 = st.menu_actions.len()
+        for k in 0u64..n {
+            let at: u64 = st.menu_actions[k].slot.to_u32().to_u64()
+            if st.menu_actions[k].kind == marrow.MENU_CLICK_SWAP {
+                let button: u64 = st.menu_actions[k].button.to_u32().to_u64()
+                let other: u64 = if button == 40u64 { 45u64 } else { 36u64 + button }
+                let a = st.menu_slots[at]
+                st.menu_slots[at] = st.menu_slots[other]
+                st.menu_slots[other] = a
+            } else {
+                pickup(mut st.menu_slots, mut st.menu_carried, at, false)
+            }
+        }
+        st.menu_actions.clear()
+        // The inventory screen's slots 5-8 are the armor from the head down, 45 the other hand.
+        if n > 0u64 {
+            for slot in 0u64..ALL_SLOTS {
+                let at: u64 = if slot < 9u64 { 36u64 + slot } else if slot < 36u64 { slot } else if slot < 40u64 { 8u64 - (slot - 36u64) } else { 45u64 }
+                st.players[0u64].inv[slot] = st.menu_slots[at]
+            }
+        }
+        n
+    })
+    if (pressed & (1u32 << marrow.ACTION_INVENTORY)) != 0u32 {
+        let slots = Vec.filled<marrow.StackHandle>(46u64, marrow.stack_handle_empty())
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            for slot in 0u64..ALL_SLOTS {
+                let at: u64 = if slot < 9u64 { 36u64 + slot } else if slot < 36u64 { slot } else if slot < 40u64 { 8u64 - (slot - 36u64) } else { 45u64 }
+                slots[at] = st.players[0u64].inv[slot]
+            }
+        })
+        marrow.sim_set_menu(sim, 0u64, 0i32, 1i32, 36u32, slots.view_of(), marrow.stack_handle_empty(), Vec.new<i32>().view_of())
+    }
+    n
+}
+
+/// Calls, then lets ticks pass until the hands are done; gives the answer and which hotbar keys were pressed.
+priv fn with_hands(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host, name: str, move args: Vec<pm_host.Value>) -> (str, u32) {
+    h.calls.tick += 1u64
+    let said: str = asks(sim, mut h, name, move args)
+    let keys: u32 = marrow.sim_action_clicks(sim)
+    for _ in 0u64..200u64 {
+        let _ = game_tick(sim)
+        h.calls.tick += 1u64
+        provide { marrow.SimHost(sim) } { hands_tick(mut h.calls) }
+        keys = keys | marrow.sim_action_clicks(sim)
+        if !hands_busy(h.calls) { break }
+    }
+    assert !hands_busy(h.calls)
+    let _ = game_tick(sim)
+    (said, keys)
+}
+
+priv fn hotbar(n: u32) -> u32 { 1u32 << (marrow.ACTION_HOTBAR_1 + n) }
+
+priv fn in_slot(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, slot: u64) -> u64 {
+    std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut st: marrow.SimState| -> u64 { st.players[0u64].inv[slot].key.bits })
+}
+
+priv fn armor_tags(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
+    marrow.sim_add_tag(sim, id_hash("head_armor"), resource.key_from_bits(id_hash("iron_helmet")))
+    marrow.sim_add_tag(sim, id_hash("head_armor"), resource.key_from_bits(id_hash("diamond_helmet")))
+}
+
+test "a slot of the hotbar is taken by its key" {
+    let sim = carrying()
+    give(sim, 3u64, stack("stone", 1i64, 0u64))
+    let h = Host.new("")
+    let (said, keys) = with_hands(sim, mut h, "player.hold", one(text("stone")))
+    assert said == "true" && keys == hotbar(3u32)
+    let (again, none_pressed) = with_hands(sim, mut h, "player.hold", one(num(0.0)))
+    assert again == "true" && none_pressed == 0u32
+    marrow.sim_close(move sim)
+}
+
+test "from further back it is brought to the hotbar through the inventory, which is closed again" {
+    let sim = carrying()
+    give(sim, 0u64, stack("oak_log", 1i64, 0u64))
+    give(sim, 20u64, stack("stone", 5i64, 0u64))
+    let h = Host.new("")
+    let (said, keys) = with_hands(sim, mut h, "player.hold", one(text("stone")))
+    assert said == "true"
+    assert keys == ((1u32 << marrow.ACTION_INVENTORY) | hotbar(1u32))
+    assert in_slot(sim, 1u64) == id_hash("stone") && in_slot(sim, 20u64) == 0u64
+    assert asks(sim, mut h, "container.state", none()) == "null"
+    let (open_screen, _) = with_hands(sim, mut h, "player.hold", one(text("birch_log")))
+    assert open_screen == "NoItem: no birch_log in the inventory"
+    marrow.sim_close(move sim)
+}
+
+test "a tool that was used is held by name, and a stack that is not plain only by its slot" {
+    let sim = carrying()
+    give(sim, 2u64, stack("iron_pickaxe", 1i64, 5u64))
+    give(sim, 4u64, stack("stone", 5i64, 9u64))
+    let h = Host.new("")
+    let (pick, _) = with_hands(sim, mut h, "player.hold", one(text("iron_pickaxe")))
+    assert pick == "true"
+    let (named, keys) = with_hands(sim, mut h, "player.hold", one(text("stone")))
+    assert named == "Refused: the stack has a name or something else about it, and Marrow does not say what; hold it by its slot"
+    assert keys == 0u32
+    let (by_slot, pressed) = with_hands(sim, mut h, "player.hold", one(num(4.0)))
+    assert by_slot == "true" && pressed == hotbar(4u32)
+    marrow.sim_close(move sim)
+}
+
+test "two slots are swapped, also with the other hand" {
+    let sim = carrying()
+    give(sim, 12u64, stack("stone", 5i64, 0u64))
+    give(sim, 0u64, stack("oak_log", 2i64, 0u64))
+    let h = Host.new("")
+    let (said, _) = with_hands(sim, mut h, "inventory.swap", args2(num(12.0), num(0.0)))
+    assert said == "null"
+    assert in_slot(sim, 0u64) == id_hash("stone") && in_slot(sim, 12u64) == id_hash("oak_log")
+    let (_, _) = with_hands(sim, mut h, "inventory.swap", args2(num(0.0), num(40.0)))
+    assert in_slot(sim, 40u64) == id_hash("stone") && in_slot(sim, 0u64) == 0u64
+    let (wrong, _) = with_hands(sim, mut h, "inventory.swap", args2(num(0.0), num(12.0)))
+    assert wrong == "TypeError: expected a hotbar slot from 0 to 8, or 40 for the other hand"
+    marrow.sim_close(move sim)
+}
+
+test "armor goes on in place of what was worn, which comes back" {
+    let sim = carrying()
+    armor_tags(sim)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        let hex: str = catalog_hex(helmets())
+        st.config.insert(CATALOG_KEY.clone(), hex.clone())
+    })
+    give(sim, 9u64, stack("diamond_helmet", 1i64, 0u64))
+    give(sim, 39u64, stack("iron_helmet", 1i64, 3u64))
+    let h = Host.new("")
+    let (said, _) = with_hands(sim, mut h, "inventory.wear", one(text("diamond_helmet")))
+    assert said == "null"
+    assert in_slot(sim, 39u64) == id_hash("diamond_helmet") && in_slot(sim, 9u64) == id_hash("iron_helmet")
+    // The one that came off has been used, so by its name it stays where it is.
+    let (kept, _) = with_hands(sim, mut h, "inventory.wear", one(text("iron_helmet")))
+    assert std.text.starts_with(kept, "Refused: the iron_helmet has damage")
+    let (by_slot, _) = with_hands(sim, mut h, "inventory.wear", one(num(9.0)))
+    assert by_slot == "null" && in_slot(sim, 39u64) == id_hash("iron_helmet")
+    marrow.sim_close(move sim)
+}
+
+priv fn helmets() -> Vec<Made> {
+    let out = Vec.new<Made>()
+    out.push(made("iron_helmet", 1u32, 165u32))
+    out.push(made("diamond_helmet", 1u32, 363u32))
+    out.push(made("stone", 64u32, 0u32))
+    out
+}
+
+test "nothing is thrown away" {
+    let sim = carrying()
+    let h = Host.new("")
+    assert std.text.starts_with(asks(sim, mut h, "inventory.drop", one(text("stone"))), "NotThere: inventory.drop")
+    marrow.sim_close(move sim)
+}
+
+test "a menu is closed, and what is on the cursor is put down a tick before" {
+    let sim = at_chest(of(stack("stone", 20i64, 0u64)), stacks())
+    let h = Host.new("")
+    h.calls.tick = 1u64
+    assert asks(sim, mut h, "container.click", one(num(0.0))) == "null"
+    let _ = play(sim)
+    assert on_cursor(sim) == 20i64
+    assert asks(sim, mut h, "container.close", none()) == "null"
+    // The click of this tick would be lost with the menu.
+    assert asks(sim, mut h, "container.state", none()) != "null"
+    h.calls.tick += 1u64
+    provide { marrow.SimHost(sim) } { close_tick(mut h.calls) }
+    let _ = play(sim)
+    assert on_cursor(sim) == 0i64
+    h.calls.tick += 1u64
+    provide { marrow.SimHost(sim) } { close_tick(mut h.calls) }
+    assert asks(sim, mut h, "container.state", none()) == "null"
+    marrow.sim_close(move sim)
+}
+
+test "with nothing in the way a menu is closed at once" {
+    let sim = at_chest(stacks(), stacks())
+    let h = Host.new("")
+    h.calls.tick = 5u64
+    assert asks(sim, mut h, "container.close", none()) == "null"
+    assert asks(sim, mut h, "container.state", none()) == "null"
+    marrow.sim_close(move sim)
+}
