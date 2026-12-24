@@ -202,7 +202,7 @@ pub fn close(mut b: std.bytes.Bytes) -> Vec<u8> {
 const COLOURS: [str; 16] = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"]
 const AROUND: [str; 4] = ["north", "east", "south", "west"]
 /// The size of the floor with what the game draws in code.
-const DRAWN: [u64; 3] = [34, 4, 26]
+const DRAWN: [u64; 3] = [34, 4, 32]
 
 /// Cells that are filled one by one.
 struct Stage {
@@ -277,6 +277,24 @@ pub fn drawn() -> Vec<u8> {
     s.put(15, 1, 21, "bell[attachment=floor,facing=east]")
     for i in 0u64..4 { s.put(1 + i * 2, 1, 24, "copper_golem_statue[facing=${AROUND[i]},copper_golem_pose=standing]") }
     for i in 0u64..3 { s.put(9 + i * 2, 1, 24, "${["exposed", "weathered", "oxidized"][i]}_copper_golem_statue[facing=south,copper_golem_pose=${["sitting", "running", "star"][i]}]") }
+    // Signs: standing, on the sides of a pillar, hanging from above and at a wall; the last row has other colours and forms.
+    let both = "'front_text':{'color':'black','messages':['front','of the','sign','4']},'back_text':{'color':'red','messages':['','back','','']}"
+    for i in 0u64..4 { s.put_with(1 + i * 2, 1, 27, "oak_sign[rotation=${[8u64, 12, 0, 4][i]}]", both) }
+    s.round(11, 27, "spruce_wall_sign", both)
+    for i in 0u64..4 {
+        s.put(15 + i * 2, 3, 27, "oak_planks")
+        s.put_with(15 + i * 2, 2, 27, "oak_hanging_sign[rotation=${[8u64, 12, 0, 4][i]},attached=false]", both)
+        s.put_with(23 + i * 2, 1, 27, "birch_wall_hanging_sign[facing=${AROUND[i]}]", both)
+    }
+    let forms: [str; 6] = [
+        "'front_text':{'has_glowing_text':1,'color':'yellow','messages':['glowing','yellow','','']}"
+        "'front_text':{'has_glowing_text':1,'color':'black','messages':['glowing','black','','']}"
+        "'front_text':{'color':'white','messages':['a line that is far too long','andalsoasinglelongword','','']}"
+        "'front_text':{'color':'blue','messages':[{'text':'in ','extra':[{'text':'parts'}]},{'text':'','extra':[{'text':'of it'}]},{'translate':'a.key'},{'text':''}]}"
+        "'Color':'green','Text1':'{\\'text\\':\\'before\\'}','Text2':'\\'1.20\\'','Text3':'{\\'text\\':\\'\\'}','Text4':'\\'\\''"
+        "'front_text':{'messages':['','','','']}"
+    ]
+    for i in 0u64..6 { s.put_with(1 + i * 2, 1, 30, "dark_oak_sign[rotation=0]", forms[i]) }
     let b = begin()
     put_region_with(mut b, "drawn", [0, 0, 0], [DRAWN[0].to_i64(), DRAWN[1].to_i64(), DRAWN[2].to_i64()], s.cells, s.extras)
     close(mut b)

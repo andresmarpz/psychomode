@@ -87,10 +87,12 @@ pub struct Library {
     priv models: Map<str, render.assets.Model>
     /// Models and textures that others name but that the jar doesn't have.
     pub missing: Vec<str>
+    /// The letters for signs, read for the first one.
+    priv font: Option<render.font.Font>
 }
 
 pub fn Library.new(move jar: zip.Archive) -> Library {
-    Library { jar: move jar, textures: [], solid: [], clear: [], by_name: Map.new(), models: Map.new(), missing: [] }
+    Library { jar: move jar, textures: [], solid: [], clear: [], by_name: Map.new(), models: Map.new(), missing: [], font: .None }
 }
 
 priv fn channel(texel: u32, tint: u32, shift: u32) -> u32 {
@@ -197,6 +199,16 @@ pub fn item(mut l: Library, id: str) -> Option<Item> fails { render.assets.Error
     faces.push(cuboid(low, high, 3, n))
     faces.push(cuboid(low, high, 2, n))
     .Some(Item { faces: move faces, flat: true })
+}
+
+/// The texture with the letters of one side of a sign.
+pub fn written(mut l: Library, page: render.signs.Page) -> u64 fails { render.assets.Error } {
+    let key = page.key()
+    if l.by_name.lookup(key) is .Some(n) { return n }
+    if l.font is .None { l.font = .Some(render.font.open(l.jar)?) }
+    let out = absent()
+    if l.font is .Some(f) { out = page.picture(f) }
+    keep(mut l, move key, move out)
 }
 
 /// Several textures on top of each other as one, each with its colour. What the jar lacks is left out and named.
