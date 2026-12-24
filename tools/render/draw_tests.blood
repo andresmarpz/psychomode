@@ -1,6 +1,7 @@
 /// Whole pictures of small schematics, with a jar that these tests make: every side of its blocks has a colour of its own.
 namespace render.draw
 
+const SKY: u32 = 0xfff0c99c
 const RED: u32 = 0xff0000ff
 const GREEN: u32 = 0xff00ff00
 const BLUE: u32 = 0xffff0000
@@ -80,6 +81,8 @@ priv fn one(at: [i64; 3], size: [i64; 3], cells: Vec<str>) -> Vec<u8> {
 priv fn args(more: Vec<str>) -> Options fails { render.Bad } {
     let all: Vec<str> = ["game.jar", "a.litematic", "a.png", "--size", "64x64"]
     all.append_cloned(more)
+    // Colours are compared here; light has tests of its own.
+    if !all.contains("--time") { all.push("--flat") }
     options(all)?
 }
 
@@ -115,7 +118,7 @@ test "a block turned to the east shows its north side there" {
 
 test "a block turned a quarter about x faces down, and its back is above" {
     // As the blockstate files of the game turn a piston that faces down.
-    let (c, _) = picture(options(["g.jar", "a.litematic", "a.png", "--size", "64x64", "--view", "top"])?, small_jar()?, one([0, 0, 0], [1, 1, 1], ["die[facing=down]"]))?
+    let (c, _) = picture(options(["g.jar", "a.litematic", "a.png", "--size", "64x64", "--view", "top", "--flat"])?, small_jar()?, one([0, 0, 0], [1, 1, 1], ["die[facing=down]"]))?
     assert hue(pixel(c, 32, 32)) == "g"
 }
 
@@ -132,7 +135,7 @@ priv fn corner_marks() -> Vec<str> {
 }
 
 test "a map has north at the top and east at the right, not mirrored" {
-    let o = options(["g.jar", "a.litematic", "a.png", "--size", "60x40", "--view", "top"])?
+    let o = options(["g.jar", "a.litematic", "a.png", "--size", "60x40", "--view", "top", "--flat"])?
     let (c, said) = picture(o, small_jar()?, one([0, 0, 0], [3, 1, 2], corner_marks()))?
     // Three blocks in the upper half, one at the left in the lower half.
     assert pixel(c, 10, 10) == 0xffffffff && pixel(c, 30, 10) == 0xffffffff && pixel(c, 50, 10) == 0xffffffff
@@ -188,7 +191,7 @@ test "a lake is closed: only its surface and its rim are drawn, without seams" {
     let still = quads([3, 1, 3], Vec.filled(9, "water"), 9)?
     // Nine tops, nine bottoms and twelve sides.
     assert still == 30
-    let (c, _) = picture(options(["g.jar", "a.litematic", "a.png", "--size", "40x40", "--view", "top"])?, small_jar()?, one([0, 0, 0], [3, 1, 3], Vec.filled(9, "water")))?
+    let (c, _) = picture(options(["g.jar", "a.litematic", "a.png", "--size", "40x40", "--view", "top", "--flat"])?, small_jar()?, one([0, 0, 0], [3, 1, 3], Vec.filled(9, "water")))?
     assert pixel(c, 7, 7) != SKY
     for i in 3u64..37 { assert pixel(c, i, 7) == pixel(c, 7, 7) && pixel(c, 7, i) == pixel(c, 7, 7) }
 }
@@ -209,7 +212,7 @@ test "of two glasses the nearer one gives the colour, from every side" {
 priv fn pool(depth: i64) -> u32 fails { render.Bad, render.assets.Error, zip.Error, image.Error } {
     let cells: Vec<str> = Vec.filled(9, "die[facing=north]")
     for _ in 0..depth * 9 { cells.push("water") }
-    let (c, _) = picture(args(["--view", "top"])?, small_jar()?, one([0, 0, 0], [3, depth + 1, 3], cells))?
+    let (c, _) = picture(args(["--view", "top", "--flat"])?, small_jar()?, one([0, 0, 0], [3, depth + 1, 3], cells))?
     pixel(c, 32, 32) & 255
 }
 
@@ -358,7 +361,7 @@ priv fn patch(c: render.raster.Canvas, channel: u32) -> [u64; 4] {
 
 test "the rulers of a map have their white fields at the numbered blocks, on all four sides" {
     // The green block is at 105,65,-20 then, and the only one with a multiple of five along both axes but 100,64,-20.
-    let list: Vec<str> = ["g.jar", "a.litematic", "a.png", "--size", "400x300", "--view", "top", "--grid", "5", "--origin", "100,64,-22"]
+    let list: Vec<str> = ["g.jar", "a.litematic", "a.png", "--size", "400x300", "--view", "top", "--grid", "5", "--origin", "100,64,-22", "--flat"]
     let (c, said) = picture(options(list)?, small_jar()?, stage())?
     let green = patch(c, 8)
     let blue = patch(c, 16)

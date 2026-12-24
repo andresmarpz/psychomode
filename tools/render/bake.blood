@@ -23,6 +23,12 @@ pub struct Face {
     pub light: u32
     /// The side of the block that it lies on, or `INSIDE`.
     pub edge: u64
+    /// The side that it looks to.
+    pub side: u64
+    /// Whether its corners get darker beside other blocks.
+    pub soft: bool
+    /// Light that it has by itself, 0 to 15.
+    pub glow: u64
 }
 
 /// One way that a part of a block may look. The game chooses by the place of the block.
@@ -64,6 +70,8 @@ pub struct Shape {
     pub fluid: Fluid
     pub height: f32
     pub assumed: Vec<str>
+    /// What it does to light.
+    pub body: render.glow.Body
 }
 
 /// The jar, and all that was read from it so far.
@@ -295,7 +303,7 @@ priv fn fills(f: Face) -> bool {
 }
 
 /// One face of an element, turned with the element and then with the block.
-priv fn face(e: render.assets.Element, f: render.assets.Face, c: render.state.Choice, texture: u64) -> Face {
+priv fn face(e: render.assets.Element, f: render.assets.Face, c: render.state.Choice, texture: u64, soft: bool) -> Face {
     let p = corners(f.side, e.from, e.to)
     let uv = match f.uv {
         .Some(q) => q
@@ -325,7 +333,7 @@ priv fn face(e: render.assets.Element, f: render.assets.Face, c: render.state.Ch
         if c.uvlock { at = uv_at(locked, quarter(at_uv(f.side, at.0, at.1), c)) }
         out[i] = render.raster.Corner { at: p[i].scale(0.0625), u: at.0 / 16.0, v: at.1 / 16.0 }
     }
-    Face { corners: out, texture, light: SHADE[e.shade ?? to], edge: if on_side(p, to) { to } else { INSIDE } }
+    Face { corners: out, texture, light: SHADE[e.shade ?? to], edge: if on_side(p, to) { to } else { INSIDE }, side: to, soft, glow: e.glow }
 }
 
 /// Where a side of a block ends when the block is turned.
@@ -338,7 +346,7 @@ priv fn turned_side(side: u64, c: render.state.Choice) -> u64 {
 pub fn cuboid(a: math.Vec3, b: math.Vec3, side: u64, texture: u64) -> Face {
     let p = corners(side, a.scale(16.0), b.scale(16.0))
     let out: [render.raster.Corner; 4] = [corner(side, p[0]), corner(side, p[1]), corner(side, p[2]), corner(side, p[3])]
-    Face { corners: out, texture, light: SHADE[side], edge: INSIDE }
+    Face { corners: out, texture, light: SHADE[side], edge: INSIDE, side, soft: true, glow: 0 }
 }
 
 priv fn corner(side: u64, p: math.Vec3) -> render.raster.Corner {
@@ -377,11 +385,22 @@ priv fn always_wet(id: str) -> bool {
 
 priv fn empty(move id: str, move known: Known) -> Shape {
     let none: [bool; 6] = [false, false, false, false, false, false]
-    Shape { id: move id, known, parts: [], covers: none, fills: none, fluid: .None, height: 0.0, assumed: [] }
+    Shape { id: move id, known, parts: [], covers: none, fills: none, fluid: .None, height: 0.0, assumed: [], body: render.glow.nothing() }
 }
 
-/// How a block state looks, whatever stands around it.
+/// How a block state looks, whatever stands around it, and what it does to light.
 pub fn shape(mut l: Library, text: str) -> Shape fails { render.assets.Error } {
+    let out = looks(mut l, text)?
+    // The light of a furnace depends on the properties too that its file left out.
+    let s = render.state.parse(text)
+    for a in out.assumed {
+        for p in render.state.parse("x[$a]").props { s.props.push(p.clone()) }
+    }
+    out.body = render.glow.body(s, out)
+    out
+}
+
+priv fn looks(mut l: Library, text: str) -> Shape fails { render.assets.Error } {
     let s = render.state.parse(text)
     let out = empty(s.id.clone(), .Model)
     if s.id == "air" || s.id == "cave_air" || s.id == "void_air" {
@@ -427,7 +446,7 @@ pub fn shape(mut l: Library, text: str) -> Shape fails { render.assets.Error } {
                                 .None => WHITE
                             }
                             let name = m.texture(f.texture) ?? "missingno"
-                            faces.push(face(e, f, c, texture(mut l, name, tint)?))
+                            faces.push(face(e, f, c, texture(mut l, name, tint)?, m.soft ?? true))
                             any = true
                         }
                     }
