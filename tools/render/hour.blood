@@ -23,18 +23,34 @@ pub struct Hour {
     pub beam: math.Vec3
 }
 
-/// The times that there are: so far the day, without a sun.
+/// The times that `--time` knows. By day the sky is as strong as in the game; at dusk and at night it is weaker than there,
+/// so that one sees by the lamps.
 pub fn named(name: str) -> Option<Hour> {
     if name == "day" {
+        // Together shadow and beam make the ground in the sun as bright as it is in a flat picture.
         return .Some(Hour {
             flat: false
             backdrop: 0xfff0c99c
             sky: math.Vec3.ONE
             least: 0.32
-            shadow: 1.0
-            sun: math.Vec3.ZERO
-            beam: math.Vec3.ZERO
+            shadow: 0.76
+            sun: math.Vec3.new(0.42, 0.75, 0.51).normalize_or_zero()
+            beam: math.Vec3.new(0.33, 0.32, 0.29)
         })
+    }
+    if name == "dusk" {
+        return .Some(Hour {
+            flat: false
+            backdrop: 0xff78a0e6
+            sky: math.Vec3.new(0.25, 0.25, 0.42)
+            least: 0.12
+            shadow: 0.9
+            sun: math.Vec3.new(-0.8, 0.38, 0.46).normalize_or_zero()
+            beam: math.Vec3.new(0.62, 0.34, 0.14)
+        })
+    }
+    if name == "night" {
+        return .Some(Hour { flat: false, backdrop: 0xff26120b, sky: math.Vec3.new(0.045, 0.05, 0.11), least: 0.06, shadow: 1.0, sun: math.Vec3.ZERO, beam: math.Vec3.ZERO })
     }
     .None
 }

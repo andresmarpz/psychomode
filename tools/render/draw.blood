@@ -26,6 +26,7 @@ pub struct Options {
     pub grid: bool = false
     /// No light, only the fixed shade of each direction.
     pub flat: bool = false
+    pub time: Option<str> = Option.None
     /// Blocks between two lines of the grid, if not chosen by the size.
     pub step: Option<i64> = Option.None
     /// Where the lowest north-west corner of the build is in the world. All coordinates then are those of the world.
@@ -125,7 +126,7 @@ pub fn options(args: Vec<str>) -> Options fails { render.Bad } {
             o.flat = true
             continue
         }
-        if !(a is "--view" | "--from" | "--to" | "--size" | "--cut" | "--fov" | "--pitch" | "--origin" | "--label" | "--labels") {
+        if !(a is "--view" | "--from" | "--to" | "--size" | "--cut" | "--fov" | "--pitch" | "--origin" | "--label" | "--labels" | "--time") {
             fail bad("there is no option $a; `render help` lists them all")
         }
         if i == args.len() { fail bad("$a needs a value after it; see `render help`") }
@@ -137,6 +138,9 @@ pub fn options(args: Vec<str>) -> Options fails { render.Bad } {
             }
             o.view = move v
             viewed = true
+        } else if a == "--time" {
+            if render.hour.named(v) is .None { fail bad("--time is day, dusk or night, not \"$v\"") }
+            o.time = .Some(move v)
         } else if a == "--from" {
             o.from = .Some(point(v, a)?)
         } else if a == "--to" {
@@ -173,6 +177,7 @@ pub fn options(args: Vec<str>) -> Options fails { render.Bad } {
     if !names[2].ends_with(".png") { fail bad("the third file is the picture to write and has to end in .png, not \"${names[2]}\"") }
     if o.from.is_some() != o.to.is_some() { fail bad("--from and --to belong together: where the eye is, and the point that it looks at") }
     if o.from.is_some() && (viewed || o.pitch.is_some()) { fail bad("--view and --pitch choose the place of the eye by themselves; leave them out with --from and --to") }
+    if o.flat && o.time.is_some() { fail bad("--flat draws without light, so --time does nothing there; leave one of them out") }
     if o.cut is .Some(y) {
         let least = base(o)[1]
         if y < least {
@@ -334,7 +339,7 @@ pub fn picture(o: Options, jar: [u8], file: [u8]) -> (render.raster.Canvas, str)
     let l = render.bake.Library.new(move files)
     let b = base(o)
     let s = render.scene.build(mut l, move regions, if o.cut is .Some(y) { y - b[1] } else { std.i64.MAX })?
-    let hour = if o.flat { render.hour.flat() } else { render.hour.named("day") ?? render.hour.flat() }
+    let hour = if o.flat { render.hour.flat() } else { render.hour.named(o.time ?? "day") ?? render.hour.flat() }
     let light = render.light.none()
     if !hour.flat {
         if !render.light.fits(s.size) { fail bad("a build of ${s.size[0]} x ${s.size[1]} x ${s.size[2]} is too large to work out its light; --flat draws it without") }

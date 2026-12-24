@@ -21,6 +21,8 @@ const USAGE: str = """
                          there, but grey and with "(hidden)" behind it; glass and water hide nothing
         --labels FILE    more of them from a text file, one X,Y,Z=TEXT in each line; lines with # are left out
         --origin X,Y,Z   the place in the world of the lowest north-west corner of the build, if it has one
+        --time NAME      day, dusk or night: day if left out. The sun stands in the south-east by day and in the west at
+                         dusk; at night there are only the lamps and a little sky
         --flat           without light and shadows, only with the fixed shade of each direction
         --fov DEGREES    the angle from the top to the bottom of the picture: 40, or 70 with --from
         --size WxH       size of the picture: 1600x900 if left out, at most 4096x4096
@@ -35,7 +37,7 @@ const USAGE: str = """
         render draw 26.4.1.jar house.litematic floor.png --view top --cut 3 --grid
         render draw 26.4.1.jar house.litematic floor.png --view top --cut 67 --grid --origin 100,64,-200
         render draw 26.4.1.jar house.litematic rooms.png --label "4,1,3=KITCHEN" --label "9,1,3=HALL"
-        render draw 26.4.1.jar house.litematic hall.png --from 2.5,2.6,9.5 --to 8,2,3
+        render draw 26.4.1.jar house.litematic hall.png --time night --from 2.5,2.6,9.5 --to 8,2,3
 
     render info FILE.litematic          size, palette and number of blocks of each kind
     render asset GAME.jar MODEL [OUT]   a block model, such as block/furnace, and its textures; OUT.png gets a cube
