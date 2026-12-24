@@ -1,0 +1,132 @@
+/// The reader, on a small schematic that these tests write themselves.
+namespace render.litematic
+
+priv fn put_name(mut b: std.bytes.Bytes, kind: u8, name: str) {
+    b.push_byte(kind)
+    b.push_u16_be(name.len().to_u16())
+    b.push_str(name)
+}
+
+priv fn put_text(mut b: std.bytes.Bytes, name: str, value: str) {
+    put_name(mut b, 8, name)
+    b.push_u16_be(value.len().to_u16())
+    b.push_str(value)
+}
+
+priv fn put_int(mut b: std.bytes.Bytes, name: str, value: u32) {
+    put_name(mut b, 3, name)
+    b.push_u32_be(value)
+}
+
+/// Packs as Litematica does: the reverse of `unpack`, bit by bit so that it shares none of its arithmetic.
+priv fn pack(cells: [u32], bits: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for _ in 0..(cells.len() * bits + 63) / 64 { out.push(0) }
+    for i in 0..cells.len() {
+        for k in 0..bits {
+            if (cells[i].to_u64() >> k) & 1 == 1 {
+                let bit = i * bits + k
+                out[bit / 64] |= 1u64 << (bit % 64)
+            }
+        }
+    }
+    out
+}
+
+/// 45 cells of five kinds, so that a state of 3 bits lies across the end of the first long.
+priv fn small_cells() -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in 0u64..45 { out.push((i % 5).to_u32()) }
+    out
+}
+
+/// A schematic of 5 x 3 x 3 with a negative size along x, as a region dragged to the west has.
+priv fn small_nbt() -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    put_name(mut b, 10, "")
+    put_int(mut b, "Version", 7)
+    put_name(mut b, 10, "Regions")
+    put_name(mut b, 10, "hut")
+    put_name(mut b, 10, "Size")
+    put_int(mut b, "x", 4294967291)
+    put_int(mut b, "y", 3)
+    put_int(mut b, "z", 3)
+    b.push_byte(0)
+    put_name(mut b, 9, "BlockStatePalette")
+    b.push_byte(10)
+    b.push_u32_be(5)
+    let plain: [str; 4] = ["minecraft:air", "minecraft:stone", "minecraft:dirt", "minecraft:glass"]
+    for i in 0u64..4 {
+        put_text(mut b, "Name", plain[i])
+        b.push_byte(0)
+    }
+    put_text(mut b, "Name", "minecraft:chest")
+    put_name(mut b, 10, "Properties")
+    put_text(mut b, "facing", "north")
+    put_text(mut b, "type", "single")
+    b.push_byte(0)
+    b.push_byte(0)
+    let longs = pack(small_cells(), 3)
+    put_name(mut b, 12, "BlockStates")
+    b.push_u32_be(longs.len().to_u32())
+    for v in longs { b.push_u64_be(v) }
+    b.push_byte(0)
+    b.push_byte(0)
+    b.push_byte(0)
+    b
+}
+
+test "a small schematic comes back as it was written" {
+    let regions = read(std.compress.gzip.compress(small_nbt()))?
+    assert regions.len() == 1
+    let r = regions[0]
+    assert r.name == "hut"
+    assert r.size[0] == 5 && r.size[1] == 3 && r.size[2] == 3
+    assert r.palette.len() == 5
+    assert r.palette[1] == "minecraft:stone"
+    assert r.palette[4] == "minecraft:chest[facing=north,type=single]"
+    assert r.cells == small_cells()
+    for n in r.counts() { assert n == 9 }
+}
+
+test "states of every width survive the borders of the longs" {
+    for bits in 2u64..=17 {
+        let cells: Vec<u32> = []
+        for i in 0u64..200 { cells.push(((i * 40503 + 7) % (1u64 << bits)).to_u32()) }
+        assert unpack(pack(cells, bits), bits, 200)? == cells
+    }
+}
+
+test "a palette takes at least two bits, and no more than it needs" {
+    assert bits_for(1) == 2
+    assert bits_for(4) == 2
+    assert bits_for(5) == 3
+    assert bits_for(256) == 8
+    assert bits_for(257) == 9
+}
+
+test "a file cut short anywhere is refused, not trapped on" {
+    let whole = small_nbt()
+    for n in 0..whole.len() {
+        let r = try render.nbt.read(whole.view_of()[0..n])
+        assert r.is_err()
+    }
+}
+
+test "what is no gzip is refused" {
+    let r = try read(b"not a schematic")
+    assert r.is_err()
+}
+
+test "too few longs are refused" {
+    let r = try unpack([0u64, 0u64], 3, 45)
+    assert r.is_err()
+}
+
+test "nesting without end is refused" {
+    let b = std.bytes.Bytes.new()
+    put_name(mut b, 10, "")
+    for _ in 0u64..100_000 { put_name(mut b, 10, "") }
+    let r = try render.nbt.read(b)
+    assert r.is_err()
+}
