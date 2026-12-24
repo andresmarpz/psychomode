@@ -111,3 +111,35 @@ test "health that falls is a hurt event" {
     assert c.events[0u64].key == "hurt" && shown(c.events[0u64].value, 0u64) == "{health:17,lost:3}"
     marrow.sim_close(move sim)
 }
+
+/// What a call on the block at the player's feet gives, where that block is a log lying along y.
+priv fn asked_of_a_log(call: str, x: f64) -> str {
+    let sim = player_world()
+    marrow.sim_register_block_state(sim, 42u32, "minecraft:oak_log[axis=y]", true, 0u32, 2.0f32, [0.0f32; 6])
+    marrow.sim_set_chunk_loaded(sim, 0i32, 0i32, -1i32, true)
+    let at = Vec.new<pm_host.Value>()
+    let fields = object()
+    fields.push(pm_host.Field { key: "x".clone(), value: num(x) })
+    fields.push(pm_host.Field { key: "y".clone(), value: num(64.0) })
+    fields.push(pm_host.Field { key: "z".clone(), value: num(-3.0) })
+    at.push(record(move fields))
+    let state = calling(call, 0u64, move at)
+    let h = Host.new("")
+    provide { marrow.SimHost(sim) } {
+        marrow.WorldWrite.set_block(0i32, 1i32, 64i32, -3i32, 42u32)
+        drive_scripted(state, mut h)
+    }
+    let after = std.sync.Mutex.into_inner(move state)
+    let answer = shown(after.given[0u64], 0u64)
+    marrow.sim_close(move sim)
+    answer
+}
+
+test "a block is named without minecraft and its properties, its state with them" {
+    assert asked_of_a_log("world.block", 1.0) == "oak_log"
+    assert asked_of_a_log("world.state", 1.0) == "oak_log[axis=y]"
+}
+
+test "where nothing is loaded there is void air" {
+    assert asked_of_a_log("world.block", 100000.0) == "void_air"
+}

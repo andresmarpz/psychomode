@@ -4,7 +4,8 @@ namespace psychomode
 
 pub fn world_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } {
     match name {
-        "world.block" => .Some(block(arg(args, 0u64))),
+        "world.block" => .Some(block(arg(args, 0u64), name, false)),
+        "world.state" => .Some(block(arg(args, 0u64), name, true)),
         "world.loaded" => .Some(loaded(arg(args, 0u64))),
         "world.light" => .Some(light(arg(args, 0u64))),
         "world.entities" => .Some(entities(mut c, arg(args, 0u64))),
@@ -47,10 +48,41 @@ fn light(at: pm_host.Value) -> pm_host.Answer needs { marrow.WorldRead } {
     done(record(move out))
 }
 
-/// The number of the block's state. Marrow has no names for them yet, so this is not the text `api.d.ts` promises.
-fn block(at: pm_host.Value) -> pm_host.Answer needs { marrow.WorldRead } {
-    let .Some((bx, by, bz)) = cell(at) else { return fails_with("TypeError", "world.block takes a position") }
-    if !is_there(bx, bz) { return fails_with("NotLoaded", "that block is in no loaded chunk") }
+/// The name of the block at a position, as `api.d.ts` has it: `oak_log`, with `whole` also `oak_log[axis=y]`, and
+/// `void_air` where nothing is loaded.
+fn block(at: pm_host.Value, asked: str, whole: bool) -> pm_host.Answer needs { marrow.WorldRead } {
+    let .Some((bx, by, bz)) = cell(at) else { return fails_with("TypeError", "${asked} takes a position") }
+    if !is_there(bx, bz) { return done(text("void_air")) }
     let dim: i32 = marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID)
-    done(num(marrow.WorldRead.get_block(dim, bx, by, bz).to_f64()))
+    let .Some(name) = state_name(marrow.WorldRead.get_block(dim, bx, by, bz)) else {
+        return fails_with("Error", "${asked}: the game has no name for that block")
+    }
+    done(text(shortened(name, whole)))
+}
+
+/// The game's name of a block state, such as `minecraft:oak_log[axis=y]`.
+pub fn state_name(state: u32) -> Option<str> needs { marrow.WorldRead } {
+    let short = [0u8; 256]
+    let length: i64 = marrow.WorldRead.block_state_name(state, mut short)
+    if length < 0i64 { return .None }
+    if length <= 256i64 { return .Some(std.text.from_utf8_lossy(short[0u64..length.to_u64()])) }
+    let long: Vec<u8> = Vec.filled<u8>(length.to_u64(), 0u8)
+    let _ = marrow.WorldRead.block_state_name(state, mut long.view_of_mut())
+    .Some(std.text.from_utf8_lossy(long.view_of()))
+}
+
+/// Without `minecraft:`, and unless `whole` without the properties.
+fn shortened(name: str, whole: bool) -> str {
+    let b: [u8] = name
+    let from: u64 = if std.text.starts_with(name, "minecraft:") { 10u64 } else { 0u64 }
+    let to: u64 = b.len()
+    if !whole {
+        for i in from..b.len() {
+            if b[i] == '[' {
+                to = i
+                break
+            }
+        }
+    }
+    name[from..to].clone()
 }
