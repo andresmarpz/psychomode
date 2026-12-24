@@ -1,0 +1,227 @@
+/// What is written on signs, on both sides, with the sizes and colours of the game's own `AbstractSignRenderer` in 26.4.1.
+namespace render.signs
+
+/// Letters that glow, 0xBBGGRR. Those that don't have two fifths of it.
+const BRIGHT: [(str, u32); 16] = [
+    ("white", 0xffffff)
+    ("orange", 0x1f68ff)
+    ("magenta", 0xff00ff)
+    ("light_blue", 0xcdc09a)
+    ("yellow", 0x00ffff)
+    ("lime", 0x00ffbf)
+    ("pink", 0xb469ff)
+    ("gray", 0x808080)
+    ("light_gray", 0xd3d3d3)
+    ("cyan", 0xffff00)
+    ("purple", 0xf020a0)
+    ("blue", 0xff0000)
+    ("brown", 0x13458b)
+    ("green", 0x00ff00)
+    ("red", 0x0000ff)
+    ("black", 0x000000)
+]
+/// Around black letters that glow.
+const PALE: u32 = 0xffccebf0
+/// Lines on each side.
+const LINES: u64 = 4
+/// The size of the picture with the letters: half its width, and the rim above and below.
+const HALF: i64 = 48
+const RIM: i64 = 2
+/// How deep a text may nest.
+const MAX_DEPTH: u64 = 32
+
+/// The letters of a text in JSON, as files before 1.21.5 have it: a text, a list, or an object with more behind it.
+priv fn from_json(c: std.json.Cursor, depth: u64) -> str fails { std.json.Bad } {
+    if depth > MAX_DEPTH { return "" }
+    match c.kind()? {
+        .Str => c.as_str()?
+        .Array => {
+            let out = ""
+            let at = c
+            while at.next_elem()? is .Some(e) { out.push(from_json(e, depth + 1)?) }
+            out
+        }
+        .Object => {
+            let out = c.opt_str("text")? ?? c.opt_str("translate")? ?? ""
+            if c.opt_field("extra")? is .Some(more) { out.push(from_json(more, depth + 1)?) }
+            out
+        }
+        _ => std.text.from_utf8_lossy(c.raw()?)
+    }
+}
+
+/// The letters of a text as the data of a block has it. Colours of single words are left out.
+priv fn words(t: render.nbt.Tag, depth: u64) -> str {
+    let out = ""
+    if depth > MAX_DEPTH { return out }
+    if t is .Text(s) {
+        if s.starts_with("{") || s.starts_with("[") || s.starts_with("\"") {
+            // What only looks like JSON is meant as it stands.
+            return from_json(std.json.Cursor.new(std.bytes.of_str(s)), 0) catch { _ => s.clone() }
+        }
+        return s.clone()
+    }
+    if t is .List(items) {
+        for i in 0..items.len() { out.push(words(items[i], depth + 1)) }
+    }
+    if t is .Compound(_) {
+        // In a list with other kinds a plain text has an empty name.
+        for key in ["", "text", "translate"] {
+            if t.get(key) is .Some(v) {
+                out.push(words(v, depth + 1))
+                break
+            }
+        }
+        if t.get("extra") is .Some(more) { out.push(words(more, depth + 1)) }
+    }
+    out
+}
+
+priv fn colour_in(t: render.nbt.Tag, key: str) -> str {
+    if t.get(key) is .Some(v) {
+        if v is .Text(name) { return render.state.bare(name.clone()) }
+    }
+    "black"
+}
+
+priv fn set(t: render.nbt.Tag, key: str) -> bool {
+    if t.get(key) is .Some(v) {
+        if v is .Int(n) { return n != 0 }
+    }
+    false
+}
+
+/// Both sides of a sign as lines: for each its colour, `glow` or `-`, and what is written. Empty if nothing is.
+pub fn detail(t: render.nbt.Tag) -> str {
+    let out: Vec<str> = []
+    let any = false
+    for side in ["front_text", "back_text"] {
+        let own: Vec<str> = []
+        if t.get(side) is .Some(s) {
+            out.push("${colour_in(s, "color")} ${if set(s, "has_glowing_text") { "glow" } else { "-" }}")
+            if s.get("messages") is .Some(list) {
+                if list is .List(items) {
+                    for i in 0..std.num.min(items.len(), LINES) { own.push(words(items[i], 0)) }
+                }
+            }
+        } else if side == "front_text" {
+            // Before 1.20 there was only one.
+            out.push("${colour_in(t, "Color")} ${if set(t, "GlowingText") { "glow" } else { "-" }}")
+            for key in ["Text1", "Text2", "Text3", "Text4"] {
+                if t.get(key) is .Some(v) { own.push(words(v, 0)) } else { own.push("") }
+            }
+        } else {
+            out.push("black -")
+        }
+        for i in 0..LINES {
+            let line = if i < own.len() { own[i].replace("\n", " ").replace("\r", "") } else { "" }
+            any = any || line.trim().len() > 0
+            out.push(move line)
+        }
+    }
+    if any { "sign\n${std.text.join(out, "\n")}" } else { "" }
+}
+
+/// Where the board of a sign hangs: its middle, how far it is turned, how large its letters are, and how far they lie before
+/// its middle.
+struct Board {
+    m: math.Mat4
+    scale: f32
+    ahead: f32
+    /// From line to line, and the longest line, in pixels of the letters.
+    step: i64
+    most: i64
+}
+
+priv fn board(id: str, turn: f32) -> Board {
+    if id.ends_with("_hanging_sign") {
+        return Board { m: render.rig.stand(0.5, 0.305, 0.5, 0.0 - turn), scale: 0.014_062_5, ahead: 0.073, step: 9, most: 60 }
+    }
+    let m = render.rig.stand(0.5, if id.ends_with("_wall_sign") { 0.5208 } else { 0.8333 }, 0.5, 0.0 - turn)
+    if id.ends_with("_wall_sign") { m = m.mul(math.Mat4.from_translation(math.Vec3.new(0.0, 0.0, -0.4375))) }
+    Board { m, scale: 1.0 / 96.0, ahead: 0.0467, step: 10, most: 90 }
+}
+
+/// The faces with the letters of a sign that is turned so far, clockwise from the south. `lines` are those of `detail`.
+pub fn faces(mut l: render.bake.Library, id: str, turn: f32, lines: Vec<str>) -> Vec<render.bake.Face> fails { render.assets.Error } {
+    let out: Vec<render.bake.Face> = []
+    let b = board(id, turn)
+    for side in 0u64..2 {
+        let from = side * (LINES + 1)
+        if from + LINES >= lines.len() { break }
+        let own = lines.slice(from + 1, from + 1 + LINES)
+        let any = false
+        for line in own { any = any || line.trim().len() > 0 }
+        if !any { continue }
+        let look = lines[from].split(" ")
+        let glows = look.len() == 2 && look[1] == "glow"
+        let colour: u32 = 0
+        for c in BRIGHT {
+            if c.0 == look[0] { colour = c.1 }
+        }
+        let dim = 0xff000000 | (colour & 255) * 2 / 5 | ((colour >> 8 & 255) * 2 / 5) << 8 | ((colour >> 16 & 255) * 2 / 5) << 16
+        let page = Page {
+            lines: move own
+            step: b.step
+            most: b.most
+            ink: if glows { 0xff000000 | colour } else { dim }
+            rim: if !glows { 0 } else if look[0] == "black" { PALE } else { dim }
+        }
+        let texture = render.bake.written(mut l, page)?
+        let m = if side == 0 { b.m } else { b.m.mul(math.Mat4.from_rotation_y(3.141_592_7)) }
+        let x = HALF.to_f32() * b.scale
+        let y = (LINES.to_i64() * b.step / 2 + RIM).to_f32() * b.scale
+        let k: [render.raster.Corner; 4] = [
+            render.raster.Corner { at: m.transform_point3(math.Vec3.new(0.0 - x, y, b.ahead)), u: 0.0, v: 0.0 }
+            render.raster.Corner { at: m.transform_point3(math.Vec3.new(0.0 - x, 0.0 - y, b.ahead)), u: 0.0, v: 1.0 }
+            render.raster.Corner { at: m.transform_point3(math.Vec3.new(x, 0.0 - y, b.ahead)), u: 1.0, v: 1.0 }
+            render.raster.Corner { at: m.transform_point3(math.Vec3.new(x, y, b.ahead)), u: 1.0, v: 0.0 }
+        ]
+        let r = render.rig.Rig.new(texture, 1.0, 1.0)
+        r.push(k)
+        // Letters have no shade of their direction.
+        for f in mut r.faces {
+            f.light = 256
+            if glows { f.glow = 15 }
+        }
+        out.append_cloned(r.faces)
+    }
+    out
+}
+
+/// One side of a sign, to be written.
+pub struct Page {
+    pub lines: Vec<str>
+    step: i64
+    most: i64
+    ink: u32
+    /// The colour around the letters, 0 for none.
+    rim: u32
+}
+
+/// A name for it that no other page has.
+pub fn Page.key(p: Page) -> str { "sign#${p.step}#${p.ink}#${p.rim}#${std.text.join(p.lines, "\n")}" }
+
+/// The letters on nothing.
+pub fn Page.picture(p: Page, f: render.font.Font) -> render.raster.Texture {
+    let w = HALF * 2
+    let h = p.lines.len().to_i64() * p.step + 2 * RIM
+    let c = render.raster.Canvas.new(w.to_u64(), h.to_u64(), 0)
+    for around in [true, false] {
+        if around && p.rim == 0 { continue }
+        for i in 0..p.lines.len() {
+            // The game shows only what fits.
+            let line = f.fit(p.lines[i], p.most)
+            let x = HALF - (f.width(line, 1) + 1) / 2
+            let y = i.to_i64() * p.step + RIM
+            if !around {
+                f.write(mut c, x, y, line, 1, p.ink)
+                continue
+            }
+            for a in -1i64..2 {
+                for b in -1i64..2 { f.write(mut c, x + a, y + b, line, 1, p.rim) }
+            }
+        }
+    }
+    render.raster.Texture { w: c.w, h: c.h, texels: c.colour.clone() }
+}

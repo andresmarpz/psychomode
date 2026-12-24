@@ -30,6 +30,7 @@ What it draws and what not:
   shulker boxes, banners with their patterns, heads, decorated pots with their sherds, conduits, bells and statues of
   copper golems, with the numbers of 26.4.1. The few others, such as end portals, become a box with a cross on each side,
   and the output names them. Blocks that the jar doesn't know become a magenta one.
+- What is written on signs, on both sides, in the colour of the side; colours of single words are left out.
 - Entities in the file: villagers with the clothes of their biome, trade and level, wandering traders, frames with their
   item, armor stands in their pose, boats, minecarts with their load, paintings. All others are a box of their size, and
   the output names them. `--no-entities` leaves all of them out.
@@ -72,6 +73,7 @@ For a new version of the game, `States.java` asks the game itself about every bl
 | `bake.blood` | A block state as faces: elements, turns, `uvlock`, tints, and the sides that it covers |
 | `rig.blood`, `shapes.blood` | The boxes that the game's code is built of, and with them the blocks without a model |
 | `beings.blood` | Entities, and the sizes of those without a shape |
+| `signs.blood` | What is written on signs |
 | `glow.blood`, `light.blood` | What a block does to light and whether monsters can stand on it; the levels in each cell, soft corners, dark places |
 | `hour.blood` | The colours of light at a time of day, and the sun |
 | `scene.blood` | All regions at their places, without the faces that nobody can see; water; the cut |
