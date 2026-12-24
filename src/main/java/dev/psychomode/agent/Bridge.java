@@ -91,6 +91,11 @@ public final class Bridge {
 		server = null;
 	}
 
+	/** Answers the calls that wait for something that is so now. For the client thread, after whatever scripts may have done. */
+	public static void look() {
+		Tools.look();
+	}
+
 	/** The same one each time, so agents need to be set up only once. */
 	private static String token() throws IOException {
 		if (Files.exists(file())) {
