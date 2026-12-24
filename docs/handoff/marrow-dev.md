@@ -10,13 +10,9 @@ They need `BLOOD_HOME` and `LLVM_HOME` (the folders with `bin/blood.exe` and `bi
 
 ## What the start waits for
 
-`marrow up` refuses while `marrow-agent-core.jar` does not hide SDL windows. It accepts a jar that has the class
-`com/marrow/hostcore/HeadlessSdl` (`SDL_CLASS` in `dev/marrow.mjs`), which names `org/lwjgl/sdl/SDLVideo` and
-`SDL_ShowWindow`, and which another class of the jar uses. That is a look into the jar, not a proof that it works:
-whoever starts first watches for a window.
-
-The same patch should cover what the Fabric test game covers and the lock does not look for: the game grabs and releases
-the mouse (`InputConstants.grabMouse`, `releaseMouse`, `Window.SDL_SetWindowMouseGrab`), also from the background.
+`marrow up` refuses unless `marrow-agent-core.jar` has both halves of what hides the window: the agent's patch of SDL, and
+the check that ends the start when the patch did not happen (`HIDES` in `dev/marrow.mjs`). That is a look into the jar,
+not a proof that it works: whoever starts first does it while nobody plays, and watches for a window.
 
 ## Missing for the other commands
 

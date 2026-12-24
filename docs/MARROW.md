@@ -28,6 +28,10 @@ patches in `marrow/patches` on the commit in `marrow/UPSTREAM`. They name nothin
 upstream as pull requests once they are proven; faults and gaps we meet there become issues. The user wants both. The
 coordinating thread sends them, after a look for one that is there already, and without names or paths of this computer.
 
+Their side repairs most issues within the hour, so an issue for something small comes together with its pull request, or
+after it is ready. What needs a design first, such as a new service, begins as an issue. Look for work of theirs on the
+same thing before you begin and again before you send.
+
 | Psychomode needs | Marrow has |
 |---|---|
 | Holding and clicking the game's keys, turning the view | `Input` only reads |
@@ -53,8 +57,9 @@ Each needs the one before it. What is not proven here is not begun by many at on
 
 1. Unmodified Marrow builds on Windows with Blood 0.0.22. Done at `f6d09f33`: runtime 163 s, command line 127 s, at the
    lowest priority. Its Java host and a start of the game are not part of that.
-2. The test game starts hidden. **Marrow's `headless` hides only GLFW windows, and 26.4 uses SDL**: until our own patch
-   for it is there and was proven, nobody starts a game with Marrow. It runs as `java.exe`, as `javaw.exe` means the player.
+2. The test game starts hidden. Marrow hides SDL's windows since `5bab3282` (their #126, after our #115), but nobody has
+   started 26.4.1 with it yet. The first start is made by the coordinating thread, while nobody plays. It runs as
+   `java.exe`, as `javaw.exe` means the player. `marrow up` refuses a host that does not hide its window.
 3. One script from `native/` runs in it, presses forward through the game's own key, and the character walks.
 4. The rest of the API, by the tests it makes pass: walking, digging and placing, menus, world, screens, agents.
 5. The bundled scripts and the whole suite.

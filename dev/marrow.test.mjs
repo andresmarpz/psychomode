@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { deflateRawSync } from 'node:zlib'
-import { SDL_CLASS, unhidden } from './marrow.mjs'
+import { HIDES, unhidden } from './marrow.mjs'
 
 /** A jar with these files, deflated as `jar` does; checksums are left out, as nothing reads them. */
 function jar(files) {
@@ -43,29 +43,29 @@ const why = (files) => {
   return unhidden(file)
 }
 
-const transform = `${SDL_CLASS}.class`, agent = 'com/marrow/hostcore/HostCoreAgent.class'
-const hides = 'org/lwjgl/sdl/SDLVideo SDL_ShowWindow'
+const [agent, adapter] = Object.keys(HIDES), good = Object.fromEntries(Object.entries(HIDES).map(([n, words]) => [`${n}.class`, words.join(' ')]))
 
-test('a jar with a transform that is used starts', () => {
-  assert.equal(why({ [transform]: hides, [agent]: `new ${SDL_CLASS}` }), null)
+test('a jar with the patch and the check starts', () => {
+  assert.equal(why(good), null)
 })
 
-test('a jar without the transform does not', () => {
-  assert.match(why({ [agent]: 'org/lwjgl/glfw/GLFW' }), /nothing in it hides/)
+test('the patch may lie in a class within the agent', () => {
+  assert.equal(why({ ...good, [`${agent}.class`]: 'x', [`${agent}$Transformer.class`]: HIDES[agent].join(' ') }), null)
 })
 
-test('a transform that does not name what shows the window does not count', () => {
-  assert.match(why({ [transform]: 'org/lwjgl/sdl/SDLVideo', [agent]: SDL_CLASS }), /does not name SDL_ShowWindow/)
+test('a jar that only knows GLFW does not start', () => {
+  assert.match(why({ [`${agent}.class`]: 'org/lwjgl/glfw/GLFW', [`${adapter}.class`]: 'x' }), /nothing in it hides/)
 })
 
-test('a transform that nothing uses does not count', () => {
-  assert.match(why({ [transform]: hides, [`${SDL_CLASS}$Hook.class`]: SDL_CLASS, [agent]: 'x' }), /nothing in .* uses/)
+for (const [name, words] of Object.entries(HIDES)) for (const word of words) test(`without ${word} in ${name} it does not start`, () => {
+  assert.match(why({ ...good, [`${name}.class`]: words.filter((w) => w !== word).join(' ') }), new RegExp(`does not name ${word}`))
+})
+
+test('a host without the adapter for the game does not start', () => {
+  assert.match(why({ [`${agent}.class`]: good[`${agent}.class`] }), /Mc264Adapter/)
 })
 
 const built = join(dirname(fileURLToPath(import.meta.url)), '..', 'run', 'marrow', 'out', 'marrow-agent-core.jar')
-// Until our patch for SDL is in marrow/patches, the host that is built here has to be refused.
-test('the host jar as built here is judged by what is in it', { skip: !existsSync(built) && 'nothing is built' }, () => {
-  const said = unhidden(built)
-  console.log(said ?? 'it hides its window')
-  if (!existsSync(join(dirname(built), '..', 'src', 'host', 'src', 'main', 'java', `${SDL_CLASS}.java`))) assert.match(said, /nothing in it hides/)
+test('the host jar as built here hides its window', { skip: !existsSync(built) && 'nothing is built' }, () => {
+  assert.equal(unhidden(built), null)
 })

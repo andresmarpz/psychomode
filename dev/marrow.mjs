@@ -13,8 +13,12 @@ const RECIPE = 1
 /** The libraries of the game that Marrow's typed adapter is compiled against, as in its release workflow. */
 const ADAPTER = ['failureaccess', 'guava', 'brigadier', 'datafixerupper', 'netty-buffer', 'netty-common', 'fastutil', 'joml', 'lwjgl', 'lwjgl-sdl', 'lwjgl-spvc', 'lwjgl-shaderc']
 
-/** The class of the host that hides SDL's windows. Without it a game of 26.4 comes up over what the player does. */
-export const SDL_CLASS = 'com/marrow/hostcore/HeadlessSdl'
+/** What the host's classes name when they hide SDL's windows. Without it a game of 26.4 comes up over what the player does. */
+const CHECK = 'requireHeadlessWindowingPatched'
+export const HIDES = {
+  'com/marrow/hostcore/HostCoreAgent': ['org/lwjgl/sdl/SDLVideo', 'SDL_ShowWindow', 'org/lwjgl/sdl/SDLMouse', 'SDL_SetWindowRelativeMouseMode', CHECK],
+  'com/marrow/mc264/Mc264Adapter': [CHECK],
+}
 
 const sha1 = (data) => createHash('sha1').update(data).digest('hex')
 
@@ -35,21 +39,19 @@ function entries(jar) {
 }
 
 /**
- * Why a game with this host jar would show its window, or null when the jar has the class that hides it: one that names
- * SDL's `SDL_ShowWindow` and that another class of the jar uses. It reads the jar, not the game, so it can't tell
- * whether the transform works.
+ * Why a game with this host jar would show its window, or null when the jar has both halves of what hides it: the agent
+ * patches SDL, and the adapter ends the start when that did not happen. It reads the jar, not the game, so it can't tell
+ * whether the patch works.
  */
 export function unhidden(jar) {
-  const all = entries(jar), own = (name) => name === `${SDL_CLASS}.class` || name.startsWith(`${SDL_CLASS}$`)
-  const classes = [...all.keys()].filter((n) => n.endsWith('.class'))
-  if (!all.has(`${SDL_CLASS}.class`)) return `${jar} has no ${SDL_CLASS}: nothing in it hides SDL windows`
-  const code = Buffer.concat(classes.filter(own).map((n) => all.get(n)()))
-  const unnamed = ['org/lwjgl/sdl/SDLVideo', 'SDL_ShowWindow'].filter((s) => !code.includes(s))
-  if (unnamed.length) return `${SDL_CLASS} of ${jar} does not name ${unnamed.join(' or ')}`
-  if (!classes.some((n) => !own(n) && all.get(n)().includes(SDL_CLASS))) return `nothing in ${jar} uses ${SDL_CLASS}`
+  const all = entries(jar)
+  for (const [name, words] of Object.entries(HIDES)) {
+    const code = Buffer.concat([...all.keys()].filter((n) => n === `${name}.class` || n.startsWith(`${name}$`)).map((n) => all.get(n)()))
+    const missing = words.filter((s) => !code.includes(s))
+    if (missing.length) return `${name} of ${jar} does not name ${missing.join(' or ')}: nothing in it hides SDL windows`
+  }
   return null
 }
-
 /** How the game starts with Marrow, its folder `dir` and the host's files in `host`: java, and its arguments. */
 export function launch({ mc }, dir, host) {
   const natives = (name) => join(dir, 'natives', name)
