@@ -1,7 +1,119 @@
-// `inventory.*`. Nothing of it is there yet.
+// `inventory.*` and `player.hold`. Slots 0-8 are the hotbar, 9-35 the rest, 36-39 boots to helmet, 40 the other hand.
 namespace psychomode
 
-pub fn inventory_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } { .None }
+pub const CARRIED_SLOTS: u64 = 36u64
+pub const ALL_SLOTS: u64 = 41u64
+
+/// What is in a slot of the player's own, as Marrow mirrors it.
+pub struct Held {
+    pub hash: u64
+    pub count: u32
+    /// 0 for a stack as it was made; else something was changed on it, such as damage or a name, and Marrow does not
+    /// say what.
+    pub meta: u64
+}
+
+pub fn held(slot: u64) -> Held needs { marrow.WorldRead } {
+    let h = marrow.WorldRead.player_slot_get(marrow.LOCAL_PLAYER_ID, slot.to_u16())
+    if h.amount <= 0i64 { return Held { hash: 0u64, count: 0u32, meta: 0u64 } }
+    Held { hash: h.key.bits, count: h.amount.to_u32(), meta: h.aux_val }
+}
+
+/// Without a player every slot would look empty, which is not so.
+pub fn need_player() needs { marrow.WorldRead } fails { Wrong } {
+    if marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID).is_none() {
+        fail Wrong { name: "NoWorld".clone(), message: "there is no world".clone() }
+    }
+}
+
+pub fn inventory_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } {
+    let answered: Option<pm_host.Answer> = try {
+        match name {
+            "inventory.items" => .Some(done(slots(mut c, 0u64, CARRIED_SLOTS)?)),
+            "inventory.worn" => .Some(done(slots(mut c, CARRIED_SLOTS, ALL_SLOTS)?)),
+            "inventory.count" => .Some(done(num(count(mut c, arg(args, 0u64))?.to_f64()))),
+            "inventory.free" => .Some(done(num(empty()?.to_f64()))),
+            _ => .None,
+        }
+    } catch {
+        Wrong { name, message } => .Some(fails_with(name, message)),
+    }
+    answered
+}
+
+fn slots(mut c: Calls, from: u64, to: u64) -> pm_host.Value needs { Game } fails { Wrong } {
+    need_player()?
+    load_catalog(mut c)
+    let out: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    for slot in from..to {
+        let h = held(slot)
+        if h.hash == 0u64 { continue }
+        // Only a stack as it was made is known to be undamaged.
+        let damage: Option<u32> = if h.meta == 0u64 { .Some(0u32) } else { .None }
+        out.push(item_value(c, h.hash, h.count, damage, .Some(slot))?)
+    }
+    pm_host.Value.List(move out)
+}
+
+fn count(mut c: Calls, what: pm_host.Value) -> u64 needs { Game } fails { Wrong } {
+    need_player()?
+    load_catalog(mut c)
+    let which = wanted(c, what)?
+    let n: u64 = 0u64
+    for slot in 0u64..CARRIED_SLOTS {
+        let h = held(slot)
+        if matches(c, which, h.hash) { n += h.count.to_u64() }
+    }
+    n
+}
+
+fn empty() -> u64 needs { marrow.WorldRead } fails { Wrong } {
+    need_player()?
+    let n: u64 = 0u64
+    for slot in 0u64..CARRIED_SLOTS {
+        if held(slot).hash == 0u64 { n += 1u64 }
+    }
+    n
+}
+
+// ---------- player.hold ----------
+
+/// The first slot with one of them: the one in the hand before all others.
+pub fn find(c: Calls, which: Wanted) -> Option<u64> needs { marrow.Data, marrow.WorldRead } {
+    let selected: u64 = marrow.WorldRead.player_selected_slot(0u64).to_u64()
+    if matches(c, which, held(selected).hash) { return .Some(selected) }
+    for slot in 0u64..CARRIED_SLOTS {
+        if matches(c, which, held(slot).hash) { return .Some(slot) }
+    }
+    .None
+}
+
+/// Takes an item, or what is in a slot, into the hand. As yet Marrow presses no hotbar key, so this can only say yes
+/// to what is in the hand already.
+pub fn hold_call(mut c: Calls, what: pm_host.Value) -> pm_host.Answer needs { Game } {
+    try {
+        need_player()?
+        load_catalog(mut c)
+        let slot: u64 = if what is .Number(n) {
+            if !(n >= 0.0 && n < CARRIED_SLOTS.to_f64()) || n != std.f64.floor(n) {
+                fail Wrong { name: "TypeError".clone(), message: "player.hold takes an item, or a slot from 0 to 35".clone() }
+            }
+            n.to_i32().to_u32().to_u64()
+        } else {
+            let which = wanted(c, what)?
+            let .Some(found) = find(c, which) else {
+                let shown_as: str = if what is .Text(s) { s.clone() } else { "of those".clone() }
+                fail Wrong { name: "NoItem".clone(), message: "no ${shown_as} in the inventory" }
+            }
+            found
+        }
+        if slot == marrow.WorldRead.player_selected_slot(0u64).to_u64() { return done(flag(true)) }
+        fails_with("NotThere", "taking another slot into the hand needs a newer Marrow")
+    } catch {
+        Wrong { name, message } => fails_with(name, message),
+    }
+}
+
 pub fn inventory_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } { .Some(pm_host.Value.Undefined) }
 pub fn inventory_drop(mut c: Calls, j: Job) needs { Game } {}
 pub fn inventory_tick(mut c: Calls) needs { Game } {}

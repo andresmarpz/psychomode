@@ -7,6 +7,7 @@ Package {
     unloaded: ["psychomode/marrow.blood"]
     deps: [
         Dep { name: "marrow", caps: [] },
+        Dep { name: "resource", caps: [] },
         Dep { name: "pm_act", caps: [] },
         Dep { name: "pm_host", caps: [] },
         Dep { name: "pm_engine", caps: [], allow_ffi: true },

@@ -1,0 +1,300 @@
+// What items are called, and which ones a script means. Marrow gives a stack as the hash of its id, so the names come
+// from the game's own list of items, which the Marrow host leaves in a setting: no list of ours.
+namespace psychomode
+
+/// The setting with the game's items: `VCAT` version 1, in hex. A Marrow without it has no item names.
+pub const CATALOG_KEY: str = "ui.vanilla_catalog_vcat_hex"
+const CATALOG_MAGIC: u32 = 0x54414356u32
+const NO_NAMES: str = "this Marrow does not tell the game's item names"
+
+/// Why a call can't be answered, as the script gets it.
+pub struct Wrong {
+    pub name: str
+    pub message: str
+}
+
+pub struct Known {
+    /// Without "minecraft:".
+    pub id: str
+    /// How many go into one stack.
+    pub stack: u32
+    /// How much damage it takes; 0 for what takes none.
+    pub durability: u32
+}
+
+/// The items of the game by the hash of their ids, or nothing until the game has told of them.
+pub struct Catalog {
+    pub items: Map<u64, Known>
+}
+
+pub fn Catalog.new() -> Catalog { Catalog { items: Map.new<u64, Known>() } }
+
+/// The hash of an id as Marrow has it, "minecraft:" added where it is left out.
+pub fn id_hash(id: str) -> u64 {
+    let full: str = if std.text.contains(id, ":") { id.clone() } else { "minecraft:${id}" }
+    std.hash.xxh64(full, 0u64)
+}
+
+fn shorten(id: str) -> str {
+    if std.text.starts_with(id, "minecraft:") {
+        let pieces: Vec<str> = std.text.split(id, "minecraft:")
+        if pieces.len() == 2u64 { return pieces[1u64].clone() }
+    }
+    id.clone()
+}
+
+fn nibble(c: u8) -> u32 {
+    if c >= '0' && c <= '9' { return (c - '0').to_u32() }
+    if c >= 'a' && c <= 'f' { return (c - 'a').to_u32() + 10u32 }
+    16u32
+}
+
+/// Little-endian, `len` bytes of the hex text from byte `at`; past the end is 0.
+fn hex_le(hex: str, at: u64, len: u64) -> u64 {
+    let out: u64 = 0u64
+    if (at + len) * 2u64 > hex.len() { return out }
+    let i: u64 = len
+    while i > 0u64 {
+        i -= 1u64
+        let high: u32 = nibble(hex.byte((at + i) * 2u64))
+        let low: u32 = nibble(hex.byte((at + i) * 2u64 + 1u64))
+        out = (out << 8u64) | (high * 16u32 + low).to_u64()
+    }
+    out
+}
+
+/// Reads the list once; until the game has made it, each use looks again.
+pub fn load_catalog(mut c: Calls) needs { marrow.Core } {
+    if c.catalog.items.len() > 0u64 { return }
+    let hex: str = marrow.Core.cfg_get_str(CATALOG_KEY, "")
+    let size: u64 = hex.len() / 2u64
+    if size < 16u64 || hex_le(hex, 0u64, 4u64).to_u32() != CATALOG_MAGIC { return }
+    if hex_le(hex, 4u64, 2u64) != 1u64 || hex_le(hex, 12u64, 4u64) != size { return }
+    let count: u64 = hex_le(hex, 8u64, 4u64)
+    let at: u64 = 16u64
+    let n: u64 = 0u64
+    while n < count && at + 20u64 <= size {
+        let kind: u64 = hex_le(hex, at, 1u64)
+        let stack: u64 = hex_le(hex, at + 1u64, 1u64)
+        let id_len: u64 = hex_le(hex, at + 2u64, 2u64)
+        let name_len: u64 = hex_le(hex, at + 4u64, 2u64)
+        let tab_len: u64 = hex_le(hex, at + 6u64, 2u64)
+        let durability: u64 = hex_le(hex, at + 8u64, 4u64)
+        let hash: u64 = hex_le(hex, at + 12u64, 8u64)
+        let from: u64 = at + 20u64
+        at = from + id_len + name_len + tab_len
+        n += 1u64
+        if at > size { return }
+        // 0 is an item, 1 a fluid.
+        if kind != 0u64 { continue }
+        let bytes: Vec<u8> = Vec.with_capacity<u8>(id_len)
+        for i in 0u64..id_len {
+            bytes.push(hex_le(hex, from + i, 1u64).to_u8())
+        }
+        let id: str = try { std.text.from_utf8(bytes)? } catch { std.Malformed { .. } => "".clone() }
+        if id == "" { continue }
+        c.catalog.items.insert(hash, Known { id: shorten(id), stack: stack.to_u32(), durability: durability.to_u32() })
+    }
+}
+
+// ---------- which items are meant ----------
+
+const EXACT: u32 = 0u32
+const TAG: u32 = 1u32
+const PATTERN: u32 = 2u32
+
+pub struct Choice {
+    pub kind: u32
+    pub hash: u64
+    pub text: str
+}
+
+/// The items a script means: any of these.
+pub struct Wanted {
+    pub any: Vec<Choice>
+}
+
+/// An item by id, "#tag" or "*" pattern, or a list of those. An id that no item has is an error, as nothing would ever
+/// match it and nobody would know why.
+pub fn wanted(c: Calls, what: pm_host.Value) -> Wanted needs { marrow.Data } fails { Wrong } {
+    let out = Wanted { any: Vec.new<Choice>() }
+    let names: Vec<str> = Vec.new<str>()
+    match what {
+        .Text(s) => { names.push(s.clone()) }
+        .List(items) => {
+            for item in items {
+                let .Text(s) = item else { fail not_names() }
+                names.push(s.clone())
+            }
+        }
+        _ => fail not_names(),
+    }
+    for name in names {
+        out.any.push(choice(c, name)?)
+    }
+    out
+}
+
+fn not_names() -> Wrong {
+    Wrong { name: "TypeError".clone(), message: "expected an item such as \"oak_log\", \"#logs\" or \"*_sword\"".clone() }
+}
+
+fn choice(c: Calls, name: str) -> Choice needs { marrow.Data } fails { Wrong } {
+    if std.text.starts_with(name, "#") {
+        // A server's client may be without vanilla's tags, and then no item would seem to be in any of them.
+        if !marrow.Data.tag_has(id_hash("logs"), resource.key_from_bits(id_hash("oak_log"))) {
+            fail Wrong { name: "NotThere".clone(), message: "this Marrow does not tell which items are in ${name}".clone() }
+        }
+        let tag: Vec<str> = std.text.split(name, "#")
+        return Choice { kind: TAG, hash: id_hash(tag[tag.len() - 1u64]), text: name.clone() }
+    }
+    if std.text.contains(name, "*") {
+        if c.catalog.items.len() == 0u64 { fail Wrong { name: "NotThere".clone(), message: NO_NAMES.clone() } }
+        return Choice { kind: PATTERN, hash: 0u64, text: shorten(name) }
+    }
+    let hash: u64 = id_hash(name)
+    if c.catalog.items.len() > 0u64 && c.catalog.items.get_view(hash).is_none() {
+        fail Wrong { name: "TypeError".clone(), message: "\"${name}\" is no item${hint(c, shorten(name))}" }
+    }
+    Choice { kind: EXACT, hash: hash, text: name.clone() }
+}
+
+/// Whether the stack with this hash is one of them.
+pub fn matches(c: Calls, w: Wanted, hash: u64) -> bool needs { marrow.Data } {
+    if hash == 0u64 { return false }
+    for one in w.any {
+        if one.kind == EXACT {
+            if one.hash == hash { return true }
+        } else if one.kind == TAG {
+            if marrow.Data.tag_has(one.hash, resource.key_from_bits(hash)) { return true }
+        } else if c.catalog.items.get_view(hash) is .Some(known) {
+            if fits(known.id, one.text) { return true }
+        }
+    }
+    false
+}
+
+/// `*` stands for any run of characters.
+pub fn fits(id: str, pattern: str) -> bool {
+    let i: u64 = 0u64
+    let p: u64 = 0u64
+    // Where to go back to when what follows the last `*` turns out not to fit.
+    let star: u64 = pattern.len()
+    let from: u64 = 0u64
+    while i < id.len() {
+        if p < pattern.len() && pattern.byte(p) == '*' {
+            star = p
+            from = i
+            p += 1u64
+        } else if p < pattern.len() && pattern.byte(p) == id.byte(i) {
+            i += 1u64
+            p += 1u64
+        } else if star < pattern.len() {
+            from += 1u64
+            i = from
+            p = star + 1u64
+        } else {
+            return false
+        }
+    }
+    while p < pattern.len() && pattern.byte(p) == '*' {
+        p += 1u64
+    }
+    p == pattern.len()
+}
+
+// ---------- what may have been meant ----------
+
+/// How many letters have to be changed, added, left out or swapped with the next; above the limit any number above it.
+fn distance(a: str, b: str, limit: u64) -> u64 {
+    let gap: u64 = if a.len() > b.len() { a.len() - b.len() } else { b.len() - a.len() }
+    if gap > limit { return limit + 1u64 }
+    let before: Vec<u64> = Vec.filled<u64>(b.len() + 1u64, 0u64)
+    let last: Vec<u64> = Vec.with_capacity<u64>(b.len() + 1u64)
+    for j in 0u64..b.len() + 1u64 {
+        last.push(j)
+    }
+    for i in 1u64..a.len() + 1u64 {
+        let now: Vec<u64> = Vec.filled<u64>(b.len() + 1u64, 0u64)
+        now[0u64] = i
+        for j in 1u64..b.len() + 1u64 {
+            let u: u8 = a.byte(i - 1u64)
+            let v: u8 = b.byte(j - 1u64)
+            let best: u64 = last[j - 1u64] + if u == v { 0u64 } else { 1u64 }
+            if now[j - 1u64] + 1u64 < best { best = now[j - 1u64] + 1u64 }
+            if last[j] + 1u64 < best { best = last[j] + 1u64 }
+            if i > 1u64 && j > 1u64 && u == b.byte(j - 2u64) && v == a.byte(i - 2u64) && before[j - 2u64] + 1u64 < best {
+                best = before[j - 2u64] + 1u64
+            }
+            now[j] = best
+        }
+        before = move last
+        last = move now
+    }
+    last[b.len()]
+}
+
+struct Near {
+    far: u64
+    id: str
+}
+
+fn nearer(a: Near, b: Near) -> bool {
+    if a.far != b.far { return a.far < b.far }
+    if a.id.len() != b.id.len() { return a.id.len() < b.id.len() }
+    a.id < b.id
+}
+
+/// `; did you mean "oak_log"?`, to go after the error, or nothing when no name is like it.
+fn hint(c: Calls, wrong: str) -> str {
+    let third: u64 = wrong.len() / 3u64
+    let limit: u64 = if third < 1u64 { 1u64 } else if third > 3u64 { 3u64 } else { third }
+    // The three best so far.
+    let near: Vec<Near> = Vec.new<Near>()
+    for hash in c.catalog.items.keys_view() {
+        let .Some(known) = c.catalog.items.get_view(hash) else { continue }
+        let far: u64 = distance(wrong, known.id, limit)
+        // "plank" is meant to be "oak_planks", which many letters are missing to.
+        let part: bool = wrong.len() > 2u64 && std.text.contains(known.id, wrong)
+        if far > limit && !part { continue }
+        let found = Near { far: if far > limit { limit + 1u64 } else { far }, id: known.id.clone() }
+        let ordered: Vec<Near> = Vec.new<Near>()
+        let placed: bool = false
+        for n in near {
+            if !placed && nearer(found, n) {
+                ordered.push(Near { far: found.far, id: found.id.clone() })
+                placed = true
+            }
+            if ordered.len() < 3u64 { ordered.push(Near { far: n.far, id: n.id.clone() }) }
+        }
+        if !placed && ordered.len() < 3u64 { ordered.push(move found) }
+        near = move ordered
+    }
+    if near.len() == 0u64 { return "".clone() }
+    let quoted: Vec<str> = Vec.new<str>()
+    for n in near {
+        if quoted.len() < 3u64 { quoted.push("\"${n.id}\"") }
+    }
+    "; did you mean ${std.text.join(quoted, " or ")}?"
+}
+
+// ---------- what a script sees of a stack ----------
+
+/// An `Item` of `api.d.ts`. `damage` is how worn it is where Marrow tells that; its name, enchantments, potion and
+/// contents it never tells.
+pub fn item_value(c: Calls, hash: u64, count: u32, damage: Option<u32>, slot: Option<u64>) -> pm_host.Value
+    fails { Wrong }
+{
+    let .Some(known) = c.catalog.items.get_view(hash) else {
+        fail Wrong { name: "NotThere".clone(), message: NO_NAMES.clone() }
+    }
+    let out = object()
+    put(mut out, "id", text(known.id))
+    put(mut out, "count", num(count.to_f64()))
+    if known.durability > 0u32 && damage is .Some(d) {
+        let left: u32 = if d < known.durability { known.durability - d } else { 0u32 }
+        put(mut out, "durability", num(left.to_f64()))
+    }
+    if slot is .Some(n) { put(mut out, "slot", num(n.to_f64())) }
+    record(move out)
+}

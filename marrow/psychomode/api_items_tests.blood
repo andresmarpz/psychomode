@@ -1,0 +1,244 @@
+// `inventory.*`, `container.*` and `player.hold` as scripts call them, against Marrow's simulated game.
+namespace psychomode
+
+struct Made {
+    id: str
+    stack: u32
+    durability: u32
+}
+
+priv fn made(id: str, stack: u32, durability: u32) -> Made { Made { id: id.clone(), stack: stack, durability: durability } }
+
+priv fn hex_put(mut out: str, value: u64, bytes: u64) {
+    let digits: str = "0123456789abcdef".clone()
+    for i in 0u64..bytes {
+        let b: u64 = (value >> (8u64 * i)) & 255u64
+        out.push(digits[(b / 16u64)..(b / 16u64 + 1u64)])
+        out.push(digits[(b % 16u64)..(b % 16u64 + 1u64)])
+    }
+}
+
+/// The game's list of items as the Marrow host writes it.
+priv fn catalog_hex(items: Vec<Made>) -> str {
+    let size: u64 = 16u64
+    for m in items {
+        size += 20u64 + "minecraft:".len() + m.id.len()
+    }
+    let out: str = "".clone()
+    hex_put(mut out, CATALOG_MAGIC.to_u64(), 4u64)
+    hex_put(mut out, 1u64, 4u64)
+    hex_put(mut out, items.len(), 4u64)
+    hex_put(mut out, size, 4u64)
+    for m in items {
+        let full: str = "minecraft:${m.id}"
+        hex_put(mut out, 0u64, 1u64)
+        hex_put(mut out, m.stack.to_u64(), 1u64)
+        hex_put(mut out, full.len(), 2u64)
+        hex_put(mut out, 0u64, 4u64)
+        hex_put(mut out, m.durability.to_u64(), 4u64)
+        hex_put(mut out, std.hash.xxh64(full, 0u64), 8u64)
+        for i in 0u64..full.len() {
+            hex_put(mut out, full.byte(i).to_u64(), 1u64)
+        }
+    }
+    out
+}
+
+priv fn stack(id: str, count: i64, aux: u64) -> marrow.StackHandle {
+    marrow.StackHandle { key: resource.key_from_bits(id_hash(id)), amount: count, aux_val: aux }
+}
+
+/// A world with a player, the game's items told, and nothing carried.
+priv fn carrying() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
+    let sim = player_world()
+    let _ = marrow.sim_add_player(sim, marrow.LOCAL_PLAYER_ID, 0i32, marrow.Vec3d { x: 1.5, y: 64.0, z: -2.5 })
+    let items = Vec.new<Made>()
+    items.push(made("stone", 64u32, 0u32))
+    items.push(made("oak_log", 64u32, 0u32))
+    items.push(made("birch_log", 64u32, 0u32))
+    items.push(made("iron_pickaxe", 1u32, 250u32))
+    items.push(made("oak_planks", 64u32, 0u32))
+    let hex: str = catalog_hex(items)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.config.insert(CATALOG_KEY.clone(), hex.clone())
+        for i in 0u64..ALL_SLOTS {
+            if i < st.players[0u64].inv.len() {
+                st.players[0u64].inv[i] = marrow.stack_handle_empty()
+            } else {
+                st.players[0u64].inv.push(marrow.stack_handle_empty())
+            }
+        }
+    })
+    sim
+}
+
+priv fn give(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, slot: u64, s: marrow.StackHandle) {
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.players[0u64].inv[slot] = s
+    })
+}
+
+/// What a script gets from `name(args)`, as it would be shown.
+priv fn asks(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host, name: str, move args: Vec<pm_host.Value>) -> str {
+    let state = calling(name, 0u64, move args)
+    provide { marrow.SimHost(sim) } { drive_scripted(state, mut h) }
+    let after = std.sync.Mutex.into_inner(move state)
+    shown(after.given[0u64], 0u64)
+}
+
+priv fn none() -> Vec<pm_host.Value> { Vec.new<pm_host.Value>() }
+
+priv fn one(move v: pm_host.Value) -> Vec<pm_host.Value> {
+    let out = none()
+    out.push(move v)
+    out
+}
+
+test "items are listed with their names, slots and what is left of them" {
+    let sim = carrying()
+    give(sim, 0u64, stack("oak_log", 5i64, 0u64))
+    give(sim, 9u64, stack("iron_pickaxe", 1i64, 0u64))
+    give(sim, 39u64, stack("iron_pickaxe", 1i64, 7u64))
+    let h = Host.new("")
+    assert asks(sim, mut h, "inventory.items", none()) == "[{id:\"oak_log\",count:5,slot:0},{id:\"iron_pickaxe\",count:1,durability:250,slot:9}]"
+    // Something was changed on the worn one, and Marrow does not say what: no durability is made up.
+    assert asks(sim, mut h, "inventory.worn", none()) == "[{id:\"iron_pickaxe\",count:1,slot:39}]"
+    marrow.sim_close(move sim)
+}
+
+test "count takes a name, a pattern, a tag or a list, of what is carried and not worn" {
+    let sim = carrying()
+    give(sim, 0u64, stack("oak_log", 5i64, 0u64))
+    give(sim, 35u64, stack("birch_log", 7i64, 0u64))
+    give(sim, 20u64, stack("stone", 3i64, 0u64))
+    give(sim, 40u64, stack("oak_log", 9i64, 0u64))
+    marrow.sim_add_tag(sim, id_hash("logs"), resource.key_from_bits(id_hash("oak_log")))
+    marrow.sim_add_tag(sim, id_hash("logs"), resource.key_from_bits(id_hash("birch_log")))
+    let h = Host.new("")
+    assert asks(sim, mut h, "inventory.count", one(text("oak_log"))) == "5"
+    assert asks(sim, mut h, "inventory.count", one(text("minecraft:oak_log"))) == "5"
+    assert asks(sim, mut h, "inventory.count", one(text("*_log"))) == "12"
+    assert asks(sim, mut h, "inventory.count", one(text("#logs"))) == "12"
+    let both = none()
+    both.push(text("stone"))
+    both.push(text("birch_log"))
+    assert asks(sim, mut h, "inventory.count", one(pm_host.Value.List(move both))) == "10"
+    assert asks(sim, mut h, "inventory.free", none()) == "33"
+    marrow.sim_close(move sim)
+}
+
+test "a name that no item has is an error that says what may have been meant" {
+    let sim = carrying()
+    let h = Host.new("")
+    assert asks(sim, mut h, "inventory.count", one(text("oak_plank"))) == "TypeError: \"oak_plank\" is no item; did you mean \"oak_planks\"?"
+    assert asks(sim, mut h, "inventory.count", one(num(3.0))) == "TypeError: expected an item such as \"oak_log\", \"#logs\" or \"*_sword\""
+    marrow.sim_close(move sim)
+}
+
+test "without vanilla's tags a tag is not answered with none" {
+    let sim = carrying()
+    let h = Host.new("")
+    assert asks(sim, mut h, "inventory.count", one(text("#logs"))) == "NotThere: this Marrow does not tell which items are in #logs"
+    marrow.sim_close(move sim)
+}
+
+test "without the game's item names nothing is guessed" {
+    let sim = carrying()
+    give(sim, 0u64, stack("oak_log", 5i64, 0u64))
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.config.insert(CATALOG_KEY.clone(), "".clone())
+    })
+    let h = Host.new("")
+    assert asks(sim, mut h, "inventory.count", one(text("oak_log"))) == "5"
+    assert asks(sim, mut h, "inventory.items", none()) == "NotThere: this Marrow does not tell the game's item names"
+    assert asks(sim, mut h, "inventory.count", one(text("*_log"))) == "NotThere: this Marrow does not tell the game's item names"
+    marrow.sim_close(move sim)
+}
+
+test "without a player the inventory is not said to be empty" {
+    let sim = marrow.sim_new()
+    let h = Host.new("")
+    assert asks(sim, mut h, "inventory.free", none()) == "NoWorld: there is no world"
+    marrow.sim_close(move sim)
+}
+
+test "a star fits any run of letters" {
+    assert fits("oak_log", "*_log") && fits("oak_log", "oak*") && fits("oak_log", "*") && fits("stripped_oak_log", "*oak*log")
+    assert !fits("oak_log", "*_wood") && !fits("oak_log", "log*") && !fits("oak", "oak_*")
+}
+
+test "what is in the hand is held, and what can't be taken yet says so" {
+    let sim = carrying()
+    give(sim, 0u64, stack("oak_log", 5i64, 0u64))
+    give(sim, 3u64, stack("stone", 1i64, 0u64))
+    let h = Host.new("")
+    assert asks(sim, mut h, "player.hold", one(text("oak_log"))) == "true"
+    assert asks(sim, mut h, "player.hold", one(num(0.0))) == "true"
+    assert asks(sim, mut h, "player.hold", one(text("stone"))) == "NotThere: taking another slot into the hand needs a newer Marrow"
+    assert asks(sim, mut h, "player.hold", one(text("birch_log"))) == "NoItem: no birch_log in the inventory"
+    assert asks(sim, mut h, "player.hold", one(num(36.0))) == "TypeError: player.hold takes an item, or a slot from 0 to 35"
+    marrow.sim_close(move sim)
+}
+
+// ---------- container ----------
+
+priv fn show_menu(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, type_name: str, own_slots: u32, slots: Vec<marrow.StackHandle>, data: Vec<i32>) {
+    marrow.sim_set_menu(sim, id_hash(type_name), 3i32, 1i32, own_slots, slots.view_of(), marrow.stack_handle_empty(), data.view_of())
+}
+
+/// A menu of `size` slots of its own, with the player's 36 after them, all empty.
+priv fn empty_slots(size: u64) -> Vec<marrow.StackHandle> {
+    Vec.filled<marrow.StackHandle>(size + 36u64, marrow.stack_handle_empty())
+}
+
+test "a chest is read: its own slots only" {
+    let sim = carrying()
+    let h = Host.new("")
+    assert asks(sim, mut h, "container.state", none()) == "null"
+    let slots = empty_slots(27u64)
+    slots[2u64] = stack("stone", 12i64, 0u64)
+    slots[26u64] = stack("iron_pickaxe", 1i64, 40u64)
+    slots[27u64] = stack("oak_log", 1i64, 0u64)
+    show_menu(sim, "generic_9x3", 36u32, slots, Vec.new<i32>())
+    assert asks(sim, mut h, "container.state", none()) == "{type:\"generic_9x3\",script:false,size:27,items:[{id:\"stone\",count:12,slot:2},{id:\"iron_pickaxe\",count:1,durability:210,slot:26}]}"
+    opened_by_script(mut h.calls, 3i32)
+    assert std.text.contains(asks(sim, mut h, "container.state", none()), "script:true")
+    marrow.sim_close(move sim)
+}
+
+test "a furnace says how far it is" {
+    let sim = carrying()
+    let data = Vec.new<i32>()
+    data.push(100i32)
+    data.push(1600i32)
+    data.push(50i32)
+    data.push(200i32)
+    show_menu(sim, "furnace", 36u32, empty_slots(3u64), data)
+    let h = Host.new("")
+    assert asks(sim, mut h, "container.state", none()) == "{type:\"furnace\",script:false,size:3,items:[],burning:true,progress:0.25}"
+    marrow.sim_close(move sim)
+}
+
+test "a villager's trades are listed" {
+    let sim = carrying()
+    show_menu(sim, "merchant", 36u32, empty_slots(3u64), Vec.new<i32>())
+    let offer = marrow.menu_offer_empty()
+    offer.cost_a = stack("oak_log", 4i64, 0u64)
+    offer.result = stack("stone", 1i64, 0u64)
+    offer.uses = 2u32
+    offer.max_uses = 12u32
+    let offers = Vec.new<marrow.MenuOffer>()
+    offers.push(offer)
+    marrow.sim_set_menu_offers(sim, offers.view_of())
+    let h = Host.new("")
+    assert std.text.contains(asks(sim, mut h, "container.state", none()), "trades:[{index:0,cost:{id:\"oak_log\",count:4},cost2:null,result:{id:\"stone\",count:1},uses:2,maxUses:12,soldOut:false}]")
+    marrow.sim_close(move sim)
+}
+
+test "the player's own inventory screen is no container" {
+    let sim = carrying()
+    marrow.sim_set_menu(sim, 0u64, 0i32, 1i32, 36u32, Vec.filled<marrow.StackHandle>(46u64, marrow.stack_handle_empty()).view_of(), marrow.stack_handle_empty(), Vec.new<i32>().view_of())
+    let h = Host.new("")
+    assert asks(sim, mut h, "container.state", none()) == "null"
+    marrow.sim_close(move sim)
+}

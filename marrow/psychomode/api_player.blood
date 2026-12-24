@@ -9,6 +9,7 @@ pub fn player_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_
     match name {
         "player.pos" => .Some(at_feet(|pos, v| -> pm_host.Answer { done(point(pos.0, pos.1, pos.2)) })),
         "player.state" => .Some(state()),
+        "player.hold" => .Some(hold_call(mut c, arg(args, 0u64))),
         "player.chat" => .Some(say(mut c, arg(args, 0u64), "")),
         "player.command" => .Some(say(mut c, arg(args, 0u64), "/")),
         "player.press" => .Some(press(mut c, arg(args, 0u64), arg(args, 1u64))),
