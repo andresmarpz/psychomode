@@ -22,7 +22,7 @@ with the reason, not left out silently.
 
 ## What Marrow lacks
 
-Read at `76347e50` (v0.3.2). A mod sees the game through 11 services with 153 operations. Mixins and Java are closed to
+`docs/MARROW-GAPS.md` has it call by call, at `2f062542`. In short, read at `76347e50` (v0.3.2). A mod sees the game through 11 services with 153 operations. Mixins and Java are closed to
 it, and the documentation asks for missing hooks to be added to Marrow's own host. We keep a pinned fork for that, as
 patches in `marrow/patches` on the commit in `marrow/UPSTREAM`. They name nothing of Psychomode and go
 upstream as pull requests once they are proven; faults and gaps we meet there become issues. The user wants both. The
