@@ -8,17 +8,17 @@ Each rule here comes from something that went wrong. Add one when something new 
 
 ## Never
 
-The user plays Minecraft on this computer while you work, on a Realm with friends.
+Somebody may be playing Minecraft on this computer while you work, also with others on a server.
 
 - **Never touch their game**: `javaw.exe` / `Minecraft.exe`, and `%APPDATA%\.minecraft`, which you may only read. Install
   a jar there only when they ask for it.
 - **Never stop processes by name**, and never `gradlew --stop`: that hits their game and other threads. Stop a process by
   its id, after its command line showed that it is yours.
 - **Never start a game except with `dev/game.mjs`**. It hides the window, leaves the mouse alone, and sets OpenGL and no
-  sound. A visible test game took the user's mouse while they played. Never pass `-Dpsychomode.show=true`.
+  sound. A visible test game took the mouse from whoever was playing. Never pass `-Dpsychomode.show=true`.
 - **Never print or commit tokens**: `agent.json`, `opencode.json`.
-- **Never play on the user's real character** unless they ask for it in that moment. If they do: break and place only in
-  their own base, stay out of friends' bases, never attack players, pets, golems or villagers, no x-ray for ores or
+- **Never play on a real character** unless its player asks for it in that moment. If they do: break and place only in
+  their own base, stay out of the bases of others, never attack players, pets, golems or villagers, no x-ray for ores or
   others' things. When they take the controls, only they give them back.
 
 ## Threads
@@ -145,7 +145,7 @@ $env:JAVA_HOME='C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot'; $en
   then `load failed_<test>`.
 - **In the background**: native builds (8 to 14 minutes cold, 2 to 5 after a change), and the full live suite (29 minutes in one game).
   A command in front is cut off at 10.
-- **The computer is shared**: one build and three test games at a time, over all threads, and two while the user plays.
+- **The computer is shared**: one build and three test games at a time, over all threads, and two while somebody plays.
   `build` and `up` wait for a place and run below normal priority; never build another way beside them. `down` as soon as you stop testing.
   `build first`, `up first` and `test first` go ahead of all who wait: only the coordinating thread uses them.
 - In a new worktree, first copy `native/target` and `native/mcp/target` from another one with `robocopy /E`: the first build
