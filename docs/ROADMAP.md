@@ -2,13 +2,25 @@
 
 What comes next, in order. A finished item is deleted here; the git log has it.
 
+## 2. The alpha
+
+`0.1.0-alpha.1`. Its text is in `.github/release-notes.md`; `.github/workflows/release.yml` makes a draft of it, and has
+never run. What is left before it is published:
+
+- The full live suite, once, on the commit that is released: `making`, `things` and the tests of Materials, Organise,
+  Areas, Find and Jobs have not run since the planner and `Turns` changed.
+- The real jar in a real `.minecraft`, started by the launcher, with a real agent program.
+- The jar for all systems, built and tried from that commit. It needs a run with macOS, and with that the user's word.
+- The user's word on the version, on the text, and on where it is published. The repository is private: the links to the
+  documentation work only for those who can see it.
+
 ## 3. Right
 
 - The schematic builder finishes several different builds of 1000 blocks and more, compared block by block. It keeps one
   pillar per side instead of building a new one at each climb.
 - Movement, taking over and the jobs on a local server with added delay, then beside the user's mods, before the Realm.
-- The keeper harvests and plants in one flowing walk along the rows, instead of standing still at each few plants. It runs
-  for hours on a real base, beside friends and with a delay.
+- The keeper harvests and plants in one flowing walk along the rows, instead of standing still at each few plants. It
+  runs for hours on a real base, beside friends and with a delay.
 - Tests wait for the effect of a command instead of a fixed number of ticks, so that `things` and `ways` pass every
   time; `dev/game.mjs test` stops when a `save` is refused.
 - Played on Linux and macOS: the jar works there, but so far only outside of the game.
