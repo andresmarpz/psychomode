@@ -453,6 +453,8 @@ priv fn building(name: str, move args: Vec<pm_host.Value>, aux: u64, below: u32)
         marrow.sim_register_block_state(game, COBBLE, "minecraft:cobblestone", true, 0u32, 2.0f32, full)
         marrow.sim_register_block_state(game, FARMLAND, "minecraft:farmland", true, 0u32, 0.6f32, full)
         marrow.sim_register_block_state(game, COFFER, "minecraft:chest", true, marrow.BLOCK_ENTITY, 2.5f32, full)
+        marrow.sim_register_block_state(game, 10u32, "minecraft:oak_sign", true, 0u32, 1.0f32, full)
+        marrow.sim_register_block_state(game, 11u32, "minecraft:oak_wall_sign", true, 0u32, 1.0f32, full)
         if below == COFFER {
             lay(game, mut w, 3i32, 64i32, -1i32, COFFER)
         } else if below != STONE {
@@ -606,4 +608,22 @@ test "use until it is used up lets go when the stack shrinks, or gives up" {
     assert said == "true" && held_for < 40u64
     let (nothing, _, long) = using_bread(-1.0, false)
     assert nothing == "false" && long == 200u64
+}
+
+test "a sign is not placed while its editor cannot be closed, and build goes on without it" {
+    let sign = these(cell_at(3.0, 64.0, -1.0), pm_host.Value.Text("oak_sign".clone()))
+    let (said, made) = building("player.place", move sign, 0u64, STONE)
+    assert said == "NotThere: placing a sign opens its editor, which this Marrow cannot close yet" && made.len() == 0u64
+    let blocks = Vec.new<pm_host.Value>()
+    for (x, name) in [(3.0f64, "oak_wall_sign"), (2.0f64, "cobblestone")] {
+        let b = object()
+        put(mut b, "x", num(x))
+        put(mut b, "y", num(64.0))
+        put(mut b, "z", num(-1.0))
+        put(mut b, "state", pm_host.Value.Text(name.clone()))
+        blocks.push(record(move b))
+    }
+    let (built, put_down) = building("player.build", one(pm_host.Value.List(move blocks)), 0u64, STONE)
+    assert put_down.len() == 1u64 && put_down[0u64].0 == 2i32
+    assert built == "{placed:1,left:1,total:2,missing:[],refused:[\"oak_sign at 3 64 -1\"]}"
 }
