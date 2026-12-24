@@ -137,6 +137,27 @@ fn row(n: str, dim: i32, x: i32, y: i32, z: i32, count: i32) needs { marrow.Core
     marrow.Core.log(.Info, "probe ${n}: row${out}")
 }
 
+/// What the game's crosshair is on, and what Marrow's ray meets along the same view.
+fn aim(n: str) needs { marrow.Core, marrow.Input, marrow.WorldRead } {
+    let id = marrow.LOCAL_PLAYER_ID
+    let dim: i32 = marrow.WorldRead.player_dim(id)
+    let .Some((feet, _, _)) = marrow.WorldRead.player_pose(id) else { return }
+    let (yaw, pitch): (f32, f32) = marrow.Input.view_angles()
+    let ry: f64 = yaw.to_f64() * 0.017453292519943295
+    let rp: f64 = pitch.to_f64() * 0.017453292519943295
+    let eye = marrow.Vec3d { x: feet.x, y: feet.y + 1.62, z: feet.z }
+    let dir = marrow.Vec3d { x: 0.0 - std.f64.sin(ry) * std.f64.cos(rp), y: 0.0 - std.f64.sin(rp), z: std.f64.cos(ry) * std.f64.cos(rp) }
+    let ray: str = match marrow.WorldRead.raycast(dim, eye, dir, 8.0f32) {
+        .Some(hit) => "block ${hit.x},${hit.y},${hit.z} id=${hit.block_id} at ${hit.hit_pos.x},${hit.hit_pos.y},${hit.hit_pos.z}",
+        .None => "miss",
+    }
+    let game: str = match marrow.WorldRead.player_vitals(id) {
+        .Some(v) => "kind=${v.target_kind} at ${v.target_x},${v.target_y},${v.target_z}",
+        .None => "unknown",
+    }
+    marrow.Core.log(.Info, "probe ${n}: eye=${eye.x},${eye.y},${eye.z} view=${yaw},${pitch} raycast: ${ray} | game crosshair: ${game}")
+}
+
 fn me(n: str) needs { marrow.Core, marrow.Input, marrow.WorldRead } {
     let id = marrow.LOCAL_PLAYER_ID
     let pos = marrow.WorldRead.player_pos(id)
@@ -230,6 +251,8 @@ fn answer(mut p: Probe, w: Vec<str>) needs { marrow.Core, marrow.Input, marrow.I
         block(n, num(w, 2u64), num(w, 3u64), num(w, 4u64), num(w, 5u64))
     } else if what == "row" {
         row(n, num(w, 2u64), num(w, 3u64), num(w, 4u64), num(w, 5u64), num(w, 6u64))
+    } else if what == "aim" {
+        aim(n)
     } else if what == "me" {
         me(n)
     } else if what == "slots" {
