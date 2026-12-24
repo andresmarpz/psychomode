@@ -211,7 +211,7 @@ function stageAssets(root, assets) {
  * in the tree of its SDK, and ours does not lie in that one. The mod goes into `mods`, and with it each package of ours
  * that has a `marrow.blood`: a library with native code has to be in the pack.
  */
-export function stageMod(root, src, ws, check) {
+export function stageMod(root, src, ws, check, { testkit = false } = {}) {
   rmSync(ws, { recursive: true, force: true })
   cpSync(join(src, 'packages'), join(ws, 'packages'), { recursive: true })
   const theirs = readFileSync(join(src, 'workspace.blood'), 'utf8').match(/"packages\/[^"]+"/g)
@@ -225,21 +225,26 @@ export function stageMod(root, src, ws, check) {
   cpSync(join(root, 'marrow', 'psychomode'), join(ws, 'mods', 'psychomode'), { recursive: true })
   moved(join(ws, 'mods', 'psychomode'), 'psychomode', 'mods/psychomode')
   stageAssets(root, join(ws, 'mods', 'psychomode', 'assets', 'psychomode'))
+  // Files of the testkit take the place of the mod's own of the same name.
+  if (testkit) cpSync(join(root, 'marrow', 'testkit', 'psychomode'), join(ws, 'mods', 'psychomode'), { recursive: true })
   if (check) cpSync(join(root, 'marrow', check), join(ws, check), { recursive: true })
   const members = [...theirs, ...ours, '"mods/psychomode"', ...(check ? [`"${check}"`] : [])].map((w) => `        ${w},`)
   writeFileSync(join(ws, 'workspace.blood'), `Workspace {\n    members: [\n${members.join('\n')}\n    ]\n}\n`)
 }
 
+/** The pack for test games, with the stand-ins of `marrow/testkit`. It is never released, hence its own name. */
+export const TEST_MOD = 'pack-test.clot'
+
 /** Tests the mod against Marrow's simulated host, unless not asked to, and fuses it into run/marrow/out. */
-export async function makeMod(p, log, { test = true, check } = {}) {
+export async function makeMod(p, log, { test = true, check, testkit = false } = {}) {
   const { root, at, src, out, blood } = p, ws = join(at, 'modws'), db = join(at, 'blooddb-mod')
-  stageMod(root, src, ws, check)
+  stageMod(root, src, ws, check, { testkit })
   const file = openSync(log, 'w'), run = runner(file, log, environment(p))
   try {
     // A check has nothing to test without a game.
     if (check) return await run(join(out, 'marrow.exe'), ['build', check, '--sdk', ws, '--db', `${db}-build`, '-o', join(out, `${check}.bmod.dll`)], ws)
     if (test) await run(blood.exe, ['--no-color', '--db', db, 'test', 'psychomode'], ws)
-    const fuse = ['fuse', 'mods', '--compile', '--allow-host-caps', '--no-export-content', '--sdk', ws, '-o', join(out, MOD)]
+    const fuse = ['fuse', 'mods', '--compile', '--allow-host-caps', '--no-export-content', '--sdk', ws, '-o', join(out, testkit ? TEST_MOD : MOD)]
     await run(join(out, 'marrow.exe'), fuse, ws)
   } finally {
     closeSync(file)

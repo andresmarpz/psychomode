@@ -264,15 +264,17 @@ async function marrowBuild() {
 }
 
 /** Tests our mod for Marrow and builds it, in a turn of its own; `up` only builds it. */
-async function marrowMod(words, { test = true } = {}) {
+async function marrowMod(words, { test = true, testkit = false } = {}) {
   const [check, ...more] = words
   if (more.length || (check && !marrow.CHECKS.includes(check))) throw new Error(`marrow mod takes ${marrow.CHECKS.join(' or ')} or nothing, not ${words.join(' ')}`)
   await marrowBuild()
   await take('build')
   try {
     setPriority(constants.priority.PRIORITY_LOW)
-    await marrow.makeMod(marrow.plan(root), join(root, 'run', 'build.log'), { test, check })
-    const made = check ? `${check}.bmod.dll` : marrow.MOD
+    await marrow.makeMod(marrow.plan(root), join(root, 'run', 'build.log'), { test, check, testkit })
+    // `marrow mod` also tests what only test games get.
+    if (test && !check && !testkit) await marrow.makeMod(marrow.plan(root), join(root, 'run', 'build-testkit.log'), { test, testkit: true })
+    const made = check ? `${check}.bmod.dll` : testkit ? marrow.TEST_MOD : marrow.MOD
     console.log(`${join(root, 'run', 'marrow', 'out', made)} ${test && !check ? 'tested and built' : 'built'}`)
   } finally {
     if (windows) setPriority(constants.priority.PRIORITY_BELOW_NORMAL)
@@ -318,23 +320,37 @@ async function marrowStop() {
   await marrow.stopScripts(marrowGame, `s${Date.now().toString(36)}`)
 }
 
-/** Live tests of dev/tests, each of which ends with ALL OK. */
+/**
+ * Live tests of dev/tests in the game with Marrow that is up, printed and written as `test` does for Fabric: what each
+ * says, or a line each when none is named, and the logs in run/suite/logs.
+ */
 async function marrowTest(names) {
-  if (!names.length) throw new Error('marrow test <name ...> runs scripts of dev/tests in the game with Marrow that is up')
   marrowRuns()
-  let bad = 0
-  for (const name of names) {
-    const out = [], begun = Date.now()
-    const ended = await marrowScript(join(root, 'dev', 'tests', `${name}.ts`), 600, (line) => out.push(line))
-    // It stops the next one from running beside it.
-    if (ended === 'going') await marrowStop()
-    const good = ended === 'done' && out.some((l) => /^(log \d|done) ALL OK$/.test(l))
-    if (!good) bad++
-    console.log(good ? `ok   ${name} (${Math.round((Date.now() - begun) / 1000)} s)` : `FAIL ${name}: ${ended}\n${out.join('\n')}`)
+  const tests = join(root, 'dev', 'tests'), logs = join(root, 'run', 'suite', 'logs')
+  const files = names.length ? names.map((n) => `${n}.ts`) : readdirSync(tests).filter((f) => f.endsWith('.ts')).sort()
+  mkdirSync(logs, { recursive: true })
+  const bad = [], start = Date.now()
+  for (const file of files) {
+    const lines = [], begun = Date.now()
+    // A script's own lines, as they are; how it ended when that was not by itself.
+    const ended = await marrowScript(join(tests, file), 600, (line) => {
+      if (line !== 'started') lines.push(line.replace(/^log \d /, '').replace(/^done (undefined|null)$/, '').replace(/^done /, ''))
+    })
+    // Or it would go on beside the next one.
+    if (ended === 'going') {
+      await marrowStop()
+      lines.push('stopped, as it took too long')
+    }
+    const took = `${((Date.now() - begun) / 1000).toFixed(1)} s`
+    const out = [...lines.filter(Boolean), `${ended} after ${took}`].join('\n')
+    const good = ended === 'done' && /^ALL OK$/m.test(out)
+    writeFileSync(join(logs, `${file}.log`), `${out}\n`)
+    if (!good) bad.push(file)
+    console.log(names.length ? out : good ? `ok   ${file} (${took})` : `${out}\nFAILED ${file}`)
   }
-  process.exitCode = bad ? 1 : 0
+  console.log(`${bad.length ? `${bad.length} FAILED: ${bad.join(', ')}` : 'ALL OK'} after ${Math.round((Date.now() - start) / 1000)} s; what each said is in run/suite/logs`)
+  process.exitCode = bad.length ? 1 : 0
 }
-
 /** Starts the game with Marrow and waits until it is in the test world; with `dry` it only says how. */
 async function marrowUp(words, again = false) {
   const check = words.find((w) => marrow.CHECKS.includes(w))
@@ -342,7 +358,7 @@ async function marrowUp(words, again = false) {
   if (unknown.length) throw new Error(`marrow up knows dry and now, not ${unknown.join(' ')}`)
   if (!windows) throw new Error('marrow up is only for Windows so far')
   // A dry run says how the game would start; it builds Marrow for that and not the mod.
-  await (words.includes('dry') ? marrowBuild() : marrowMod(check ? [check] : [], { test: false }))
+  await (words.includes('dry') ? marrowBuild() : marrowMod(check ? [check] : [], { test: false, testkit: !check }))
   const p = marrow.plan(root), dir = marrowGame, host = join(dir, 'host'), list = join(dir, 'java.args'), said = join(dir, 'client.log')
   const { java, args } = marrow.launch(p, dir, host)
   // By these the game is found again, and not taken for the Fabric one.
@@ -374,7 +390,7 @@ async function marrowUp(words, again = false) {
     for (const other of ['psychomode', ...marrow.CHECKS]) rmSync(join(dir, 'mods', `${other}.bmod.dll`), { force: true })
     if (check) copyFileSync(join(p.out, `${check}.bmod.dll`), join(dir, 'mods', `${check}.bmod.dll`))
     else {
-      copyFileSync(join(p.out, marrow.MOD), join(dir, marrow.MOD))
+      copyFileSync(join(p.out, marrow.TEST_MOD), join(dir, marrow.MOD))
       marrowScripts(dir)
     }
     if (!existsSync(world)) cpSync(from, world, { recursive: true, filter: (f) => !f.endsWith('session.lock') })

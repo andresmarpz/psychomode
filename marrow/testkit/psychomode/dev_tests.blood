@@ -1,0 +1,36 @@
+// Of the stand-ins; they run where the stand-ins are, in the build for a test game.
+namespace psychomode
+
+/// Calls `name` once on the simulated game, keeping what the mod remembers in `h`; gives the answer as one line.
+priv fn kit_answer(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host, name: str, move args: Vec<pm_host.Value>) -> str {
+    h.calls.name = name.clone()
+    let answer = provide { marrow.SimHost(sim) } { dev_call(mut h.calls, name, args) }
+    let .Some(.Done(value)) = move answer else { return "no answer".clone() }
+    shown(value, 0u64)
+}
+
+priv fn kit_line(line: str) -> Vec<pm_host.Value> {
+    let args = Vec.new<pm_host.Value>()
+    args.push(text(line))
+    args
+}
+
+priv fn kit_health(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, health: f64) {
+    let vitals = marrow.player_vitals_empty()
+    vitals.max_health = health.to_f32()
+    marrow.sim_set_player_vitals(sim, marrow.LOCAL_PLAYER_ID, .Some(vitals))
+}
+
+test "the action bar shows a title once the command behind it has had its effect" {
+    let sim = marrow.sim_new()
+    let h = Host.new("")
+    kit_health(sim, 20.0)
+    let _ = kit_answer(sim, mut h, "psychomodeDev.command", kit_line("title @s actionbar \"settled 1\""))
+    assert kit_answer(sim, mut h, "ui.hud", Vec.new<pm_host.Value>()) == "{title:null,subtitle:null,actionbar:null,bosses:[],sidebar:null}"
+    kit_health(sim, MARKS[0u64])
+    assert kit_answer(sim, mut h, "ui.hud", Vec.new<pm_host.Value>()) == "{title:null,subtitle:null,actionbar:\"settled 1\",bosses:[],sidebar:null}"
+    // The next one takes the other value, so the one that is still there does not count for it.
+    let _ = kit_answer(sim, mut h, "psychomodeDev.command", kit_line("title @s actionbar \"settled 2\""))
+    assert kit_answer(sim, mut h, "ui.hud", Vec.new<pm_host.Value>()) == "{title:null,subtitle:null,actionbar:null,bosses:[],sidebar:null}"
+    marrow.sim_close(move sim)
+}

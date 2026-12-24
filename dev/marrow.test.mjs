@@ -221,3 +221,15 @@ test('the list of functions that the mod for Marrow knows is the one of the Java
   const written = readFileSync(join(root, 'marrow', 'psychomode', 'names.blood'), 'utf8').replaceAll('\r\n', '\n')
   assert.equal(written, names(root), 'run `node dev/marrow-names.mjs`')
 })
+
+test('only the pack for test games has the testkit', () => {
+  const real = fileURLToPath(new URL('..', import.meta.url)), src = join(dir, 'kit-src'), ws = join(dir, 'kit-ws')
+  mkdirSync(join(src, 'packages'), { recursive: true })
+  writeFileSync(join(src, 'workspace.blood'), 'Workspace { members: ["packages/sdk"] }')
+  const calls = () => readFileSync(join(ws, 'mods', 'psychomode', 'dev_calls.blood'), 'utf8')
+  stageMod(real, src, ws)
+  assert.doesNotMatch(calls(), /psychomodeDev/)
+  assert.ok(!existsSync(join(ws, 'mods', 'psychomode', 'dev_tests.blood')))
+  stageMod(real, src, ws, undefined, { testkit: true })
+  assert.match(calls(), /psychomodeDev\.command/)
+})

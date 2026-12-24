@@ -187,7 +187,7 @@ pub fn part_of(name: str) -> str {
 
 /// The name of function `id`, by its line in `NAMES`.
 pub fn name_of(id: u32) -> str {
-    let lines: Vec<str> = std.text.lines(NAMES)
+    let lines: Vec<str> = std.text.lines("${NAMES}${DEV_NAMES}")
     if id.to_u64() >= lines.len() { return "".clone() }
     let line: str = lines[id.to_u64()].clone()
     let words: Vec<str> = std.text.split(line, " ")
@@ -199,6 +199,7 @@ pub fn name_of(id: u32) -> str {
 pub fn answer(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Game, pm_host.Engine } {
     let name: str = c.name.clone()
     let part: str = part_of(name)
+    if dev_call(mut c, name, args) is .Some(a) { return move a }
     let answered: Option<pm_host.Answer> = match part {
         "player" => player_call(mut c, name, args),
         "world" => world_call(mut c, name, args),

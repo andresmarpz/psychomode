@@ -58,7 +58,7 @@ fn host_ask(mut h: Host) needs { Game, pm_host.Engine } {
 /// Loads the engine, before the first script.
 priv fn engine_loaded(mut h: Host, tag: str) -> bool needs { marrow.Core, pm_host.Engine } {
     if h.loaded { return true }
-    try { pm_host.Engine.load(NAMES, "psychomode/scripts")? } catch {
+    try { pm_host.Engine.load("${NAMES}${DEV_NAMES}", "psychomode/scripts")? } catch {
         pm_host.LoadError.Unavailable { why } => {
             report(tag, "failed ${why}")
             return false
