@@ -17,7 +17,7 @@
 //                                                 a new player, in run/clean, which it empties
 //   node dev/game.mjs marrow build                builds Marrow as in marrow/UPSTREAM with marrow/patches, unless that is done;
 //                                                 BLOOD_HOME and LLVM_HOME are the folders of Blood and LLVM
-//   node dev/game.mjs marrow check                compiles the mod and its tests without waiting for a turn;
+//   node dev/game.mjs marrow check [packages]     compiles the mod, or packages of ours, and the tests, without a turn;
 //   node dev/game.mjs marrow mod                  tests marrow/psychomode against Marrow's simulated host and builds it;
 //                                                 `up` puts it into the game's mods folder
 //   node dev/game.mjs marrow up [dry] [now]       builds Marrow and starts the game with it, hidden, in run/marrow/game, and
@@ -270,13 +270,19 @@ function marrowNames() {
   if (twice.length) throw new Error(`a name can only be used once in the mod:\n${twice.join('\n')}`)
 }
 
-/** Whether the mod compiles, with its tests, without waiting for a turn: for each change before `marrow mod`. */
+/**
+ * Whether the mod compiles, with its tests, without waiting for a turn: for each change before `marrow mod`. With names
+ * of packages of ours, whether those do: the tests of a package are not checked with the mod.
+ */
 async function marrowCheck(words) {
-  if (words.length) throw new Error('marrow check takes nothing')
+  const unknown = words.filter((name) => !existsSync(join(root, 'marrow', 'packages', name, 'package.blood')))
+  if (unknown.length) throw new Error(`marrow check takes names of folders in marrow/packages, not ${unknown.join(' ')}`)
   marrowNames()
   const p = marrow.plan(root)
   if (!existsSync(join(p.src, 'packages'))) throw new Error('Marrow is not here yet: `marrow build` first')
   if (windows) setPriority(constants.priority.PRIORITY_LOW)
+  for (const name of words) await marrow.checkMod(p, join(root, 'run', 'check.log'), { what: `packages/${name}` })
+  if (words.length) return console.log(`compiles with its tests: ${words.join(' ')}`)
   for (const testkit of [false, true]) await marrow.checkMod(p, join(root, 'run', testkit ? 'check-testkit.log' : 'check.log'), { testkit })
   console.log('the mod and its tests compile; `marrow mod` runs them')
 }

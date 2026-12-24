@@ -277,13 +277,13 @@ export function checkScripts(root, pack) {
   if (gone.length) throw new Error(`the pack lacks, under ${asked}: ${gone.join(', ')}`)
 }
 
-/** Types and ownership of the mod and its tests, in a workspace of its own: seconds, and beside any build. */
-export async function checkMod(p, log, { testkit = false } = {}) {
+/** Types and ownership of the mod, or of `what`, and its tests, in a workspace of its own: seconds, and beside any build. */
+export async function checkMod(p, log, { testkit = false, what = 'psychomode' } = {}) {
   const ws = join(p.at, 'checkws')
   stageMod(p.root, p.src, ws, undefined, { testkit })
   const file = openSync(log, 'w')
   try {
-    await runner(file, log, environment(p))(p.blood.exe, ['--no-color', '--db', join(p.at, 'blooddb-check'), 'check', 'psychomode'], ws)
+    await runner(file, log, environment(p))(p.blood.exe, ['--no-color', '--db', join(p.at, 'blooddb-check'), 'check', what], ws)
   } finally {
     closeSync(file)
   }
