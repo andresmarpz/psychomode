@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.IntPredicate;
 
 /**
  * What an area looks like from above: the land, the water and what is built. It looks down each column until it meets the
@@ -217,6 +218,11 @@ public final class Survey {
 
 	/** Where nothing is loaded, as few boxes as go without much thought; their heights mean nothing. */
 	public List<Box> unloaded() {
+		return boxes(minX, minZ, width, depth, i -> kinds[i] == UNLOADED);
+	}
+
+	/** The columns for which it holds as such boxes; a column's number is row by row. */
+	static List<Box> boxes(int minX, int minZ, int width, int depth, IntPredicate holds) {
 		List<Box> out = new ArrayList<>();
 		// Boxes that reach down to the row before, by where they begin and end.
 		Map<Long, Box> open = new LinkedHashMap<>();
@@ -224,7 +230,7 @@ public final class Survey {
 			Map<Long, Box> now = new LinkedHashMap<>();
 			for (int x = 0; x < width; x++) {
 				int from = x;
-				while (x < width && kinds[row * width + x] == UNLOADED) x++;
+				while (x < width && holds.test(row * width + x)) x++;
 				if (x == from) continue;
 				long key = (long) from << 32 | x;
 				Box above = open.remove(key);

@@ -69,7 +69,7 @@ final class SchematicApi {
 	private record Chosen(String text, Set<Property<?>> strict) {}
 
 	/** {@code supports}: where the schematic has nothing, but one of its blocks would fall or break without something. */
-	private record Read(List<Cell> cells, Set<String> unknown, List<BlockPos> supports) {}
+	private record Read(BlockPos at, List<Cell> cells, Set<String> unknown, List<BlockPos> supports) {}
 
 	/** {@code cells} are the ones with a block to place, {@code empty} the ones without. */
 	private record Schematic(Run owner, List<Cell> cells, List<Cell> empty, it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<String> texts) {}
@@ -89,6 +89,7 @@ final class SchematicApi {
 		});
 		now("schematic.placements", a -> placements());
 		later("schematic.open", SchematicApi::open);
+		later("schematic.save", SaveApi::save);
 		now("schematic.todo", SchematicApi::todo);
 		now("schematic.block", a -> schematic(a).texts.get(a.block(1).asLong()));
 	}
@@ -97,7 +98,7 @@ final class SchematicApi {
 		OPEN.values().removeIf(s -> s.owner == run);
 	}
 
-	private static Path folder() {
+	static Path folder() {
 		return FabricLoader.getInstance().getGameDir().resolve("schematics");
 	}
 
@@ -150,23 +151,24 @@ final class SchematicApi {
 			turns = (int) o.num("rotation", 0) / 90;
 			flip = o.text("mirror", "none");
 		} else {
-			throw a.bad(0, "{ file, at, rotation?, mirror? }, such as one of schematic.placements()");
+			throw a.bad(0, "{ file, at?, rotation?, mirror? }, such as one of schematic.placements()");
 		}
-		if (at == null) throw a.bad(0, "a schematic with a place: at: { x, y, z }");
 		Mirror mirror = Stream.of(Mirror.values()).filter(v -> v.name().equalsIgnoreCase(flip)).findFirst().orElseThrow(() -> a.bad(0, "a schematic whose mirror is none, left_right or front_back"));
 		Rotation rotation = Rotation.values()[Math.floorMod(turns, 4)];
+		if (at == null && (rotation != Rotation.NONE || mirror != Mirror.NONE)) throw a.bad(0, "a schematic with a place, at: { x, y, z }, when it is turned or mirrored");
+		String dimension = player().level().dimension().identifier().toString();
 		Path path = folder().resolve(file).normalize();
 		boolean inside = path.startsWith(folder()) || placements().stream().anyMatch(p -> file.equals(((Map<?, ?>) p).get("file")));
 		if (!inside) throw new ScriptError("only files in the schematics folder can be opened");
-		return Api.work(a, () -> read(path, at, rotation, mirror), read -> {
+		return Api.work(a, () -> read(path, at, dimension, rotation, mirror), read -> {
 			List<Cell> list = ((Read) read).cells;
 			if (!a.run().alive()) return null;
 			int id = next++;
 			var texts = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<String>(list.size());
 			for (Cell c : list) if (!c.inside) texts.put(c.pos.asLong(), c.state.isAir() ? "air" : c.text);
 			OPEN.put(id, new Schematic(a.run(), list.stream().filter(c -> c.want != null).toList(), list.stream().filter(c -> c.want == null && c.state.isAir()).toList(), texts));
-			BlockPos min = list.stream().map(Cell::pos).reduce((u, v) -> BlockPos.min(u, v)).orElse(at);
-			BlockPos max = list.stream().map(Cell::pos).reduce((u, v) -> BlockPos.max(u, v)).orElse(at);
+			BlockPos min = list.stream().map(Cell::pos).reduce((u, v) -> BlockPos.min(u, v)).orElse(((Read) read).at);
+			BlockPos max = list.stream().map(Cell::pos).reduce((u, v) -> BlockPos.max(u, v)).orElse(((Read) read).at);
 			return map("id", id, "from", Args.at(min), "to", Args.at(max), "blocks", list.stream().filter(c -> c.want != null).count(), "materials", materials(list), "unknown", ((Read) read).unknown,
 				"supports", ((Read) read).supports.stream().map(Args::at).toList());
 		});
@@ -316,13 +318,15 @@ final class SchematicApi {
 
 	// ---------- files ----------
 
-	private static Read read(Path path, BlockPos at, Rotation rotation, Mirror mirror) {
+	/** {@code place} is where to put it; null for where it stood, by what the file says. */
+	private static Read read(Path path, BlockPos place, String dimension, Rotation rotation, Mirror mirror) {
 		CompoundTag root;
 		try {
 			root = NbtIo.readCompressed(path, NbtAccounter.unlimitedHeap());
 		} catch (IOException e) {
 			throw new ScriptError("NoFile", "the schematic can't be read: " + e.getMessage());
 		}
+		BlockPos at = place == null ? stood(root, dimension) : place;
 		int version = root.getIntOr("MinecraftDataVersion", root.getIntOr("DataVersion", 0));
 		Set<String> unknown = new TreeSet<>();
 		List<Cell> out = new ArrayList<>();
@@ -342,7 +346,14 @@ final class SchematicApi {
 			if (p.getZ() != q.getZ()) return Integer.compare(p.getZ(), q.getZ());
 			return (p.getZ() & 1) == 0 ? Integer.compare(p.getX(), q.getX()) : Integer.compare(q.getX(), p.getX());
 		});
-		return new Read(out, unknown, supports(out));
+		return new Read(at, out, unknown, supports(out));
+	}
+
+	private static BlockPos stood(CompoundTag root, String dimension) {
+		Litematic.Origin origin = Litematic.origin(root);
+		if (origin == null) throw new ScriptError("TypeError", "schematic.open: the file doesn't say where it stood, so it needs a place: at: { x, y, z }");
+		if (origin.dimension() != null && !origin.dimension().equals(dimension)) throw new ScriptError("TypeError", "schematic.open: it stood in " + Blocks.shorten(origin.dimension()) + ", so here it needs a place: at: { x, y, z }");
+		return origin.at();
 	}
 
 	/** The blocks of a palette, from whichever version of the game; null for one this game does not have. */
@@ -373,27 +384,15 @@ final class SchematicApi {
 		return p.getValue(value).map(v -> s.setValue(p, v)).orElse(s);
 	}
 
-	/** A region of a .litematic: indices into its palette, packed without regard to the ends of longs. */
+	/** A region of a .litematic. */
 	private static void region(CompoundTag r, int version, Set<String> unknown, BlockPos at, Rotation rotation, Mirror mirror, Map<BlockState, Chosen> known, List<Cell> out) {
-		CompoundTag pos = r.getCompoundOrEmpty("Position"), size = r.getCompoundOrEmpty("Size");
-		int sx = size.getIntOr("x", 0), sy = size.getIntOr("y", 0), sz = size.getIntOr("z", 0);
-		// A negative size reaches back from the position.
-		int ox = pos.getIntOr("x", 0) + Math.min(0, sx + 1), oy = pos.getIntOr("y", 0) + Math.min(0, sy + 1), oz = pos.getIntOr("z", 0) + Math.min(0, sz + 1);
-		int w = Math.abs(sx), h = Math.abs(sy), d = Math.abs(sz);
+		Litematic.Box b = Litematic.box(r);
+		int[] cells = Litematic.cells(r);
 		List<BlockState> palette = palette(r.getListOrEmpty("BlockStatePalette"), version, unknown);
-		long[] data = r.getLongArray("BlockStates").orElse(new long[0]);
-		int bits = Math.max(2, 32 - Integer.numberOfLeadingZeros(palette.size() - 1));
-		long mask = (1L << bits) - 1;
-		if ((long) w * h * d * bits > data.length * 64L) throw new ScriptError("NoFile", "the schematic is cut short");
-		for (int y = 0; y < h; y++) {
-			for (int z = 0; z < d; z++) {
-				for (int x = 0; x < w; x++) {
-					long bit = ((long) y * w * d + (long) z * w + x) * bits;
-					int word = (int) (bit >> 6), shift = (int) (bit & 63);
-					long v = data[word] >>> shift;
-					if (shift + bits > 64) v |= data[word + 1] << (64 - shift);
-					add(new BlockPos(ox + x, oy + y, oz + z), palette.get((int) (v & mask)), at, rotation, mirror, known, out);
-				}
+		int i = 0;
+		for (int y = 0; y < b.height(); y++) {
+			for (int z = 0; z < b.depth(); z++) {
+				for (int x = 0; x < b.width(); x++) add(new BlockPos(b.x() + x, b.y() + y, b.z() + z), palette.get(cells[i++]), at, rotation, mirror, known, out);
 			}
 		}
 	}

@@ -7,7 +7,7 @@
 // when they use different things (legs, hands), so it can walk and build. A newer action that needs the same thing
 // replaces the older, which fails with "Replaced".
 // Errors have a name to tell them apart: Unreachable, NoPath, NoItem, NoTool, NoTable, NoRecipe, NoMenu, NoScript,
-// NoFile, NoClass, NoWorld, Full, Gone, Stuck, Unsafe, Refused, Replaced, Stopped, Died, Timeout, TooMany, NotAllowed.
+// NoFile, NoClass, NoWorld, NotLoaded, Full, Gone, Stuck, Unsafe, Refused, Replaced, Stopped, Died, Timeout, TooMany, NotAllowed.
 // A call that does one thing fails with such an error when it can't: goTo, look, mine, place, interact, hold, craft. One
 // that does as much as it can says how much that was, and doesn't fail: build, take, put, drop, trade, and attack and eat.
 //
@@ -471,8 +471,33 @@ declare const schematic: {
   files(): string[]
   /** What is placed in the world with Litematica, if it is installed. */
   placements(): Placement[]
-  /** Reads one where it goes in the world: one of placements(), or a file with a place. */
-  open(source: { file: string; at: At; rotation?: 0 | 90 | 180 | 270; mirror?: 'none' | 'left_right' | 'front_back' }): Promise<Schematic>
+  /**
+   * Reads one where it goes in the world: one of placements(), or a file with a place. Without `at` it is where it stood
+   * when `save` wrote it, and fails when the file doesn't say that, or that was in another dimension.
+   */
+  open(source: { file: string; at?: At; rotation?: 0 | 90 | 180 | 270; mirror?: 'none' | 'left_right' | 'front_back' }): Promise<Schematic>
+  /**
+   * Writes the blocks between two corners, with signs, banners and the like, to a .litematic in the schematics folder, which
+   * Litematica opens too: `await schematic.save('town/house', { x: 1, y: 60, z: 1 }, { x: 20, y: 80, z: 20 })`. 4,000,000
+   * blocks at most. It fails with NotLoaded when a part of the area is not loaded, as that would be air in the file, and
+   * with Refused when there is such a file, unless `overwrite` is set.
+   *
+   * What chests, barrels and shulker boxes hold is in it only with `contents`, and only of those that were opened since the
+   * world was joined, as it was then; `unseen` has the others. `entities: false` leaves out villagers, animals, frames and
+   * all others; players are never in it. The file says where it stood: think of that before the player shares it.
+   */
+  save(file: string, from: At, to: At, options?: { overwrite?: boolean; contents?: boolean; entities?: boolean }): Promise<{
+    /** For `open`. */
+    file: string
+    /** The corners as they were saved, from the lowest one: heights that the world doesn't have are left out. */
+    from: Pos
+    to: Pos
+    /** Without air. */
+    blocks: number
+    /** Those that the game knows of: a server tells only of the ones near the player. */
+    entities: number
+    unseen?: Pos[]
+  }>
   /** The block it has at a place in the world; null outside of it or where it says nothing. */
   block(schematic: Schematic, at: At): string | null
   /**
