@@ -404,7 +404,8 @@ public final class Walk extends Action {
 			}
 			case BRIDGE -> {
 				if (!near.cell(s.x(), s.y() - 1, s.z()).solid()) {
-					bridge(p, s);
+					// Nobody leans out through the shut door of the doorway they stand in.
+					if (!door(p, s)) bridge(p, s);
 					return;
 				}
 			}

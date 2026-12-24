@@ -67,6 +67,20 @@ for (const x of [200.74, 200.26]) {
   await check(`goes in from the side of the doorway, at ${x}`, async () => { await player.goTo(at(200, 102, 206), { seconds: 18 }); return player.state().at.z === 206 || player.pos() })
 }
 
+// High up, so that the way on is a bridge which begins in the doorway, behind the door that is shut.
+await arena({ dirt: 16 })
+command('fill 197 106 203 203 106 209 stone', 'fill 197 107 203 203 109 203 stone', 'setblock 200 107 203 oak_door[facing=south,half=lower]', 'setblock 200 108 203 oak_door[facing=south,half=upper]', 'tp @s 200.5 107 206.5')
+await settled()
+await until(() => world.is(at(200, 108, 203), 'oak_door'), 60)
+await tick(10)
+await check('opens a door to lay a bridge out of it', async () => {
+  const from = ticks()
+  await player.goTo(at(200, 107, 200), { place: 'dirt', seconds: 30 })
+  const { at: end } = player.state()
+  return end.y === 107 && end.z === 200 && ticks() - from < 300 || [end, ticks() - from]
+})
+await check('and shuts it behind', () => world.is(at(200, 107, 203), 'oak_door[open=false]'))
+
 await arena()
 await check('follows a turn each tick', async () => {
   for (let i = 0; i < 40; i++) { player.look({ yaw: 90, pitch: -30 }).catch(() => {}); await tick() }
