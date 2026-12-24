@@ -1,0 +1,318 @@
+// `world.find`: the nearest blocks of a kind, looked for over as many ticks as it takes. As in the Java version the
+// columns are gone through from near to far, until none further out can hold anything nearer.
+namespace psychomode
+
+/// The most candidates kept when not all that are found count.
+const MOST_CANDIDATES: u64 = 4096u64
+/// How long a tick may be spent on looking.
+const FIND_NS: u64 = 4000000u64
+
+@derive(Copy)
+struct Candidate {
+    far: f64
+    x: i32
+    y: i32
+    z: i32
+    state: u32
+}
+
+/// One `world.find` on its way.
+pub struct Find {
+    pub call: u64
+    sought: BlockWish
+    near: (i32, i32, i32)
+    range: i32
+    lowest: i32
+    highest: i32
+    limit: u64
+    /// How many candidates are kept; more once some may be left out afterwards.
+    keep: u64
+    must_see: bool
+    open: bool
+    dim: i32
+    /// The columns, from near to far: their distance squared in chunks, and where.
+    columns: Vec<(i32, i32, i32)>
+    column: u64 = 0u64
+    section: i32 = 0i32
+    /// A heap, the furthest on top; only the first `count` are in it.
+    best: Vec<Candidate>
+    count: u64 = 0u64
+    /// 0 not yet judged, 1 sought, 2 not.
+    known: Map<u32, u32>
+}
+
+fn sift_up(mut best: Vec<Candidate>, from: u64) {
+    let i: u64 = from
+    while i > 0u64 {
+        let up: u64 = (i - 1u64) / 2u64
+        if best[up].far >= best[i].far { break }
+        let moved: Candidate = best[up]
+        best[up] = best[i]
+        best[i] = moved
+        i = up
+    }
+}
+
+fn sift_down(mut best: Vec<Candidate>, count: u64) {
+    let i: u64 = 0u64
+    loop {
+        let most: u64 = i
+        let left: u64 = i * 2u64 + 1u64
+        if left < count && best[left].far > best[most].far { most = left }
+        if left + 1u64 < count && best[left + 1u64].far > best[most].far { most = left + 1u64 }
+        if most == i { break }
+        let moved: Candidate = best[most]
+        best[most] = best[i]
+        best[i] = moved
+        i = most
+    }
+}
+
+fn keep_it(mut f: Find, c: Candidate) {
+    if f.count < f.keep {
+        if f.count < f.best.len() { f.best[f.count] = c } else { f.best.push(c) }
+        f.count += 1u64
+        sift_up(mut f.best, f.count - 1u64)
+    } else if c.far < f.best[0u64].far {
+        f.best[0u64] = c
+        sift_down(mut f.best, f.count)
+    }
+}
+
+/// The furthest of the kept ones off the top.
+fn take_furthest(mut f: Find) -> Candidate {
+    let top: Candidate = f.best[0u64]
+    f.count -= 1u64
+    f.best[0u64] = f.best[f.count]
+    sift_down(mut f.best, f.count)
+    top
+}
+
+fn judged(mut f: Find, state: u32) -> bool needs { marrow.Data, marrow.WorldRead } {
+    if f.known.lookup(state) is .Some(k) { return k == 1u32 }
+    let yes: bool = state_text(state) is .Some(text) && is_sought(f.sought, text)
+    f.known.insert(state, if yes { 1u32 } else { 2u32 })
+    yes
+}
+
+/// Whether a side of the block is free, so that somebody may get at it without digging; when `dry`, out of water too.
+fn free_side(dim: i32, x: i32, y: i32, z: i32, dry: bool) -> bool needs { marrow.WorldRead } {
+    let sides: [i32; 18] = [1i32, 0i32, 0i32, -1i32, 0i32, 0i32, 0i32, 1i32, 0i32, 0i32, -1i32, 0i32, 0i32, 0i32, 1i32, 0i32, 0i32, -1i32]
+    for i in 0u64..6u64 {
+        let state: u32 = state_at(dim, x + sides[i * 3u64], y + sides[i * 3u64 + 1u64], z + sides[i * 3u64 + 2u64])
+        if state == marrow.BLOCK_UNLOADED { continue }
+        let facts: marrow.BlockFacts = facts_of(state)
+        if (facts.flags & marrow.BLOCK_FLUID_LAVA) != 0u32 { continue }
+        if dry && (facts.flags & marrow.BLOCK_FLUID_WATER) != 0u32 { continue }
+        if !is_cube(facts) { return true }
+        if state_text(state) is .Some(text) && see_through(text) { return true }
+    }
+    false
+}
+
+/// The most light of the sky on a side of a block.
+fn sky_on(dim: i32, x: i32, y: i32, z: i32) -> u8 needs { marrow.WorldRead } {
+    let sides: [i32; 18] = [1i32, 0i32, 0i32, -1i32, 0i32, 0i32, 0i32, 1i32, 0i32, 0i32, -1i32, 0i32, 0i32, 0i32, 1i32, 0i32, 0i32, -1i32]
+    let most: u8 = 0u8
+    for i in 0u64..6u64 {
+        let (_, sky): (u8, u8) = marrow.WorldRead.light_at(dim, x + sides[i * 3u64], y + sides[i * 3u64 + 1u64], z + sides[i * 3u64 + 2u64])
+        if sky > most { most = sky }
+    }
+    most
+}
+
+/// Looks through one section of the column it is at.
+fn look(mut f: Find, cx: i32, cz: i32, sy: i32, mut cells: Vec<u32>) needs { marrow.Data, marrow.WorldRead } {
+    let base: i32 = sy * 16i32
+    if marrow.WorldRead.get_blocks(f.dim, cx * 16i32, base, cz * 16i32, 16u32, 16u32, 16u32, mut cells.view_of_mut()) != 4096u32 { return }
+    let low: i32 = if f.lowest > base { f.lowest - base } else { 0i32 }
+    let high: i32 = if f.highest < base + 15i32 { f.highest - base } else { 15i32 }
+    let range_sq: f64 = f.range.to_f64() * f.range.to_f64()
+    let last: u32 = marrow.BLOCK_UNLOADED
+    let last_sought: bool = false
+    for y in low..(high + 1i32) {
+        for z in 0i32..16i32 {
+            for x in 0i32..16i32 {
+                let state: u32 = cells[((y * 16i32 + z) * 16i32 + x).to_u32().to_u64()]
+                if state != last {
+                    last = state
+                    last_sought = state != marrow.BLOCK_UNLOADED && judged(mut f, state)
+                }
+                if !last_sought { continue }
+                if f.keep < MOST_CANDIDATES && state_text(state) is .Some(text) && is_ore(text) { f.keep = MOST_CANDIDATES }
+                let wx: i32 = cx * 16i32 + x
+                let wy: i32 = base + y
+                let wz: i32 = cz * 16i32 + z
+                let dx: f64 = (wx - f.near.0).to_f64()
+                let dy: f64 = (wy - f.near.1).to_f64()
+                let dz: f64 = (wz - f.near.2).to_f64()
+                let far: f64 = dx * dx + dy * dy + dz * dz
+                if far > range_sq || (f.count >= f.keep && far >= f.best[0u64].far) { continue }
+                if f.open && !free_side(f.dim, wx, wy, wz, false) { continue }
+                keep_it(mut f, Candidate { far: far, x: wx, y: wy, z: wz, state: state })
+            }
+        }
+    }
+}
+
+/// Goes on for this tick; true when there is nothing left to look at.
+fn scan(mut f: Find) -> bool needs { marrow.Core, marrow.Data, marrow.WorldRead } {
+    let began: u64 = marrow.Core.monotonic_ns()
+    let cells: Vec<u32> = Vec.filled<u32>(4096u64, marrow.BLOCK_UNLOADED)
+    let top: i32 = f.highest >> 4i32
+    while f.column < f.columns.len() {
+        let (far_chunks, cx, cz): (i32, i32, i32) = f.columns[f.column]
+        if f.section == f.lowest >> 4i32 {
+            let gap: f64 = std.f64.max(0.0, std.f64.sqrt(far_chunks.to_f64()) - 1.5) * 16.0
+            if f.count >= f.keep && gap * gap > f.best[0u64].far { return true }
+        }
+        if marrow.WorldRead.is_loaded(f.dim, cx, cz) && f.section <= top {
+            look(mut f, cx, cz, f.section, mut cells)
+            f.section += 1i32
+        } else {
+            f.section = top + 1i32
+        }
+        if f.section > top {
+            f.column += 1u64
+            f.section = f.lowest >> 4i32
+        }
+        if marrow.Core.monotonic_ns() - began >= FIND_NS { return false }
+    }
+    true
+}
+
+/// What was found, nearest first: without what is out of sight where that counts.
+fn found(mut f: Find) -> pm_host.Value needs { marrow.WorldRead } {
+    let ordered: Vec<Candidate> = Vec.new<Candidate>()
+    while f.count > 0u64 {
+        ordered.push(take_furthest(mut f))
+    }
+    let out: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    let eye = eyes()
+    let i: u64 = ordered.len()
+    while i > 0u64 && out.len() < f.limit {
+        i -= 1u64
+        let c: Candidate = ordered[i]
+        let .Some(text_of) = state_text(c.state) else { continue }
+        if f.must_see || is_ore(text_of) {
+            let .Some(from) = eye else { continue }
+            if !in_sight(f.dim, from, c.x, c.y, c.z) { continue }
+        }
+        let m = object()
+        put_block(mut m, c.x, c.y, c.z, text_of)
+        put(mut m, "distance", num(std.f64.sqrt(c.far)))
+        if f.open {
+            put(mut m, "sky", num(sky_on(f.dim, c.x, c.y, c.z).to_f64()))
+            put(mut m, "dry", flag(free_side(f.dim, c.x, c.y, c.z, true)))
+        }
+        out.push(record(move m))
+    }
+    pm_host.Value.List(move out)
+}
+
+/// A position and what stands there: `block` is its id, `state` that with its properties.
+pub fn put_block(mut m: Vec<pm_host.Field>, x: i32, y: i32, z: i32, state: str) {
+    put(mut m, "x", num(x.to_f64()))
+    put(mut m, "y", num(y.to_f64()))
+    put(mut m, "z", num(z.to_f64()))
+    put(mut m, "block", text(block_id(state)))
+    put(mut m, "state", text(state))
+}
+
+struct FindOptions {
+    range: f64 = 48.0
+    limit: f64 = 16.0
+    visible: bool = false
+    open: bool = false
+    min_y: f64 = -4096.0
+    max_y: f64 = 4096.0
+    near: Option<(f64, f64, f64)>
+}
+
+fn find_options(options: pm_host.Value) -> FindOptions fails { Wrong } {
+    let a = FindOptions { near: .None }
+    match options {
+        .Undefined => {}
+        .Null => {}
+        .Map(fields) => {
+            for f in fields {
+                if f.value is .Undefined { continue }
+                if f.key == "range" || f.key == "limit" || f.key == "minY" || f.key == "maxY" {
+                    let .Number(n) = f.value else { fail type_wrong("world.find: ${f.key} is a number") }
+                    if !std.f64.is_finite(n) { fail type_wrong("world.find: ${f.key} is a number") }
+                    if f.key == "range" { a.range = n }
+                    if f.key == "limit" { a.limit = n }
+                    if f.key == "minY" { a.min_y = n }
+                    if f.key == "maxY" { a.max_y = n }
+                } else if f.key == "visible" || f.key == "open" {
+                    let yes: bool = f.value is .Bool(b) && b
+                    if f.key == "visible" { a.visible = yes } else { a.open = yes }
+                } else if f.key == "near" {
+                    let .Some(p) = position(f.value) else { fail type_wrong("world.find: near is a position") }
+                    a.near = .Some(p)
+                } else {
+                    fail type_wrong("world.find: there is no option \"${f.key}\", only range, limit, visible, open, near, minY, maxY")
+                }
+            }
+        }
+        _ => fail type_wrong("world.find takes an object of options"),
+    }
+    a
+}
+
+fn clamped(v: f64, low: f64, high: f64) -> i32 { std.f64.min(std.f64.max(v, low), high).to_i32() }
+
+/// Starts a search, to go on in `world.find`'s job.
+pub fn new_find(call: u64, what: pm_host.Value, options: pm_host.Value) -> Find
+    needs { marrow.Data, marrow.WorldRead } fails { Wrong }
+{
+    let looked_for: BlockWish = block_wish(what)?
+    let a: FindOptions = find_options(options)?
+    let .Some(feet) = own_feet() else { fail Wrong { name: "NoWorld".clone(), message: "not in a world".clone() } }
+    let at: (f64, f64, f64) = a.near ?? (feet.x, feet.y, feet.z)
+    let near: (i32, i32, i32) = (std.f64.floor(at.0).to_i32(), std.f64.floor(at.1).to_i32(), std.f64.floor(at.2).to_i32())
+    let range: i32 = clamped(a.range, 0.0, 256.0)
+    let limit: u64 = clamped(a.limit, 1.0, 4096.0).to_u32().to_u64()
+    let cx: i32 = near.0 >> 4i32
+    let cz: i32 = near.2 >> 4i32
+    let r: i32 = (range >> 4i32) + 1i32
+    // By distance: the furthest a column can be is 2 * r * r.
+    let columns: Vec<(i32, i32, i32)> = Vec.new<(i32, i32, i32)>()
+    for d in 0i32..(2i32 * r * r + 1i32) {
+        for x in (0i32 - r)..(r + 1i32) {
+            for z in (0i32 - r)..(r + 1i32) {
+                if x * x + z * z == d { columns.push((d, cx + x, cz + z)) }
+            }
+        }
+    }
+    let low_y: i32 = clamped(a.min_y, -4096.0, 4096.0)
+    let high_y: i32 = clamped(a.max_y, -4096.0, 4096.0)
+    let lowest: i32 = if near.1 - range > low_y { near.1 - range } else { low_y }
+    let highest: i32 = if near.1 + range < high_y { near.1 + range } else { high_y }
+    Find {
+        call: call,
+        sought: move looked_for,
+        near: near,
+        range: range,
+        lowest: lowest,
+        highest: highest,
+        limit: limit,
+        keep: if a.visible { MOST_CANDIDATES } else { limit },
+        must_see: a.visible,
+        open: a.open,
+        dim: own_dim(),
+        columns: move columns,
+        section: lowest >> 4i32,
+        best: Vec.new<Candidate>(),
+        known: Map.new<u32, u32>(),
+    }
+}
+
+/// The result when the search is over, else `.None`.
+pub fn find_step(mut f: Find) -> Option<pm_host.Value> needs { marrow.Core, marrow.Data, marrow.WorldRead } {
+    if f.dim != own_dim() {
+        return .Some(pm_host.Value.Error { name: "Changed".clone(), message: "world.find: the player went to another dimension".clone() })
+    }
+    if !scan(mut f) { return .None }
+    .Some(found(mut f))
+}

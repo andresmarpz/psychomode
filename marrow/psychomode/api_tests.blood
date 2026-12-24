@@ -17,7 +17,7 @@ priv fn drive_scripted(state: std.sync.Mutex<pm_host.Script>, mut h: Host) needs
 }
 
 /// Ends the jobs that are due, as a tick does.
-priv fn finish_scripted(state: std.sync.Mutex<pm_host.Script>, mut h: Host) needs { Game } {
+fn finish_scripted(state: std.sync.Mutex<pm_host.Script>, mut h: Host) needs { Game } {
     provide { pm_host.Engine.Scripted(state) } {
         finish_jobs(mut h)
     }
@@ -71,11 +71,11 @@ test "where the game tells of the pose, that is where the feet are" {
 
 test "a call that is not there fails and names itself" {
     let sim = player_world()
-    let state = calling("world.find", 0u64, Vec.new<pm_host.Value>())
+    let state = calling("world.survey", 0u64, Vec.new<pm_host.Value>())
     let h = Host.new("")
     provide { marrow.SimHost(sim) } { drive_scripted(state, mut h) }
     let after = std.sync.Mutex.into_inner(move state)
-    assert shown(after.given[0u64], 0u64) == "NotThere: world.find is not in the Marrow version of Psychomode yet"
+    assert shown(after.given[0u64], 0u64) == "NotThere: world.survey is not in the Marrow version of Psychomode yet"
     marrow.sim_close(move sim)
 }
 
@@ -116,6 +116,7 @@ test "health that falls is a hurt event" {
 priv fn asked_of_a_log(call: str, x: f64) -> str {
     let sim = player_world()
     marrow.sim_register_block_state(sim, 42u32, "minecraft:oak_log[axis=y]", true, 0u32, 2.0f32, [0.0f32; 6])
+    marrow.sim_register_block_state(sim, 43u32, "minecraft:oak_log[axis=x]", true, 0u32, 2.0f32, [0.0f32; 6])
     marrow.sim_set_chunk_loaded(sim, 0i32, 0i32, -1i32, true)
     let at = Vec.new<pm_host.Value>()
     let fields = object()
@@ -148,6 +149,7 @@ test "where nothing is loaded there is void air" {
 priv fn log_is(wanted: str) -> str {
     let sim = player_world()
     marrow.sim_register_block_state(sim, 42u32, "minecraft:oak_log[axis=y]", true, 0u32, 2.0f32, [0.0f32; 6])
+    marrow.sim_register_block_state(sim, 43u32, "minecraft:oak_log[axis=x]", true, 0u32, 2.0f32, [0.0f32; 6])
     marrow.sim_set_chunk_loaded(sim, 0i32, 0i32, -1i32, true)
     let at = Vec.new<pm_host.Value>()
     at.push(pm_host.Value.Number(1.0))

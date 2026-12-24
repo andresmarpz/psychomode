@@ -1,0 +1,201 @@
+// Which blocks a script means by the names it gives, for `world.is` and `world.find`. Marrow numbers the states of a
+// block and has no list of blocks: the states of one block have numbers in a row, found around its default one.
+namespace psychomode
+
+pub fn own_dim() -> i32 needs { marrow.WorldRead } { marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID) }
+
+/// The state of one block, or `BLOCK_UNLOADED`.
+pub fn state_at(dim: i32, x: i32, y: i32, z: i32) -> u32 needs { marrow.WorldRead } {
+    let out: [u32; 1] = [marrow.BLOCK_UNLOADED; 1]
+    if marrow.WorldRead.get_blocks(dim, x, y, z, 1u32, 1u32, 1u32, mut out) != 1u32 { return marrow.BLOCK_UNLOADED }
+    out[0u64]
+}
+
+/// The state as `api.d.ts` writes it: `oak_log[axis=y]`, and `void_air` where nothing is loaded. `.None` for a number
+/// that the game has no name for.
+pub fn state_text(state: u32) -> Option<str> needs { marrow.WorldRead } {
+    if state == marrow.BLOCK_UNLOADED { return .Some("void_air".clone()) }
+    let .Some(name) = state_name(state) else { return .None }
+    .Some(shortened(name, true))
+}
+/// The id of a state's text: what stands before its properties.
+pub fn block_id(state: str) -> str {
+    let pieces: Vec<str> = std.text.split(state, "[")
+    pieces[0u64].clone()
+}
+
+/// One property and its value.
+pub struct Property {
+    pub key: str
+    pub value: str
+}
+
+/// The properties of a state's text, or of a name a script gave. `.None` when one is not `key=value`.
+pub fn properties(state: str) -> Option<Vec<Property>> {
+    let out: Vec<Property> = Vec.new<Property>()
+    let pieces: Vec<str> = std.text.split(state, "[")
+    if pieces.len() < 2u64 { return .Some(move out) }
+    let inner: Vec<str> = std.text.split(pieces[1u64], "]")
+    for pair in std.text.split(inner[0u64], ",") {
+        let kv: Vec<str> = std.text.split(pair, "=")
+        if kv.len() != 2u64 { return .None }
+        out.push(Property { key: std.text.trim(kv[0u64]).clone(), value: std.text.trim(kv[1u64]).clone() })
+    }
+    .Some(move out)
+}
+
+/// What a script means by one name.
+pub struct BlockName {
+    /// The tag's hash for `#logs`, else 0.
+    pub tag: u64 = 0u64
+    /// The id or `*` pattern, without "minecraft:".
+    pub name: str
+    pub with: Vec<Property>
+}
+
+/// Any of these.
+pub struct BlockWish {
+    pub any: Vec<BlockName>
+}
+
+fn not_blocks() -> Wrong {
+    Wrong { name: "TypeError".clone(), message: "expected a block such as \"oak_log\", \"#logs\" or \"wheat[age=7]\"".clone() }
+}
+
+fn type_wrong(message: str) -> Wrong { Wrong { name: "TypeError".clone(), message: message.clone() } }
+
+/// Blocks by id, "#tag" or "*" pattern, each also with `[property=value]`, or a list of those. An id, a property or a
+/// value that no block has is an error, as nothing would ever match it and nobody would know why.
+pub fn block_wish(what: pm_host.Value) -> BlockWish needs { marrow.Data, marrow.WorldRead } fails { Wrong } {
+    let out = BlockWish { any: Vec.new<BlockName>() }
+    let names: Vec<str> = Vec.new<str>()
+    match what {
+        .Text(s) => { names.push(s.clone()) }
+        .List(items) => {
+            for item in items {
+                let .Text(s) = item else { fail not_blocks() }
+                names.push(s.clone())
+            }
+        }
+        _ => fail not_blocks(),
+    }
+    for name in names {
+        out.any.push(block_name(name)?)
+    }
+    out
+}
+
+fn block_name(text: str) -> BlockName needs { marrow.Data, marrow.WorldRead } fails { Wrong } {
+    let id: str = block_id(text)
+    let .Some(with) = properties(text) else { fail type_wrong("\"${text}\" should be such as \"wheat[age=7]\"") }
+    if std.text.starts_with(id, "#") {
+        // A server's client may be without vanilla's tags, and then no block would seem to be in any of them.
+        if !marrow.Data.tag_has(id_hash("logs"), resource.key_from_bits(id_hash("oak_log"))) {
+            fail Wrong { name: "NotThere".clone(), message: "this Marrow does not tell which blocks are in ${id}".clone() }
+        }
+        let tag: Vec<str> = std.text.split(id, "#")
+        return BlockName { tag: id_hash(tag[tag.len() - 1u64]), name: "".clone(), with: move with }
+    }
+    if std.text.contains(id, "*") { return BlockName { name: shorten(id), with: move with } }
+    let full: str = if std.text.contains(id, ":") { id.clone() } else { "minecraft:${id}" }
+    let .Some(state) = marrow.WorldRead.block_state_id(full) else { fail type_wrong("\"${shortened(id, true)}\" is no block") }
+    let name: str = shortened(full, true)
+    for p in with {
+        check(name, state, p)?
+    }
+    BlockName { name: move name, with: move with }
+}
+
+/// Whether a state of the block `name`, whose default is `state`, has the property with that value.
+fn check(name: str, state: u32, p: Property) -> () needs { marrow.WorldRead } fails { Wrong } {
+    let keys: Vec<str> = Vec.new<str>()
+    let values: Vec<str> = Vec.new<str>()
+    let found: bool = false
+    // The first state of the block, then all of them in the game's order.
+    let first: u32 = state
+    while first > 0u32 && is_of(first - 1u32, name) {
+        first -= 1u32
+    }
+    let at: u32 = first
+    while is_of(at, name) {
+        let .Some(text) = state_text(at) else { break }
+        let .Some(has) = properties(text) else { break }
+        for q in has {
+            if !listed(keys, q.key) { keys.push(q.key.clone()) }
+            if q.key == p.key {
+                if q.value == p.value { found = true }
+                if !listed(values, q.value) { values.push(q.value.clone()) }
+            }
+        }
+        at += 1u32
+    }
+    if found { return }
+    if values.len() == 0u64 {
+        let tail: str = if keys.len() == 0u64 { "".clone() } else { "; it has ${together(keys)}" }
+        fail type_wrong("\"${name}\" has no property \"${p.key}\"${tail}")
+    }
+    fail type_wrong("\"${p.key}\" of \"${name}\" is never \"${p.value}\" but ${together(values)}")
+}
+
+fn is_of(state: u32, name: str) -> bool needs { marrow.WorldRead } {
+    state_text(state) is .Some(text) && block_id(text) == name
+}
+
+fn listed(list: Vec<str>, word: str) -> bool {
+    for one in list {
+        if one == word { return true }
+    }
+    false
+}
+
+fn together(words: Vec<str>) -> str {
+    let out: str = ""
+    for i in 0u64..words.len() {
+        out = if i == 0u64 { words[i].clone() } else { "${out}, ${words[i]}" }
+    }
+    out
+}
+
+/// Whether the state with this text is one of the blocks sought.
+pub fn is_sought(s: BlockWish, state: str) -> bool needs { marrow.Data } {
+    let id: str = block_id(state)
+    for one in s.any {
+        let named: bool = if one.tag != 0u64 {
+            marrow.Data.tag_has(one.tag, resource.key_from_bits(id_hash(id)))
+        } else if std.text.contains(one.name, "*") {
+            fits(id, one.name)
+        } else {
+            id == one.name
+        }
+        if named && has_all(state, one.with) { return true }
+    }
+    false
+}
+
+fn has_all(state: str, wanted: Vec<Property>) -> bool {
+    if wanted.len() == 0u64 { return true }
+    let .Some(has) = properties(state) else { return false }
+    for p in wanted {
+        let ok: bool = false
+        for q in has {
+            if q.key == p.key && q.value == p.value { ok = true }
+        }
+        if !ok { return false }
+    }
+    true
+}
+
+/// Ores may only be found by looking at them, like anybody has to.
+pub fn is_ore(state: str) -> bool {
+    let id: str = block_id(state)
+    let ends: Vec<str> = std.text.split(id, "_ore")
+    (ends.len() == 2u64 && ends[1u64] == "") || id == "ancient_debris" || std.text.starts_with(id, "raw_")
+        || id == "budding_amethyst"
+}
+
+/// Blocks that are seen and reached through though they fill their cube.
+pub fn see_through(state: str) -> bool {
+    let id: str = block_id(state)
+    std.text.contains(id, "glass") || std.text.contains(id, "_leaves") || id == "ice" || id == "frosted_ice"
+        || id == "slime_block" || id == "honey_block" || id == "spawner" || id == "trial_spawner" || id == "vault"
+}

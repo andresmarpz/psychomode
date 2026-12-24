@@ -155,3 +155,96 @@ test "the catalog's spawn egg names the type, once the game has told of its item
 test "a uuid is written as the game writes it" {
     assert uuid_text(0x0000000000004000u64, 0x8000000000000001u64) == "00000000-0000-4000-8000-000000000001"
 }
+
+/// Logs that lie along x, y and z, and stone, under the numbers a game might give them.
+priv fn some_blocks(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) needs { marrow.WorldWrite } {
+    let _ = marrow.sim_register_block_state(sim, 1u32, "minecraft:stone", true, 0u32, 2.0f32, [0.0f32; 6])
+    let _ = marrow.sim_register_block_state(sim, 10u32, "minecraft:oak_log[axis=x]", true, 0u32, 2.0f32, [0.0f32; 6])
+    let _ = marrow.sim_register_block_state(sim, 11u32, "minecraft:oak_log[axis=y]", true, 0u32, 2.0f32, [0.0f32; 6])
+    let _ = marrow.sim_register_block_state(sim, 12u32, "minecraft:oak_log[axis=z]", true, 0u32, 2.0f32, [0.0f32; 6])
+    let _ = marrow.WorldWrite.chunk_force(0i32, 0i32, 0i32, true)
+}
+
+priv fn put_state(x: i32, y: i32, z: i32, state: u32) needs { marrow.WorldWrite } {
+    let _ = marrow.WorldWrite.set_block(0i32, x, y, z, state)
+}
+
+/// What a script gets for a call that takes ticks.
+priv fn awaited(name: str, move args: Vec<pm_host.Value>) -> str needs { Game } {
+    let function: u32 = 999u32
+    for id in 0u32..200u32 {
+        if name_of(id) == name { function = id }
+    }
+    let script = pm_host.Script.new()
+    script.steps.push(pm_host.Step.Call { script: 1u64, function: function, call: 5u64, args: move args })
+    let state = std.sync.Mutex.new(move script)
+    let h = Host.new("")
+    pump_once(state, mut h)
+    for _ in 0..50 {
+        finish_scripted(state, mut h)
+    }
+    let after = std.sync.Mutex.into_inner(move state)
+    if after.given.len() == 0u64 { return "no answer".clone() }
+    shown(after.given[0u64], 0u64)
+}
+
+priv fn pair(move a: pm_host.Value, move b: pm_host.Value) -> Vec<pm_host.Value> {
+    let out = only(move a)
+    out.push(move b)
+    out
+}
+
+priv fn limited(n: f64) -> pm_host.Value {
+    let fields = object()
+    put(mut fields, "limit", num(n))
+    record(move fields)
+}
+
+test "find gives the nearest blocks first and no more than asked for" {
+    let sim = small_world()
+    provide { marrow.SimHost(sim) } {
+        some_blocks(sim)
+        put_state(9, 64, 0, 11u32)
+        put_state(3, 64, 0, 10u32)
+        put_state(5, 64, 0, 1u32)
+        let all: str = awaited("world.find", only(text("oak_log")))
+        assert has(all, "x:3,y:64,z:0,block:\"oak_log\",state:\"oak_log[axis=x]\",distance:3}")
+        assert has(all, "x:9,y:64,z:0")
+        assert !has(all, "stone")
+        let one: str = awaited("world.find", pair(text("oak_log"), limited(1.0)))
+        assert has(one, "x:3,")
+        assert !has(one, "x:9,")
+        let turned: str = awaited("world.find", only(text("oak_log[axis=y]")))
+        assert has(turned, "x:9,")
+        assert !has(turned, "x:3,")
+    }
+    marrow.sim_close(move sim)
+}
+
+test "find says which name, property or value no block has" {
+    let sim = small_world()
+    provide { marrow.SimHost(sim) } {
+        some_blocks(sim)
+        assert awaited("world.find", only(text("oak_lg"))) == "TypeError: \"oak_lg\" is no block"
+        assert awaited("world.find", only(text("oak_log[age=1]")))
+            == "TypeError: \"oak_log\" has no property \"age\"; it has axis"
+        assert awaited("world.find", only(text("oak_log[axis=w]")))
+            == "TypeError: \"axis\" of \"oak_log\" is never \"w\" but x, y, z"
+    }
+    marrow.sim_close(move sim)
+}
+
+test "a region is the states of a box, with void_air where nothing is loaded" {
+    let sim = small_world()
+    provide { marrow.SimHost(sim) } {
+        some_blocks(sim)
+        let _ = marrow.sim_register_block_state(sim, 0u32, "minecraft:air", false, 0u32, 0.0f32, [0.0f32; 6])
+        put_state(15, 64, 0, 11u32)
+        let args = Vec.new<pm_host.Value>()
+        for n in [16.0f64, 64.0, 0.0, 14.0, 64.0, 0.0] { args.push(num(n)) }
+        let box: str = asked("world.__region", move args)
+        assert has(box, "min:{x:14,y:64,z:0},size:{x:3,y:1,z:1}")
+        assert has(box, "palette:[\"air\",\"oak_log[axis=y]\",\"void_air\"]")
+    }
+    marrow.sim_close(move sim)
+}

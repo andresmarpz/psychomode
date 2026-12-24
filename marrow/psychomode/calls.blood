@@ -38,6 +38,8 @@ pub struct Calls {
     pub catalog: Catalog
     /// Names of entity types, once read.
     pub types: TypeNames
+    /// The searches of `world.find` that go on.
+    pub finds: Vec<Find>
     /// What `container.take` or `put` is at.
     pub moving: Option<Move>
     /// The clicks in the player's own inventory, and closing.
@@ -71,6 +73,7 @@ pub fn Calls.new() -> Calls {
         memory: Vec.new<pm_host.Field>(),
         catalog: Catalog.new(),
         types: TypeNames.new(),
+        finds: Vec.new<Find>(),
         moving: .None,
         hands: Hands.new(),
         runs: Vec.new<Run>(),

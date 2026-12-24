@@ -7,6 +7,8 @@ pub fn world_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_h
         "world.block" => .Some(block(arg(args, 0u64), name, false)),
         "world.state" => .Some(block(arg(args, 0u64), name, true)),
         "world.is" => .Some(is_block(arg(args, 0u64), arg(args, 1u64))),
+        "world.find" => .Some(find(mut c, arg(args, 0u64), arg(args, 1u64))),
+        "world.__region" => .Some(box_of_blocks(args)),
         "world.loaded" => .Some(loaded(arg(args, 0u64))),
         "world.light" => .Some(light(arg(args, 0u64))),
         "world.entities" => .Some(entities(mut c, arg(args, 0u64))),
@@ -19,8 +21,28 @@ pub fn world_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_h
     }
 }
 
-pub fn world_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } { .Some(pm_host.Value.Undefined) }
-pub fn world_drop(mut c: Calls, j: Job) needs { Game } {}
+pub fn world_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
+    let i: u64 = 0u64
+    while i < c.finds.len() && c.finds[i].call != j.call { i += 1u64 }
+    if i == c.finds.len() { return .Some(pm_host.Value.Undefined) }
+    let over: Option<pm_host.Value> = find_step(mut c.finds[i])
+    if over.is_some() { let _ = c.finds.try_remove(i) }
+    move over
+}
+
+pub fn world_drop(mut c: Calls, j: Job) needs { Game } {
+    let i: u64 = 0u64
+    while i < c.finds.len() && c.finds[i].call != j.call { i += 1u64 }
+    if i < c.finds.len() { let _ = c.finds.try_remove(i) }
+}
+
+fn as_failure(w: Wrong) -> pm_host.Answer { fails_with(w.name, w.message) }
+
+fn find(mut c: Calls, what: pm_host.Value, options: pm_host.Value) -> pm_host.Answer needs { marrow.Data, marrow.WorldRead } {
+    let started: Find = try { new_find(c.call, what, options)? } catch { w => return as_failure(w), }
+    c.finds.push(move started)
+    wait(mut c, pm_host.Value.Null, c.tick)
+}
 pub fn world_tick(mut c: Calls) needs { Game } {}
 
 /// The block a position is in.
@@ -90,94 +112,81 @@ fn shortened(name: str, whole: bool) -> str {
 
 // ---------- world.is ----------
 
-/// Whether the block there is one of `wanted`: a name, a pattern with `*`, either with `[property=value]`, or a list of
-/// them. A name the game has no block of is an error.
-fn is_block(at: pm_host.Value, wanted: pm_host.Value) -> pm_host.Answer needs { marrow.WorldRead } {
+/// Whether the block there is one of `wanted`: a name, "#tag" or pattern with `*`, each also with `[property=value]`,
+/// or a list of them. A name the game has no block of is an error.
+fn is_block(at: pm_host.Value, wanted: pm_host.Value) -> pm_host.Answer needs { marrow.Data, marrow.WorldRead } {
     let .Some((bx, by, bz)) = cell(at) else { return fails_with("TypeError", "world.is takes a position") }
-    let names: Vec<str> = Vec.new<str>()
-    match wanted {
-        .Text(s) => names.push(s.clone()),
-        .List(items) => {
-            for item in items {
-                let .Text(s) = item else { return fails_with("TypeError", "world.is takes names of blocks") }
-                names.push(s.clone())
+    let wish: BlockWish = try { block_wish(wanted)? } catch { w => return as_failure(w), }
+    if !is_there(bx, bz) { return done(flag(false)) }
+    let .Some(state) = state_text(state_at(own_dim(), bx, by, bz)) else { return done(flag(false)) }
+    done(flag(is_sought(wish, state)))
+}
+// ---------- region ----------
+
+/// The most blocks copied at once by `region`.
+const MOST_REGION: f64 = 4000000.0
+/// The furthest a corner may be from the middle of the world.
+const WORLD_END: f64 = 30000000.0
+
+/// `region()` of `api.d.ts`, which hands over the two corners as six numbers: the engine adds `block` and `state`.
+fn box_of_blocks(args: [pm_host.Value]) -> pm_host.Answer needs { marrow.WorldRead } {
+    let c: [f64; 6] = [0.0; 6]
+    for i in 0u64..6u64 {
+        let .Number(n) = arg(args, i) else { return fails_with("TypeError", "region takes two positions") }
+        if !(std.f64.abs(n) < WORLD_END) { return fails_with("RangeError", "region: that is outside of the world") }
+        c[i] = std.f64.floor(n)
+    }
+    let low: [f64; 3] = [std.f64.min(c[0u64], c[3u64]), std.f64.min(c[1u64], c[4u64]), std.f64.min(c[2u64], c[5u64])]
+    let size: [f64; 3] = [0.0; 3]
+    for i in 0u64..3u64 {
+        size[i] = std.f64.abs(c[i] - c[i + 3u64]) + 1.0
+    }
+    if size[0u64] * size[1u64] * size[2u64] > MOST_REGION {
+        return fails_with("RangeError", "region: at most 4000000 blocks at once")
+    }
+    let sx: u32 = size[0u64].to_i32().to_u32()
+    let sy: u32 = size[1u64].to_i32().to_u32()
+    let sz: u32 = size[2u64].to_i32().to_u32()
+    let count: u64 = sx.to_u64() * sy.to_u64() * sz.to_u64()
+    let cells: Vec<u32> = Vec.filled<u32>(count, 0u32)
+    let got: u32 = marrow.WorldRead.get_blocks(
+        own_dim(), low[0u64].to_i32(), low[1u64].to_i32(), low[2u64].to_i32(), sx, sy, sz, mut cells.view_of_mut(),
+    )
+    if got.to_u64() != count { return fails_with("Error", "region: Marrow gave no blocks") }
+    let palette: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    let index: Map<u32, i32> = Map.new<u32, i32>()
+    let data: Vec<i32> = Vec.with_capacity<i32>(count)
+    let last: u32 = 0u32
+    let at: i32 = -1i32
+    for i in 0u64..count {
+        let state: u32 = cells[i]
+        if at < 0i32 || state != last {
+            last = state
+            if index.lookup(state) is .Some(known) {
+                at = known
+            } else {
+                let .Some(name) = state_text(state) else {
+                    return fails_with("Error", "region: the game has no name for one of the blocks")
+                }
+                at = palette.len().to_u32().to_i32()
+                index.insert(state, at)
+                palette.push(text(name))
             }
         }
-        _ => return fails_with("TypeError", "world.is takes names of blocks"),
+        data.push(at)
     }
-    for want in names {
-        if std.text.starts_with(want, "#") { return fails_with("NotThere", "world.is knows no #tags on Marrow yet") }
-        let (name, _) = split_name(want)
-        if !has_star(name) && marrow.WorldRead.block_state_id("minecraft:${name}") is .None {
-            return fails_with("TypeError", "\"${name}\" is no block")
-        }
-    }
-    if !is_there(bx, bz) { return done(flag(false)) }
-    let dim: i32 = marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID)
-    let .Some(state) = state_name(marrow.WorldRead.get_block(dim, bx, by, bz)) else { return done(flag(false)) }
-    let (there, has) = split_name(state)
-    for want in names {
-        let (name, needs_these) = split_name(want)
-        if glob(name, there) && needs_these.len() <= has.len() && all_among(needs_these, has) { return done(flag(true)) }
-    }
-    done(flag(false))
-}
-
-/// `minecraft:oak_log[axis=y]` as `oak_log` and `axis=y`.
-fn split_name(text: str) -> (str, Vec<str>) {
-    let parts: Vec<str> = std.text.split(text, "[")
-    let name: str = if parts.len() > 0u64 { shortened(parts[0u64], true) } else { "".clone() }
-    let properties: Vec<str> = Vec.new<str>()
-    if parts.len() > 1u64 {
-        for property in std.text.split(std.text.split(parts[1u64], "]")[0u64], ",") { properties.push(property.clone()) }
-    }
-    (name, properties)
-}
-
-fn all_among(wanted: [str], has: [str]) -> bool {
-    for w in wanted {
-        let found = false
-        for h in has {
-            if h == w { found = true }
-        }
-        if !found { return false }
-    }
-    true
-}
-
-fn has_star(name: str) -> bool {
-    let b: [u8] = name
-    for c in b {
-        if c == '*' { return true }
-    }
-    false
-}
-
-/// Whether `name` is as `pattern` says, where `*` stands for any run of characters.
-fn glob(pattern: str, name: str) -> bool {
-    let p: [u8] = pattern
-    let n: [u8] = name
-    let i: u64 = 0u64
-    let j: u64 = 0u64
-    // Where the last `*` was, and how far it has taken the name.
-    let star: u64 = p.len()
-    let taken: u64 = 0u64
-    while j < n.len() {
-        if i < p.len() && p[i] == '*' {
-            star = i
-            taken = j
-            i += 1u64
-        } else if i < p.len() && p[i] == n[j] {
-            i += 1u64
-            j += 1u64
-        } else if star < p.len() {
-            i = star + 1u64
-            taken += 1u64
-            j = taken
-        } else {
-            return false
-        }
-    }
-    while i < p.len() && p[i] == '*' { i += 1u64 }
-    i == p.len()
+    let corner = object()
+    put(mut corner, "x", num(low[0u64]))
+    put(mut corner, "y", num(low[1u64]))
+    put(mut corner, "z", num(low[2u64]))
+    let extent = object()
+    put(mut extent, "x", num(size[0u64]))
+    put(mut extent, "y", num(size[1u64]))
+    put(mut extent, "z", num(size[2u64]))
+    let out = object()
+    put(mut out, "min", record(move corner))
+    put(mut out, "size", record(move extent))
+    put(mut out, "palette", pm_host.Value.List(move palette))
+    put(mut out, "data", pm_host.Value.Ints(move data))
+    done(record(move out))
 }

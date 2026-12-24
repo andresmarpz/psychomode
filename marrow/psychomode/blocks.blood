@@ -64,10 +64,8 @@ fn one_of(name: str, list: str) -> bool {
 /// The block tags of Java's LevelTerrain are read off the names here, which covers the game's own blocks: Marrow's
 /// `Data.tag_has` wants a resource key, and there is no way from a state to one.
 fn block_of(state: u32) -> Option<pm_walk.Block> needs { marrow.WorldRead } {
-    let states = [state]
-    let facts: [marrow.BlockFacts; 1] = [marrow.block_facts_empty()]
-    let _one = marrow.WorldRead.block_facts(states, mut facts)
-    let f = facts[0u64]
+    let f = facts_of(state)
+
     if (f.flags & marrow.BLOCK_KNOWN) == 0u32 { return .None }
     let text = [0u8; 256]
     let long = marrow.WorldRead.block_state_name(state, mut text)
@@ -109,9 +107,8 @@ fn block_of(state: u32) -> Option<pm_walk.Block> needs { marrow.WorldRead } {
     b.falls = (f.flags & marrow.BLOCK_FALLS) != 0u32
     b.farmland = name == "farmland"
     let boxes: Vec<pm_walk.Box> = []
-    let six = [0.0f32; 96]
-    let written = marrow.WorldRead.block_boxes(f.first_box, mut six)
-    for i in 0u64..std.num.min(f.box_count.to_u64(), written.to_u64()) {
+    let six: Vec<f32> = shape_of(f)
+    for i in 0u64..f.box_count.to_u64() {
         let o = i * 6u64
         boxes.push(pm_walk.Box.new(six[o].to_f64(), six[o + 1u64].to_f64(), six[o + 2u64].to_f64(),
             six[o + 3u64].to_f64(), six[o + 4u64].to_f64(), six[o + 5u64].to_f64()))
