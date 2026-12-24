@@ -11,11 +11,11 @@ priv fn asset_of(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, name: st
 /// A player in a world, and these scripts in the mod's assets: a job, one it calls, a background one and a library.
 priv fn scripted_world() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
     let sim = player_world()
-    asset_of(sim, "psychomode:scripts/index.txt", "job.ts\nhelp.ts\nquiet.ts\nlib.ts\n")
-    asset_of(sim, "psychomode:scripts/job.ts", "// @name A job\n// @description Works.\n// @param count number 32 How many\n// @param kind choice(oak|fir) oak\n")
-    asset_of(sim, "psychomode:scripts/help.ts", "// @name Helps\n")
-    asset_of(sim, "psychomode:scripts/quiet.ts", "// @background\n")
-    asset_of(sim, "psychomode:scripts/lib.ts", "// @library\n")
+    asset_of(sim, "assets/psychomode/scripts/index.txt", "job.ts\nhelp.ts\nquiet.ts\nlib.ts\n")
+    asset_of(sim, "assets/psychomode/scripts/job.ts", "// @name A job\n// @description Works.\n// @param count number 32 How many\n// @param kind choice(oak|fir) oak\n")
+    asset_of(sim, "assets/psychomode/scripts/help.ts", "// @name Helps\n")
+    asset_of(sim, "assets/psychomode/scripts/quiet.ts", "// @background\n")
+    asset_of(sim, "assets/psychomode/scripts/lib.ts", "// @library\n")
     sim
 }
 

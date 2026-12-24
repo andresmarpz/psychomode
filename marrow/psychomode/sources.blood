@@ -5,7 +5,7 @@
 // reads them by the hash of their name (dev/marrow.mjs puts them into the mod).
 namespace psychomode
 
-const SCRIPTS: str = "psychomode:scripts/"
+const SCRIPTS: str = "assets/psychomode/scripts/"
 
 /// The text of an asset, or `.None` when there is none or it is no UTF-8.
 fn asset(name: str) -> Option<str> needs { marrow.Assets } {
