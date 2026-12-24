@@ -1,0 +1,125 @@
+/// Reads NBT, Minecraft's own tagged binary format: big-endian, one named compound at the root.
+namespace render.nbt
+
+/// How deep compounds and lists may nest: the game's own limit is 512.
+pub const MAX_DEPTH: u64 = 128
+
+pub enum Error {
+    /// The file ends inside a value.
+    Truncated
+    /// A tag, a length or the root is not what NBT allows.
+    Malformed
+    /// Nested deeper than `MAX_DEPTH`.
+    TooDeep
+}
+
+pub struct Entry {
+    pub name: str
+    pub value: Tag
+}
+
+pub enum Tag {
+    Int(i64)
+    Real(f64)
+    Text(str)
+    Bytes(Vec<u8>)
+    Ints(Vec<i32>)
+    Longs(Vec<u64>)
+    List(Vec<Tag>)
+    Compound(Vec<Entry>)
+}
+
+/// Checks that `n` more bytes are there, and steps over them.
+priv fn take(data: [u8], mut at: u64, n: u64) -> u64 fails { Error } {
+    let from = at
+    if n > data.len() - from { fail .Truncated }
+    at = from + n
+    from
+}
+
+priv fn length(data: [u8], mut at: u64) -> u64 fails { Error } {
+    let n = std.bytes.load_i32_be(data, take(data, mut at, 4)?)
+    if n < 0 { fail .Malformed }
+    n.to_u64()
+}
+
+priv fn text(data: [u8], mut at: u64) -> str fails { Error } {
+    let n = std.bytes.load_u16_be(data, take(data, mut at, 2)?).to_u64()
+    let from = take(data, mut at, n)?
+    std.text.from_utf8_lossy(data[from..from + n])
+}
+
+priv fn payload(data: [u8], mut at: u64, kind: u8, depth: u64) -> Tag fails { Error } {
+    if depth > MAX_DEPTH { fail .TooDeep }
+    match kind {
+        1 => Tag.Int(data[take(data, mut at, 1)?].to_i8().to_i64())
+        2 => Tag.Int(std.bytes.load_i16_be(data, take(data, mut at, 2)?).to_i64())
+        3 => Tag.Int(std.bytes.load_i32_be(data, take(data, mut at, 4)?).to_i64())
+        4 => Tag.Int(std.bytes.load_i64_be(data, take(data, mut at, 8)?))
+        5 => Tag.Real(std.f32.from_bits(std.bytes.load_u32_be(data, take(data, mut at, 4)?)).to_f64())
+        6 => Tag.Real(std.f64.from_bits(std.bytes.load_u64_be(data, take(data, mut at, 8)?)))
+        7 => {
+            let n = length(data, mut at)?
+            let from = take(data, mut at, n)?
+            let out: Vec<u8> = Vec.with_capacity(n)
+            for i in 0..n { out.push(data[from + i]) }
+            Tag.Bytes(move out)
+        }
+        8 => Tag.Text(text(data, mut at)?)
+        9 => {
+            let of = data[take(data, mut at, 1)?]
+            let n = length(data, mut at)?
+            // A list of "end" tags takes no bytes, so its length could ask for any amount of memory.
+            if of == 0 && n > 0 { fail .Malformed }
+            let out: Vec<Tag> = []
+            for _ in 0..n { out.push(payload(data, mut at, of, depth + 1)?) }
+            Tag.List(move out)
+        }
+        10 => {
+            let out: Vec<Entry> = []
+            loop {
+                let of = data[take(data, mut at, 1)?]
+                if of == 0 { break }
+                let name = text(data, mut at)?
+                let value = payload(data, mut at, of, depth + 1)?
+                out.push(Entry { name: move name, value: move value })
+            }
+            Tag.Compound(move out)
+        }
+        11 => {
+            let n = length(data, mut at)?
+            let from = take(data, mut at, n * 4)?
+            let out: Vec<i32> = Vec.with_capacity(n)
+            for i in 0..n { out.push(std.bytes.load_i32_be(data, from + i * 4)) }
+            Tag.Ints(move out)
+        }
+        12 => {
+            let n = length(data, mut at)?
+            let from = take(data, mut at, n * 8)?
+            let out: Vec<u64> = Vec.with_capacity(n)
+            for i in 0..n { out.push(std.bytes.load_u64_be(data, from + i * 8)) }
+            Tag.Longs(move out)
+        }
+        _ => fail .Malformed
+    }
+}
+
+/// The root compound of unzipped NBT. Nothing may follow it.
+pub fn read(data: [u8]) -> Tag fails { Error } {
+    let at: u64 = 0
+    if data[take(data, mut at, 1)?] != 10 { fail .Malformed }
+    let _ = text(data, mut at)?
+    let root = payload(data, mut at, 10, 0)?
+    if at != data.len() { fail .Malformed }
+    root
+}
+
+/// The value called `name` in a compound; none if it isn't there or `t` is no compound.
+pub fn Tag.get(t: Tag, name: str) -> Option<view Tag> {
+    if t is .Compound(entries) {
+        for i in 0..entries.len() {
+            if entries[i].name == name { return .Some(entries[i].value) }
+        }
+    }
+    .None
+}

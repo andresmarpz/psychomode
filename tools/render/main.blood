@@ -1,0 +1,52 @@
+/// The command line: `render info FILE`.
+namespace render
+
+priv const USAGE: str = "render info FILE.litematic    size, palette and number of blocks of each kind\n"
+
+pub struct Bad { pub why: str }
+
+priv fn litematic_error(e: render.litematic.Error) -> str {
+    match e {
+        .Gzip => "it is not gzipped, or damaged"
+        .Nbt => "it holds no NBT, or a damaged one"
+        .Missing { what } => "it has no usable $what"
+        .TooLarge => "a region is too large"
+        .BadState => "a block points outside the palette"
+    }
+}
+
+pub fn info(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, Bad } {
+    let file = std.sys.Fs.read(path)?
+    let regions = render.litematic.read(file) catch { e => fail Bad { why: "$path: ${litematic_error(e)}" } }
+    let out = ""
+    for r in regions {
+        out.push("region ${r.name}: ${r.size[0]} x ${r.size[1]} x ${r.size[2]}, ${r.cells.len()} cells, palette of ${r.palette.len()}\n")
+        let counts = r.counts()
+        for i in 0..counts.len() { out.push("${counts[i]}\t${r.palette[i]}\n") }
+    }
+    std.sys.Stdio.write_out(out)?
+}
+
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, Bad } {
+    if args.len() == 2 && args[0] == "info" {
+        info(args[1])?
+        return 0
+    }
+    std.sys.Stdio.eprintln(USAGE)
+    2
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try {
+        run(std.os.args())?
+    } catch {
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("render: $path: $kind")
+            1
+        }
+        Bad { why } => {
+            std.sys.Stdio.eprintln("render: $why")
+            1
+        }
+    }
+}

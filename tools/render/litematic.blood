@@ -1,0 +1,129 @@
+/// Reads .litematic files (Litematica's schematics): gzipped NBT with regions, each a palette and packed block states.
+namespace render.litematic
+
+/// The most that a file may unpack to, and the most blocks in one region.
+pub const MAX_BYTES: u64 = 268_435_456
+pub const MAX_BLOCKS: u64 = 67_108_864
+
+pub enum Error {
+    /// Not gzip, or a damaged one.
+    Gzip
+    /// Not NBT, or a damaged one.
+    Nbt
+    /// Something a schematic must have is missing or has another type.
+    Missing { what: str }
+    /// More blocks than `MAX_BLOCKS`.
+    TooLarge
+    /// A block state points outside the palette.
+    BadState
+}
+
+/// One region. Its blocks run along x, then z, then y; each cell is an index into `palette`.
+pub struct Region {
+    pub name: str
+    pub size: [u64; 3]
+    pub palette: Vec<str>
+    pub cells: Vec<u32>
+}
+
+/// How many bits a state takes with a palette of `n`: at least 2, as Litematica writes it.
+pub fn bits_for(n: u64) -> u64 {
+    let bits: u64 = 2
+    while (1u64 << bits) < n { bits += 1 }
+    bits
+}
+
+/// Unpacks `count` states of `bits` bits each. They are packed without gaps, so one may begin in a long and end in the next.
+pub fn unpack(longs: [u64], bits: u64, count: u64) -> Vec<u32> fails { Error } {
+    let need = (count * bits + 63) / 64
+    if longs.len() < need { fail Error.Missing { what: "block states" } }
+    let mask = (1u64 << bits) - 1
+    let out: Vec<u32> = Vec.with_capacity(count)
+    for i in 0..count {
+        let bit = i * bits
+        let word = bit / 64
+        let shift = bit % 64
+        let v = longs[word] >> shift
+        if shift + bits > 64 { v |= longs[word + 1] << (64 - shift) }
+        out.push((v & mask).to_u32())
+    }
+    out
+}
+
+priv fn need(t: render.nbt.Tag, name: str) -> view render.nbt.Tag from { t } fails { Error } {
+    let .Some(v) = t.get(name) else { fail Error.Missing { what: name.clone() } }
+    v
+}
+
+priv fn side(size: render.nbt.Tag, axis: str) -> u64 fails { Error } {
+    if need(size, axis)? is .Int(n) {
+        // A region that was dragged the other way has a negative size.
+        let len = if n < 0 { 0 - n } else { n }
+        return len.to_u64()
+    }
+    fail Error.Missing { what: axis.clone() }
+}
+
+/// `minecraft:chest[facing=north,type=single]`, the properties in the order of the file.
+priv fn state_name(state: render.nbt.Tag) -> str fails { Error } {
+    let out = ""
+    if need(state, "Name")? is .Text(name) { out.push(name) } else { fail Error.Missing { what: "Name" } }
+    if state.get("Properties") is .Some(props) {
+        if props is .Compound(entries) {
+            for i in 0..entries.len() {
+                out.push(if i == 0 { "[" } else { "," })
+                out.push(entries[i].name)
+                out.push("=")
+                if entries[i].value is .Text(v) { out.push(v) }
+            }
+            if entries.len() > 0 { out.push("]") }
+        }
+    }
+    out
+}
+
+priv fn read_region(name: str, t: render.nbt.Tag) -> Region fails { Error } {
+    let size = need(t, "Size")?
+    let x = side(size, "x")?
+    let y = side(size, "y")?
+    let z = side(size, "z")?
+    // Each side first, so that their product can't overflow.
+    if x > MAX_BLOCKS || y > MAX_BLOCKS || z > MAX_BLOCKS { fail .TooLarge }
+    if x * z > MAX_BLOCKS || x * z * y > MAX_BLOCKS { fail .TooLarge }
+    let palette: Vec<str> = []
+    if need(t, "BlockStatePalette")? is .List(states) {
+        for i in 0..states.len() { palette.push(state_name(states[i])?) }
+    } else {
+        fail Error.Missing { what: "BlockStatePalette" }
+    }
+    let cells: Vec<u32> = []
+    if need(t, "BlockStates")? is .Longs(longs) {
+        cells = unpack(longs, bits_for(palette.len()), x * y * z)?
+    } else {
+        fail Error.Missing { what: "BlockStates" }
+    }
+    for c in cells {
+        if c.to_u64() >= palette.len() { fail .BadState }
+    }
+    Region { name: name.clone(), size: [x, y, z], palette: move palette, cells: move cells }
+}
+
+/// Every region of a .litematic, from the bytes of the file.
+pub fn read(file: [u8]) -> Vec<Region> fails { Error } {
+    let data = std.compress.gzip.decompress(file, MAX_BYTES) catch { _ => fail Error.Gzip }
+    let root = render.nbt.read(data) catch { _ => fail Error.Nbt }
+    let out: Vec<Region> = []
+    if need(root, "Regions")? is .Compound(entries) {
+        for i in 0..entries.len() { out.push(read_region(entries[i].name, entries[i].value)?) }
+    }
+    if out.len() == 0 { fail Error.Missing { what: "Regions" } }
+    out
+}
+
+/// How many blocks there are of each palette entry.
+pub fn Region.counts(r: Region) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for _ in 0..r.palette.len() { out.push(0) }
+    for c in r.cells { out[c.to_u64()] += 1 }
+    out
+}
