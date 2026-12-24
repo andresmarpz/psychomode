@@ -102,6 +102,7 @@ pub fn drive(mut c: Calls, move first: pm_host.Step) needs { Game, pm_host.Engin
             .Text { .. } => step = pm_host.Engine.answer_text(""),
             .Cancel { call } => {
                 body_cancel(mut c, call)
+                forget_later(mut c, 0u64, call)
                 let i: u64 = 0u64
                 while i < c.jobs.len() {
                     if c.jobs[i].call == call {
@@ -254,8 +255,8 @@ pub fn host_tick(mut h: Host) needs { Game, pm_host.Engine } {
         walk_coast(mut h.calls)
         apply_keys(mut h.calls)
         // What a script left the hands at is finished, so that no screen stays open.
-        inventory_tick(mut h.calls)
         container_tick(mut h.calls)
+        hands_tick(mut h.calls)
         return
     }
     body_player(mut h.calls)
@@ -264,6 +265,13 @@ pub fn host_tick(mut h: Host) needs { Game, pm_host.Engine } {
     if vitals is .Some(v) && (v.flags & marrow.PLAYER_FLAG_DEAD) != 0u32 { body_died(mut h.calls) }
     finish_jobs(mut h)
     drive(mut h.calls, pm_host.Engine.pump(false, TICK_BUDGET_US))
+    // After the scripts, so that of several holds in one tick only the last is pressed.
+    hands_tick(mut h.calls)
+    // Those that waited for the hands, once these are done.
+    while answer_later(mut h.calls) is .Some(pair) {
+        let (call, given) = move pair
+        if given is .Done(value) { pm_host.Engine.resolve(call, value.clone()) }
+    }
     let took: u64 = (marrow.Core.monotonic_ns() - begun) / 1000u64
     if took > h.worst_tick_us { h.worst_tick_us = took }
     // The last script of a while ended: say what it cost.

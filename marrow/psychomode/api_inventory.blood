@@ -19,6 +19,20 @@ pub fn held(slot: u64) -> Held needs { marrow.WorldRead } {
     Held { hash: h.key.bits, count: h.amount.to_u32(), meta: h.aux_val }
 }
 
+/// A slot as it will be when the hands are done with what a script asked for, which is what scripts are told.
+pub fn expected(c: Calls, slot: u64) -> Held needs { marrow.WorldRead } {
+    if hands_busy(c) && slot < c.hands.view.len() {
+        return Held { hash: c.hands.view[slot].hash, count: c.hands.view[slot].count, meta: c.hands.view[slot].meta }
+    }
+    held(slot)
+}
+
+/// The hotbar slot that is, or is about to be, the hand's.
+pub fn expected_slot(c: Calls) -> u64 needs { marrow.WorldRead } {
+    if c.hands.select is .Some(slot) { return slot }
+    marrow.WorldRead.player_selected_slot(0u64).to_u64()
+}
+
 /// Without a player every slot would look empty, which is not so.
 pub fn need_player() needs { marrow.WorldRead } fails { Wrong } {
     if marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID).is_none() {
@@ -32,7 +46,7 @@ pub fn inventory_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<
             "inventory.items" => .Some(done(slots(mut c, 0u64, CARRIED_SLOTS)?)),
             "inventory.worn" => .Some(done(slots(mut c, CARRIED_SLOTS, ALL_SLOTS)?)),
             "inventory.count" => .Some(done(num(count(mut c, arg(args, 0u64))?.to_f64()))),
-            "inventory.free" => .Some(done(num(empty()?.to_f64()))),
+            "inventory.free" => .Some(done(num(empty(c)?.to_f64()))),
             "inventory.swap" => .Some(swap_call(mut c, args)?),
             "inventory.wear" => .Some(wear_call(mut c, args)?),
             // Nothing is thrown away while a plain item can't be told from one with a name or enchantments.
@@ -50,7 +64,7 @@ fn slots(mut c: Calls, from: u64, to: u64) -> pm_host.Value needs { Game } fails
     load_catalog(mut c)
     let out: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
     for slot in from..to {
-        let h = held(slot)
+        let h = expected(c, slot)
         if h.hash == 0u64 { continue }
         // Only a stack as it was made is known to be undamaged.
         let damage: Option<u32> = if h.meta == 0u64 { .Some(0u32) } else { .None }
@@ -65,21 +79,21 @@ fn count(mut c: Calls, what: pm_host.Value) -> u64 needs { Game } fails { Wrong 
     let which = wanted(c, what)?
     let n: u64 = 0u64
     for slot in 0u64..CARRIED_SLOTS {
-        let h = held(slot)
+        let h = expected(c, slot)
         if matches(c, which, h.hash) { n += h.count.to_u64() }
     }
     n
 }
 
-fn empty() -> u64 needs { marrow.WorldRead } fails { Wrong } {
+fn empty(c: Calls) -> u64 needs { marrow.WorldRead } fails { Wrong } {
     need_player()?
     let n: u64 = 0u64
     for slot in 0u64..CARRIED_SLOTS {
-        if held(slot).hash == 0u64 { n += 1u64 }
+        if expected(c, slot).hash == 0u64 { n += 1u64 }
     }
     n
 }
 
 pub fn inventory_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } { .Some(pm_host.Value.Undefined) }
 pub fn inventory_drop(mut c: Calls, j: Job) needs { Game } {}
-pub fn inventory_tick(mut c: Calls) needs { Game } { hands_tick(mut c) }
+pub fn inventory_tick(mut c: Calls) needs { Game } {}

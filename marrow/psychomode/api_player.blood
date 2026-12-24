@@ -10,7 +10,7 @@ pub fn player_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_
 {
     match name {
         "player.pos" => .Some(at_feet(|pos, v| -> pm_host.Answer { done(point(pos.0, pos.1, pos.2)) })),
-        "player.state" => .Some(state(c.paused)),
+        "player.state" => .Some(state(expected_slot(c), c.paused)),
         "player.hold" => .Some(hold_call(mut c, arg(args, 0u64))),
         "player.chat" => .Some(say(mut c, arg(args, 0u64), "")),
         "player.command" => .Some(say(mut c, arg(args, 0u64), "/")),
@@ -78,9 +78,8 @@ fn at_feet(then: ((f64, f64, f64), Option<marrow.PlayerVitals>) -> pm_host.Answe
 }
 
 /// What `player_vitals` and the view give; the other fields of `api.d.ts` are not there yet.
-fn state(paused: bool) -> pm_host.Answer needs { marrow.Input, marrow.WorldRead } {
+fn state(slot: u64, paused: bool) -> pm_host.Answer needs { marrow.Input, marrow.WorldRead } {
     let (yaw, pitch): (f32, f32) = marrow.Input.view_angles()
-    let slot: u32 = marrow.WorldRead.player_selected_slot(0u64)
     at_feet(|pos, vitals| -> pm_host.Answer {
         let .Some(v) = vitals else { return fails_with("NoWorld", "the game has not told of the player yet") }
         let out = object()

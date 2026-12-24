@@ -198,6 +198,7 @@ pub fn ended(mut c: Calls, id: u64, move result: pm_host.Value) needs { Game, pm
     body_forget(mut c, id)
     // What it learned is not lost if the game ends now.
     memory_flush(mut c)
+    forget_later(mut c, id, 0u64)
     if run_at(c, id) is .Some(k) {
         let call: u64 = c.runs[k].call
         c.runs[k].call = 0u64

@@ -30,3 +30,17 @@ uses its hands: walking, looking, mining, placing, using, eating, pressing keys,
   the script's call throws.
 - `<part>_drop` runs once when the job goes, however it went, also after it succeeded: let go there of what the job
   holds (a stack on the cursor, what is kept in `Calls`), and do nothing if there is nothing left.
+
+## The hands
+
+`player.hold`, `inventory.swap` and `wear` and `container.close` answer at once and are done over the next ticks
+(`hands.blood`): Marrow clicks only in an open screen, so the inventory is opened, clicked and closed. A script must
+not see that half done, and `answer` (`calls.blood`) sees to it in one place; no call has to:
+
+- an awaited call of `player`, `inventory`, `container`, `ui` or `body` is answered only when `hands_busy` is false;
+- a `container.*` call that answers at once finds no menu while the inventory is open;
+- what reads the inventory takes `expected(c, slot)` and `expected_slot(c)`, not the game: they tell how it will be.
+
+A new call that uses the hands, reads the inventory or opens a menu goes into one of those parts and needs nothing
+else. One in another part has to be added to `needs_hands`. A job that goes on by itself (a walk that places blocks)
+asks `hands_busy` before it acts. Who reads the inventory reads it with `expected`.

@@ -2,7 +2,9 @@
 // inventory for its key, takes clicks there and selects a slot for a hotbar key.
 namespace psychomode
 
-/// What the game does with what was pressed and clicked since the last time; gives the number of clicks.
+/// What the game does with what was pressed and clicked since the last time; gives the number of clicks. Marrow's
+/// simulated game always says that the local player has slot 0, so a press of another one is never seen to be taken:
+/// the hands give up on it after a while, which is as done as it gets here.
 priv fn game_tick(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> u64 {
     let pressed: u32 = marrow.sim_action_clicks(sim)
     let n: u64 = std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut st: marrow.SimState| -> u64 {
@@ -43,23 +45,30 @@ priv fn game_tick(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> u64 
     n
 }
 
-/// Calls, then lets ticks pass until the hands are done; gives the answer and which hotbar keys were pressed.
-priv fn with_hands(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host, name: str, move args: Vec<pm_host.Value>) -> (str, u32) {
-    h.calls.tick += 1u64
-    let said: str = asks(sim, mut h, name, move args)
-    let keys: u32 = marrow.sim_action_clicks(sim)
+/// Lets ticks pass until the hands are done; gives which keys were pressed and how often the inventory was opened.
+priv fn until_done(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host) -> (u32, u64) {
+    let keys: u32 = 0u32
+    let opened: u64 = 0u64
     for _ in 0u64..200u64 {
-        let _ = game_tick(sim)
         h.calls.tick += 1u64
         provide { marrow.SimHost(sim) } { hands_tick(mut h.calls) }
-        keys = keys | marrow.sim_action_clicks(sim)
+        let pressed: u32 = marrow.sim_action_clicks(sim)
+        keys = keys | pressed
+        if (pressed & (1u32 << marrow.ACTION_INVENTORY)) != 0u32 { opened += 1u64 }
+        let _ = game_tick(sim)
         if !hands_busy(h.calls) { break }
     }
     assert !hands_busy(h.calls)
-    let _ = game_tick(sim)
-    (said, keys)
+    (keys, opened)
 }
 
+/// Calls, then lets the hands finish; gives the answer and which keys were pressed.
+priv fn with_hands(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host, name: str, move args: Vec<pm_host.Value>) -> (str, u32) {
+    h.calls.tick += 1u64
+    let said: str = asks(sim, mut h, name, move args)
+    let (keys, _) = until_done(sim, mut h)
+    (said, keys)
+}
 priv fn hotbar(n: u32) -> u32 { 1u32 << (marrow.ACTION_HOTBAR_1 + n) }
 
 priv fn in_slot(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, slot: u64) -> u64 {
@@ -189,5 +198,55 @@ test "with nothing in the way a menu is closed at once" {
     h.calls.tick = 5u64
     assert asks(sim, mut h, "container.close", none()) == "null"
     assert asks(sim, mut h, "container.state", none()) == "null"
+    marrow.sim_close(move sim)
+}
+
+priv fn later_scripted(state: std.sync.Mutex<pm_host.Script>, mut h: Host) -> bool needs { Game } {
+    provide { pm_host.Engine.Scripted(state) } { answer_later(mut h.calls).is_some() }
+}
+
+test "an awaited call waits for the hands, and until then a script reads the inventory as it will be" {
+    let sim = carrying()
+    give(sim, 20u64, stack("stone", 5i64, 0u64))
+    let h = Host.new("")
+    h.calls.tick = 1u64
+    assert asks(sim, mut h, "player.hold", one(text("stone"))) == "true"
+    assert asks(sim, mut h, "inventory.items", none()) == "[{id:\"stone\",count:5,slot:0}]"
+    let pressing = calling("player.press", 7u64, one(text("use")))
+    provide { marrow.SimHost(sim) } { drive_scripted(pressing, mut h) }
+    assert h.calls.later.len() == 1u64 && h.calls.jobs.len() == 0u64
+    h.calls.tick += 1u64
+    provide { marrow.SimHost(sim) } { hands_tick(mut h.calls) }
+    let _ = game_tick(sim)
+    // The inventory is open now, which is none of the script's business.
+    assert asks(sim, mut h, "container.state", none()) == "null"
+    assert std.text.starts_with(asks(sim, mut h, "container.click", one(num(0.0))), "NoMenu")
+    let early: bool = provide { marrow.SimHost(sim) } { later_scripted(pressing, mut h) }
+    assert !early
+    let _ = until_done(sim, mut h)
+    let released: bool = provide { marrow.SimHost(sim) } { later_scripted(pressing, mut h) }
+    assert released
+    assert h.calls.later.len() == 0u64 && h.calls.jobs.len() == 1u64
+    let _ = std.sync.Mutex.into_inner(move pressing)
+    marrow.sim_close(move sim)
+}
+
+test "several holds in a row open the inventory once and press one slot" {
+    let sim = carrying()
+    give(sim, 20u64, stack("stone", 5i64, 0u64))
+    give(sim, 21u64, stack("oak_log", 5i64, 0u64))
+    let h = Host.new("")
+    h.calls.tick = 1u64
+    assert asks(sim, mut h, "player.hold", one(text("stone"))) == "true"
+    assert asks(sim, mut h, "player.hold", one(text("oak_log"))) == "true"
+    let (keys, opened) = until_done(sim, mut h)
+    assert opened == 1u64
+    assert in_slot(sim, 0u64) == id_hash("stone") && in_slot(sim, 1u64) == id_hash("oak_log")
+    assert keys == ((1u32 << marrow.ACTION_INVENTORY) | hotbar(1u32))
+    // Of two holds in one tick only the last is pressed.
+    assert asks(sim, mut h, "player.hold", one(num(5.0))) == "true"
+    assert asks(sim, mut h, "player.hold", one(num(3.0))) == "true"
+    let (last, _) = until_done(sim, mut h)
+    assert last == hotbar(3u32)
     marrow.sim_close(move sim)
 }

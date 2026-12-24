@@ -63,6 +63,16 @@ pub struct Calls {
     pub unix: u64 = 0u64
     /// What is remembered of this world.
     pub mem: Memory
+    /// Calls that wait for the hands, the oldest first.
+    pub later: Vec<Later>
+}
+
+/// A call that is answered once the hands are done.
+pub struct Later {
+    pub call: u64
+    pub script: u64
+    pub name: str
+    pub args: Vec<pm_host.Value>
 }
 
 pub fn Calls.new() -> Calls {
@@ -81,6 +91,7 @@ pub fn Calls.new() -> Calls {
         turns: pm_act.Turns.new(),
         mem: Memory.new(),
         legs: Legs.new(),
+        later: Vec.new<Later>(),
     }
 }
 
@@ -198,8 +209,31 @@ pub fn name_of(id: u32) -> str {
     words[1u64].clone()
 }
 
-/// The answer to `c.name`.
+/// The parts whose calls use the hands, read the inventory or open a menu.
+fn needs_hands(part: str) -> bool {
+    part == "player" || part == "inventory" || part == "container" || part == "ui" || part == "body"
+}
+
+/// The answer to `c.name`. While the hands are at something (`hands_busy`), a script must not see it half done:
+/// an awaited call waits for them, a `container.*` call that answers at once finds no menu, as the inventory that is
+/// open is not the script's, and inventory reads answer as if the hands were done (`expected`).
 pub fn answer(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Game, pm_host.Engine } {
+    let part: str = part_of(c.name)
+    if c.call != 0u64 && needs_hands(part) && (hands_busy(c) || c.later.len() > 0u64) {
+        let kept: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+        for a in args { kept.push(a.clone()) }
+        let name: str = c.name.clone()
+        c.later.push(Later { call: c.call, script: c.script, name: name, args: move kept })
+        return pm_host.Answer.Pending
+    }
+    if c.call == 0u64 && part == "container" && inventory_is_open(c) {
+        if c.name == "container.state" || c.name == "container.close" { return done(pm_host.Value.Null) }
+        return fails_with("NoMenu", "no container is open")
+    }
+    answer_now(mut c, args)
+}
+
+fn answer_now(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Game, pm_host.Engine } {
     let name: str = c.name.clone()
     let part: str = part_of(name)
     if dev_call(mut c, name, args) is .Some(a) { return move a }
@@ -219,6 +253,31 @@ pub fn answer(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Gam
     match move answered {
         .Some(a) => move a,
         .None => fails_with("NotThere", "${name} is not in the Marrow version of Psychomode yet"),
+    }
+}
+
+/// Answers the oldest call that waited for the hands; `.None` when none can be answered now.
+pub fn answer_later(mut c: Calls) -> Option<(u64, pm_host.Answer)> needs { Game, pm_host.Engine } {
+    if hands_busy(c) || c.later.len() == 0u64 { return .None }
+    let .Some(l) = c.later.try_remove(0u64) else { return .None }
+    let args: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    for a in l.args { args.push(a.clone()) }
+    c.call = l.call
+    c.script = l.script
+    c.name = l.name.clone()
+    let given: pm_host.Answer = answer_now(mut c, args.view_of())
+    .Some((l.call, move given))
+}
+
+/// Nobody waits any more for the calls of a script, or for one call.
+pub fn forget_later(mut c: Calls, script: u64, call: u64) {
+    let i: u64 = 0u64
+    while i < c.later.len() {
+        if c.later[i].script == script || c.later[i].call == call {
+            let _ = c.later.try_remove(i)
+        } else {
+            i += 1u64
+        }
     }
 }
 

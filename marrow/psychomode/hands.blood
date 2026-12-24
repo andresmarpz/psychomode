@@ -43,12 +43,23 @@ pub struct Hands {
     pub closed_at: u64 = 0u64
     /// `container.close` waits for the cursor to be empty.
     pub closing: bool = false
+    /// The hotbar key that was pressed for `select`, until the game shows that slot.
+    pub pressed: Option<u64> = .None
+    /// The inventory as it will be when the tasks are done; empty when there are none.
+    pub view: Vec<Held>
 }
 
-pub fn Hands.new() -> Hands { Hands { tasks: Vec.new<Task>(), clicks: Vec.new<Press>() } }
+pub fn Hands.new() -> Hands { Hands { tasks: Vec.new<Task>(), clicks: Vec.new<Press>(), view: Vec.new<Held>() } }
 
-/// Whether the hand is still on its way to what a script asked for. Whatever acts with the hand waits for this.
-pub fn hands_busy(c: Calls) -> bool { c.hands.phase != REST || c.hands.tasks.len() > 0u64 || c.hands.select.is_some() }
+/// Whether the hands are still on their way to what a script asked for, or a screen was just closed. `answer` makes
+/// calls wait for this.
+pub fn hands_busy(c: Calls) -> bool {
+    if c.hands.phase != REST || c.hands.tasks.len() > 0u64 || c.hands.select.is_some() || c.hands.closing { return true }
+    c.hands.closed_at > 0u64 && c.tick < c.hands.closed_at + AFTER_CLOSE_TICKS
+}
+
+/// Whether the screen that is open is the inventory that the hands opened.
+pub fn inventory_is_open(c: Calls) -> bool { c.hands.phase != REST }
 
 /// The slot of the inventory screen that shows this slot of the inventory.
 fn own_menu_slot(slot: u64) -> u64 {
@@ -88,25 +99,41 @@ fn give_up(mut c: Calls, why: str) needs { marrow.Core } {
     c.hands.tasks.clear()
     c.hands.clicks.clear()
     c.hands.select = .None
+    c.hands.pressed = .None
+    c.hands.view.clear()
     c.hands.phase = REST
+}
+
+/// Presses the hotbar key, once, and waits for the game to show the slot.
+fn take_in_hand(mut c: Calls, slot: u64) needs { marrow.Core, marrow.InputWrite, marrow.Ui, marrow.WorldRead } {
+    if marrow.WorldRead.player_selected_slot(0u64).to_u64() == slot {
+        c.hands.select = .None
+        c.hands.pressed = .None
+    } else if marrow.Ui.gui_screen_open() {
+        give_up(mut c, "a menu is open")
+    } else if c.hands.pressed is .Some(was) && was == slot {
+        if c.tick > c.hands.since + OPEN_TICKS { give_up(mut c, "the game did not take the hotbar slot") }
+    } else {
+        marrow.InputWrite.action_click(marrow.ACTION_HOTBAR_1 + slot.to_u32())
+        c.hands.pressed = .Some(slot)
+        c.hands.since = c.tick
+    }
 }
 
 /// One step of what the hands are at, at most one click.
 pub fn hands_tick(mut c: Calls) needs { Game } {
-    if !hands_busy(c) { return }
+    if !hands_busy(c) {
+        c.hands.view.clear()
+        return
+    }
     if marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID).is_none() {
         give_up(mut c, "the world is gone")
         return
     }
     if c.hands.phase == REST {
-        if c.tick < c.hands.closed_at + AFTER_CLOSE_TICKS { return }
+        if c.hands.closing || c.tick < c.hands.closed_at + AFTER_CLOSE_TICKS { return }
         if c.hands.tasks.len() == 0u64 {
-            if c.hands.select is .Some(slot) {
-                c.hands.select = .None
-                if !marrow.Ui.gui_screen_open() {
-                    marrow.InputWrite.action_click(marrow.ACTION_HOTBAR_1 + slot.to_u32())
-                }
-            }
+            if c.hands.select is .Some(slot) { take_in_hand(mut c, slot) }
             return
         }
         if marrow.Ui.gui_screen_open() {
@@ -164,27 +191,37 @@ fn creative() -> bool needs { marrow.WorldRead } {
 
 /// Adds a click task; the inventory can only be opened when no other screen is.
 fn plan_task(mut c: Calls, kind: u32, slot: u64, to: u64) needs { marrow.Ui, marrow.WorldRead } fails { Wrong } {
-    if c.hands.phase == REST && marrow.Ui.gui_screen_open() {
+    if c.hands.phase == REST && !c.hands.closing && marrow.Ui.gui_screen_open() {
         fail Wrong { name: "Refused".clone(), message: "a menu is open; call container.close() first".clone() }
     }
     if creative() {
         fail Wrong { name: "NotThere".clone(), message: "the creative inventory can't be clicked on Marrow yet".clone() }
     }
+    if !hands_busy(c) || c.hands.view.len() == 0u64 {
+        c.hands.view.clear()
+        for i in 0u64..ALL_SLOTS { c.hands.view.push(held(i)) }
+    }
+    // Both kinds of task end with what was in the two slots changed over.
+    let a = expected(c, slot)
+    let b = expected(c, to)
+    // With no task yet, `expected` reads the game, which is what the view was just filled from.
+    c.hands.view[slot] = move b
+    c.hands.view[to] = move a
     c.hands.tasks.push(Task { kind: kind, slot: slot, to: to })
 }
 
 /// Whether the stack in a slot is as it was made. Damage, a name and enchantments all make it not so.
-fn plain(slot: u64) -> bool needs { marrow.WorldRead } { held(slot).meta == 0u64 }
+fn plain(c: Calls, slot: u64) -> bool needs { marrow.WorldRead } { expected(c, slot).meta == 0u64 }
 
 /// The slot to hold one of them from: the hand's if it is plain, else a plain one, else one of a kind that does not
 /// stack, as a tool that has been used. A stack that has something else about it is not taken by its name.
 fn to_hold(c: Calls, which: Wanted) -> Option<u64> needs { marrow.Data, marrow.WorldRead } fails { Wrong } {
-    let selected: u64 = marrow.WorldRead.player_selected_slot(0u64).to_u64()
-    if matches(c, which, held(selected).hash) && plain(selected) { return .Some(selected) }
+    let selected: u64 = expected_slot(c)
+    if matches(c, which, expected(c, selected).hash) && plain(c, selected) { return .Some(selected) }
     let used: Option<u64> = .None
     let other: bool = false
     for slot in 0u64..CARRIED_SLOTS {
-        let h = held(slot)
+        let h = expected(c, slot)
         if !matches(c, which, h.hash) { continue }
         if h.meta == 0u64 { return .Some(slot) }
         if c.catalog.items.get_view(h.hash) is .Some(known) && known.stack == 1u32 {
@@ -200,15 +237,15 @@ fn to_hold(c: Calls, which: Wanted) -> Option<u64> needs { marrow.Data, marrow.W
 }
 
 /// The hotbar slot that a stack from further back goes into: the hand's or the next empty one, else the hand's.
-fn free_hotbar() -> u64 needs { marrow.WorldRead } {
-    let selected: u64 = marrow.WorldRead.player_selected_slot(0u64).to_u64()
+fn free_hotbar(c: Calls) -> u64 needs { marrow.WorldRead } {
+    let selected: u64 = expected_slot(c)
     for i in 0u64..9u64 {
         let slot: u64 = (selected + i) % 9u64
-        if held(slot).hash == 0u64 { return slot }
+        if expected(c, slot).hash == 0u64 { return slot }
     }
     for i in 0u64..9u64 {
         let slot: u64 = (selected + i) % 9u64
-        if plain(slot) { return slot }
+        if plain(c, slot) { return slot }
     }
     selected
 }
@@ -232,17 +269,13 @@ pub fn hold_call(mut c: Calls, what: pm_host.Value) -> pm_host.Answer needs { Ga
             found
         }
         if slot < 9u64 {
-            if slot == marrow.WorldRead.player_selected_slot(0u64).to_u64() && c.hands.select.is_none() {
-                return done(flag(true))
-            }
-            if c.hands.phase == REST && marrow.Ui.gui_screen_open() {
+            if slot == expected_slot(c) && c.hands.select.is_none() { return done(flag(true)) }
+            if c.hands.phase == REST && !c.hands.closing && marrow.Ui.gui_screen_open() {
                 fail Wrong { name: "Refused".clone(), message: "a menu is open; call container.close() first".clone() }
             }
             c.hands.select = .Some(slot)
-            // At once when nothing is in the way, else when the clicks are done.
-            if c.hands.tasks.len() == 0u64 && c.hands.phase == REST { hands_tick(mut c) }
         } else {
-            let to: u64 = free_hotbar()
+            let to: u64 = free_hotbar(c)
             plan_task(mut c, SWAP_TASK, slot, to)?
             c.hands.select = .Some(to)
         }
@@ -292,7 +325,7 @@ pub fn wear_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { 
         let found: Option<u64> = .None
         let other: bool = false
         for slot in 0u64..CARRIED_SLOTS {
-            let h = held(slot)
+            let h = expected(c, slot)
             if !matches(c, which, h.hash) { continue }
             if h.meta == 0u64 {
                 found = .Some(slot)
@@ -310,7 +343,7 @@ pub fn wear_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { 
             },
         }
     }
-    let h = held(from)
+    let h = expected(c, from)
     if h.hash == 0u64 { fail Wrong { name: "NoItem".clone(), message: "slot ${from} is empty" } }
     let .Some(to) = worn_slot(c, h.hash) else { fail bad("that can't be worn") }
     if from != to { plan_task(mut c, WEAR_TASK, from, to)? }
