@@ -1,0 +1,48 @@
+// Names of entity types. Marrow gives a type as the hash of its id, which can't be undone, and has no list of types.
+// So names are found by hashing names the game tells of itself: its items (`items.blood`), where a spawn egg is named
+// after what it spawns.
+namespace psychomode
+
+/// Types that no item is named after, so these have to be written down.
+const NO_ITEM: str = "player item experience_orb falling_block lightning_bolt area_effect_cloud fireball small_fireball dragon_fireball wither_skull fishing_bobber eye_of_ender shulker_bullet llama_spit evoker_fangs leash_knot interaction marker block_display item_display text_display ominous_item_spawner giant illusioner wither ender_dragon"
+
+/// The entity types that have a name, by the hash of their ids.
+pub struct TypeNames {
+    pub names: Map<u64, str>
+    /// The game's items have been added.
+    pub read: bool = false
+}
+
+pub fn TypeNames.new() -> TypeNames { TypeNames { names: Map.new<u64, str>() } }
+
+/// The name of a type, or `.None` when nothing the game tells of is called that.
+pub fn type_name(t: TypeNames, hash: u64) -> Option<str> {
+    match t.names.lookup(hash) {
+        .Some(name) => .Some(name.clone()),
+        .None => .None,
+    }
+}
+
+fn add_type(mut t: TypeNames, name: str) {
+    t.names.insert(id_hash(name), name.clone())
+}
+
+/// Until the game has told of its items, each use looks again.
+pub fn load_types(mut c: Calls) needs { marrow.Core } {
+    if c.types.read { return }
+    if c.types.names.len() == 0u64 {
+        for name in std.text.split(NO_ITEM, " ") { add_type(mut c.types, name) }
+    }
+    load_catalog(mut c)
+    if c.catalog.items.len() == 0u64 { return }
+    for hash in c.catalog.items.keys_view() {
+        let .Some(known) = c.catalog.items.get_view(hash) else { continue }
+        let egg: Vec<str> = std.text.split(known.id, "_spawn_egg")
+        if egg.len() == 2u64 && egg[1u64] == "" {
+            add_type(mut c.types, egg[0u64])
+        } else {
+            add_type(mut c.types, known.id)
+        }
+    }
+    c.types.read = true
+}

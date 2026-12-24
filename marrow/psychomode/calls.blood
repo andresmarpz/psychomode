@@ -33,10 +33,19 @@ pub struct Calls {
     pub memory: Vec<pm_host.Field>
     /// The game's items, once it has told of them.
     pub catalog: Catalog
+    /// Names of entity types, once read.
+    pub types: TypeNames
 }
 
 pub fn Calls.new() -> Calls {
-    Calls { name: "".clone(), jobs: Vec.new<Job>(), events: Vec.new<pm_host.Field>(), memory: Vec.new<pm_host.Field>(), catalog: Catalog.new() }
+    Calls {
+        name: "".clone(),
+        jobs: Vec.new<Job>(),
+        events: Vec.new<pm_host.Field>(),
+        memory: Vec.new<pm_host.Field>(),
+        catalog: Catalog.new(),
+        types: TypeNames.new(),
+    }
 }
 
 /// Ends the answer to an asynchronous call for now: `<part>_job` is asked about it every tick.

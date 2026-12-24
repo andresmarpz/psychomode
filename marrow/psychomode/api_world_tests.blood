@@ -1,0 +1,157 @@
+// `world.*` as scripts call it, against Marrow's simulated game.
+namespace psychomode
+
+priv const TEST_ENTITY_TABLE: u64 = 4u64
+
+/// Whether `part` stands somewhere in `s`.
+priv fn has(s: str, part: str) -> bool { std.text.split(s, part).len() > 1u64 }
+
+priv fn pump_once(state: std.sync.Mutex<pm_host.Script>, mut h: Host) needs { Game } {
+    provide { pm_host.Engine.Scripted(state) } {
+        drive(mut h, pm_host.Engine.pump(false, 1000u64))
+    }
+}
+
+/// What a script gets for one call of `name`, as text.
+priv fn asked(name: str, move args: Vec<pm_host.Value>) -> str needs { Game } {
+    let function: u32 = 999u32
+    for id in 0u32..200u32 {
+        if name_of(id) == name { function = id }
+    }
+    let script = pm_host.Script.new()
+    script.steps.push(pm_host.Step.Call { script: 1u64, function: function, call: 0u64, args: move args })
+    let state = std.sync.Mutex.new(move script)
+    let h = Host.new("")
+    pump_once(state, mut h)
+    let after = std.sync.Mutex.into_inner(move state)
+    shown(after.given[0u64], 0u64)
+}
+
+priv fn only(move v: pm_host.Value) -> Vec<pm_host.Value> {
+    let out = Vec.new<pm_host.Value>()
+    out.push(move v)
+    out
+}
+
+priv fn spot(x: f64, y: f64, z: f64) -> pm_host.Value {
+    let out = Vec.new<pm_host.Value>()
+    out.push(num(x))
+    out.push(num(y))
+    out.push(num(z))
+    pm_host.Value.List(move out)
+}
+
+priv fn option(key: str, move value: pm_host.Value) -> Vec<pm_host.Value> {
+    let fields = object()
+    put(mut fields, key, move value)
+    only(record(move fields))
+}
+
+/// A player at 0.5 64 0.5.
+priv fn small_world() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
+    let sim = marrow.sim_new()
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.pos = marrow.Vec3d { x: 0.5, y: 65.62, z: 0.5 }
+    })
+    let _ = marrow.sim_add_player(sim, marrow.LOCAL_PLAYER_ID, 0i32, marrow.Vec3d { x: 0.5, y: 64.0, z: 0.5 })
+    let items = Vec.new<Made>()
+    items.push(made("pig_spawn_egg", 64u32, 0u32))
+    items.push(made("cow_spawn_egg", 64u32, 0u32))
+    let hex: str = catalog_hex(items)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.config.insert(CATALOG_KEY.clone(), hex.clone())
+    })
+    // The simulated player entity has no definition of its own.
+    let player: u64 = id_hash("player")
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.canonical_hashes.insert(TEST_ENTITY_TABLE << 32u64, player)
+    })
+    sim
+}
+
+/// Puts an entity of type `kind` into the world and gives its id.
+priv fn spawn(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, def: u32, kind: str, x: f64) -> u64 needs { marrow.WorldWrite } {
+    let hash: u64 = id_hash(kind)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.canonical_hashes.insert((TEST_ENTITY_TABLE << 32u64) | def.to_u64(), hash)
+    })
+    marrow.WorldWrite.spawn_entity(def, 0i32, marrow.Vec3d { x: x, y: 64.0, z: 0.5 }, 0.45f32, 0.9f32, 10.0f32).bits
+}
+
+test "light and loaded follow the chunk, and an unloaded one is not dark" {
+    let sim = small_world()
+    provide { marrow.SimHost(sim) } {
+        let _ = marrow.WorldWrite.chunk_force(0i32, 0i32, 0i32, true)
+        assert asked("world.loaded", only(spot(2.0, 64.0, 0.0))) == "true"
+        assert asked("world.loaded", only(spot(900.0, 64.0, 900.0))) == "false"
+        assert asked("world.light", only(spot(900.0, 64.0, 900.0))) == "NotLoaded: that block is in no loaded chunk"
+    }
+    marrow.sim_close(move sim)
+}
+
+test "what Marrow does not tell fails and says why" {
+    let sim = small_world()
+    provide { marrow.SimHost(sim) } {
+        assert asked("world.biome", only(spot(0.0, 64.0, 0.0))) == "NotThere: world.biome: Marrow gives no names of biomes"
+        assert asked("world.players", Vec.new<pm_host.Value>())
+            == "NotThere: world.players: Marrow knows only the players that are loaded"
+        assert asked("world.entities", option("hostile", flag(true)))
+            == "NotThere: world.entities: Marrow does not tell which entities are hostile"
+        assert asked("world.entities", option("radius", num(3.0)))
+            == "TypeError: world.entities: there is no option \"radius\", only type, range, hostile, visible, limit"
+    }
+    marrow.sim_close(move sim)
+}
+
+test "entities come nearest first, without the player, and by type" {
+    let sim = small_world()
+    provide { marrow.SimHost(sim) } {
+        let far_pig = spawn(sim, 7u32, "pig", 9.5)
+        let cow = spawn(sim, 8u32, "cow", 3.5)
+        let all = asked("world.entities", Vec.new<pm_host.Value>())
+        let kinds: Vec<str> = std.text.split(all, "type:")
+        assert kinds.len() == 3u64
+        assert std.text.starts_with(kinds[1u64], "\"cow\"")
+        assert std.text.starts_with(kinds[2u64], "\"pig\"")
+        let pigs = asked("world.entities", option("type", text("minecraft:pig")))
+        assert has(pigs, "id:${far_pig}")
+        assert !has(pigs, "cow")
+        assert asked("world.entities", option("range", num(2.0))) == "[]"
+        assert has(asked("world.entities", option("limit", num(1.0))), "id:${cow}")
+        assert has(asked("world.entities", option("type", text("*ow"))), "id:${cow}")
+    }
+    marrow.sim_close(move sim)
+}
+
+test "an entity is told of as it is now, and one that is gone is null" {
+    let sim = small_world()
+    provide { marrow.SimHost(sim) } {
+        let pig = spawn(sim, 7u32, "pig", 3.5)
+        let got = asked("world.entity", only(num(pig.to_f64())))
+        assert has(got, "type:\"pig\"")
+        assert has(got, "distance:3,")
+        assert asked("world.entity", only(num(12345.0))) == "null"
+    }
+    marrow.sim_close(move sim)
+}
+
+test "the catalog's spawn egg names the type, once the game has told of its items" {
+    let c = Calls.new()
+    let items = Vec.new<Made>()
+    items.push(made("zombie_spawn_egg", 64u32, 0u32))
+    let hex: str = catalog_hex(items)
+    let sim = marrow.sim_new()
+    provide { marrow.SimHost(sim) } {
+        load_types(mut c)
+        assert type_name(c.types, id_hash("experience_orb")) is .Some(_)
+        assert type_name(c.types, id_hash("zombie")) is .None
+        marrow.Save.cfg_set(CATALOG_KEY.clone(), hex.clone())
+        load_types(mut c)
+    }
+    assert type_name(c.types, id_hash("zombie")) is .Some(_)
+    assert c.types.read
+    marrow.sim_close(move sim)
+}
+test "a uuid is written as the game writes it" {
+    assert uuid_text(0x0000000000004000u64, 0x8000000000000001u64) == "00000000-0000-4000-8000-000000000001"
+}

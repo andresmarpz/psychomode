@@ -1,0 +1,237 @@
+// `world.entities` and `world.entity`, from what Marrow tells of one. It tells no uuid (but a player's), custom name,
+// held item or whether it is hostile, so those fields are not there, and asking by `hostile` fails.
+namespace psychomode
+
+/// The most entities looked at in one call.
+const MOST_ENTITIES: u64 = 4096u64
+const DEFAULT_RANGE: f64 = 32.0
+const DEFAULT_LIMIT: f64 = 64.0
+/// The height of the eyes above the feet, standing.
+const EYES_UP: f64 = 1.62
+
+/// Where the feet are, or `.None` without a world.
+pub fn own_feet() -> Option<marrow.Vec3d> needs { marrow.WorldRead } {
+    if marrow.WorldRead.player_pose(marrow.LOCAL_PLAYER_ID) is .Some(pose) { return .Some(pose.0) }
+    let eyes = marrow.WorldRead.player_pos(marrow.LOCAL_PLAYER_ID)
+    if eyes.x == 0.0 && eyes.y == 0.0 && eyes.z == 0.0 { return .None }
+    .Some(marrow.Vec3d { x: eyes.x, y: eyes.y - EYES_UP, z: eyes.z })
+}
+
+fn far(a: marrow.Vec3d, b: marrow.Vec3d) -> f64 {
+    let dx = a.x - b.x
+    let dy = a.y - b.y
+    let dz = a.z - b.z
+    std.f64.sqrt(dx * dx + dy * dy + dz * dz)
+}
+
+fn xyz(x: f64, y: f64, z: f64) -> pm_host.Value {
+    let out = object()
+    put(mut out, "x", num(x))
+    put(mut out, "y", num(y))
+    put(mut out, "z", num(z))
+    record(move out)
+}
+
+fn hex_digits(mut out: Vec<u8>, v: u64, from: u32, count: u32) {
+    let digits: str = "0123456789abcdef"
+    for i in 0u32..count {
+        let shift: u64 = 60u64 - (from + i).to_u64() * 4u64
+        out.push(digits.byte((v >> shift) & 15u64))
+    }
+}
+
+/// A uuid as the game writes it: 8-4-4-4-12.
+pub fn uuid_text(high: u64, low: u64) -> str {
+    let out: Vec<u8> = Vec.with_capacity<u8>(36u64)
+    hex_digits(mut out, high, 0u32, 8u32)
+    out.push('-')
+    hex_digits(mut out, high, 8u32, 4u32)
+    out.push('-')
+    hex_digits(mut out, high, 12u32, 4u32)
+    out.push('-')
+    hex_digits(mut out, low, 0u32, 4u32)
+    out.push('-')
+    hex_digits(mut out, low, 4u32, 12u32)
+    std.text.from_utf8_lossy(out[0u64..out.len()])
+}
+
+/// The players that the game mirrors, by id.
+fn player_ids() -> Vec<u32> needs { marrow.WorldRead } {
+    let ids: [u32; 128] = [0u32; 128]
+    let n = marrow.WorldRead.player_list(mut ids)
+    let out: Vec<u32> = Vec.new<u32>()
+    for i in 0u32..n {
+        if i < 128u32 { out.push(ids[i.to_u64()]) }
+    }
+    out
+}
+
+/// The player who stands there: Marrow does not say which player an entity is.
+fn player_at(players: Vec<u32>, pos: marrow.Vec3d) -> Option<u32> needs { marrow.WorldRead } {
+    for id in players {
+        if marrow.WorldRead.player_pose(id) is .Some(pose) {
+            if far(pose.0, pos) < 0.001 { return .Some(id) }
+        }
+    }
+    .None
+}
+
+/// An `Entity` of `api.d.ts`.
+fn entity_value(t: TypeNames, players: Vec<u32>, id: u64, e: marrow.EntityInfo, me: marrow.Vec3d) -> pm_host.Value
+    needs { marrow.WorldRead }
+{
+    let out = object()
+    put(mut out, "id", num(id.to_f64()))
+    let kind: str = if type_name(t, e.type_hash) is .Some(name) { name } else { "unknown".clone() }
+    let is_player: bool = e.type_hash == id_hash("player")
+    put(mut out, "type", text(kind))
+    put(mut out, "x", num(e.pos.x))
+    put(mut out, "y", num(e.pos.y))
+    put(mut out, "z", num(e.pos.z))
+    put(mut out, "height", num(e.bb_max.y - e.bb_min.y))
+    put(mut out, "distance", num(far(e.pos, me)))
+    put(mut out, "motion", xyz(e.vel.x, e.vel.y, e.vel.z))
+    // 0 is what is not alive: an item, a boat.
+    if e.health > 0.0f32 { put(mut out, "health", num(e.health.to_f64())) }
+    if is_player {
+        if player_at(players, e.pos) is .Some(pid) {
+            let name: str = marrow.WorldRead.player_name(pid)
+            if name != "" { put(mut out, "name", text(name)) }
+            if marrow.WorldRead.player_uuid(pid) is .Some(u) { put(mut out, "uuid", text(uuid_text(u.0, u.1))) }
+        }
+    }
+    record(move out)
+}
+
+/// What `world.entities` was asked for.
+struct Sought {
+    range: f64 = 32.0
+    limit: f64 = 64.0
+    /// Ids or patterns; none means all.
+    types: Vec<str>
+}
+
+fn sought(options: pm_host.Value) -> Result<Sought, pm_host.Answer> {
+    let w = Sought { range: DEFAULT_RANGE, limit: DEFAULT_LIMIT, types: Vec.new<str>() }
+    match options {
+        .Undefined => {}
+        .Null => {}
+        .Map(fields) => {
+            for f in fields {
+                if f.key == "range" || f.key == "limit" {
+                    if f.value is .Number(n) {
+                        if f.key == "range" { w.range = n } else { w.limit = n }
+                    } else if !(f.value is .Undefined) {
+                        return .Err(fails_with("TypeError", "world.entities: ${f.key} is a number"))
+                    }
+                } else if f.key == "type" {
+                    match f.value {
+                        .Text(s) => w.types.push(shorten(s)),
+                        .List(items) => {
+                            for item in items {
+                                let .Text(s) = item else {
+                                    return .Err(fails_with("TypeError", "world.entities: type is a name or a list of names"))
+                                }
+                                w.types.push(shorten(s))
+                            }
+                        }
+                        .Undefined => {}
+                        _ => return .Err(fails_with("TypeError", "world.entities: type is a name or a list of names")),
+                    }
+                } else if f.key == "hostile" || f.key == "visible" {
+                    if f.value is .Bool(b) && b {
+                        let why: str = if f.key == "hostile" {
+                            "world.entities: Marrow does not tell which entities are hostile"
+                        } else {
+                            "world.entities: `visible` is not in the Marrow version of Psychomode yet"
+                        }
+                        return .Err(fails_with("NotThere", why))
+                    }
+                } else {
+                    return .Err(fails_with("TypeError", "world.entities: there is no option \"${f.key}\", only type, range, hostile, visible, limit"))
+                }
+            }
+        }
+        _ => return .Err(fails_with("TypeError", "world.entities takes an object of options")),
+    }
+    .Ok(move w)
+}
+
+pub fn entities(mut c: Calls, options: pm_host.Value) -> pm_host.Answer needs { marrow.Core, marrow.WorldRead } {
+    let asked = match sought(options) {
+        .Ok(w) => w,
+        .Err(no) => return no,
+    }
+    let .Some(me) = own_feet() else { return fails_with("NoWorld", "not in a world") }
+    load_types(mut c)
+    let dim: i32 = marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID)
+    let r: f64 = asked.range
+    let found: Vec<ai.EntityId> = Vec.filled<ai.EntityId>(MOST_ENTITIES, ai.EntityId { bits: 0u64 })
+    let n: u64 = marrow.WorldRead.entity_query_box(
+        dim,
+        marrow.Vec3d { x: me.x - r, y: me.y - r, z: me.z - r },
+        marrow.Vec3d { x: me.x + r, y: me.y + r, z: me.z + r },
+        mut found[0u64..MOST_ENTITIES],
+    ).to_u64()
+    if n >= MOST_ENTITIES { return fails_with("RangeError", "world.entities: too many entities; ask with a smaller range") }
+
+    let players: Vec<u32> = player_ids()
+    let own_name: u64 = id_hash("player")
+    let ids: Vec<u64> = Vec.new<u64>()
+    let infos: Vec<marrow.EntityInfo> = Vec.new<marrow.EntityInfo>()
+    let dists: Vec<f64> = Vec.new<f64>()
+    for i in 0u64..n {
+        let id: ai.EntityId = found[i]
+        let .Some(e) = marrow.WorldRead.entity_get(id) else { continue }
+        if (e.flags & marrow.ENTITY_FLAG_DEAD) != 0u32 { continue }
+        let d: f64 = far(e.pos, me)
+        if d > r { continue }
+        // The player is no entity of their own list.
+        if e.type_hash == own_name && d < 0.001 { continue }
+        if asked.types.len() > 0u64 {
+            let any: bool = false
+            for pattern in asked.types {
+                if std.text.contains(pattern, "*") {
+                    let .Some(name) = type_name(c.types, e.type_hash) else {
+                        return fails_with("NotThere", "world.entities: an entity here has a type that Marrow gives no name for, so a pattern can't be judged")
+                    }
+                    if fits(name, pattern) { any = true }
+                } else if e.type_hash == id_hash(pattern) {
+                    any = true
+                }
+            }
+            if !any { continue }
+        }
+        dists.push(d)
+        ids.push(id.bits)
+        infos.push(e)
+    }
+    // Nearest first.
+    let out: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    while out.len().to_f64() < asked.limit {
+        let best: u64 = dists.len()
+        for i in 0u64..dists.len() {
+            if dists[i] >= 0.0 && (best == dists.len() || dists[i] < dists[best]) { best = i }
+        }
+        if best == dists.len() { break }
+        dists[best] = -1.0
+        out.push(entity_value(c.types, players, ids[best], infos[best], me))
+    }
+    done(pm_host.Value.List(move out))
+}
+
+/// `world.entity`: the one of an `Entity` or its id, or null when it is gone.
+pub fn entity(mut c: Calls, which: pm_host.Value) -> pm_host.Answer needs { marrow.Core, marrow.WorldRead } {
+    let given: pm_host.Value = if which is .Map(_) { get(which, "id") } else { which.clone() }
+    let .Number(n) = given else { return fails_with("TypeError", "world.entity takes an entity from world.entities, or its id") }
+    let .Some(me) = own_feet() else { return fails_with("NoWorld", "not in a world") }
+    if !(n >= 0.0 && n < 9007199254740992.0) { return done(pm_host.Value.Null) }
+    let id: u64 = n.to_i64().to_u64()
+    let .Some(e) = marrow.WorldRead.entity_get(ai.EntityId { bits: id }) else { return done(pm_host.Value.Null) }
+    if (e.flags & marrow.ENTITY_FLAG_DEAD) != 0u32 || e.dim != marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID) {
+        return done(pm_host.Value.Null)
+    }
+    load_types(mut c)
+    let players: Vec<u32> = player_ids()
+    done(entity_value(c.types, players, id, e, me))
+}

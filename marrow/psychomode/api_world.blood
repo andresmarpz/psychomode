@@ -1,9 +1,18 @@
-// `world.*`: what is around the player, as far as Marrow tells.
+// `world.*`: what is around the player, as far as Marrow tells. What it can't tell fails and says so; a place that is
+// not loaded is never answered as air.
 namespace psychomode
 
 pub fn world_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } {
     match name {
         "world.block" => .Some(block(arg(args, 0u64))),
+        "world.loaded" => .Some(loaded(arg(args, 0u64))),
+        "world.light" => .Some(light(arg(args, 0u64))),
+        "world.entities" => .Some(entities(mut c, arg(args, 0u64))),
+        "world.entity" => .Some(entity(mut c, arg(args, 0u64))),
+        "world.biome" => .Some(fails_with("NotThere", "world.biome: Marrow gives no names of biomes")),
+        "world.time" => .Some(fails_with("NotThere", "world.time: Marrow is not told the time or the weather")),
+        "world.info" => .Some(fails_with("NotThere", "world.info: Marrow is not told the server, difficulty or height of the world")),
+        "world.players" => .Some(fails_with("NotThere", "world.players: Marrow knows only the players that are loaded")),
         _ => .None,
     }
 }
@@ -12,15 +21,36 @@ pub fn world_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
 pub fn world_drop(mut c: Calls, j: Job) needs { Game } {}
 pub fn world_tick(mut c: Calls) needs { Game } {}
 
+/// The block a position is in.
+fn cell(at: pm_host.Value) -> Option<(i32, i32, i32)> {
+    let .Some((x, y, z)) = position(at) else { return .None }
+    .Some((std.f64.floor(x).to_i32(), std.f64.floor(y).to_i32(), std.f64.floor(z).to_i32()))
+}
+
+fn is_there(bx: i32, bz: i32) -> bool needs { marrow.WorldRead } {
+    marrow.WorldRead.is_loaded(marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID), bx >> 4i32, bz >> 4i32)
+}
+
+fn loaded(at: pm_host.Value) -> pm_host.Answer needs { marrow.WorldRead } {
+    let .Some((bx, by, bz)) = cell(at) else { return fails_with("TypeError", "world.loaded takes a position") }
+    done(flag(is_there(bx, bz)))
+}
+
+fn light(at: pm_host.Value) -> pm_host.Answer needs { marrow.WorldRead } {
+    let .Some((bx, by, bz)) = cell(at) else { return fails_with("TypeError", "world.light takes a position") }
+    if !is_there(bx, bz) { return fails_with("NotLoaded", "that block is in no loaded chunk") }
+    let (block_light, sky_light): (u8, u8) =
+        marrow.WorldRead.light_at(marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID), bx, by, bz)
+    let out = object()
+    put(mut out, "block", num(block_light.to_f64()))
+    put(mut out, "sky", num(sky_light.to_f64()))
+    done(record(move out))
+}
+
 /// The number of the block's state. Marrow has no names for them yet, so this is not the text `api.d.ts` promises.
 fn block(at: pm_host.Value) -> pm_host.Answer needs { marrow.WorldRead } {
-    let .Some((x, y, z)) = position(at) else { return fails_with("TypeError", "world.block takes a position") }
-    let bx: i32 = std.f64.floor(x).to_i32()
-    let by: i32 = std.f64.floor(y).to_i32()
-    let bz: i32 = std.f64.floor(z).to_i32()
+    let .Some((bx, by, bz)) = cell(at) else { return fails_with("TypeError", "world.block takes a position") }
+    if !is_there(bx, bz) { return fails_with("NotLoaded", "that block is in no loaded chunk") }
     let dim: i32 = marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID)
-    if !marrow.WorldRead.is_loaded(dim, bx >> 4i32, bz >> 4i32) {
-        return fails_with("NotLoaded", "that block is in no loaded chunk")
-    }
     done(num(marrow.WorldRead.get_block(dim, bx, by, bz).to_f64()))
 }
