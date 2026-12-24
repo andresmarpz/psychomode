@@ -1,0 +1,92 @@
+namespace pm_act
+
+priv fn block(x: f64, y: f64, z: f64) -> Aabb {
+    Aabb { x0: x, y0: y, z0: z, x1: x + 1.0, y1: y + 1.0, z1: z + 1.0 }
+}
+
+priv fn scene_of(move target: Vec<Aabb>, move others: Vec<Aabb>) -> Scene {
+    let s = Scene.new()
+    s.target = move target
+    s.others = move others
+    s
+}
+
+priv fn just(box: Aabb) -> Vec<Aabb> {
+    let out = Vec.new<Aabb>()
+    out.push(box)
+    out
+}
+
+priv const EYE: Point = Point { x: 0.5, y: 1.62, z: 0.5 }
+
+test "a way enters a box by the face it comes to first" {
+    let box = block(2.0, 1.0, 0.0)
+    let .Some((t, face)) = ray_box(EYE, Point { x: 4.5, y: 1.62, z: 0.5 }, box) else { assert false; return }
+    assert face == WEST && std.f64.abs(t - 0.375) < 1.0e-9
+    assert ray_box(EYE, Point { x: 1.5, y: 1.62, z: 0.5 }, box) is .None
+    assert ray_box(EYE, Point { x: 4.5, y: 9.0, z: 0.5 }, box) is .None
+    assert ray_box(Point { x: 2.5, y: 1.5, z: 0.5 }, Point { x: 9.0, y: 1.5, z: 0.5 }, box) is .None
+}
+
+test "the point that needs the smallest turn comes first, in the middle of a face" {
+    let scene = scene_of(just(block(3.0, 1.0, 0.0)), Vec.new<Aabb>())
+    let found = points_on(scene, EYE, -90.0, 5.0, 4.45, ANY_FACE)
+    assert found.len() > 0u64
+    let first = found[0u64].point
+    assert first.x == 3.0 && std.f64.abs(first.y - 1.5) < 1.0e-9 && std.f64.abs(first.z - 0.5) < 1.0e-9
+    for i in 1u64..found.len() { assert found[i].cost >= found[i - 1u64].cost }
+}
+
+test "nothing is found out of reach, behind a wall or on a face that looks away" {
+    let far = scene_of(just(block(7.0, 1.0, 0.0)), Vec.new<Aabb>())
+    assert points_on(far, EYE, -90.0, 0.0, 4.45, ANY_FACE).len() == 0u64
+    let wall = Vec.new<Aabb>()
+    for y in 0..4 {
+        for z in -2i32..3i32 { wall.push(block(2.0, y.to_f64(), z.to_f64())) }
+    }
+    let hidden = scene_of(just(block(3.0, 1.0, 0.0)), move wall)
+    assert points_on(hidden, EYE, -90.0, 0.0, 4.45, ANY_FACE).len() == 0u64
+    let open = scene_of(just(block(3.0, 1.0, 0.0)), Vec.new<Aabb>())
+    assert points_on(open, EYE, -90.0, 0.0, 4.45, EAST).len() == 0u64
+    assert points_on(open, EYE, -90.0, 0.0, 4.45, WEST).len() > 0u64
+}
+
+test "what is partly hidden is looked at where it shows" {
+    // A block before the lower half: only the upper part of the face can be hit.
+    let half = just(Aabb { x0: 2.0, y0: 0.0, z0: 0.0, x1: 3.0, y1: 1.5, z1: 1.0 })
+    let scene = scene_of(just(block(3.0, 1.0, 0.0)), move half)
+    let found = points_on(scene, EYE, -90.0, 0.0, 4.45, ANY_FACE)
+    assert found.len() > 0u64 && found[0u64].point.y > 1.5
+}
+
+test "a point that an entity covers comes after those it does not" {
+    let scene = scene_of(just(block(3.0, 1.0, 0.0)), Vec.new<Aabb>())
+    scene.entities.push(Aabb { x0: 2.0, y0: 1.3, z0: 0.3, x1: 2.2, y1: 1.7, z1: 0.7 })
+    let found = points_on(scene, EYE, -90.0, 5.0, 4.45, ANY_FACE)
+    assert found[0u64].cost < 1000.0 && found[found.len() - 1u64].cost >= 1000.0
+}
+
+test "an entity behind a low wall is looked at near its head" {
+    let box = Aabb { x0: 3.2, y0: 0.0, z0: 0.2, x1: 3.8, y1: 1.95, z1: 0.8 }
+    let .Some(open) = point_on_entity(just(block(9.0, 0.0, 0.0)).view_of(), EYE, box) else { assert false; return }
+    assert std.f64.abs(open.y - 1.17) < 1.0e-9
+    let low = just(Aabb { x0: 2.0, y0: 0.0, z0: 0.0, x1: 2.2, y1: 1.5, z1: 1.0 })
+    let .Some(over) = point_on_entity(low.view_of(), EYE, box) else { assert false; return }
+    assert over.y > 1.5
+    let tall = just(Aabb { x0: 2.0, y0: 0.0, z0: -1.0, x1: 2.2, y1: 4.0, z1: 2.0 })
+    assert point_on_entity(tall.view_of(), EYE, box) is .None
+}
+
+priv fn floors(x: i32, y: i32, z: i32) -> Under { if y == 63i32 || y == 59i32 { .Holds } else { .Open } }
+priv fn lava_under(x: i32, y: i32, z: i32) -> Under { if y == 63i32 { .Holds } else if y == 62i32 { .Lava } else { .Open } }
+priv fn nothing(x: i32, y: i32, z: i32) -> Under { .Open }
+
+test "breaking what one stands on is a fall as deep as the next floor" {
+    assert drop_below(0.5, 64.0, 0.5, true, (0i32, 63i32, 0i32), { x, y, z => floors(x, y, z) }) == 4i32
+    // Beside the body, in the air, or with another block still under the feet: no fall.
+    assert drop_below(0.5, 64.0, 0.5, true, (2i32, 63i32, 0i32), { x, y, z => floors(x, y, z) }) == 0i32
+    assert drop_below(0.5, 64.0, 0.5, false, (0i32, 63i32, 0i32), { x, y, z => floors(x, y, z) }) == 0i32
+    assert drop_below(1.0, 64.0, 0.5, true, (0i32, 63i32, 0i32), { x, y, z => floors(x, y, z) }) == 0i32
+    assert drop_below(0.5, 64.0, 0.5, true, (0i32, 63i32, 0i32), { x, y, z => lava_under(x, y, z) }) == 99i32
+    assert drop_below(0.5, 64.0, 0.5, true, (0i32, 63i32, 0i32), { x, y, z => nothing(x, y, z) }) == 99i32
+}

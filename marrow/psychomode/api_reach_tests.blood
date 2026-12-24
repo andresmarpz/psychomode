@@ -1,0 +1,188 @@
+// `player.look`, `target` and `mine` against a simulated game: it turns the view as asked, says what the crosshair is on,
+// and breaks the block that attack is held on.
+namespace psychomode
+
+const AIR: u32 = 0u32
+const STONE: u32 = 1u32
+const BEDROCK: u32 = 2u32
+const FRAME_NS: u64 = 16666667u64
+/// Ticks the simulated game takes to break a block.
+const BREAKS_IN: u32 = 8u32
+
+/// The solid cells of the world, what the game has done with them, and what was seen of the hands.
+priv struct Ground {
+    cells: Vec<(i32, i32, i32, u32)>
+    held: u32 = 0u32
+    /// The block attack was last held on.
+    on: (i32, i32, i32)
+    /// The largest turn in one frame, and the blocks that lost progress to attack.
+    fastest: f64 = 0.0
+    hit: Vec<(i32, i32, i32)>
+}
+
+priv fn terrain() -> Ground { Ground { cells: Vec.new<(i32, i32, i32, u32)>(), on: (0i32, 0i32, 0i32), hit: Vec.new<(i32, i32, i32)>() } }
+
+/// The character at 1.5 64 -2.5, looking south, on a floor of stone.
+priv fn standing(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut w: Ground) needs { marrow.WorldWrite } {
+    let none: Vec<f32> = Vec.new<f32>()
+    let full: [f32; 6] = [0.0f32, 0.0f32, 0.0f32, 1.0f32, 1.0f32, 1.0f32]
+    marrow.sim_register_block_state(sim, AIR, "minecraft:air", true, marrow.BLOCK_REPLACEABLE, 0.0f32, none.view_of())
+    marrow.sim_register_block_state(sim, STONE, "minecraft:stone", true, marrow.BLOCK_NEEDS_TOOL, 1.5f32, full)
+    marrow.sim_register_block_state(sim, BEDROCK, "minecraft:bedrock", true, 0u32, -1.0f32, full)
+    for cz in -1i32..1i32 {
+        for cx in -1i32..1i32 { let _ = marrow.WorldWrite.chunk_force(0i32, cx, cz, true) }
+    }
+    for x in -2i32..6i32 {
+        for z in -6i32..2i32 { lay(sim, mut w, x, 63i32, z, STONE) }
+    }
+    see(sim, w)
+}
+
+priv fn lay(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut w: Ground, x: i32, y: i32, z: i32, state: u32) needs { marrow.WorldWrite } {
+    let _ = marrow.WorldWrite.set_block(0i32, x, y, z, state)
+    let i: u64 = 0u64
+    while i < w.cells.len() {
+        if w.cells[i].0 == x && w.cells[i].1 == y && w.cells[i].2 == z {
+            let _ = w.cells.try_remove(i)
+        } else {
+            i += 1u64
+        }
+    }
+    if state != AIR { w.cells.push((x, y, z, state)) }
+}
+
+priv fn facing(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> (f64, f64) {
+    std.sync.Shared.with_mutex<marrow.SimState, (f64, f64)>(sim, |mut st: marrow.SimState| -> (f64, f64) {
+        (st.yaw.to_f64(), st.pitch.to_f64())
+    })
+}
+
+/// Tells the client what the crosshair is on.
+priv fn see(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, w: Ground) {
+    let (yaw, pitch) = facing(sim)
+    let eye = pm_act.Point { x: 1.5, y: 65.62, z: -2.5 }
+    let y: f64 = yaw * std.f64.PI / 180.0
+    let p: f64 = pitch * std.f64.PI / 180.0
+    let end = pm_act.Point {
+        x: eye.x - std.f64.sin(y) * std.f64.cos(p) * 4.5,
+        y: eye.y - std.f64.sin(p) * 4.5,
+        z: eye.z + std.f64.cos(y) * std.f64.cos(p) * 4.5,
+    }
+    let vitals = marrow.player_vitals_empty()
+    vitals.health = 20.0f32
+    vitals.max_health = 20.0f32
+    vitals.flags = marrow.PLAYER_FLAG_ON_GROUND
+    vitals.game_mode = 0u8
+    let best: f64 = 2.0
+    for c in w.cells {
+        let box = pm_act.Aabb {
+            x0: c.0.to_f64(), y0: c.1.to_f64(), z0: c.2.to_f64(),
+            x1: c.0.to_f64() + 1.0, y1: c.1.to_f64() + 1.0, z1: c.2.to_f64() + 1.0,
+        }
+        if pm_act.ray_box(eye, end, box) is .Some((t, face)) && t < best {
+            best = t
+            vitals.target_kind = marrow.TARGET_BLOCK
+            vitals.target_bx = c.0
+            vitals.target_by = c.1
+            vitals.target_bz = c.2
+            vitals.target_face = face
+        }
+    }
+    marrow.sim_set_player_vitals(sim, marrow.LOCAL_PLAYER_ID, .Some(vitals))
+}
+
+/// Three frames and one tick of the mod, then one tick of the game. `.None` for `state` turns the view only.
+priv fn pass(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut w: Ground, state: std.sync.Mutex<pm_host.Script>, mut h: Host, mut progress: u32)
+    needs { marrow.WorldWrite }
+{
+    for _ in 0u32..3u32 {
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.monotonic_ns += FRAME_NS })
+        let before = facing(sim)
+        provide { marrow.SimHost(sim) } { reach_frame(mut h.calls) }
+        let after = facing(sim)
+        let turned: f64 = std.f64.hypot(after.0 - before.0, after.1 - before.1)
+        if turned > w.fastest { w.fastest = turned }
+    }
+    see(sim, w)
+    h.calls.tick += 1u64
+    provide { marrow.SimHost(sim) } {
+        // As the mod's tick does: the hand on its way to a slot, then the jobs.
+        hands_tick(mut h.calls)
+        finish_scripted(state, mut h)
+    }
+    w.held = marrow.sim_mod_held_actions(sim)
+    let vitals: Option<marrow.PlayerVitals> = std.sync.Shared.with_mutex<marrow.SimState, Option<marrow.PlayerVitals>>(sim,
+        |mut st: marrow.SimState| -> Option<marrow.PlayerVitals> { st.local_player_vitals })
+    let attacks: bool = (w.held & (1u32 << marrow.ACTION_ATTACK)) != 0u32
+    if attacks && vitals is .Some(v) && v.target_kind == marrow.TARGET_BLOCK {
+        let on = (v.target_bx, v.target_by, v.target_bz)
+        if on.0 != w.on.0 || on.1 != w.on.1 || on.2 != w.on.2 { progress = 0u32 }
+        w.on = on
+        progress += 1u32
+        w.hit.push(on)
+        if progress >= BREAKS_IN {
+            lay(sim, mut w, on.0, on.1, on.2, AIR)
+            progress = 0u32
+        }
+    } else {
+        progress = 0u32
+    }
+}
+
+/// Makes the call and lets the game run until it ends; gives its answer.
+priv fn does(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut w: Ground, mut h: Host, name: str, move args: Vec<pm_host.Value>) -> str needs { marrow.WorldWrite } {
+    let state = calling(name, 5u64, move args)
+    provide { marrow.SimHost(sim) } { drive_scripted(state, mut h) }
+    let progress: u32 = 0u32
+    for _ in 0u32..300u32 {
+        if h.calls.jobs.len() == 0u64 { break }
+        pass(sim, mut w, state, mut h, mut progress)
+    }
+    assert h.calls.jobs.len() == 0u64
+    // What the script held is let go.
+    assert marrow.sim_mod_held_actions(sim) == 0u32
+    assert h.calls.arms.reaches.len() == 0u64
+    let after = std.sync.Mutex.into_inner(move state)
+    shown(after.given[after.given.len() - 1u64], 0u64)
+}
+
+priv fn cell_at(x: f64, y: f64, z: f64) -> pm_host.Value {
+    let at = object()
+    put(mut at, "x", num(x))
+    put(mut at, "y", num(y))
+    put(mut at, "z", num(z))
+    record(move at)
+}
+
+test "the view turns to a block smoothly and the call ends when it is there" {
+    let game = carrying()
+    provide { marrow.SimHost(game) } {
+        let w = terrain()
+        standing(game, mut w)
+        lay(game, mut w, 4i32, 65i32, -3i32, STONE)
+        let h = Host.new("")
+        assert does(game, mut w, mut h, "player.look", one(cell_at(4.0, 65.0, -3.0))) == "true"
+        let (yaw, pitch) = facing(game)
+        assert std.f64.abs(yaw + 90.0) < 1.0 && std.f64.abs(pitch - 2.1) < 1.5
+        // A quarter turn: never more than a hand does in a frame.
+        assert w.fastest > 1.0 && w.fastest < 12.0
+    }
+    marrow.sim_close(move game)
+}
+test "the target is what the crosshair is on" {
+    let game = carrying()
+    provide { marrow.SimHost(game) } {
+        let w = terrain()
+        standing(game, mut w)
+        lay(game, mut w, 1i32, 65i32, 0i32, STONE)
+        see(game, w)
+        let h = Host.new("")
+        {
+            assert asks(game, mut h, "player.target", none()) == "{x:1,y:65,z:0,block:\"stone\",state:\"stone\",face:\"north\"}"
+            lay(game, mut w, 1i32, 65i32, 0i32, AIR)
+            see(game, w)
+            assert asks(game, mut h, "player.target", none()) == "null"
+        }
+    }
+    marrow.sim_close(move game)
+}

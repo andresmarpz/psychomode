@@ -1,0 +1,229 @@
+// Where to look to have something under the crosshair: Java's act/Sight.java, over boxes instead of the game's world.
+// The host reads the blocks around and hands their boxes in; the game's own crosshair has the last word.
+namespace pm_act
+
+@derive(Copy)
+pub struct Point { x: f64, y: f64, z: f64 }
+
+/// A box from its lowest corner to its highest, in blocks.
+@derive(Copy)
+pub struct Aabb { x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64 }
+
+// The faces of a box, numbered as Marrow numbers them.
+pub const DOWN: u8 = 0u8
+pub const UP: u8 = 1u8
+pub const NORTH: u8 = 2u8
+pub const SOUTH: u8 = 3u8
+pub const WEST: u8 = 4u8
+pub const EAST: u8 = 5u8
+pub const ANY_FACE: u8 = 255u8
+
+/// What stands around an eye.
+pub struct Scene {
+    /// The boxes of what is looked for.
+    pub target: Vec<Aabb>
+    /// Everything that can be in the way of it.
+    pub others: Vec<Aabb>
+    /// Entities, which the crosshair would stay on.
+    pub entities: Vec<Aabb>
+}
+
+pub fn Scene.new() -> Scene { Scene { target: Vec.new<Aabb>(), others: Vec.new<Aabb>(), entities: Vec.new<Aabb>() } }
+
+/// A point to look at and what it costs to go there: the degrees to turn, more for one that is easily missed.
+@derive(Copy)
+pub struct Aimed { point: Point, cost: f64 }
+
+/// Where on a box, as parts of its sides.
+const ACROSS: [f64; 5] = [0.5, 0.25, 0.75, 0.06, 0.94]
+
+priv fn part(low: f64, high: f64, at: f64) -> f64 { low + (high - low) * at }
+
+/// How far along the way from `a` to `b` it enters the box, from 0 to 1, and by which face. `.None` when it misses.
+pub fn ray_box(a: Point, b: Point, box: Aabb) -> Option<(f64, u8)> {
+    let enter: f64 = -1.0
+    let leave: f64 = 1.0
+    let face: u8 = ANY_FACE
+    for axis in 0u32..3u32 {
+        let (from, to, low, high, near, far): (f64, f64, f64, f64, u8, u8) = if axis == 0u32 {
+            (a.x, b.x, box.x0, box.x1, WEST, EAST)
+        } else if axis == 1u32 {
+            (a.y, b.y, box.y0, box.y1, DOWN, UP)
+        } else {
+            (a.z, b.z, box.z0, box.z1, NORTH, SOUTH)
+        }
+        let step = to - from
+        if std.f64.abs(step) < 1.0e-12 {
+            if from < low || from > high { return .None }
+            continue
+        }
+        let first = ((if step > 0.0 { low } else { high }) - from) / step
+        let last = ((if step > 0.0 { high } else { low }) - from) / step
+        if first > enter {
+            enter = first
+            face = if step > 0.0 { near } else { far }
+        }
+        if last < leave { leave = last }
+    }
+    // Starting inside counts as no hit: there is no face to click.
+    if enter < 0.0 || enter > leave { return .None }
+    .Some((enter, face))
+}
+
+/// The nearest of the boxes that the way enters: how far along, and by which face.
+priv fn nearest(a: Point, b: Point, boxes: [Aabb]) -> Option<(f64, u8)> {
+    let best: f64 = 2.0
+    let face: u8 = ANY_FACE
+    for box in boxes {
+        if ray_box(a, b, box) is .Some((t, f)) && t < best {
+            best = t
+            face = f
+        }
+    }
+    if best > 1.0 { .None } else { .Some((best, face)) }
+}
+
+/// Whether the way from the eye to `to` ends on what is looked for, on `face` if one is asked.
+priv fn lands(scene: Scene, eye: Point, to: Point, face: u8) -> bool {
+    let .Some((t, f)) = nearest(eye, to, scene.target.view_of()) else { return false }
+    if face != ANY_FACE && f != face { return false }
+    if nearest(eye, to, scene.others.view_of()) is .Some((before, _)) && before < t { return false }
+    true
+}
+
+/// Whether a point is also hit by a hand that is off by a hair, and not at the rim of what is in front.
+priv fn steady(scene: Scene, eye: Point, at: Point, face: u8) -> bool {
+    let (ax, ay, az): (f64, f64, f64) = unit(at.x - eye.x, at.y - eye.y, at.z - eye.z)
+    let flat = std.f64.hypot(ax, az)
+    let (rx, rz): (f64, f64) = if flat < 1.0e-3 { (1.0, 0.0) } else { (-az / flat, ax / flat) }
+    let (ux, uy, uz): (f64, f64, f64) = (-rz * ay, rz * ax - rx * az, rx * ay)
+    for i in 0u32..4u32 {
+        let by = if i % 2u32 == 0u32 { 0.03 } else { -0.03 }
+        let (sx, sy, sz): (f64, f64, f64) = if i < 2u32 { (rx, 0.0, rz) } else { (ux, uy, uz) }
+        let to = Point { x: at.x + sx * by + ax * 0.3, y: at.y + sy * by + ay * 0.3, z: at.z + sz * by + az * 0.3 }
+        if !lands(scene, eye, to, face) { return false }
+    }
+    true
+}
+
+priv fn unit(x: f64, y: f64, z: f64) -> (f64, f64, f64) {
+    let length = std.f64.sqrt(x * x + y * y + z * z)
+    if length < 1.0e-12 { return (0.0, 0.0, 1.0) }
+    (x / length, y / length, z / length)
+}
+
+/// Degrees between where one looks and a point.
+pub fn angle_to(eye: Point, yaw: f64, pitch: f64, at: Point) -> f64 {
+    let (to_yaw, to_pitch): (f64, f64) = angles(at.x - eye.x, at.y - eye.y, at.z - eye.z)
+    std.f64.hypot(wrap(to_yaw - yaw), to_pitch - pitch)
+}
+
+/// The points of the target that can be seen and reached, the one that needs the smallest turn first. `face` asks for
+/// one side. A point behind an entity comes only after all others.
+pub fn points_on(scene: Scene, eye: Point, yaw: f64, pitch: f64, reach: f64, face: u8) -> Vec<Aimed> {
+    let found: Vec<Aimed> = Vec.new<Aimed>()
+    for box in scene.target {
+        for side in 0u8..6u8 {
+            if face != ANY_FACE && side != face { continue }
+            // Only a face whose outer side the eye is on can be seen.
+            let out: f64 = match side {
+                0u8 => box.y0 - eye.y,
+                1u8 => eye.y - box.y1,
+                2u8 => box.z0 - eye.z,
+                3u8 => eye.z - box.z1,
+                4u8 => box.x0 - eye.x,
+                _ => eye.x - box.x1,
+            }
+            if out <= 0.0 { continue }
+            for u in ACROSS {
+                for v in ACROSS {
+                    let at: Point = match side {
+                        0u8 => Point { x: part(box.x0, box.x1, u), y: box.y0, z: part(box.z0, box.z1, v) },
+                        1u8 => Point { x: part(box.x0, box.x1, u), y: box.y1, z: part(box.z0, box.z1, v) },
+                        2u8 => Point { x: part(box.x0, box.x1, u), y: part(box.y0, box.y1, v), z: box.z0 },
+                        3u8 => Point { x: part(box.x0, box.x1, u), y: part(box.y0, box.y1, v), z: box.z1 },
+                        4u8 => Point { x: box.x0, y: part(box.y0, box.y1, u), z: part(box.z0, box.z1, v) },
+                        _ => Point { x: box.x1, y: part(box.y0, box.y1, u), z: part(box.z0, box.z1, v) },
+                    }
+                    let (dx, dy, dz): (f64, f64, f64) = (at.x - eye.x, at.y - eye.y, at.z - eye.z)
+                    if dx * dx + dy * dy + dz * dz > reach * reach { continue }
+                    let (ax, ay, az): (f64, f64, f64) = unit(dx, dy, dz)
+                    let past = Point { x: at.x + ax * 0.02, y: at.y + ay * 0.02, z: at.z + az * 0.02 }
+                    if !lands(scene, eye, past, face) { continue }
+                    let cost = angle_to(eye, yaw, pitch, at) + if u == 0.5 && v == 0.5 { 0.0 } else { 2.0 }
+                    if nearest(eye, at, scene.entities.view_of()) is .Some(_) { cost += 1000.0 }
+                    if !steady(scene, eye, at, face) { cost += 30.0 }
+                    let i: u64 = found.len()
+                    found.push(Aimed { point: at, cost: cost })
+                    while i > 0u64 && found[i - 1u64].cost > cost {
+                        found[i] = found[i - 1u64]
+                        i -= 1u64
+                    }
+                    found[i] = Aimed { point: at, cost: cost }
+                }
+            }
+        }
+    }
+    found
+}
+
+/// The point of an entity to look at: near its middle, nudged towards what is visible. `.None` when blocks hide it.
+pub fn point_on_entity(blocks: [Aabb], eye: Point, box: Aabb) -> Option<Point> {
+    let (cx, cz): (f64, f64) = ((box.x0 + box.x1) / 2.0, (box.z0 + box.z1) / 2.0)
+    let ups: [f64; 5] = [0.6, 0.85, 0.35, 0.95, 0.1]
+    let sides: [f64; 3] = [0.0, 0.35, -0.35]
+    let (fx, _, fz): (f64, f64, f64) = unit(eye.z - cz, 0.0, cx - eye.x)
+    for up in ups {
+        for side in sides {
+            let by = side * (box.x1 - box.x0)
+            let at = Point { x: cx + fx * by, y: part(box.y0, box.y1, up), z: cz + fz * by }
+            if nearest(eye, at, blocks) is .None { return .Some(at) }
+        }
+    }
+    .None
+}
+
+/// What a cell is to a body that falls into it.
+@derive(Copy, Eq)
+pub enum Under {
+    /// Air, and water that runs: it falls on.
+    Open
+    /// Holds: it has a collision shape, or is still water.
+    Holds
+    Lava
+}
+
+/// How far the body would fall if the block `gone` were no more; 0 when something else holds it, and 99 into lava or
+/// with nothing for 64 blocks. `under` tells of a cell; the body is 0.6 wide, its feet at `y`.
+pub fn drop_below(x: f64, y: f64, z: f64, on_ground: bool, gone: (i32, i32, i32), under: (i32, i32, i32) -> Under) -> i32 {
+    let at_y = std.f64.floor(y).to_i32()
+    if !on_ground || gone.1 > at_y || gone.1 < at_y - 2i32 { return 0i32 }
+    let x0 = std.f64.floor(x - 0.3 + 1.0e-4).to_i32()
+    let x1 = std.f64.floor(x + 0.3 - 1.0e-4).to_i32()
+    let z0 = std.f64.floor(z - 0.3 + 1.0e-4).to_i32()
+    let z1 = std.f64.floor(z + 0.3 - 1.0e-4).to_i32()
+    if gone.0 < x0 || gone.0 > x1 || gone.2 < z0 || gone.2 > z1 { return 0i32 }
+    let feet = std.f64.floor(y - 0.01).to_i32()
+    let cy = feet
+    while cy > feet - 64i32 {
+        if cy == feet - 1i32 {
+            // Further down only what is well under the body catches it.
+            x0 = std.f64.floor(x - 0.3 + 0.12).to_i32()
+            x1 = std.f64.floor(x + 0.3 - 0.12).to_i32()
+            z0 = std.f64.floor(z - 0.3 + 0.12).to_i32()
+            z1 = std.f64.floor(z + 0.3 - 0.12).to_i32()
+        }
+        for cx in x0..x1 + 1i32 {
+            for cz in z0..z1 + 1i32 {
+                if cx == gone.0 && cy == gone.1 && cz == gone.2 { continue }
+                match under(cx, cy, cz) {
+                    .Lava => return 99i32,
+                    .Holds => return feet - cy,
+                    .Open => {}
+                }
+            }
+        }
+        cy -= 1i32
+    }
+    99i32
+}

@@ -1,0 +1,232 @@
+// What the character does with its hands in the world (Java's act/Hands and Sight): it looks at its target first and
+// then holds the game's own buttons. What the crosshair is on, only the game says; `pm_act.points_on` says where to
+// look to get it there. The view is turned each frame by one `pm_act.Camera`, so it never snaps.
+namespace psychomode
+
+/// Java's `cameraSpeed` as it comes.
+const HAND_SPEED: f64 = 24.0
+/// A pause in the frames after which the view has no speed left.
+const STOPPED_NS: u64 = 250000000u64
+/// Ticks to get something under the crosshair before giving up.
+const AIM_TICKS: u64 = 40u64
+/// Ticks to look at one point, having arrived there, before trying another.
+const TRY_TICKS: u64 = 3u64
+/// Who keeps the view when two ask: hands before a mere look.
+const LOOKS: u32 = 5u32
+const HANDLES: u32 = 10u32
+
+const EYE_STANDING: f64 = 1.62
+const EYE_SNEAKS: f64 = 1.27
+
+/// What one call of `look` keeps from tick to tick.
+pub struct Reach {
+    pub call: u64
+    /// Of `look`: an entity, a point, or a direction.
+    pub entity: Option<u64> = .None
+    pub point: Option<pm_act.Point> = .None
+    pub yaw: f64 = 0.0
+    pub pitch: f64 = 0.0
+    /// Ticks in which it could act.
+    age: u64 = 0u64
+}
+
+pub fn Reach.new(call: u64) -> Reach {
+    Reach { call: call }
+}
+
+/// The hands and the head, shared by all scripts.
+pub struct Arms {
+    pub reaches: Vec<Reach>
+    camera: pm_act.Camera
+    /// The call that the view follows, and how much that counts.
+    owner: u64 = 0u64
+    rank: u32 = 0u32
+    last_frame: u64 = 0u64
+}
+
+pub fn Arms.new() -> Arms { Arms { reaches: Vec.new<Reach>(), camera: pm_act.Camera.new() } }
+
+/// Whether a hand or a script has the view now: a walk leaves it alone then.
+pub fn reaching_view(c: Calls) -> bool { c.arms.owner != 0u64 }
+
+priv fn aim(mut c: Calls, call: u64, rank: u32, at: pm_act.Point) {
+    if c.arms.owner != 0u64 && c.arms.owner != call && c.arms.rank > rank { return }
+    c.arms.owner = call
+    c.arms.rank = rank
+    c.arms.camera.aim(at.x, at.y, at.z)
+}
+
+/// The view comes to rest by itself.
+priv fn let_view(mut c: Calls, call: u64) {
+    if c.arms.owner != call { return }
+    c.arms.owner = 0u64
+    c.arms.camera.free()
+}
+
+/// Turns the view each frame.
+pub fn reach_frame(mut c: Calls) needs { Game } {
+    let now: u64 = marrow.Core.monotonic_ns()
+    let since: u64 = now - c.arms.last_frame
+    let resting: bool = c.arms.last_frame == 0u64 || since > STOPPED_NS
+    c.arms.last_frame = now
+    // The player's own mouse, a menu and a stall all take the speed out of the hand.
+    if resting || c.paused || marrow.Ui.gui_screen_open() || hands_busy(c) {
+        c.arms.camera.stop()
+        return
+    }
+    if c.arms.owner != 0u64 && !may_act(c, c.arms.owner) { let_view(mut c, c.arms.owner) }
+    let .Some(body) = body_now() else { return }
+    let (dyaw, dpitch): (f64, f64) = c.arms.camera.frame(body.eye.x, body.eye.y, body.eye.z, body.yaw, body.pitch,
+        since.to_f64() / 1000000000.0, HAND_SPEED)
+    if dyaw != 0.0 || dpitch != 0.0 { marrow.InputWrite.turn_view(dyaw.to_f32(), dpitch.to_f32()) }
+}
+
+/// The character as the client has it now.
+priv struct Stance {
+    feet: pm_act.Point
+    eye: pm_act.Point
+    yaw: f64
+    pitch: f64
+    dim: i32
+    flags: u32
+    creative: bool
+    vitals: marrow.PlayerVitals
+}
+
+priv fn body_now() -> Option<Stance> needs { marrow.Input, marrow.WorldRead } {
+    let .Some(v) = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) else { return .None }
+    let .Some(pose) = marrow.WorldRead.player_pose(marrow.LOCAL_PLAYER_ID) else { return .None }
+    let (yaw, pitch): (f32, f32) = marrow.Input.view_angles()
+    let feet = pm_act.Point { x: pose.0.x, y: pose.0.y, z: pose.0.z }
+    let height: f64 = if (v.flags & marrow.PLAYER_FLAG_SNEAKING) != 0u32 { EYE_SNEAKS } else { EYE_STANDING }
+    .Some(Stance {
+        feet: feet,
+        eye: pm_act.Point { x: feet.x, y: feet.y + height, z: feet.z },
+        yaw: yaw.to_f64(),
+        pitch: pitch.to_f64(),
+        dim: marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID),
+        flags: v.flags,
+        creative: v.game_mode == 1u8,
+        vitals: v,
+    })
+}
+
+// ---------- look ----------
+
+/// The point that `look` turns to, or `.None` when its entity is gone.
+priv fn look_point(r: Reach, me: Stance) -> Option<pm_act.Point> needs { marrow.WorldRead } {
+    if r.entity is .Some(id) {
+        let .Some(e) = marrow.WorldRead.entity_get(ai.EntityId { bits: id }) else { return .None }
+        return .Some(pm_act.Point { x: e.pos.x, y: e.pos.y + (e.bb_max.y - e.bb_min.y) * 0.85, z: e.pos.z })
+    }
+    if r.point is .Some(p) { return .Some(p) }
+    let yaw: f64 = r.yaw * std.f64.PI / 180.0
+    let pitch: f64 = r.pitch * std.f64.PI / 180.0
+    let flat: f64 = std.f64.cos(pitch) * 8.0
+    .Some(pm_act.Point { x: me.eye.x - std.f64.sin(yaw) * flat, y: me.eye.y - std.f64.sin(pitch) * 8.0, z: me.eye.z + std.f64.cos(yaw) * flat })
+}
+
+priv fn look_step(mut c: Calls, mut r: Reach) -> Option<pm_host.Value> needs { Game } fails { Wrong } {
+    let .Some(me) = body_now() else { fail Wrong { name: "NoWorld".clone(), message: "there is no world".clone() } }
+    let .Some(at) = look_point(r, me) else { fail Wrong { name: "Gone".clone(), message: "that entity is gone".clone() } }
+    aim(mut c, r.call, LOOKS, at)
+    r.age += 1u64
+    let close: f64 = if r.entity is .Some(_) { 3.0 } else { 0.5 }
+    let arrived: bool = c.arms.owner == r.call && c.arms.camera.error(me.eye.x, me.eye.y, me.eye.z, me.yaw, me.pitch) < close
+    if arrived || r.age > 60u64 { .Some(pm_host.Value.Bool(true)) } else { .None }
+}
+
+// ---------- calls ----------
+
+/// A number that is a whole one has a block's middle meant.
+priv fn middle_of(p: (f64, f64, f64)) -> pm_act.Point {
+    let whole: bool = p.0 == std.f64.floor(p.0) && p.1 == std.f64.floor(p.1) && p.2 == std.f64.floor(p.2)
+    let by: f64 = if whole { 0.5 } else { 0.0 }
+    pm_act.Point { x: p.0 + by, y: p.1 + by, z: p.2 + by }
+}
+
+pub fn look_call(mut c: Calls, at: pm_host.Value) -> pm_host.Answer needs { Game, pm_host.Engine } {
+    let r: Reach = Reach.new(c.call)
+    let turn: pm_host.Value = get(at, "yaw")
+    let id: pm_host.Value = if at is .Number(_) { at.clone() } else { get(at, "id") }
+    if turn is .Number(yaw) {
+        let .Some(me) = body_now() else { return fails_with("NoWorld", "there is no world") }
+        r.yaw = yaw
+        r.pitch = if get(at, "pitch") is .Number(p) { p } else { me.pitch }
+    } else if id is .Number(n) {
+        if n < 0.0 || n != std.f64.floor(n) { return fails_with("TypeError", "player.look: that is no entity") }
+        r.entity = .Some(n.to_i64().to_u64())
+    } else {
+        let .Some(p) = position(at) else { return fails_with("TypeError", "player.look takes a block, a point, an entity or {yaw, pitch}") }
+        r.point = .Some(middle_of(p))
+    }
+    // At once, so that the head also moves when a script turns it anew each tick.
+    if body_now() is .Some(me) && look_point(r, me) is .Some(point) { aim(mut c, r.call, LOOKS, point) }
+    c.arms.reaches.push(move r)
+    act(mut c, USES_HEAD, pm_host.Value.Null, 0u64)
+}
+
+/// One tick of `look`.
+pub fn reach_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
+    let i: u64 = 0u64
+    while i < c.arms.reaches.len() && c.arms.reaches[i].call != j.call { i += 1u64 }
+    let .Some(r) = c.arms.reaches.try_remove(i) else { return .Some(pm_host.Value.Undefined) }
+    let out: Option<pm_host.Value> = try {
+        look_step(mut c, mut r)?
+    } catch {
+        Wrong { name, message } => .Some(pm_host.Value.Error { name: name, message: message }),
+    }
+    c.arms.reaches.push(move r)
+    out
+}
+
+pub fn reach_drop(mut c: Calls, j: Job) {
+    let i: u64 = 0u64
+    while i < c.arms.reaches.len() {
+        if c.arms.reaches[i].call == j.call {
+            let _ = c.arms.reaches.try_remove(i)
+        } else {
+            i += 1u64
+        }
+    }
+    let_view(mut c, j.call)
+}
+
+// ---------- target ----------
+
+priv fn face_name(face: u8) -> str {
+    let name: str = match face {
+        0u8 => "down",
+        1u8 => "up",
+        2u8 => "north",
+        3u8 => "south",
+        4u8 => "west",
+        _ => "east",
+    }
+    name.clone()
+}
+
+/// `player.target`: what the crosshair is on.
+pub fn target_call(mut c: Calls) -> pm_host.Answer needs { Game } {
+    let .Some(v) = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) else { return fails_with("NoWorld", "there is no world") }
+    if v.target_kind == marrow.TARGET_ENTITY {
+        let .Done(seen) = entity(mut c, num(v.target_entity.bits.to_f64())) else { return done(pm_host.Value.Null) }
+        if !(seen is .Map(_)) { return done(seen.clone()) }
+        let out = object()
+        put(mut out, "entity", seen.clone())
+        return done(record(move out))
+    }
+    if v.target_kind != marrow.TARGET_BLOCK { return done(pm_host.Value.Null) }
+    let dim: i32 = marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID)
+    let .Some(full) = state_name(marrow.WorldRead.get_block(dim, v.target_bx, v.target_by, v.target_bz)) else {
+        return done(pm_host.Value.Null)
+    }
+    let out = object()
+    put(mut out, "x", num(v.target_bx.to_f64()))
+    put(mut out, "y", num(v.target_by.to_f64()))
+    put(mut out, "z", num(v.target_bz.to_f64()))
+    put(mut out, "block", text(shortened(full, false)))
+    put(mut out, "state", text(shortened(full, true)))
+    put(mut out, "face", text(face_name(v.target_face)))
+    done(record(move out))
+}

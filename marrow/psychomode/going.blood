@@ -452,7 +452,7 @@ pub fn walk_frame(mut c: Calls) needs { Game } {
     let walks: bool = c.legs.walker.walking && c.legs.ran_at + 1u64 >= c.tick
     if resting || (!walks && c.legs.walker.coasting == 0i32) { return }
     // The player's mouse and keys come first, without waiting for the tick.
-    if marrow.Ui.gui_screen_open() || hands_busy(c) || player_moves() { return }
+    if marrow.Ui.gui_screen_open() || hands_busy(c) || reaching_view(c) || player_moves() { return }
     let .Some(s) = sense() else { return }
     let (dyaw, dpitch): (f64, f64) = c.legs.walker.turn(s, since.to_f64() / 1000000000.0)
     if dyaw != 0.0 || dpitch != 0.0 {

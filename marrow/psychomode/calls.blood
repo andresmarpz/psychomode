@@ -46,6 +46,8 @@ pub struct Calls {
     pub trading: Option<Trading>
     /// The clicks in the player's own inventory, and closing.
     pub hands: Hands
+    /// Looking and mining, and the view that follows them.
+    pub arms: Arms
     /// The scripts that run, and the last run of those that did.
     pub runs: Vec<Run>
     /// What the sources say at their tops, once they have been read.
@@ -89,6 +91,7 @@ pub fn Calls.new() -> Calls {
         moving: .None,
         trading: .None,
         hands: Hands.new(),
+        arms: Arms.new(),
         runs: Vec.new<Run>(),
         files: Vec.new<ScriptFile>(),
         turns: pm_act.Turns.new(),

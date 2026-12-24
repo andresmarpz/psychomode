@@ -18,20 +18,22 @@ pub fn player_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_
         "player.goTo" => .Some(go_to(mut c, arg(args, 0u64), arg(args, 1u64))),
         // Nothing is placed to stand on yet.
         "player.scaffolding" => .Some(done(pm_host.Value.List(Vec.new<pm_host.Value>()))),
+        "player.look" => .Some(look_call(mut c, arg(args, 0u64))),
+        "player.target" => .Some(target_call(mut c)),
         _ => .None,
     }
 }
 
 pub fn player_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
     if j.name == "player.goTo" { return walk_job(mut c, j) }
-    // `player.press`.
+    if j.name != "player.press" { return reach_job(mut c, j) }
     if j.age >= j.until { return .Some(pm_host.Value.Bool(true)) }
     if j.data is .Number(mask) { press_keys(mut c, mask.to_i32().to_u32()) }
     .None
 }
 
 pub fn player_drop(mut c: Calls, j: Job) needs { Game } {
-    if j.name == "player.goTo" { walk_drop(mut c, j.call) }
+    if j.name == "player.goTo" { walk_drop(mut c, j.call) } else { reach_drop(mut c, j) }
 }
 
 /// `hurt` and `death`, as the health falls.
