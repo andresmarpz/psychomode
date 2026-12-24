@@ -1,0 +1,296 @@
+// The recipes. In a world of one's own Marrow gives all of them, in a setting with the server's recipe graph (`MRC2`);
+// elsewhere only those that the player's recipe book has unlocked. Marrow 0.3 does not empty the setting when a world is
+// left, so on a server that is joined after it the graph of that world is what is read.
+namespace psychomode
+
+pub const RECIPES_KEY: str = "ui.vanilla_recipes_mrc2_hex"
+const GRAPH_MAGIC: u64 = 0x3243524Du64
+const GRAPH_HEADER: u64 = 64u64
+
+/// The kinds of the graph.
+const SHAPED: u32 = 0u32
+const SHAPELESS: u32 = 1u32
+const SMELTING: u32 = 2u32
+const BLASTING: u32 = 3u32
+const SMOKING: u32 = 4u32
+const CAMPFIRE: u32 = 5u32
+const STONECUTTING: u32 = 6u32
+const SMITHING: u32 = 7u32
+
+pub struct Rec {
+    pub result: u64
+    pub count: u32
+    pub kind: u32
+    /// Of a crafting recipe: it does not fit the grid of the inventory.
+    pub big: bool
+    pub width: u32
+    /// What may lie in each cell of the grid, or in each slot of the block it is made at; none for an empty one.
+    pub cells: Vec<Vec<u64>>
+    /// How long a furnace takes.
+    pub ticks: u32
+}
+
+/// So many of any of these items.
+pub struct Need {
+    pub any: Vec<u64>
+    pub count: u64
+}
+
+pub struct RecipeBook {
+    /// The tick it was last looked at.
+    pub seen: u64
+    /// What it was read from, so that it is read again only when that changes; 0 before it was.
+    pub from: u64
+    pub all: Vec<Rec>
+    /// Indices of `all` in the order of the recipes' names, which is the order the Fabric mod has them in.
+    pub order: Vec<u64>
+}
+
+pub fn RecipeBook.new() -> RecipeBook { RecipeBook { seen: 0u64, from: 0u64, all: Vec.new<Rec>(), order: Vec.new<u64>() } }
+
+/// Reads the recipes again if the game has others than before.
+pub fn load_recipes(mut c: Calls) needs { marrow.Core, marrow.Ui } {
+    if c.recipes.from != 0u64 && c.recipes.seen == c.tick { return }
+    c.recipes.seen = c.tick
+    let hex: str = marrow.Core.cfg_get_str(RECIPES_KEY, "")
+    if hex.len() >= GRAPH_HEADER * 2u64 {
+        let sig: u64 = std.hash.xxh64(hex, 0u64) | 1u64
+        if sig != c.recipes.from && read_graph(mut c.recipes, hex) { c.recipes.from = sig }
+        if sig == c.recipes.from { return }
+    }
+    // Twice the revision is even, so it is never taken for a graph.
+    let sig: u64 = (marrow.Ui.recipes_revision() + 1u64) * 2u64
+    if sig != c.recipes.from {
+        read_unlocked(mut c.recipes)
+        c.recipes.from = sig
+    }
+}
+
+fn read_graph(mut book: RecipeBook, hex: str) -> bool {
+    let size: u64 = hex.len() / 2u64
+    if hex_le(hex, 0u64, 4u64) != GRAPH_MAGIC || hex_le(hex, 4u64, 4u64) != 2u64 || hex_le(hex, 60u64, 4u64) != size { return false }
+    let count: u64 = hex_le(hex, 8u64, 4u64)
+    let slot_count: u64 = hex_le(hex, 12u64, 4u64)
+    let atom_count: u64 = hex_le(hex, 16u64, 4u64)
+    let out_count: u64 = hex_le(hex, 20u64, 4u64)
+    let slots: u64 = GRAPH_HEADER + count * 56u64
+    let atoms: u64 = slots + slot_count * 8u64
+    let outs: u64 = atoms + atom_count * 16u64
+    let shapes: u64 = outs + out_count * 16u64
+    if shapes + hex_le(hex, 24u64, 4u64) * 40u64 > size { return false }
+
+    book.all = Vec.new<Rec>()
+    let by_name: Map<u64, u64> = Map.new<u64, u64>()
+    for i in 0u64..count {
+        let at: u64 = GRAPH_HEADER + i * 56u64
+        let first: u64 = hex_le(hex, at + 16u64, 4u64)
+        let out: u64 = outs + hex_le(hex, at + 20u64, 4u64) * 16u64
+        let kind: u32 = hex_le(hex, at + 48u64, 1u64).to_u32()
+        let cells: Vec<Vec<u64>> = Vec.new<Vec<u64>>()
+        let width: u32 = 1u32
+        let big: bool = false
+        if kind == SHAPED {
+            let shape: u64 = shapes + hex_le(hex, at + 24u64, 4u64) * 40u64
+            width = hex_le(hex, shape, 1u64).to_u32()
+            let height: u64 = hex_le(hex, shape + 1u64, 1u64)
+            big = width > 2u32 || height > 2u64
+            for cell in 0u64..width.to_u64() * height {
+                let local: u64 = hex_le(hex, shape + 4u64 + cell * 4u64, 4u64)
+                if local == 0xFFFFFFFFu64 {
+                    cells.push(Vec.new<u64>())
+                } else {
+                    cells.push(slot_items(hex, slots + (first + local) * 8u64, atoms))
+                }
+            }
+        } else {
+            let n: u64 = hex_le(hex, at + 49u64, 1u64)
+            for s in 0u64..n {
+                cells.push(slot_items(hex, slots + (first + s) * 8u64, atoms))
+            }
+            if kind == SHAPELESS {
+                big = n > 4u64
+                width = if big { 3u32 } else { 2u32 }
+            } else if kind == SMITHING {
+                width = 3u32
+            }
+        }
+        by_name.insert(hex_le(hex, at, 8u64), i)
+        book.all.push(Rec {
+            result: hex_le(hex, out, 8u64), count: hex_le(hex, out + 8u64, 4u64).to_u32(), kind: kind, big: big,
+            width: width, cells: move cells, ticks: hex_le(hex, at + 28u64, 4u64).to_u32(),
+        })
+    }
+
+    book.order = Vec.new<u64>()
+    let placed: Vec<bool> = Vec.filled<bool>(count, false)
+    for name in std.text.split(RECIPE_NAMES, " ") {
+        if by_name.lookup(id_hash(name)) is .Some(i) {
+            book.order.push(i)
+            placed[i] = true
+        }
+    }
+    for i in 0u64..count {
+        if !placed[i] { book.order.push(i) }
+    }
+    true
+}
+
+fn slot_items(hex: str, slot: u64, atoms: u64) -> Vec<u64> {
+    let first: u64 = hex_le(hex, slot, 4u64)
+    let n: u64 = hex_le(hex, slot + 4u64, 2u64)
+    let out: Vec<u64> = Vec.new<u64>()
+    for a in first..first + n {
+        out.push(hex_le(hex, atoms + a * 16u64, 8u64))
+    }
+    out
+}
+
+/// What the recipe book has. It does not tell how long a furnace takes, so those are the game's usual times.
+fn read_unlocked(mut book: RecipeBook) needs { marrow.Ui } {
+    book.all = Vec.new<Rec>()
+    book.order = Vec.new<u64>()
+    let buf: Vec<marrow.RecipeInfo> = Vec.filled<marrow.RecipeInfo>(256u64, marrow.recipe_info_empty())
+    let items: Vec<u64> = Vec.filled<u64>(512u64, 0u64)
+    let start: u32 = 0u32
+    loop {
+        let n: u32 = marrow.Ui.recipes(start, mut buf.view_of_mut())
+        if n == 0u32 { break }
+        for k in 0u64..n.to_u64() {
+            let info = buf[k]
+            let kind: u32 = book_kind(info)
+            let cells: Vec<Vec<u64>> = Vec.new<Vec<u64>>()
+            for index in 0u64..info.ingredient_count.to_u64() {
+                let has: u64 = marrow.Ui.recipe_ingredient(info.id, index.to_u32(), mut items.view_of_mut()).to_u64()
+                let cell: Vec<u64> = Vec.new<u64>()
+                for i in 0u64..(if has < items.len() { has } else { items.len() }) { cell.push(items[i]) }
+                cells.push(move cell)
+            }
+            let big: bool = (kind == SHAPED && (info.width > 2u8 || info.height > 2u8)) || (kind == SHAPELESS && cells.len() > 4u64)
+            let width: u32 = if kind == SHAPED {
+                info.width.to_u32()
+            } else if kind == SHAPELESS {
+                if big { 3u32 } else { 2u32 }
+            } else if kind == SMITHING {
+                3u32
+            } else {
+                1u32
+            }
+            let ticks: u32 = if kind == SMELTING {
+                200u32
+            } else if kind == BLASTING || kind == SMOKING {
+                100u32
+            } else if kind == CAMPFIRE {
+                600u32
+            } else {
+                0u32
+            }
+            book.order.push(book.all.len())
+            book.all.push(Rec { result: info.result_hash, count: info.result_count, kind: kind, big: big, width: width, cells: move cells, ticks: ticks })
+        }
+        start += n
+    }
+}
+
+fn book_kind(info: marrow.RecipeInfo) -> u32 {
+    if info.kind == marrow.RECIPE_KIND_SHAPED { return SHAPED }
+    if info.kind == marrow.RECIPE_KIND_SHAPELESS { return SHAPELESS }
+    if info.kind == marrow.RECIPE_KIND_STONECUTTER { return STONECUTTING }
+    if info.kind == marrow.RECIPE_KIND_SMITHING { return SMITHING }
+    if info.station_hash == id_hash("blast_furnace") { return BLASTING }
+    if info.station_hash == id_hash("smoker") { return SMOKING }
+    if info.station_hash == id_hash("campfire") { return CAMPFIRE }
+    SMELTING
+}
+
+/// The block it is made at; none in the inventory.
+pub fn made_at(r: Rec) -> Option<str> {
+    if r.kind == SHAPED || r.kind == SHAPELESS {
+        if r.big { return .Some("crafting_table".clone()) }
+        return .None
+    }
+    let name: str = if r.kind == SMELTING {
+        "furnace".clone()
+    } else if r.kind == BLASTING {
+        "blast_furnace".clone()
+    } else if r.kind == SMOKING {
+        "smoker".clone()
+    } else if r.kind == CAMPFIRE {
+        "campfire".clone()
+    } else if r.kind == STONECUTTING {
+        "stonecutter".clone()
+    } else {
+        "smithing_table".clone()
+    }
+    .Some(move name)
+}
+
+/// What a recipe takes; the same ingredient in several cells is one with a count.
+pub fn needs_of(r: Rec) -> Vec<Need> {
+    let out: Vec<Need> = Vec.new<Need>()
+    for i in 0u64..r.cells.len() {
+        if r.cells[i].len() == 0u64 { continue }
+        let found: bool = false
+        for n in 0u64..out.len() {
+            if same_items(out[n].any, r.cells[i]) {
+                out[n].count += 1u64
+                found = true
+                break
+            }
+        }
+        if !found {
+            let any: Vec<u64> = Vec.new<u64>()
+            for h in r.cells[i] { any.push(h) }
+            out.push(Need { any: move any, count: 1u64 })
+        }
+    }
+    out
+}
+
+fn same_items(a: Vec<u64>, b: Vec<u64>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0u64..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+/// `inventory.recipes(item)`.
+pub fn recipes_call(mut c: Calls, what: pm_host.Value) -> pm_host.Value needs { marrow.Core, marrow.Data, marrow.Ui } fails { Wrong } {
+    load_catalog(mut c)
+    if c.catalog.items.len() == 0u64 { fail Wrong { name: "NotThere".clone(), message: NO_NAMES.clone() } }
+    let which = wanted(c, what)?
+    load_recipes(mut c)
+    let out: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    for i in c.recipes.order {
+        if !matches(c, which, c.recipes.all[i].result) { continue }
+        if recipe_value(c, c.recipes.all[i]) is .Some(v) { out.push(move v) }
+    }
+    pm_host.Value.List(move out)
+}
+
+/// A `Recipe` of `api.d.ts`; none when the game has not told the names of what it is about.
+fn recipe_value(c: Calls, r: Rec) -> Option<pm_host.Value> {
+    let .Some(result) = c.catalog.items.get_view(r.result) else { return .None }
+    let ingredients: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    for need in needs_of(r) {
+        let any: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+        for hash in need.any {
+            if c.catalog.items.get_view(hash) is .Some(known) { any.push(text(known.id)) }
+        }
+        let one = object()
+        put(mut one, "any", pm_host.Value.List(move any))
+        put(mut one, "count", num(need.count.to_f64()))
+        ingredients.push(record(move one))
+    }
+    let out = object()
+    put(mut out, "id", text(result.id))
+    put(mut out, "count", num(r.count.to_f64()))
+    if made_at(r) is .Some(at) {
+        put(mut out, "at", text(at))
+    } else {
+        put(mut out, "at", pm_host.Value.Null)
+    }
+    put(mut out, "ticks", num(r.ticks.to_f64()))
+    put(mut out, "ingredients", pm_host.Value.List(move ingredients))
+    .Some(record(move out))
+}

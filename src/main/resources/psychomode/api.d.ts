@@ -283,7 +283,9 @@ declare const inventory: {
   drop(item: Names | number, count?: number): number
   /** Crafts at least so many, at a crafting table within reach if it takes one. Returns how many it made. */
   craft(item: Names, count?: number): Promise<number>
-  /** All recipes for an item, also ones the recipe book does not have yet. */
+  /**
+   * All recipes for an item, also ones the recipe book does not have yet. With Marrow on a server, only the ones it has.
+   */
   recipes(item: Names): Recipe[]
   /**
    * The steps to make items from what is in the inventory, or from `have`, through everything they are made of. They go

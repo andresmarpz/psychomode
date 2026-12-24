@@ -7,9 +7,9 @@ struct Made {
     durability: u32
 }
 
-priv fn made(id: str, stack: u32, durability: u32) -> Made { Made { id: id.clone(), stack: stack, durability: durability } }
+fn made(id: str, stack: u32, durability: u32) -> Made { Made { id: id.clone(), stack: stack, durability: durability } }
 
-priv fn hex_put(mut out: str, value: u64, bytes: u64) {
+fn hex_put(mut out: str, value: u64, bytes: u64) {
     let digits: str = "0123456789abcdef".clone()
     for i in 0u64..bytes {
         let b: u64 = (value >> (8u64 * i)) & 255u64
@@ -19,7 +19,7 @@ priv fn hex_put(mut out: str, value: u64, bytes: u64) {
 }
 
 /// The game's list of items as the Marrow host writes it.
-priv fn catalog_hex(items: Vec<Made>) -> str {
+fn catalog_hex(items: Vec<Made>) -> str {
     let size: u64 = 16u64
     for m in items {
         size += 20u64 + "minecraft:".len() + 2u64 * m.id.len()
@@ -115,7 +115,7 @@ priv fn tell(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
 }
 
 /// A world with a player, the game's items told, and nothing carried.
-priv fn carrying() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
+fn carrying() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
     let sim = player_world()
     let _ = marrow.sim_add_player(sim, marrow.LOCAL_PLAYER_ID, 0i32, marrow.Vec3d { x: 1.5, y: 64.0, z: -2.5 })
     let items = Vec.new<Made>()
@@ -146,7 +146,7 @@ priv fn give(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, slot: u64, s
 }
 
 /// What a script gets from `name(args)`, as it would be shown.
-priv fn asks(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host, name: str, move args: Vec<pm_host.Value>) -> str {
+fn asks(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host, name: str, move args: Vec<pm_host.Value>) -> str {
     let state = calling(name, 0u64, move args)
     provide { marrow.SimHost(sim) } { drive_scripted(state, mut h) }
     let after = std.sync.Mutex.into_inner(move state)
@@ -155,7 +155,7 @@ priv fn asks(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host,
 
 priv fn none() -> Vec<pm_host.Value> { Vec.new<pm_host.Value>() }
 
-priv fn one(move v: pm_host.Value) -> Vec<pm_host.Value> {
+fn one(move v: pm_host.Value) -> Vec<pm_host.Value> {
     let out = none()
     out.push(move v)
     out

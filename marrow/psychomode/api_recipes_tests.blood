@@ -1,0 +1,150 @@
+// `inventory.recipes`, against a simulated game with a recipe graph or an unlocked recipe book.
+namespace psychomode
+
+priv const NONE: u64 = 0xFFFFFFFFu64
+
+priv struct Sample {
+    name: str
+    result: str
+    count: u64
+    kind: u64
+    ticks: u64
+    width: u64
+    height: u64
+    /// Of each cell the items that fit, separated by spaces; empty for an empty cell.
+    cells: Vec<str>
+}
+
+priv fn sample(name: str, result: str, count: u64, kind: u64, ticks: u64, width: u64, height: u64, cells: [str]) -> Sample {
+    let all: Vec<str> = Vec.new<str>()
+    for cell in cells { all.push(cell.clone()) }
+    Sample { name: name.clone(), result: result.clone(), count: count, kind: kind, ticks: ticks, width: width, height: height, cells: move all }
+}
+
+/// The graph as the Marrow host writes it, without the two indices at its end, which nobody here reads.
+priv fn graph_hex(all: Vec<Sample>) -> str {
+    let records: str = "".clone()
+    let slots: str = "".clone()
+    let atoms: str = "".clone()
+    let outs: str = "".clone()
+    let shapes: str = "".clone()
+    let slot_count: u64 = 0u64
+    let atom_count: u64 = 0u64
+    let shape_count: u64 = 0u64
+    for i in 0u64..all.len() {
+        let first: u64 = slot_count
+        let local: Vec<u64> = Vec.new<u64>()
+        let n: u64 = 0u64
+        for cell in all[i].cells {
+            if cell == "" {
+                local.push(NONE)
+                continue
+            }
+            let from: u64 = atom_count
+            for id in std.text.split(cell, " ") {
+                hex_put(mut atoms, id_hash(id), 8u64)
+                hex_put(mut atoms, 1u64, 8u64)
+                atom_count += 1u64
+            }
+            hex_put(mut slots, from, 4u64)
+            hex_put(mut slots, atom_count - from, 2u64)
+            hex_put(mut slots, n, 2u64)
+            local.push(n)
+            n += 1u64
+            slot_count += 1u64
+        }
+        hex_put(mut records, id_hash(all[i].name), 8u64)
+        hex_put(mut records, 0u64, 8u64)
+        hex_put(mut records, first, 4u64)
+        hex_put(mut records, i, 4u64)
+        hex_put(mut records, if all[i].kind == 0u64 { shape_count } else { NONE }, 4u64)
+        hex_put(mut records, all[i].ticks, 4u64)
+        hex_put(mut records, 0u64, 8u64)
+        hex_put(mut records, 0u64, 8u64)
+        hex_put(mut records, all[i].kind, 1u64)
+        hex_put(mut records, n, 1u64)
+        hex_put(mut records, 1u64, 6u64)
+        hex_put(mut outs, id_hash(all[i].result), 8u64)
+        hex_put(mut outs, all[i].count, 8u64)
+        if all[i].kind == 0u64 {
+            hex_put(mut shapes, all[i].width, 1u64)
+            hex_put(mut shapes, all[i].height, 3u64)
+            for c in 0u64..9u64 {
+                hex_put(mut shapes, if c < local.len() { local[c] } else { NONE }, 4u64)
+            }
+            shape_count += 1u64
+        }
+    }
+    let size: u64 = 64u64 + (records.len() + slots.len() + atoms.len() + outs.len() + shapes.len()) / 2u64
+    let out: str = "".clone()
+    hex_put(mut out, 0x3243524Du64, 4u64)
+    hex_put(mut out, 2u64, 4u64)
+    hex_put(mut out, all.len(), 4u64)
+    hex_put(mut out, slot_count, 4u64)
+    hex_put(mut out, atom_count, 4u64)
+    hex_put(mut out, all.len(), 4u64)
+    hex_put(mut out, shape_count, 4u64)
+    for _ in 0u64..8u64 { hex_put(mut out, 0u64, 4u64) }
+    hex_put(mut out, size, 4u64)
+    out.push(records)
+    out.push(slots)
+    out.push(atoms)
+    out.push(outs)
+    out.push(shapes)
+    out
+}
+
+priv fn kitchen() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
+    let sim = carrying()
+    let items = Vec.new<Made>()
+    items.push(made("stick", 64u32, 0u32))
+    items.push(made("oak_planks", 64u32, 0u32))
+    items.push(made("birch_planks", 64u32, 0u32))
+    items.push(made("oak_log", 64u32, 0u32))
+    items.push(made("charcoal", 64u32, 0u32))
+    items.push(made("torch", 64u32, 0u32))
+    items.push(made("coal", 64u32, 0u32))
+    let hex: str = catalog_hex(items)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.config.insert(CATALOG_KEY.clone(), hex.clone())
+    })
+    sim
+}
+
+test "recipes of the graph are told with what they take and where they are made" {
+    let sim = kitchen()
+    let all = Vec.new<Sample>()
+    all.push(sample("charcoal", "charcoal", 1u64, 2u64, 200u64, 1u64, 1u64, ["oak_log"]))
+    all.push(sample("stick", "stick", 4u64, 0u64, 0u64, 1u64, 2u64, ["oak_planks birch_planks", "oak_planks birch_planks"]))
+    all.push(sample("torch", "torch", 4u64, 0u64, 0u64, 1u64, 2u64, ["coal charcoal", "stick"]))
+    all.push(sample("stick_from_log", "stick", 8u64, 0u64, 0u64, 1u64, 3u64, ["oak_log", "", "oak_log"]))
+    let hex: str = graph_hex(all)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.config.insert(RECIPES_KEY.clone(), hex.clone())
+    })
+    let h = Host.new("")
+    assert asks(sim, mut h, "inventory.recipes", one(text("stick"))) == "[{id:\"stick\",count:4,at:null,ticks:0,ingredients:[{any:[\"oak_planks\",\"birch_planks\"],count:2}]},{id:\"stick\",count:8,at:\"crafting_table\",ticks:0,ingredients:[{any:[\"oak_log\"],count:2}]}]"
+    assert asks(sim, mut h, "inventory.recipes", one(text("torch"))) == "[{id:\"torch\",count:4,at:null,ticks:0,ingredients:[{any:[\"coal\",\"charcoal\"],count:1},{any:[\"stick\"],count:1}]}]"
+    assert asks(sim, mut h, "inventory.recipes", one(text("charcoal"))) == "[{id:\"charcoal\",count:1,at:\"furnace\",ticks:200,ingredients:[{any:[\"oak_log\"],count:1}]}]"
+    assert asks(sim, mut h, "inventory.recipes", one(text("coal"))) == "[]"
+    marrow.sim_close(move sim)
+}
+
+test "without the graph the recipes are those the recipe book has" {
+    let sim = kitchen()
+    let cells: Vec<Vec<u64>> = Vec.new<Vec<u64>>()
+    for _ in 0u64..2u64 {
+        let cell: Vec<u64> = Vec.new<u64>()
+        cell.push(id_hash("oak_planks"))
+        cells.push(move cell)
+    }
+    let info = marrow.RecipeInfo {
+        id: 7u32, kind: marrow.RECIPE_KIND_SHAPED, width: 1u8, height: 2u8, result_hash: id_hash("stick"), result_count: 4u32,
+        station_hash: 0u64, ingredient_count: 2u32,
+    }
+    assert marrow.sim_put_recipe(sim, info, cells.view_of())
+    let h = Host.new("")
+    assert asks(sim, mut h, "inventory.recipes", one(text("stick"))) == "[{id:\"stick\",count:4,at:null,ticks:0,ingredients:[{any:[\"oak_planks\"],count:2}]}]"
+    assert asks(sim, mut h, "inventory.recipes", one(text("torch"))) == "[]"
+    marrow.sim_close(move sim)
+}

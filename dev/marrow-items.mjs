@@ -2,6 +2,8 @@
 // The Fabric mod in its test game is asked, so it is what the game itself says. Run again for another game version:
 //   node dev/game.mjs up
 //   node dev/marrow-items.mjs <minecraft-client.jar>
+// It writes recipe_names.blood too, the order of the game's recipes; with "recipes" after the jar only that, which
+// needs no game.
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -13,6 +15,17 @@ const named = (pattern) => entries.flatMap((e) => e.match(pattern)?.[1] ?? []).s
 const ids = named(/^assets\/minecraft\/items\/([^/]+)\.json$/).filter((id) => id !== 'air')
 const tags = named(/^data\/minecraft\/tags\/item\/(.+)\.json$/)
 
+// The order in which the Fabric mod reads the recipes: of their files' paths, which Windows compares in upper case.
+const upper = (name) => `${name}.json`.toUpperCase()
+const recipes = named(/^data\/minecraft\/recipe\/(.+)\.json$/).sort((a, b) => (upper(a) < upper(b) ? -1 : 1))
+writeFileSync('marrow/psychomode/recipe_names.blood', `// Written by dev/marrow-items.mjs from the game's jar; don't change it by hand.
+namespace psychomode
+
+/// The names of the game's recipes, in the order the Fabric mod has them.
+pub const RECIPE_NAMES: str = "${recipes.join(' ')}"
+`)
+console.log(`${recipes.length} recipes`)
+if (process.argv[3] === 'recipes') process.exit(0)
 const scratch = join(process.env.TEMP ?? '/tmp', 'psychomode-item-facts')
 mkdirSync(scratch, { recursive: true })
 const script = join(scratch, 'facts.ts')

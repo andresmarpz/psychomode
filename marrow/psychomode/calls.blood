@@ -44,6 +44,8 @@ pub struct Calls {
     pub moving: Option<Move>
     /// What `container.trade` is at. One of the two at most.
     pub trading: Option<Trading>
+    /// The game's recipes, once a script has asked about them.
+    pub recipes: RecipeBook
     /// The clicks in the player's own inventory, and closing.
     pub hands: Hands
     /// Looking and mining, and the view that follows them.
@@ -91,6 +93,7 @@ pub fn Calls.new() -> Calls {
     Calls {
         name: "".clone(),
         jobs: Vec.new<Job>(),
+        recipes: RecipeBook.new(),
         events: Vec.new<pm_host.Field>(),
         memory: Vec.new<pm_host.Field>(),
         catalog: Catalog.new(),
