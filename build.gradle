@@ -77,9 +77,11 @@ def cargoMcp = tasks.register('cargoBuildMcp', Exec) {
 }
 
 processResources {
+    filteringCharset = 'UTF-8'
     def v = version
     inputs.property 'version', v
     filesMatching('fabric.mod.json') { expand version: v }
+    filesMatching('psychomode/agent-tools.json') { filter { it.replace('@version@', v) } }
     if (prebuilt) {
         from(prebuilt) { into 'natives' }
     } else {
@@ -91,6 +93,9 @@ processResources {
 }
 
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.release = 25 }
+// One of another version left beside it would be taken for the one just built.
+tasks.named('jar') { doFirst { delete fileTree(destinationDirectory) { include 'psychomode-*.jar'; exclude '*-sources.jar' } } }
+
 tasks.withType(AbstractArchiveTask).configureEach { preserveFileTimestamps = false; reproducibleFileOrder = true }
 
 test {
