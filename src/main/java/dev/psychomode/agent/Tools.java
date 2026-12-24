@@ -33,7 +33,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.function.BooleanSupplier;
 
 /** The tools agents have. They are few on purpose: everything in the game is done by scripts. */
 final class Tools {
@@ -175,15 +174,14 @@ final class Tools {
 		String name = args.has("name") ? args.get("name").getAsString() : "agent";
 		JsonObject wrong = code ? wrong("run", name, args.get("code").getAsString(), given) : null;
 		if (wrong != null) return wrong;
-		Run run = game(() -> {
+		return await(args.has("wait") ? args.get("wait").getAsDouble() : 15, told, () -> {
 			Run r = code
 				? Psychomode.scripts().launch(name, args.get("code").getAsString(), given)
 				: Psychomode.scripts().launch(args.get("script").getAsString(), given, null);
 			r.agents = true;
+			if (code && args.get("code").getAsString().stripTrailing().endsWith("}")) told.blocks.add(r);
 			return r;
 		});
-		if (code && args.get("code").getAsString().stripTrailing().endsWith("}")) game(() -> told.blocks.add(run));
-		return waitFor(run, args.has("wait") ? args.get("wait").getAsDouble() : 15, told);
 	}
 
 	/** What an agent knows already, so that nothing wakes it twice. For the client thread only. */
@@ -231,9 +229,12 @@ final class Tools {
 		WAITS.look();
 	}
 
-	/** Waits until something is so, or the time is up, and gives what is told then. */
-	private static JsonObject await(double seconds, BooleanSupplier over, Callable<JsonObject> tell) throws Exception {
-		Waits.Wait<JsonObject> wait = game(() -> WAITS.begin(seconds <= 0, over, tell));
+	/**
+	 * Begins something on the client thread, waits until it is over or the time is up, and gives what is told then. The
+	 * wait begins in the same visit to that thread, as each may take as long as a frame.
+	 */
+	private static JsonObject await(double seconds, Callable<Waits.Wait<JsonObject>> begin) throws Exception {
+		Waits.Wait<JsonObject> wait = game(begin);
 		try {
 			return wait.told.get((long) (Math.clamp(seconds, 0, 300) * 1e9), TimeUnit.NANOSECONDS);
 		} catch (TimeoutException e) {
@@ -247,12 +248,30 @@ final class Tools {
 		}
 	}
 
-	/** Waits until a script ends or there is news of it, and tells what is new about it. One that failed is no error of the call. */
-	private static JsonObject waitFor(Run run, double seconds, Told told) throws Exception {
-		return await(seconds, () -> !run.alive() || news(run, told), () -> {
-			JsonObject r = report(run, told);
-			return both(Report.text(r), r);
+	/**
+	 * Does something with a script on the client thread, waits until that script ends or there is news of it, and tells what
+	 * is new about it. One that failed is no error of the call. Without time to wait it still has one turn, so that what it
+	 * says to this at once is told; there are none while the game is paused.
+	 */
+	private static JsonObject await(double seconds, Told told, Callable<Run> first) throws Exception {
+		return await(Math.max(seconds, TURN), () -> {
+			Run run = first.call();
+			long turns = Psychomode.turns();
+			return WAITS.begin(false, () -> !run.alive() || (seconds <= 0 ? Psychomode.turns() > turns : news(run, told)), () -> {
+				JsonObject r = report(run, told);
+				return both(Report.text(r), r);
+			});
 		});
+	}
+
+	/** The longest wait for a turn, in seconds. */
+	private static final double TURN = 0.25;
+
+	/** The last run of a script, for the client thread only. */
+	private static Run ran(String name) {
+		Run run = Psychomode.scripts().byName(name);
+		if (run == null) throw new ScriptError("No script " + name + " has run.");
+		return run;
 	}
 
 	private static JsonObject report(Run run, Told told) {
@@ -318,72 +337,72 @@ final class Tools {
 	}
 
 	private static JsonObject status(JsonObject args, Told told) throws Exception {
-		Run one = args.has("script") ? game(() -> Psychomode.scripts().byName(args.get("script").getAsString())) : null;
-		if (one == null && args.has("script")) return text("No script " + args.get("script").getAsString() + " has run.", true);
 		double wait = args.has("wait") ? args.get("wait").getAsDouble() : 0;
-		BooleanSupplier over = () -> one != null ? !one.alive() || news(one, told)
-			: Psychomode.scripts().alive().isEmpty() || Psychomode.scripts().all().stream().anyMatch(r -> r.parent == null && news(r, told));
-		return await(wait, over, () -> {
-			JsonObject data = new JsonObject();
-			StringBuilder out = new StringBuilder();
-			LocalPlayer p = Minecraft.getInstance().player;
-			if (p == null) {
-				out.append("Not in a world.");
-			} else {
-				data.add("player", player(p));
-				out.append("%s at %.1f %.1f %.1f, health %.0f, food %d".formatted(p.getName().getString(), p.getX(), p.getY(), p.getZ(), p.getHealth(), p.getFoodData().getFoodLevel()));
-			}
-			data.addProperty("paused", Psychomode.scripts().paused());
-			if (Psychomode.scripts().paused()) out.append("\nThe player has the controls; scripts are paused.");
-			if (Psychomode.scripts().broken() != null) {
-				data.addProperty("broken", Psychomode.scripts().broken());
-				out.append('\n').append(Psychomode.scripts().broken());
-			}
-			JsonArray scripts = new JsonArray();
-			data.add("scripts", scripts);
-			if (one != null) {
-				JsonObject r = report(one, told);
-				scripts.add(r);
-				return both(Report.text(r), data);
-			}
-			for (Run r : Psychomode.scripts().all()) {
-				if (!r.alive() && (r.parent != null || !news(r, told))) continue;
-				JsonObject o = report(r, told);
-				scripts.add(o);
-				out.append("\n\n").append(Report.text(o));
-			}
-			if (wait > 0) return both(out.toString(), data);
-			JsonArray saved = new JsonArray();
-			data.add("saved", saved);
-			out.append("\n\nSaved scripts, with their args as they are when left out:");
-			for (ScriptFile f : Psychomode.scripts().files()) {
-				JsonObject o = new JsonObject();
-				o.addProperty("usage", f.usage());
-				o.addProperty("description", f.description());
-				saved.add(o);
-				out.append('\n').append(f.usage()).append(f.description().isEmpty() ? "" : ": " + f.description());
-			}
-			return both(out.toString(), data);
+		return await(wait, () -> {
+			Run one = args.has("script") ? ran(args.get("script").getAsString()) : null;
+			return WAITS.begin(wait <= 0, () -> one != null ? !one.alive() || news(one, told)
+				: Psychomode.scripts().alive().isEmpty() || Psychomode.scripts().all().stream().anyMatch(r -> r.parent == null && news(r, told)), () -> state(one, wait > 0, told));
 		});
+	}
+
+	/** Of one script, or of all when that is null; one that waited for them knows the saved ones already. */
+	private static JsonObject state(Run one, boolean waited, Told told) {
+		JsonObject data = new JsonObject();
+		StringBuilder out = new StringBuilder();
+		LocalPlayer p = Minecraft.getInstance().player;
+		if (p == null) {
+			out.append("Not in a world.");
+		} else {
+			data.add("player", player(p));
+			out.append("%s at %.1f %.1f %.1f, health %.0f, food %d".formatted(p.getName().getString(), p.getX(), p.getY(), p.getZ(), p.getHealth(), p.getFoodData().getFoodLevel()));
+		}
+		data.addProperty("paused", Psychomode.scripts().paused());
+		if (Psychomode.scripts().paused()) out.append("\nThe player has the controls; scripts are paused.");
+		if (Psychomode.scripts().broken() != null) {
+			data.addProperty("broken", Psychomode.scripts().broken());
+			out.append('\n').append(Psychomode.scripts().broken());
+		}
+		JsonArray scripts = new JsonArray();
+		data.add("scripts", scripts);
+		if (one != null) {
+			JsonObject r = report(one, told);
+			scripts.add(r);
+			return both(Report.text(r), data);
+		}
+		for (Run r : Psychomode.scripts().all()) {
+			if (!r.alive() && (r.parent != null || !news(r, told))) continue;
+			JsonObject o = report(r, told);
+			scripts.add(o);
+			out.append("\n\n").append(Report.text(o));
+		}
+		if (waited) return both(out.toString(), data);
+		JsonArray saved = new JsonArray();
+		data.add("saved", saved);
+		out.append("\n\nSaved scripts, with their args as they are when left out:");
+		for (ScriptFile f : Psychomode.scripts().files()) {
+			JsonObject o = new JsonObject();
+			o.addProperty("usage", f.usage());
+			o.addProperty("description", f.description());
+			saved.add(o);
+			out.append('\n').append(f.usage()).append(f.description().isEmpty() ? "" : ": " + f.description());
+		}
+		return both(out.toString(), data);
 	}
 
 	private static JsonObject answer(JsonObject args, Told told) throws Exception {
 		if (!args.has("question") || !args.has("answer")) return text("Give the id of the question, and the answer.", true);
-		Run run = game(() -> AgentApi.questions().answer(args.get("question").getAsInt(), GSON.fromJson(args.get("answer"), Object.class)));
-		// The one that agents know of, when another script waits for it.
-		return waitFor(run.root(), args.has("wait") ? args.get("wait").getAsDouble() : 0, told);
+		// About the one that agents know of, when another script waits for it.
+		return await(args.has("wait") ? args.get("wait").getAsDouble() : 0, told,
+			() -> AgentApi.questions().answer(args.get("question").getAsInt(), GSON.fromJson(args.get("answer"), Object.class)).root());
 	}
 
 	private static JsonObject send(JsonObject args, Told told) throws Exception {
 		if (!args.has("script") || !args.has("type")) return text("Give the script, and the type of the event.", true);
-		String name = args.get("script").getAsString();
-		Run run = game(() -> Psychomode.scripts().byName(name));
-		if (run == null) return text("No script " + name + " has run.", true);
-		game(() -> {
+		return await(args.has("wait") ? args.get("wait").getAsDouble() : 0, told, () -> {
+			Run run = ran(args.get("script").getAsString());
 			Psychomode.scripts().send(run, args.get("type").getAsString(), GSON.fromJson(args.get("value"), Object.class));
-			return true;
+			return run;
 		});
-		return waitFor(run, args.has("wait") ? args.get("wait").getAsDouble() : 0, told);
 	}
 
 	private static JsonObject stop(JsonObject args, Told told) throws Exception {
