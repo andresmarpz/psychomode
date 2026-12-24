@@ -85,6 +85,16 @@ pub fn run(mut h: Host, tag: str, name: str, code: str) needs { Game, pm_host.En
 
 // ---------- what the engine asks ----------
 
+/// What takes longer is named in the log: a frame has 16 ms, and Marrow asks of a mod to stay under 4 in a tick.
+const SLOW_US: u64 = 20000u64
+
+priv fn since(begun: u64) -> u64 needs { marrow.Core } { (marrow.Core.monotonic_ns() - begun) / 1000u64 }
+
+priv fn note_slow(what: str, begun: u64) needs { marrow.Core } {
+    let took: u64 = since(begun)
+    if took > SLOW_US { report("-", "slow: ${what} took ${took} us") }
+}
+
 /// Replies to every step until the command is through.
 pub fn drive(mut c: Calls, move first: pm_host.Step) needs { Game, pm_host.Engine } {
     let step: pm_host.Step = move first
@@ -96,7 +106,9 @@ pub fn drive(mut c: Calls, move first: pm_host.Step) needs { Game, pm_host.Engin
                 c.call = call
                 c.name = name_of(function)
                 c.answered += 1u64
+                let asked: u64 = marrow.Core.monotonic_ns()
                 let given: pm_host.Answer = answer(mut c, args)
+                note_slow(name_of(function), asked)
                 step = pm_host.Engine.answer(given)
             }
             .Text { .. } => step = pm_host.Engine.answer_text(""),
@@ -210,7 +222,11 @@ fn finish_jobs(mut h: Host) needs { Game, pm_host.Engine } {
             age: h.calls.jobs[at].age,
         }
         h.calls.jobs[at].age += 1u64
-        if job(mut h.calls, j) is .Some(value) {
+        let name: str = j.name.clone()
+        let asked: u64 = marrow.Core.monotonic_ns()
+        let given: Option<pm_host.Value> = job(mut h.calls, j)
+        note_slow("a tick of ${name}", asked)
+        if given is .Some(value) {
             // What it did may have moved or ended jobs.
             let k: u64 = 0u64
             while k < h.calls.jobs.len() && h.calls.jobs[k].call != call { k += 1u64 }
@@ -270,8 +286,13 @@ pub fn host_tick(mut h: Host) needs { Game, pm_host.Engine } {
     watch(mut h.calls)
     send_events(mut h)
     if vitals is .Some(v) && (v.flags & marrow.PLAYER_FLAG_DEAD) != 0u32 { body_died(mut h.calls) }
+    let before: u64 = since(begun)
     finish_jobs(mut h)
-    drive(mut h.calls, pm_host.Engine.pump(false, TICK_BUDGET_US))
+    let jobs: u64 = since(begun) - before
+    let step: pm_host.Step = pm_host.Engine.pump(false, TICK_BUDGET_US)
+    let first: u64 = since(begun) - before - jobs
+    drive(mut h.calls, move step)
+    let rest: u64 = since(begun) - before - jobs - first
     // After the scripts, so that of several holds in one tick only the last is pressed.
     hands_tick(mut h.calls)
     hands_release(mut h.calls)
@@ -282,6 +303,9 @@ pub fn host_tick(mut h: Host) needs { Game, pm_host.Engine } {
     }
     let took: u64 = (marrow.Core.monotonic_ns() - begun) / 1000u64
     if took > h.worst_tick_us { h.worst_tick_us = took }
+    if took > SLOW_US {
+        report("-", "slow: a tick took ${took} us: ${before} before the jobs, ${jobs} in them, ${first} of a script until its first call, ${rest} after it")
+    }
     // The last script of a while ended: say what it cost.
     if alive_count(h.calls) == 0u64 {
         h.calls.keys = 0u32
