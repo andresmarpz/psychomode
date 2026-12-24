@@ -1,0 +1,227 @@
+// The port against the Java original: marrow/golden/PlannerGolden.java ran nav/Planner.java on seeded worlds and wrote
+// each with what came of it. Here the same worlds must give the same way, step for step, with as many nodes and the
+// same questions to the terrain in the same order.
+namespace pm_nav
+
+/// A box of cells, a character each, x first, then z, then y from below; around it nothing is loaded. `calls` and
+/// `hash` keep what was asked.
+struct Grid {
+    size: i32,
+    height: i32,
+    cells: Vec<u8>,
+    calls: u64 = 0,
+    hash: u64 = 0,
+}
+
+fn made_of(c: u8) -> Cell {
+    let (kind, top, dig): (Kind, f32, f32) = match c {
+        46 => (Kind.Air, 0.0f32, -1.0f32),        // .
+        35 | 83 => (Kind.Solid, 1.0f32, 10.0f32), // # S
+        66 => (Kind.Solid, 1.0f32, -1.0f32),      // B
+        115 => (Kind.Solid, 1.0f32, 5.0f32),      // s
+        126 => (Kind.Water, 0.0f32, -1.0f32),     // ~
+        33 => (Kind.Lava, 0.0f32, -1.0f32),       // !
+        124 => (Kind.Wall, 1.5f32, -1.0f32),      // |
+        72 => (Kind.Climb, 0.0f32, -1.0f32),      // H
+        68 => (Kind.Door, 0.0f32, -1.0f32),       // D
+        88 => (Kind.Danger, 0.0f32, -1.0f32),     // X
+        111 => (Kind.Open, 0.0f32, 1.0f32),       // o
+        99 => (Kind.Open, 0.0625f32, 3.0f32),     // c
+        95 => (Kind.Solid, 0.5f32, 12.0f32),      // _
+        104 => (Kind.Solid, 0.6875f32, 7.0f32),   // h
+        70 => (Kind.Solid, 0.9375f32, 9.0f32),    // F
+        _ => (Kind.Unknown, 0.0f32, -1.0f32),     // ?
+    }
+    Cell { kind, top, dig, falls: c == 115u8 }
+}
+
+fn grid(size: i32, height: i32, cells: str) -> Grid {
+    Grid { size, height, cells: std.bytes.of_str(cells) }
+}
+
+fn at_cell(g: Grid, x: i32, y: i32, z: i32) -> u8 {
+    if x < 0i32 || y < 0i32 || z < 0i32 || x >= g.size || z >= g.size || y >= g.height { return 63u8 }
+    g.cells[((y * g.size + z) * g.size + x).to_u64()]
+}
+
+fn asked(mut g: Grid, tag: u64, x: i32, y: i32, z: i32) {
+    g.calls = g.calls + 1
+    g.hash = g.hash.wrapping_mul(0x100_0000_01b3).wrapping_add(block_key(x, y, z).wrapping_mul(4).wrapping_add(tag))
+}
+
+impl Terrain for Grid {
+    fn cell(mut g: Grid, x: i32, y: i32, z: i32) -> Cell {
+        asked(mut g, 0, x, y, z)
+        made_of(at_cell(g, x, y, z))
+    }
+
+    fn edge(mut g: Grid, x: i32, y: i32, z: i32, dx: i32, dz: i32) -> bool {
+        asked(mut g, 1, x + dx, y, z + dz)
+        let below = at_cell(g, x, y - 1i32, z)
+        !(below == 83u8 && dx > 0i32 || below == 95u8 && dz > 0i32)
+    }
+
+    fn tender(mut g: Grid, x: i32, y: i32, z: i32) -> bool {
+        asked(mut g, 2, x, y, z)
+        at_cell(g, x, y - 1i32, z) == 70u8
+    }
+}
+
+/// Kind 0: one cell. Kind 1: within reach of some of several blocks, and more of them is worth a longer way.
+struct Seeded { kind: i32, reach: f64, targets: Vec<Pos> }
+
+fn within(g: Seeded, x: i32, y: i32, z: i32) -> i32 {
+    let n = 0i32
+    for t in g.targets {
+        let dx = (x - t.x).to_f64()
+        let dy = (y - t.y).to_f64()
+        let dz = (z - t.z).to_f64()
+        if dx * dx + dy * dy + dz * dz <= g.reach * g.reach + 1e-6 { n = n + 1i32 }
+    }
+    n
+}
+
+impl Goal<Grid> for Seeded {
+    fn reached(mut g: Seeded, mut world: Grid, x: i32, y: i32, z: i32) -> bool {
+        if g.kind == 0i32 { x == g.targets[0].x && y == g.targets[0].y && z == g.targets[0].z } else { within(g, x, y, z) > 0i32 }
+    }
+
+    fn distance(mut g: Seeded, x: i32, y: i32, z: i32) -> f64 {
+        if g.kind == 0i32 {
+            let dx = (x - g.targets[0].x).abs()
+            let dz = (z - g.targets[0].z).abs()
+            return std.num.max(dx, dz).to_f64() + 0.42 * std.num.min(dx, dz).to_f64()
+        }
+        let least = std.f64.MAX
+        for t in g.targets {
+            let dx = (x - t.x).abs()
+            let dz = (z - t.z).abs()
+            least = std.f64.min(least, std.num.max(dx, dz).to_f64() + 0.42 * std.num.min(dx, dz).to_f64() + (y - t.y).abs().to_f64())
+        }
+        std.f64.max(0.0, least - g.reach * 1.42)
+    }
+
+    fn worth(mut g: Seeded, mut world: Grid, x: i32, y: i32, z: i32) -> i32 {
+        if g.kind == 0i32 { 1i32 } else { within(g, x, y, z) }
+    }
+
+    fn most(g: Seeded) -> i32 {
+        if g.kind == 0i32 { 1i32 } else { std.num.min(3i32, g.targets.len().to_i32()) }
+    }
+}
+
+/// Reads the words of a line one after another.
+struct Words { words: Vec<str>, at: u64 = 0 }
+
+fn word(mut w: Words) -> str {
+    let out = w.words[w.at].clone()
+    w.at = w.at + 1
+    out
+}
+
+fn number(mut w: Words) -> i32 fails { std.Malformed, std.Overflow } {
+    std.num.parse_i64(word(mut w))?.to_i32()
+}
+
+fn place(mut w: Words) -> Pos fails { std.Malformed, std.Overflow } {
+    let x = number(mut w)?
+    let y = number(mut w)?
+    let z = number(mut w)?
+    Pos { x, y, z }
+}
+
+fn move_number(how: Move) -> i32 {
+    match how {
+        .Walk => 0i32,
+        .Jump => 1i32,
+        .Leap => 2i32,
+        .Fall => 3i32,
+        .Swim => 4i32,
+        .Climb => 5i32,
+        .Door => 6i32,
+        .Dig => 7i32,
+        .Pillar => 8i32,
+        .Bridge => 9i32,
+    }
+}
+
+fn number_into(mut out: str, v: i32) {
+    out.push(" ")
+    std.text.push_i64(mut out, v.to_i64())
+}
+
+/// One line of the golden file again, with what the port makes of its world.
+fn replay(line: str) -> str fails { std.Malformed, std.Overflow } {
+    let w = Words { words: line.split(" ").map { s => s.clone() } }
+    let size = number(mut w)?
+    let height = number(mut w)?
+    let dig = number(mut w)? == 1i32
+    let blocks = number(mut w)?
+    let most = number(mut w)?
+    let deepest = number(mut w)?
+    let kind = number(mut w)?
+    let reach = if number(mut w)? == 0i32 { 1.5 } else { 2.5 }
+    let from = place(mut w)?
+    let avoid: Set<u64> = Set.new<u64>()
+    for _ in 0i32..number(mut w)? {
+        let p = place(mut w)?
+        let _ = avoid.insert(block_key(p.x, p.y, p.z))
+    }
+    let targets: Vec<Pos> = []
+    for _ in 0i32..number(mut w)? { targets.push(place(mut w)?) }
+    let cells = word(mut w)
+    let asked_before = w.at
+
+    let p = Planner.new(grid(size, height, cells), dig, blocks, most)
+    p.deepest(deepest)
+    p.avoid(move avoid)
+    p.look_on(600_000_000_000)
+    let goal = Seeded { kind, reach, targets }
+    let found = p.find(from.x, from.y, from.z, mut goal)
+
+    let out = ""
+    for i in 0..asked_before {
+        if i > 0 { out.push(" ") }
+        out.push(w.words[i])
+    }
+    out.push(" ${p.found()} ${p.view.world.calls} ${p.view.world.hash}")
+    let .Some(path) = found else {
+        out.push(" none")
+        return out
+    }
+    out.push(if path.complete { " full" } else { " part" })
+    out.push(" ${path.steps.len()}")
+    for s in path.steps {
+        number_into(mut out, move_number(s.how))
+        number_into(mut out, s.x)
+        number_into(mut out, s.y)
+        number_into(mut out, s.z)
+        number_into(mut out, s.dig.len().to_i32())
+        for d in s.dig {
+            number_into(mut out, d.x)
+            number_into(mut out, d.y)
+            number_into(mut out, d.z)
+        }
+    }
+    out
+}
+
+test "finds the same ways as the Java original, looking at the same cells" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("golden/planner.txt") ?? std.sys.Fs.read_text("../../golden/planner.txt")?
+        let cases = 0u64
+        let wrong = 0u64
+        for line in text.lines() {
+            if line.is_empty() { continue }
+            cases = cases + 1
+            let got = replay(line)?
+            if got != line {
+                wrong = wrong + 1
+                if wrong <= 3 { std.sys.Stdio.eprintln("case ${cases}\nwant ${line}\ngot  ${got}") }
+            }
+        }
+        std.sys.Stdio.eprintln("planner golden: ${cases} cases, ${wrong} differ")
+        assert cases == 460
+        assert wrong == 0
+    }
+}

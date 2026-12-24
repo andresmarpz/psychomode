@@ -2,4 +2,6 @@ Package {
     name: "pm_nav"
     version: "0.1.0"
     caps: []
+    // Only the tests read files: the golden answers of the Java original.
+    test_caps: [.Fs, .Stdio]
 }

@@ -1,0 +1,13 @@
+# Golden answers
+
+Small Java programs that run the **original** classes on seeded inputs and write inputs and results to a file. The
+Blood tests of the port read the file and compare. Run them again only when an original changes, from the root of the
+repository, with a JDK 25 as `java` and through `node dev/game.mjs room` like every compiler. `$fastutil` is the
+`fastutil-8.5.19.jar` of the Gradle cache, `$out` any folder for classes. `stub/` stands in for the one method of the
+game that the planner calls.
+
+```powershell
+javac -d $out -cp $fastutil src/main/java/dev/psychomode/nav/Terrain.java src/main/java/dev/psychomode/nav/Planner.java marrow/golden/stub/net/minecraft/core/BlockPos.java marrow/golden/PlannerGolden.java marrow/golden/PlannerBench.java
+java -cp "$out;$fastutil" PlannerGolden marrow/golden/planner.txt
+java -cp "$out;$fastutil" PlannerBench
+```

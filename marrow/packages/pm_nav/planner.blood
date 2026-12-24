@@ -1,0 +1,586 @@
+// A* over block cells. Costs are in blocks walked. It walks (also diagonally), jumps up a block and over a gap, drops
+// without getting hurt, swims at the surface, climbs, opens doors, and when allowed digs, pillars and bridges. It never
+// goes near what hurts, never digs what would let water, lava or sand in, and never digs under its own feet.
+//
+// Java's nav/Planner.java. The numbers, the order in which cells are read and the order of equal choices are the same,
+// and golden_tests.blood holds it to that.
+namespace pm_nav
+
+@derive(Copy, Eq)
+pub enum Move { Walk, Jump, Leap, Fall, Swim, Climb, Door, Dig, Pillar, Bridge }
+
+@derive(Copy, Eq)
+pub struct Pos { x: i32, y: i32, z: i32 }
+
+/// Where the feet go, how, and what to dig first, top first.
+pub struct Step { x: i32, y: i32, z: i32, how: Move, dig: Vec<Pos> }
+
+/// `complete` is whether it ends at the goal; otherwise it only gets closer, and more may load on the way.
+pub struct Path { steps: Vec<Step>, complete: bool }
+
+/// Where to go: whether a cell will do, and at least how far it still is. `world` is the terrain as it is, without what
+/// a way digs or places.
+pub trait Goal<T> {
+    fn reached(mut g: Self, mut world: T, x: i32, y: i32, z: i32) -> bool
+
+    fn distance(mut g: Self, x: i32, y: i32, z: i32) -> f64
+
+    /// How much can be done from a cell, at most `most`; more is worth a longer way.
+    fn worth(mut g: Self, mut world: T, x: i32, y: i32, z: i32) -> i32 { 1i32 }
+
+    fn most(g: Self) -> i32 { 1i32 }
+}
+
+/// Deeper costs half a heart a block.
+const SAFE_DROP: i32 = 3
+const SOFT_DROP: i32 = 24
+/// What it costs to come down on a field, which may trample it: rather a way round of so many blocks.
+const TRAMPLE: f64 = 30.0
+const TICKS_PER_BLOCK: f64 = 4.0
+/// What a stop costs by itself.
+const STOP: f64 = 4.0
+/// How long to look for a better place than the first one, in nanoseconds.
+const LOOK_ON: u64 = 60_000_000
+/// How far from the feet a step looks, and digs.
+const NEAR: i32 = 4
+/// No node.
+const NONE: u32 = 0xFFFF_FFFF
+
+/// The four sides, in the order they are tried.
+priv fn side_x(i: i32) -> i32 { if i == 1 { 1i32 } else if i == 3 { -1i32 } else { 0i32 } }
+
+priv fn side_z(i: i32) -> i32 { if i == 0 { -1i32 } else if i == 2 { 1i32 } else { 0i32 } }
+
+/// A block in one number, as the game packs it in `BlockPos.asLong`.
+pub fn block_key(x: i32, y: i32, z: i32) -> u64 {
+    ((x.to_u64() & 0x3FF_FFFF) << 38) | ((z.to_u64() & 0x3FF_FFFF) << 12) | (y.to_u64() & 0xFFF)
+}
+
+/// The world as it will be at the node that is expanded: with what its way digs and places before it.
+struct View<W> { world: W, changed: Map<u64, Cell> }
+
+impl<W: Terrain> Terrain for View<W> {
+    fn cell(mut v: View<W>, x: i32, y: i32, z: i32) -> Cell {
+        if v.changed.len() > 0 {
+            if v.changed.lookup(block_key(x, y, z)) is .Some(c) { return c }
+        }
+        v.world.cell(x, y, z)
+    }
+
+    fn edge(mut v: View<W>, x: i32, y: i32, z: i32, dx: i32, dz: i32) -> bool {
+        v.changed.contains(block_key(x, y - 1, z)) || v.world.edge(x, y, z, dx, dz)
+    }
+
+    fn tender(mut v: View<W>, x: i32, y: i32, z: i32) -> bool {
+        !v.changed.contains(block_key(x, y - 1, z)) && v.world.tender(x, y, z)
+    }
+}
+
+struct Node {
+    x: i32,
+    y: i32,
+    z: i32,
+    cost: f64,
+    left: f64,
+    from: u32,
+    how: Move,
+    dig: Vec<Pos>,
+    used: i32,
+    /// The last node on the way here, or this one, where something is dug or placed; `NONE` when nothing is.
+    worked: u32,
+    done: bool,
+}
+
+priv fn node_at(x: i32, y: i32, z: i32, left: f64) -> Node {
+    Node {
+        x,
+        y,
+        z,
+        cost: std.f64.INFINITY,
+        left,
+        from: NONE,
+        how: .Walk,
+        dig: [],
+        used: 0i32,
+        worked: NONE,
+        done: false,
+    }
+}
+
+/// A place in the queue; a node found again on a cheaper way is queued again.
+@derive(Copy)
+struct Entry { node: u32, cost: f64, total: f64 }
+
+// java.util.PriorityQueue, step for step: which of two equal entries comes first is part of what way is found.
+
+priv fn offer(mut q: Vec<Entry>, e: Entry) {
+    q.push(e)
+    let k: u64 = q.len() - 1
+    while k > 0 {
+        let parent = (k - 1) / 2
+        let above = q[parent]
+        if e.total >= above.total { break }
+        q[k] = above
+        k = parent
+    }
+    q[k] = e
+}
+
+priv fn poll(mut q: Vec<Entry>) -> Entry {
+    let top = q[0]
+    let n: u64 = q.len() - 1
+    let x = q[n]
+    q.truncate(n)
+    if n > 0 {
+        let half = n / 2
+        let k: u64 = 0
+        while k < half {
+            let child = 2 * k + 1
+            let c = q[child]
+            let right = child + 1
+            if right < n && c.total > q[right].total {
+                child = right
+                c = q[child]
+            }
+            if x.total <= c.total { break }
+            q[k] = c
+            k = child
+        }
+        q[k] = x
+    }
+    top
+}
+
+/// One search over a terrain. `W` is the terrain, which it keeps.
+pub struct Planner<W> {
+    view: View<W>,
+    dig: bool,
+    blocks: i32,
+    most: i32,
+    drop_most: i32,
+    look_on: u64,
+    /// Rather puts no blocks of its own in these.
+    keep_clear: Set<u64>,
+    nodes: Vec<Node>,
+    index: Map<u64, u32>,
+    open: Vec<Entry>,
+    edge: bool,
+    seen: i32,
+}
+
+/// `blocks` is how many it may place on the way, `most` how many nodes it may look at.
+pub fn Planner.new<W: Terrain>(move world: W, dig: bool, blocks: i32, most: i32) -> Planner<W> {
+    Planner<W> {
+        view: View<W> { world, changed: Map.new<u64, Cell>() },
+        dig,
+        blocks,
+        most,
+        drop_most: SAFE_DROP,
+        look_on: LOOK_ON,
+        keep_clear: Set.new<u64>(),
+        nodes: [],
+        index: Map.new<u64, u32>(),
+        open: [],
+        edge: false,
+        seen: 0i32,
+    }
+}
+
+/// Lets it fall deeper than without getting hurt, when that saves a long way.
+pub fn Planner.deepest<W: Terrain>(mut p: Planner<W>, blocks: i32) { p.drop_most = blocks }
+
+/// Rather puts no blocks of its own in these, given as `block_key`.
+pub fn Planner.avoid<W: Terrain>(mut p: Planner<W>, move cells: Set<u64>) { p.keep_clear = cells }
+
+/// How long after the first place that will do it still looks for a better one. Only goals with `most` over 1 look on.
+pub fn Planner.look_on<W: Terrain>(mut p: Planner<W>, ns: u64) { p.look_on = ns }
+
+/// How many cells the last search has found ways to.
+pub fn Planner.found<W: Terrain>(p: Planner<W>) -> u64 { p.nodes.len() }
+
+/// How many nodes the last search has looked from.
+pub fn Planner.expanded<W: Terrain>(p: Planner<W>) -> i32 { p.seen }
+
+/// The way, or none when there is none.
+pub fn Planner.find<W: Terrain, G: Goal<W>>(mut p: Planner<W>, x: i32, y: i32, z: i32, mut goal: G) -> Option<Path> {
+    p.nodes.clear()
+    p.index.clear()
+    p.open.clear()
+    p.view.changed.clear()
+    p.edge = false
+    p.seen = 0i32
+    let start_left = goal.distance(x, y, z)
+    let start = node_at(x, y, z, start_left)
+    start.cost = 0.0
+    p.nodes.push(move start)
+    p.index.insert(block_key(x, y, z), 0u32)
+    offer(mut p.open, Entry { node: 0u32, cost: 0.0, total: start_left })
+    let nearest: u32 = 0u32
+    let best: u32 = NONE
+    let price: f64 = std.f64.MAX
+    let until: u64 = 0
+    while p.open.len() > 0 && p.seen < p.most {
+        let e = poll(mut p.open)
+        let n = e.node
+        let at = n.to_u64()
+        if p.nodes[at].done || e.cost > p.nodes[at].cost { continue }
+        if best != NONE && ((p.nodes[at].cost + STOP) / goal.most().to_f64() >= price || std.perf.now_ns() > until) { break }
+        p.nodes[at].done = true
+        p.seen = p.seen + 1i32
+        let nx = p.nodes[at].x
+        let ny = p.nodes[at].y
+        let nz = p.nodes[at].z
+        let worth = goal.worth(mut p.view.world, nx, ny, nz)
+        if worth > 0i32 && (p.nodes[at].cost + STOP) / worth.to_f64() < price && goal.reached(mut p.view.world, nx, ny, nz) {
+            if goal.most() <= 1i32 { return .Some(Path { steps: steps(p, n), complete: true }) }
+            if best == NONE { until = std.perf.now_ns() + p.look_on }
+            best = n
+            price = (p.nodes[at].cost + STOP) / worth.to_f64()
+        }
+        // Part of a way must not be work for nothing.
+        if p.nodes[at].left < p.nodes[nearest.to_u64()].left && p.nodes[at].worked == NONE { nearest = n }
+        see_from(mut p, n)
+        expand(mut p, mut goal, n)
+    }
+    if best != NONE { return .Some(Path { steps: steps(p, best), complete: true }) }
+    let more = p.open.len() > 0 || p.edge
+    if more && p.nodes[nearest.to_u64()].left < start_left - 3.0 {
+        .Some(Path { steps: steps(p, nearest), complete: false })
+    } else {
+        .None
+    }
+}
+
+priv fn steps<W: Terrain>(p: Planner<W>, end: u32) -> Vec<Step> {
+    let out: Vec<Step> = []
+    let i = end
+    while p.nodes[i.to_u64()].from != NONE {
+        let at = i.to_u64()
+        out.push(Step {
+            x: p.nodes[at].x,
+            y: p.nodes[at].y,
+            z: p.nodes[at].z,
+            how: p.nodes[at].how,
+            dig: p.nodes[at].dig.clone(),
+        })
+        i = p.nodes[at].from
+    }
+    out.reverse()
+    out
+}
+
+/// Sets the view to what the way to a node has changed.
+priv fn see_from<W: Terrain>(mut p: Planner<W>, n: u32) {
+    if p.view.changed.len() > 0 { p.view.changed.clear() }
+    let nx = p.nodes[n.to_u64()].x
+    let nz = p.nodes[n.to_u64()].z
+    // The last change comes first, and counts.
+    let w = p.nodes[n.to_u64()].worked
+    while w != NONE {
+        let at = w.to_u64()
+        let wx = p.nodes[at].x
+        let wy = p.nodes[at].y
+        let wz = p.nodes[at].z
+        let how = p.nodes[at].how
+        let next = p.nodes[p.nodes[at].from.to_u64()].worked
+        if (wx - nx).abs() > NEAR || (wz - nz).abs() > NEAR {
+            w = next
+            continue
+        }
+        if how == Move.Pillar || how == Move.Bridge {
+            put_if_absent(mut p.view, block_key(wx, wy - 1, wz), Cell { kind: .Solid, top: 1.0f32, dig: -1.0f32, falls: false })
+        }
+        for i in 0..p.nodes[at].dig.len() {
+            let d = p.nodes[at].dig[i]
+            if p.view.world.cell(d.x, d.y, d.z).open() { continue }
+            let dug = Cell { kind: .Air, top: 0.0f32, dig: -1.0f32, falls: false }
+            put_if_absent(mut p.view, block_key(d.x, d.y, d.z), dug)
+            let k = 1i32
+            while p.view.world.cell(d.x, d.y + k, d.z).falls {
+                put_if_absent(mut p.view, block_key(d.x, d.y + k, d.z), dug)
+                k = k + 1i32
+            }
+        }
+        w = next
+    }
+}
+
+priv fn put_if_absent<W: Terrain>(mut v: View<W>, key: u64, cell: Cell) {
+    if !v.changed.contains(key) { v.changed.insert(key, cell) }
+}
+
+priv fn go<W: Terrain, G: Goal<W>>(mut p: Planner<W>, mut goal: G, from: u32, x: i32, y: i32, z: i32, how: Move, cost: f64, move dig: Vec<Pos>, used: i32) {
+    let k = block_key(x, y, z)
+    let n: u32 = if p.index.lookup(k) is .Some(found) {
+        found
+    } else {
+        let fresh = p.nodes.len().to_u32()
+        p.nodes.push(node_at(x, y, z, goal.distance(x, y, z)))
+        p.index.insert(k, fresh)
+        fresh
+    }
+    let at = n.to_u64()
+    if p.nodes[at].done { return }
+    let parent = from.to_u64()
+    let hurt = danger(mut p.view, x, y, z)
+    let trample = if lands(mut p, from, how) && p.view.tender(x, y, z) { TRAMPLE } else { 0.0 }
+    let total = p.nodes[parent].cost + cost + hurt + trample
+    if total >= p.nodes[at].cost { return }
+    let works = used > 0i32 || dig.len() > 0
+    let worked = if works { n } else { p.nodes[parent].worked }
+    p.nodes[at].cost = total
+    p.nodes[at].from = from
+    p.nodes[at].how = how
+    p.nodes[at].dig = dig
+    p.nodes[at].used = p.nodes[parent].used + used
+    p.nodes[at].worked = worked
+    // Greedy: a way a little longer, found several times sooner. More so where every block of air may be a way.
+    let eager = if p.blocks > 0i32 || p.dig { 1.5 } else { 1.1 }
+    offer(mut p.open, Entry { node: n, cost: total, total: total + p.nodes[at].left * eager })
+}
+
+/// Whether a move ends with a fall of more than half a block. Who jumps out of water comes up higher than the bank.
+priv fn lands<W: Terrain>(mut p: Planner<W>, from: u32, how: Move) -> bool {
+    if how == Move.Leap || how == Move.Fall { return true }
+    let at = from.to_u64()
+    how == Move.Jump && p.view.cell(p.nodes[at].x, p.nodes[at].y, p.nodes[at].z).kind == Kind.Water
+}
+
+priv fn look<W: Terrain>(mut p: Planner<W>, x: i32, y: i32, z: i32) -> Cell {
+    let cell = p.view.cell(x, y, z)
+    if cell.kind == Kind.Unknown { p.edge = true }
+    cell
+}
+
+/// Open for a body that is not swimming.
+priv fn dry<W: Terrain>(mut p: Planner<W>, x: i32, y: i32, z: i32) -> bool {
+    let cell = look(mut p, x, y, z)
+    cell.open() && cell.kind != Kind.Water
+}
+
+/// What a block costs more where something else belongs.
+priv fn taken<W: Terrain>(p: Planner<W>, x: i32, y: i32, z: i32) -> f64 {
+    if p.keep_clear.len() > 0 && p.keep_clear.contains(block_key(x, y, z)) { 6.0 } else { 0.0 }
+}
+
+priv fn expand<W: Terrain, G: Goal<W>>(mut p: Planner<W>, mut goal: G, n: u32) {
+    let x = p.nodes[n.to_u64()].x
+    let y = p.nodes[n.to_u64()].y
+    let z = p.nodes[n.to_u64()].z
+    let used = p.nodes[n.to_u64()].used
+    let feet = look(mut p, x, y, z)
+    let grounded = p.view.grounded(x, y, z)
+    let swims = feet.kind == Kind.Water
+    let climbs = feet.kind == Kind.Climb
+    let floor = p.view.floor(x, y, z)
+    let headroom = look(mut p, x, y + 2, z).open()
+    let flat: [bool; 4] = [false, false, false, false]
+
+    for i in 0i32..4i32 {
+        let dx = side_x(i)
+        let dz = side_z(i)
+        let hx = x + dx
+        let hz = z + dz
+        let side = look(mut p, hx, y, hz)
+        let side_head = look(mut p, hx, y + 1, hz)
+        let free = side.open() && side_head.open() && side_head.kind != Kind.Water
+        if free && p.view.stand(hx, y, hz) {
+            let rise = p.view.floor(hx, y, hz) - floor
+            if rise <= 1.2 {
+                let how = flat_move(mut p, side, side_head, hx, y, hz)
+                flat[i.to_u64()] = how == Move.Walk && !swims
+                let step = if rise > 0.6 { Move.Jump } else { how }
+                go(mut p, mut goal, n, hx, y, hz, step, price(how, side), [], 0i32)
+            }
+        } else if free {
+            if side.kind != Kind.Water { fall(mut p, mut goal, n, hx, y, hz) }
+            if grounded && !swims { leap(mut p, mut goal, n, dx, dz, headroom) }
+            if grounded && used < p.blocks && side.kind == Kind.Air && look(mut p, hx, y - 1, hz).kind == Kind.Air && p.view.edge(x, y, z, dx, dz) {
+                go(mut p, mut goal, n, hx, y, hz, .Bridge, 6.0 + taken(p, hx, y - 1, hz), [], 1i32)
+            }
+        }
+        if !free && (grounded || swims || climbs) && headroom && p.view.stand(hx, y + 1, hz) && dry(mut p, hx, y + 1, hz) && 1.0 + p.view.floor(hx, y + 1, hz) - (if grounded { floor } else { 0.0 }) <= 1.2 {
+            go(mut p, mut goal, n, hx, y + 1, hz, .Jump, 1.6, [], 0i32)
+        }
+        if p.dig && !swims { tunnel(mut p, mut goal, n, hx, hz, free, grounded, climbs, side) }
+    }
+    if p.dig && grounded && look(mut p, x, y - 1, z).solid() { down(mut p, mut goal, n) }
+    // Corners may only be cut when both sides are free.
+    for i in 0i32..4i32 {
+        let k = (i + 1i32) % 4i32
+        if !flat[i.to_u64()] || !flat[k.to_u64()] { continue }
+        let hx = x + side_x(i) + side_x(k)
+        let hz = z + side_z(i) + side_z(k)
+        let side = look(mut p, hx, y, hz)
+        let head = look(mut p, hx, y + 1, hz)
+        if p.view.stand(hx, y, hz) && flat_move(mut p, side, head, hx, y, hz) == Move.Walk && (p.view.floor(hx, y, hz) - floor).abs() <= 0.6 {
+            go(mut p, mut goal, n, hx, y, hz, .Walk, 1.42 * price(.Walk, side), [], 0i32)
+        }
+    }
+
+    let above = look(mut p, x, y + 1, z)
+    let below = look(mut p, x, y - 1, z)
+    if above.kind == Kind.Climb && (climbs || grounded) && p.view.stand(x, y + 1, z) {
+        go(mut p, mut goal, n, x, y + 1, z, .Climb, 1.8, [], 0i32)
+    }
+    if climbs && above.kind != Kind.Climb && p.view.stand(x, y + 1, z) {
+        go(mut p, mut goal, n, x, y + 1, z, .Climb, 1.8, [], 0i32)
+    }
+    if below.kind == Kind.Climb && p.view.stand(x, y - 1, z) {
+        go(mut p, mut goal, n, x, y - 1, z, .Climb, 1.4, [], 0i32)
+    }
+    if swims && above.kind == Kind.Water { go(mut p, mut goal, n, x, y + 1, z, .Swim, 1.2, [], 0i32) }
+    // From a floor lower than this, as in a hopper or on a slab, no jump goes high enough to put a block under the
+    // feet.
+    if used < p.blocks && grounded && floor > -0.2 && feet.kind == Kind.Air && dry(mut p, x, y + 1, z) {
+        if headroom {
+            go(mut p, mut goal, n, x, y + 1, z, .Pillar, 5.0 + taken(p, x, y, z), [], 1i32)
+        } else if p.dig {
+            let cells: Vec<Pos> = [Pos { x, y: y + 2, z }]
+            let cost = digging(mut p, cells, true)
+            if cost > 0.0 { go(mut p, mut goal, n, x, y + 1, z, .Pillar, 5.0 + cost + taken(p, x, y, z), move cells, 1i32) }
+        }
+    }
+}
+
+priv fn flat_move<W: Terrain>(mut p: Planner<W>, feet: Cell, head: Cell, x: i32, y: i32, z: i32) -> Move {
+    if feet.kind == Kind.Door || head.kind == Kind.Door { return .Door }
+    if feet.kind == Kind.Water && !p.view.cell(x, y - 1, z).solid() { .Swim } else { .Walk }
+}
+
+priv fn price(how: Move, feet: Cell) -> f64 {
+    match how {
+        .Door => 2.5,
+        .Swim => 2.5,
+        .Walk | .Jump | .Leap | .Fall | .Climb | .Dig | .Pillar | .Bridge => if feet.kind == Kind.Water { 1.8 } else { 1.0 },
+    }
+}
+
+/// Off the edge, down to the first cell that holds a body.
+priv fn fall<W: Terrain, G: Goal<W>>(mut p: Planner<W>, mut goal: G, n: u32, x: i32, y: i32, z: i32) {
+    for d in 1i32..=SOFT_DROP {
+        let land = look(mut p, x, y - d, z)
+        if p.view.stand(x, y - d, z) {
+            let soft = land.kind == Kind.Water
+            if d <= p.drop_most || soft {
+                let hurt = if soft { 1.0 } else { (std.num.max(0i32, d - SAFE_DROP) * 12i32).to_f64() }
+                go(mut p, mut goal, n, x, y - d, z, .Fall, 1.0 + 0.3 * d.to_f64() + hurt, [], 0i32)
+            }
+            return
+        }
+        if !land.open() || land.kind == Kind.Water { return }
+    }
+}
+
+/// Digs what it stands on, when it is known what holds the body then: the block below, or a floor not far down.
+priv fn down<W: Terrain, G: Goal<W>>(mut p: Planner<W>, mut goal: G, n: u32) {
+    let x = p.nodes[n.to_u64()].x
+    let y = p.nodes[n.to_u64()].y
+    let z = p.nodes[n.to_u64()].z
+    let floor: Vec<Pos> = [Pos { x, y: y - 1, z }]
+    if look(mut p, x, y - 2, z).solid() {
+        dig_to(mut p, mut goal, n, x, y - 1, z, 1.0, false, move floor)
+        return
+    }
+    for d in 2i32..=SOFT_DROP {
+        let land = look(mut p, x, y - d, z)
+        if !land.open() { return }
+        if land.kind == Kind.Water || look(mut p, x, y - d - 1, z).solid() || land.top > 0.0f32 {
+            if d <= SAFE_DROP || land.kind == Kind.Water {
+                dig_to(mut p, mut goal, n, x, y - d, z, 1.0 + 0.3 * d.to_f64(), false, move floor)
+            }
+            return
+        }
+    }
+}
+
+/// Over a gap of one block, to the same height or one lower.
+priv fn leap<W: Terrain, G: Goal<W>>(mut p: Planner<W>, mut goal: G, n: u32, dx: i32, dz: i32, headroom: bool) {
+    let y = p.nodes[n.to_u64()].y
+    let used = p.nodes[n.to_u64()].used
+    let x = p.nodes[n.to_u64()].x + dx
+    let z = p.nodes[n.to_u64()].z + dz
+    let tx = x + dx
+    let tz = z + dz
+    if !headroom || !look(mut p, x, y + 2, z).open() || !dry(mut p, tx, y, tz) || !look(mut p, tx, y + 1, tz).open() || !look(mut p, tx, y + 2, tz).open() { return }
+    if !p.view.stand(tx, y, tz) || !p.view.grounded(tx, y, tz) { return }
+    let drops = deep(mut p, x, y, z)
+    // Rather a block across than a jump over a drop that hurts.
+    if drops && used < p.blocks && look(mut p, x, y, z).kind == Kind.Air && look(mut p, x, y - 1, z).kind == Kind.Air { return }
+    go(mut p, mut goal, n, tx, y, tz, .Leap, if drops { 12.0 } else { 4.0 }, [], 0i32)
+}
+
+/// Whether falling there would hurt.
+priv fn deep<W: Terrain>(mut p: Planner<W>, x: i32, y: i32, z: i32) -> bool {
+    for d in 1i32..=SAFE_DROP + 1i32 {
+        let below = look(mut p, x, y - d, z)
+        if below.kind == Kind.Water { return false }
+        if !below.open() { return below.kind == Kind.Lava }
+    }
+    true
+}
+
+priv fn tunnel<W: Terrain, G: Goal<W>>(mut p: Planner<W>, mut goal: G, n: u32, hx: i32, hz: i32, free: bool, grounded: bool, climbs: bool, side: Cell) {
+    let x = p.nodes[n.to_u64()].x
+    let y = p.nodes[n.to_u64()].y
+    let z = p.nodes[n.to_u64()].z
+    if !free && (grounded || climbs) && look(mut p, hx, y - 1, hz).solid() {
+        dig_to(mut p, mut goal, n, hx, y, hz, 1.0, false, [Pos { x: hx, y: y + 1, z: hz }, Pos { x: hx, y, z: hz }])
+    }
+    if grounded && side.solid() {
+        dig_to(mut p, mut goal, n, hx, y + 1, hz, 1.6, true, [Pos { x, y: y + 2, z }, Pos { x: hx, y: y + 2, z: hz }, Pos { x: hx, y: y + 1, z: hz }])
+    }
+    if grounded && look(mut p, hx, y - 2, hz).solid() {
+        dig_to(mut p, mut goal, n, hx, y - 1, hz, 1.3, false, [Pos { x: hx, y: y + 1, z: hz }, Pos { x: hx, y, z: hz }, Pos { x: hx, y: y - 1, z: hz }])
+    }
+}
+
+priv fn dig_to<W: Terrain, G: Goal<W>>(mut p: Planner<W>, mut goal: G, n: u32, x: i32, y: i32, z: i32, walk: f64, overhead: bool, move cells: Vec<Pos>) {
+    let cost = digging(mut p, cells, overhead)
+    if cost > 0.0 { go(mut p, mut goal, n, x, y, z, .Dig, walk + cost, move cells, 0i32) }
+}
+
+/// What clearing cells costs; 0 when they are clear, -1 when it must not be done.
+priv fn digging<W: Terrain>(mut p: Planner<W>, cells: Vec<Pos>, overhead: bool) -> f64 {
+    let cost = 0.0
+    for i in 0..cells.len() {
+        let at = cells[i]
+        let cell = look(mut p, at.x, at.y, at.z)
+        if cell.kind == Kind.Water || cell.kind == Kind.Lava { return -1.0 }
+        if cell.open() { continue }
+        if cell.dig < 0.0f32 || wet(mut p, at.x, at.y, at.z) { return -1.0 }
+        cost = cost + (1.0 + cell.dig.to_f64() / TICKS_PER_BLOCK)
+        let k = 1i32
+        while look(mut p, at.x, at.y + k, at.z).falls {
+            if overhead && i == 0 || k > 3i32 || wet(mut p, at.x, at.y + k, at.z) { return -1.0 }
+            cost = cost + (1.0 + look(mut p, at.x, at.y + k, at.z).dig.to_f64() / TICKS_PER_BLOCK)
+            k = k + 1i32
+        }
+    }
+    cost
+}
+
+priv fn wet<W: Terrain>(mut p: Planner<W>, x: i32, y: i32, z: i32) -> bool {
+    fluid(mut p, x, y + 1, z) || fluid(mut p, x + 1, y, z) || fluid(mut p, x - 1, y, z) || fluid(mut p, x, y, z + 1) || fluid(mut p, x, y, z - 1)
+}
+
+priv fn fluid<W: Terrain>(mut p: Planner<W>, x: i32, y: i32, z: i32) -> bool {
+    let k = look(mut p, x, y, z).kind
+    k == Kind.Water || k == Kind.Lava
+}
+
+/// What a cell costs more for what is next to it.
+priv fn danger<W: Terrain>(mut v: View<W>, x: i32, y: i32, z: i32) -> f64 {
+    let cost = bad(mut v, x, y - 1, z)
+    for i in 0i32..4i32 {
+        let beside = bad(mut v, x + side_x(i), y, z + side_z(i))
+        let under = bad(mut v, x + side_x(i), y - 1, z + side_z(i))
+        cost = cost + (beside + under / 2.0)
+    }
+    cost
+}
+
+priv fn bad<W: Terrain>(mut v: View<W>, x: i32, y: i32, z: i32) -> f64 {
+    let k = v.cell(x, y, z).kind
+    if k == Kind.Lava { 6.0 } else if k == Kind.Danger { 2.0 } else { 0.0 }
+}

@@ -1,0 +1,78 @@
+// The world as the planner sees it. Java's nav/Terrain.java.
+namespace pm_nav
+
+/// What a body can do with a cell. The order matters: up to `Door` nothing is in the way.
+@derive(Copy, Eq)
+pub enum Kind {
+    /// Empty, and a block can be put there.
+    Air,
+    /// Nothing in the way, but no block can be put there: a torch, a rail, an open trapdoor.
+    Open,
+    Water,
+    Climb,
+    /// A door or gate that opens by hand.
+    Door,
+    /// Holds a body on top.
+    Solid,
+    /// In the way, and not to be stood on: a fence, a wall.
+    Wall,
+    Lava,
+    /// Hurts or holds.
+    Danger,
+    /// Not loaded.
+    Unknown,
+}
+
+pub fn Kind.open(k: Kind) -> bool {
+    match k {
+        .Air | .Open | .Water | .Climb | .Door => true,
+        .Solid | .Wall | .Lava | .Danger | .Unknown => false,
+    }
+}
+
+/// `top` is where feet rest: the height of the block for Solid, more than 0 for a thin floor in an open cell. `dig` is
+/// ticks to break it, or -1 when it must stay. `falls` is whether it falls like sand.
+@derive(Copy, Eq)
+pub struct Cell { kind: Kind, top: f32, dig: f32, falls: bool }
+
+pub fn Cell.nothing() -> Cell { Cell { kind: .Unknown, top: 0.0f32, dig: -1.0f32, falls: false } }
+
+pub fn Cell.open(c: Cell) -> bool { c.kind.open() }
+
+pub fn Cell.solid(c: Cell) -> bool { c.kind == Kind.Solid }
+
+/// A generic bound and not a value of some trait type: the planner is compiled once for each terrain, so that reading a
+/// block is a direct call that can be inlined. `cell` may change the terrain, to keep the last chunk or read a batch.
+pub trait Terrain {
+    fn cell(mut t: Self, x: i32, y: i32, z: i32) -> Cell
+
+    /// Whether a body can rest with its feet in a cell.
+    fn stand(mut t: Self, x: i32, y: i32, z: i32) -> bool {
+        let feet = t.cell(x, y, z)
+        if !feet.open() { return false }
+        let head = t.cell(x, y + 1, z)
+        if !head.open() || head.kind == Kind.Water { return false }
+        feet.top > 0.0f32 || feet.kind == Kind.Water || feet.kind == Kind.Climb || t.cell(x, y - 1, z).solid()
+    }
+
+    /// Whether it rests there on something hard.
+    fn grounded(mut t: Self, x: i32, y: i32, z: i32) -> bool {
+        t.cell(x, y, z).top > 0.0f32 || t.cell(x, y - 1, z).solid()
+    }
+
+    /// Whether the floor under a cell is as high as a block at that side. From a slab or the low side of a stair a body
+    /// that leans out is where the next block would go.
+    fn edge(mut t: Self, x: i32, y: i32, z: i32, dx: i32, dz: i32) -> bool { true }
+
+    /// Whether what is under a cell breaks when a body comes down on it, as farmland does.
+    fn tender(mut t: Self, x: i32, y: i32, z: i32) -> bool { false }
+
+    /// The height of the floor in a cell, relative to the cell's bottom: -0.5 on a slab below it.
+    fn floor(mut t: Self, x: i32, y: i32, z: i32) -> f64 {
+        let feet = t.cell(x, y, z)
+        if feet.top > 0.0f32 { return feet.top.to_f64() }
+        let below = t.cell(x, y - 1, z)
+        // Java subtracts in float and widens then.
+        if below.solid() { (below.top - 1.0f32).to_f64() } else { 0.0 }
+    }
+}

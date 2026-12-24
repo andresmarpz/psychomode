@@ -1,0 +1,218 @@
+// src/test/java/dev/psychomode/PlannerTest.java
+namespace pm_nav
+
+/// Air over a floor at y 0, on a plate from -20 to 20; everything else is a hole.
+struct Flat {
+    cells: Map<u64, Cell>,
+    /// From this x on the floor is farmland.
+    field: i32 = 0x7FFF_FFFF,
+}
+
+fn plain(kind: Kind) -> Cell {
+    let solid = kind == Kind.Solid
+    Cell { kind, top: if solid { 1.0f32 } else { 0.0f32 }, dig: if solid { 10.0f32 } else { -1.0f32 }, falls: false }
+}
+
+impl Terrain for Flat {
+    fn cell(mut t: Flat, x: i32, y: i32, z: i32) -> Cell {
+        if t.cells.lookup(block_key(x, y, z)) is .Some(c) { return c }
+        plain(if y == 0i32 && x.abs() <= 20i32 && z.abs() <= 20i32 { .Solid } else { .Air })
+    }
+
+    fn tender(mut t: Flat, x: i32, y: i32, z: i32) -> bool { x >= t.field && y == 1i32 }
+}
+
+fn flat_world() -> Flat { Flat { cells: Map.new<u64, Cell>() } }
+
+fn set(mut t: Flat, x: i32, y: i32, z: i32, kind: Kind) { t.cells.insert(block_key(x, y, z), plain(kind)) }
+
+fn wall(mut t: Flat, x: i32, height: i32, kind: Kind) {
+    for z in -20i32..=20i32 {
+        for y in 1i32..=height { set(mut t, x, y, z, kind) }
+    }
+}
+
+fn walled(x: i32, height: i32, kind: Kind) -> Flat {
+    let t = flat_world()
+    wall(mut t, x, height, kind)
+    t
+}
+
+/// One cell; how far it still is counts a step aside with `slant`.
+@derive(Copy)
+struct At { x: i32, y: i32, z: i32, slant: f64 = 0.42 }
+
+impl Goal<Flat> for At {
+    fn reached(mut g: At, mut world: Flat, x: i32, y: i32, z: i32) -> bool {
+        x == g.x && y == g.y && z == g.z
+    }
+
+    fn distance(mut g: At, x: i32, y: i32, z: i32) -> f64 {
+        let dx = (x - g.x).abs()
+        let dz = (z - g.z).abs()
+        std.num.max(dx, dz).to_f64() + g.slant * std.num.min(dx, dz).to_f64()
+    }
+}
+
+fn find_from(move t: Flat, dig: bool, blocks: i32, fx: i32, fy: i32, fz: i32, x: i32, y: i32, z: i32) -> Option<Path> {
+    let p = Planner.new(move t, dig, blocks, 50_000i32)
+    let goal = At { x, y, z }
+    p.find(fx, fy, fz, mut goal)
+}
+
+fn way(move t: Flat, dig: bool, blocks: i32, x: i32, y: i32, z: i32) -> Option<Path> {
+    find_from(move t, dig, blocks, 0i32, 1i32, 0i32, x, y, z)
+}
+
+fn uses(p: Path, how: Move) -> bool {
+    for s in p.steps { if s.how == how { return true } }
+    false
+}
+
+fn only_walks(p: Path) -> bool {
+    for s in p.steps { if s.how != Move.Walk { return false } }
+    true
+}
+
+test "walks straight" {
+    let .Some(p) = way(flat_world(), false, 0i32, 8i32, 1i32, 0i32) else { assert false; return }
+    assert p.complete
+    assert p.steps.len() == 8
+    for s in p.steps { assert s.how == Move.Walk && s.z == 0i32 }
+}
+
+test "jumps up one block but not two" {
+    let .Some(p) = way(walled(3i32, 1i32, .Solid), false, 0i32, 8i32, 1i32, 0i32) else { assert false; return }
+    assert uses(p, .Jump)
+    assert way(walled(3i32, 2i32, .Solid), false, 0i32, 8i32, 1i32, 0i32).is_none()
+}
+
+fn ditch(from: i32, to: i32, field: i32) -> Flat {
+    let t = flat_world()
+    for z in from..=to {
+        set(mut t, 3i32, 0i32, z, .Water)
+        set(mut t, 3i32, -1i32, z, .Solid)
+    }
+    t.field = field
+    t
+}
+
+test "goes round a ditch rather than come down on a field" {
+    let .Some(across) = way(ditch(-5i32, 5i32, 0x7FFF_FFFF), false, 0i32, 8i32, 1i32, 0i32) else { assert false; return }
+    assert !only_walks(across)
+    let .Some(p) = way(ditch(-5i32, 5i32, 4i32), false, 0i32, 8i32, 1i32, 0i32) else { assert false; return }
+    assert p.complete
+    assert only_walks(p)
+    // With no way round it still gets there.
+    let .Some(q) = way(ditch(-20i32, 20i32, 4i32), false, 0i32, 8i32, 1i32, 0i32) else { assert false; return }
+    assert q.complete
+}
+
+test "does not jump fences" {
+    assert way(walled(3i32, 1i32, .Wall), false, 0i32, 8i32, 1i32, 0i32).is_none()
+}
+
+test "takes the door" {
+    let t = walled(3i32, 3i32, .Solid)
+    set(mut t, 3i32, 1i32, 5i32, .Door)
+    set(mut t, 3i32, 2i32, 5i32, .Door)
+    let .Some(p) = way(move t, false, 0i32, 8i32, 1i32, 0i32) else { assert false; return }
+    assert p.complete
+    let through = false
+    for s in p.steps { if s.x == 3i32 && s.z == 5i32 { through = true } }
+    assert through
+}
+
+test "digs only when allowed" {
+    let .Some(p) = way(walled(3i32, 3i32, .Solid), true, 0i32, 8i32, 1i32, 0i32) else { assert false; return }
+    assert p.complete
+    let dug = false
+    for s in p.steps { if s.dig.len() > 0 { dug = true } }
+    assert dug
+}
+
+/// On a plate in the air, with walls around it that can't be dug.
+fn plate(height: i32) -> Flat {
+    let t = flat_world()
+    for x in -2i32..=2i32 {
+        for z in -2i32..=2i32 {
+            let rim = x.abs() == 2i32 || z.abs() == 2i32
+            set(mut t, x, height, z, .Solid)
+            if rim {
+                for y in height + 1i32..=height + 3i32 { set(mut t, x, y, z, .Wall) }
+            }
+        }
+    }
+    t
+}
+
+fn down_from(height: i32, move t: Flat) -> Option<Path> {
+    find_from(move t, true, 0i32, 0i32, height + 1i32, 0i32, 0i32, 1i32, 0i32)
+}
+
+test "digs through a thin floor only when the fall is short" {
+    let .Some(p) = down_from(3i32, plate(3i32)) else { assert false; return }
+    assert p.steps.len() == 1
+    assert p.steps[0].dig[0].y == 3i32
+    assert down_from(4i32, plate(4i32)).is_none()
+    let wet_floor = plate(9i32)
+    set(mut wet_floor, 0i32, 1i32, 0i32, .Water)
+    assert down_from(9i32, move wet_floor).is_some()
+    let hot = plate(3i32)
+    set(mut hot, 0i32, 1i32, 0i32, .Lava)
+    assert down_from(3i32, move hot).is_none()
+}
+
+fn pillar_world() -> Flat {
+    let t = flat_world()
+    set(mut t, 2i32, 4i32, 0i32, .Solid)
+    t
+}
+
+test "pillars only with blocks" {
+    assert way(pillar_world(), false, 0i32, 2i32, 5i32, 0i32).is_none()
+    let .Some(p) = way(pillar_world(), false, 16i32, 2i32, 5i32, 0i32) else { assert false; return }
+    assert p.complete
+    assert uses(p, .Pillar)
+}
+
+test "does not pillar out of a hopper" {
+    let t = flat_world()
+    set(mut t, 0i32, 3i32, 1i32, .Solid)
+    t.cells.insert(block_key(0i32, 0i32, 0i32), Cell { kind: .Solid, top: 0.6875f32, dig: 10.0f32, falls: false })
+    let .Some(p) = way(move t, false, 16i32, 0i32, 4i32, 1i32) else { assert false; return }
+    assert p.complete
+    assert p.steps[0].how != Move.Pillar
+}
+
+fn lava_world() -> Flat {
+    let t = flat_world()
+    for z in -20i32..=6i32 {
+        for x in 3i32..=9i32 { set(mut t, x, 0i32, z, .Lava) }
+    }
+    t
+}
+
+test "goes around lava and never into it" {
+    let .Some(p) = way(lava_world(), false, 0i32, 12i32, 1i32, 0i32) else { assert false; return }
+    assert p.complete
+    let t = lava_world()
+    for s in p.steps { assert t.cell(s.x, s.y - 1i32, s.z).kind != Kind.Lava }
+}
+
+test "leaps a gap" {
+    let t = flat_world()
+    for z in -20i32..=20i32 {
+        for y in -40i32..=0i32 { set(mut t, 4i32, y, z, .Air) }
+    }
+    let .Some(p) = way(move t, false, 0i32, 8i32, 1i32, 0i32) else { assert false; return }
+    assert p.complete
+    assert uses(p, .Leap)
+}
+
+test "is quick" {
+    let start = std.perf.now_ns()
+    let p = way(walled(3i32, 2i32, .Solid), false, 0i32, 8i32, 1i32, 0i32)
+    assert p.is_none()
+    assert std.perf.now_ns() - start < 2_000_000_000
+}

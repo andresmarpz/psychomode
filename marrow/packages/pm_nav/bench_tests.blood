@@ -1,0 +1,124 @@
+// Long searches, timed: the same worlds as marrow/golden/PlannerBench.java runs with the Java original. The times are
+// of a release build (`--release -k long --show-output`); only the nodes and the ways are checked.
+namespace pm_nav
+
+/// A dense box of cells; around it nothing is loaded.
+struct Box { size: i32, height: i32, cells: Vec<Cell> }
+
+impl Terrain for Box {
+    fn cell(mut b: Box, x: i32, y: i32, z: i32) -> Cell {
+        if x < 0i32 || y < 0i32 || z < 0i32 || x >= b.size || z >= b.size || y >= b.height { return Cell.nothing() }
+        b.cells[((y * b.size + z) * b.size + x).to_u64()]
+    }
+}
+
+@derive(Copy)
+struct Far { at: Pos }
+
+impl Goal<Box> for Far {
+    fn reached(mut g: Far, mut world: Box, x: i32, y: i32, z: i32) -> bool {
+        x == g.at.x && y == g.at.y && z == g.at.z
+    }
+
+    fn distance(mut g: Far, x: i32, y: i32, z: i32) -> f64 {
+        let dx = (x - g.at.x).abs()
+        let dz = (z - g.at.z).abs()
+        std.num.max(dx, dz).to_f64() + 0.42 * std.num.min(dx, dz).to_f64()
+    }
+}
+
+fn mix(x: i64, z: i64) -> i64 { (x * 73856093 ^ z * 19349663) & 0x7FFF_FFFF }
+
+fn ground(x: i32, z: i32) -> i32 { 1i32 + (mix(x.to_i64() / 3, z.to_i64() / 3) % 2).to_i32() }
+
+fn land(name: str, size: i32, x: i32, y: i32, z: i32) -> u8 {
+    if name == "maze" || name == "sealed" {
+        if y == 0i32 { return 35u8 }
+        let gap = if (x / 8i32) % 2i32 == 0i32 { z >= size - 3i32 } else { z < 3i32 }
+        return if x % 8i32 == 4i32 && y <= 2i32 && !gap { 124u8 } else { 46u8 }
+    }
+    if name == "hills" {
+        let top = ground(x, z)
+        if y == top - 1i32 && mix(x.to_i64() / 5 + 999, z.to_i64() / 5) % 11 == 0 { return 126u8 }
+        return if y < top || y < top + 3i32 && mix(x.to_i64(), z.to_i64() + 7) % 13 == 0 { 35u8 } else { 46u8 }
+    }
+    if name == "dig" {
+        if mix(x.to_i64() / 3 + y.to_i64() / 3 * 31, z.to_i64() / 3) % 97 == 0 { return 33u8 }
+        return if mix(x.to_i64() + y.to_i64() * 131, z.to_i64()) % 41 == 0 { 115u8 } else { 35u8 }
+    }
+    if y == 0i32 { 35u8 } else { 46u8 }
+}
+
+fn box_of(name: str, size: i32, height: i32, from: Pos) -> Box {
+    let cells: Vec<Cell> = []
+    for y in 0i32..height {
+        for z in 0i32..size {
+            for x in 0i32..size { cells.push(made_of(land(name, size, x, y, z))) }
+        }
+    }
+    if name == "dig" {
+        cells[((from.y * size + from.z) * size + from.x).to_u64()] = made_of(46u8)
+        cells[(((from.y + 1i32) * size + from.z) * size + from.x).to_u64()] = made_of(46u8)
+        cells[(((from.y - 1i32) * size + from.z) * size + from.x).to_u64()] = made_of(35u8)
+    }
+    Box { size, height, cells }
+}
+
+/// Times up to seven searches after one to warm the caches, and checks what Java found: nodes, whether it ends at the
+/// goal, and how many steps.
+fn race(name: str, size: i32, height: i32, from: Pos, to: Pos, dig: bool, blocks: i32, most: i32, nodes: u64, way: str, long: u64) needs { std.sys.Stdio } {
+    let p = Planner.new(box_of(name, size, height, from), dig, blocks, most)
+    let times: Vec<u64> = []
+    let outcome = ""
+    let steps = 0u64
+    // Fewer in a debug build, where one search takes seconds and a test has 30.
+    let began = std.perf.now_ns()
+    for i in 0..8u64 {
+        if i > 1 && std.perf.now_ns() - began > 8_000_000_000 { break }
+        let goal = Far { at: to }
+        let start = std.perf.now_ns()
+        let found = p.find(from.x, from.y, from.z, mut goal)
+        if i > 0 { times.push(std.perf.now_ns() - start) }
+        outcome = "none"
+        steps = 0
+        if found is .Some(path) {
+            outcome = if path.complete { "full" } else { "part" }
+            steps = path.steps.len()
+        }
+    }
+    times.sort()
+    std.sys.Stdio.eprintln("blood ${name} median_us ${times[times.len() / 2] / 1000} min_us ${times[0] / 1000} nodes ${p.found()} expanded ${p.expanded()} way ${outcome} ${steps}")
+    assert p.found() == nodes
+    assert outcome == way
+    assert steps == long
+}
+
+test "long search: maze" {
+    provide { std.sys.Host } {
+        race("maze", 201i32, 6i32, Pos { x: 0i32, y: 1i32, z: 0i32 }, Pos { x: 200i32, y: 1i32, z: 200i32 }, false, 0i32, 250_000i32, 33665, "full", 4955)
+    }
+}
+
+test "long search: sealed" {
+    provide { std.sys.Host } {
+        race("sealed", 201i32, 6i32, Pos { x: 0i32, y: 1i32, z: 0i32 }, Pos { x: 100i32, y: 4i32, z: 100i32 }, false, 0i32, 250_000i32, 35451, "part", 2476)
+    }
+}
+
+test "long search: hills" {
+    provide { std.sys.Host } {
+        race("hills", 160i32, 12i32, Pos { x: 0i32, y: ground(0i32, 0i32), z: 0i32 }, Pos { x: 159i32, y: ground(159i32, 159i32), z: 159i32 }, false, 0i32, 250_000i32, 23494, "part", 229)
+    }
+}
+
+test "long search: dig" {
+    provide { std.sys.Host } {
+        race("dig", 48i32, 24i32, Pos { x: 1i32, y: 18i32, z: 1i32 }, Pos { x: 46i32, y: 4i32, z: 46i32 }, true, 0i32, 150_000i32, 47921, "full", 91)
+    }
+}
+
+test "long search: build" {
+    provide { std.sys.Host } {
+        race("build", 64i32, 40i32, Pos { x: 1i32, y: 1i32, z: 1i32 }, Pos { x: 60i32, y: 30i32, z: 60i32 }, false, 64i32, 150_000i32, 95471, "full", 88)
+    }
+}
