@@ -114,14 +114,58 @@ test "holes in a texture show what is behind them" {
     assert c.colour[8 * 16 + 13] == SKY
 }
 
-test "half-transparent faces cover a part of the pixels, and more with more alpha" {
-    let count: Vec<u64> = []
-    for alpha in [40u32, 128, 180, 240] {
-        let c = Canvas.new(16, 16, SKY)
-        draw(mut c, [wall(-1.0, -1.0, 1.0, 1.0, -1.0, 0)], [plain(alpha << 24 | 255)], flat())
-        count.push(c.written)
+priv fn seen_through(quads: Vec<Quad>, kind: Kind, textures: Vec<Texture>) -> u32 {
+    let c = Canvas.new(16, 16, 0xffffffff)
+    let all = quads.clone()
+    for q in mut all { q.kind = kind }
+    draw(mut c, all, textures, flat())
+    for p in c.colour { assert p == c.colour[0] }
+    c.colour[0]
+}
+
+test "clear faces mix with what is behind them by their alpha, each of them" {
+    let half: Vec<Texture> = [plain(128 << 24), plain(128 << 24 | 0xff)]
+    // Half of the white is left behind one black face, a quarter behind two.
+    let once = seen_through([wall(-1.0, -1.0, 1.0, 1.0, -1.0, 0)], .Clear, half) & 255
+    assert once > 124 && once < 130
+    let twice = seen_through([wall(-1.0, -1.0, 1.0, 1.0, -5.0, 0), wall(-1.0, -1.0, 1.0, 1.0, -1.0, 0)], .Clear, half) & 255
+    assert twice > 60 && twice < 66
+    // The nearer one counts more: red before black, and black before red.
+    assert seen_through([wall(-1.0, -1.0, 1.0, 1.0, -5.0, 0), wall(-1.0, -1.0, 1.0, 1.0, -1.0, 1)], .Clear, half) & 255 > 180
+    assert seen_through([wall(-1.0, -1.0, 1.0, 1.0, -5.0, 1), wall(-1.0, -1.0, 1.0, 1.0, -1.0, 0)], .Clear, half) & 255 < 135
+}
+
+/// How bright a white wall is behind so many blocks of black water, with or without perspective.
+priv fn through(blocks: f32, camera: math.Mat4) -> u32 {
+    let c = Canvas.new(17, 17, SKY)
+    let skin = wall(-90.0, -90.0, 90.0, 90.0, -1.0, 0)
+    skin.kind = .Water
+    draw(mut c, [wall(-90.0, -90.0, 90.0, 90.0, -1.0 - blocks, 1), skin], [plain(100 << 24), plain(0xffffffff)], camera)
+    c.colour[8 * 17 + 8] & 255
+}
+
+test "the more water is before a thing, the less is seen of it, by blocks and not by the kind of view" {
+    let deep = math.Mat4.perspective_rh_zo(1.0, 1.0, 0.1, 100.0)
+    let last: u32 = 155
+    for blocks in [1.0f32, 2.0, 4.0, 7.0] {
+        let here = through(blocks, flat())
+        assert here < last
+        let there = through(blocks, deep)
+        assert there + 2 >= here && there <= here + 2
+        last = here
     }
-    assert count == [64, 128, 192, 256]
+    assert last < 155 / 2
+}
+
+test "water ends at its far side, not at what stands behind it" {
+    let near = wall(-1.0, -1.0, 1.0, 1.0, -1.0, 0)
+    near.kind = .Water
+    let far = wall(-1.0, -1.0, 1.0, 1.0, -2.0, 0)
+    // The far side looks away from the eye.
+    let back = Quad { corners: [far.corners[3], far.corners[2], far.corners[1], far.corners[0]], texture: 0, light: 256, kind: .Water }
+    let c = Canvas.new(8, 8, SKY)
+    draw(mut c, [wall(-1.0, -1.0, 1.0, 1.0, -9.0, 1), back, near], [plain(100 << 24), plain(0xffffffff)], flat())
+    assert c.colour[27] & 255 == through(1.0, flat())
 }
 
 test "without perspective the nearer face wins too, and of two in one place the later" {

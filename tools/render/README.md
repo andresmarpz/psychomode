@@ -19,8 +19,8 @@ What it draws and what not:
 - Properties that a file leaves out are taken as the game most likely has them, and the output names those too.
 - Grass, leaves and water have the colours of plains, whatever the biome will be.
 - Water and lava are flat in their block; the game slopes them where they flow.
-- Glass and water are drawn on a part of the pixels and mixed when the picture is shrunk. Behind one of them a second one
-  of the same strength doesn't show.
+- Glass and water are drawn last, far ones first, each mixed with what is behind it. Water takes away more of it the
+  longer the way through the water is, so a map shows where a lake is deep. In the game this comes from its light.
 
 ## Build
 

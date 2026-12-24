@@ -71,6 +71,8 @@ pub struct Library {
     priv jar: zip.Archive
     pub textures: Vec<render.raster.Texture>
     priv solid: Vec<bool>
+    /// Those with half-transparent pixels.
+    pub clear: Vec<bool>
     priv by_name: Map<str, u64>
     priv models: Map<str, render.assets.Model>
     /// Models and textures that others name but that the jar doesn't have.
@@ -78,7 +80,7 @@ pub struct Library {
 }
 
 pub fn Library.new(move jar: zip.Archive) -> Library {
-    Library { jar: move jar, textures: [], solid: [], by_name: Map.new(), models: Map.new(), missing: [] }
+    Library { jar: move jar, textures: [], solid: [], clear: [], by_name: Map.new(), models: Map.new(), missing: [] }
 }
 
 priv fn channel(texel: u32, tint: u32, shift: u32) -> u32 {
@@ -87,12 +89,17 @@ priv fn channel(texel: u32, tint: u32, shift: u32) -> u32 {
 
 priv fn keep(mut l: Library, move key: str, move t: render.raster.Texture) -> u64 {
     let whole = true
+    let clear = false
     for p in t.texels {
-        if p < 0xff000000 { whole = false }
+        if p < 0xff000000 {
+            whole = false
+            if p >= 0x01000000 { clear = true }
+        }
     }
     let n = l.textures.len()
     l.textures.push(move t)
     l.solid.push(whole)
+    l.clear.push(clear)
     l.by_name.insert(move key, n)
     n
 }
@@ -135,7 +142,8 @@ priv fn crate(mut l: Library, colour: u32) -> u64 {
     keep(mut l, move key, render.raster.Texture { w: 16, h: 16, texels: move texels })
 }
 
-priv fn mean(t: render.raster.Texture) -> u32 {
+/// The colour of a texture from far away.
+pub fn mean(t: render.raster.Texture) -> u32 {
     let sum: [u64; 3] = [0, 0, 0]
     let n: u64 = 0
     for p in t.texels {

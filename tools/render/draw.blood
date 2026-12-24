@@ -171,12 +171,16 @@ pub fn picture(o: Options, jar: [u8], file: [u8]) -> (render.raster.Canvas, str)
     let l = render.bake.Library.new(render.assets.open(jar)?)
     let s = render.scene.build(mut l, move regions, o.cut ?? std.i64.MAX)?
     let d = s.draw(mut l)?
-    if d.quads.len() == 0 {
+    if d.quads.len() + d.panes.len() == 0 {
         fail bad(if o.cut is .Some(y) { "there is nothing at or below layer $y; the build has layers 0 to ${s.size[1] - 1}" } else { "${o.file} has no block that can be seen" })
     }
     let (c, line) = camera(o, d)?
     let big = render.raster.Canvas.new(o.w * FINE, o.h * FINE, SKY)
     render.raster.draw(mut big, d.quads, l.textures, c.matrix)
+    render.raster.draw(mut big, d.far_first(c), l.textures, c.matrix)
+    if d.water is .Some(t) {
+        if s.wet(c.eye) { render.raster.dive(mut big, render.raster.Lens.of(c.matrix), render.bake.mean(l.textures[t])) }
+    }
     let out = "build: ${s.size[0]} x ${s.size[1]} x ${s.size[2]}; x 0 to ${s.size[0]} runs east, y 0 to ${s.size[1]} up, z 0 to ${s.size[2]} south, from its lowest north-west corner"
     if s.origin[0] != 0 || s.origin[1] != 0 || s.origin[2] != 0 {
         out.push(", which the file has at ${s.origin[0]},${s.origin[1]},${s.origin[2]}")

@@ -27,6 +27,8 @@ priv fn small_jar() -> Vec<u8> fails { zip.Error, image.Error } {
     colour(mut jar, "grey", [128, 128, 128, 255])?
     colour(mut jar, "hole", [255, 255, 255, 0])?
     colour(mut jar, "water_still", [200, 200, 200, 180])?
+    colour(mut jar, "clear_red", [255, 0, 0, 200])?
+    colour(mut jar, "clear_blue", [0, 0, 255, 200])?
     // The upper half red, the lower half blue: shows which way up a texture lies.
     colour(mut jar, "half", [255, 0, 0, 255, 0, 0, 255, 255])?
     let all = "'down':{'texture':'#down'},'up':{'texture':'#up'},'north':{'texture':'#north'},'south':{'texture':'#south'},'west':{'texture':'#west'},'east':{'texture':'#east'}"
@@ -36,7 +38,10 @@ priv fn small_jar() -> Vec<u8> fails { zip.Error, image.Error } {
     json(mut jar, "models/block/pane", "{'parent':'block/cube','textures':{'down':'block/hole','up':'block/hole','north':'block/hole','south':'block/hole','west':'block/hole','east':'block/hole'}}")?
     json(mut jar, "models/block/ghost", "{'textures':{'particle':'block/green'}}")?
     json(mut jar, "models/block/striped", "{'parent':'block/cube','textures':{'down':'block/half','up':'block/half','north':'block/half','south':'block/half','west':'block/half','east':'block/half'}}")?
-    for name in ["slab", "pane", "ghost"] { json(mut jar, "blockstates/$name", "{'variants':{'':{'model':'minecraft:block/$name'}}}")? }
+    for name in ["red", "blue"] {
+        json(mut jar, "models/block/${name}_glass", "{'parent':'block/cube','textures':{'down':'block/clear_$name','up':'block/clear_$name','north':'block/clear_$name','south':'block/clear_$name','west':'block/clear_$name','east':'block/clear_$name'}}")?
+    }
+    for name in ["slab", "pane", "ghost", "red_glass", "blue_glass"] { json(mut jar, "blockstates/$name", "{'variants':{'':{'model':'minecraft:block/$name'}}}")? }
     json(mut jar, "blockstates/die", "{'variants':{'facing=north':{'model':'block/die'},'facing=east':{'model':'block/die','y':90},'facing=down':{'model':'block/die','x':90}}}")?
     json(mut jar, "blockstates/striped", "{'variants':{'lock=false':{'model':'block/striped','x':180},'lock=true':{'model':'block/striped','x':180,'uvlock':true}}}")?
     jar.to_bytes()
@@ -138,7 +143,8 @@ test "a region with a negative size reaches back from its position" {
 priv fn quads(size: [i64; 3], cells: Vec<str>, cut: i64) -> u64 fails { render.assets.Error, render.litematic.Error, zip.Error, image.Error } {
     let l = render.bake.Library.new(render.assets.open(small_jar()?)?)
     let s = render.scene.build(mut l, render.litematic.read(one([0, 0, 0], size, cells))?, cut)?
-    s.draw(mut l)?.quads.len()
+    let d = s.draw(mut l)?
+    d.quads.len() + d.panes.len()
 }
 
 test "faces between full blocks are left out, and no others" {
@@ -161,6 +167,45 @@ test "a lake is closed: only its surface and its rim are drawn, without seams" {
     let (c, _) = picture(options(["g.jar", "a.litematic", "a.png", "--size", "40x40", "--view", "top"])?, small_jar()?, one([0, 0, 0], [3, 1, 3], Vec.filled(9, "water")))?
     assert pixel(c, 7, 7) != SKY
     for i in 3u64..37 { assert pixel(c, i, 7) == pixel(c, 7, 7) && pixel(c, 7, i) == pixel(c, 7, 7) }
+}
+
+test "of two glasses the nearer one gives the colour, from every side" {
+    // Blue at the west, north and bottom, red at the other end, one block of air between them.
+    let ends: Vec<str> = ["blue_glass", "air", "red_glass"]
+    let looks: [(str, [i64; 3], str); 5] = [("west", [3, 1, 1], "b"), ("east", [3, 1, 1], "r"), ("north", [1, 1, 3], "b"), ("south", [1, 1, 3], "r"), ("top", [1, 3, 1], "r")]
+    for look in looks {
+        let o = args(["--view", look.0.clone()])?
+        if look.0 != "top" { o.pitch = .Some(0.0) }
+        let (c, _) = picture(o, small_jar()?, one([0, 0, 0], look.1, ends))?
+        assert hue(pixel(c, 32, 32)) == look.2
+    }
+}
+
+/// The colour of the middle of a pool of 3 x 3 with this much water over a white floor, from above.
+priv fn pool(depth: i64) -> u32 fails { render.Bad, render.assets.Error, zip.Error, image.Error } {
+    let cells: Vec<str> = Vec.filled(9, "die[facing=north]")
+    for _ in 0..depth * 9 { cells.push("water") }
+    let (c, _) = picture(args(["--view", "top"])?, small_jar()?, one([0, 0, 0], [3, depth + 1, 3], cells))?
+    pixel(c, 32, 32) & 255
+}
+
+test "deep water is darker than shallow water" {
+    let one_deep = pool(1)?
+    let three = pool(3)?
+    let seven = pool(7)?
+    assert one_deep > three + 15 && three > seven + 15
+}
+
+test "a waterlogged block has water around it once, and none is lost beside it" {
+    // Three tops, three bottoms, eight sides.
+    assert quads([3, 1, 1], ["water", "water", "water"], 9)? == 14
+    // The slab adds its six faces and closes the bottom of its water. Between the three there is no wall of water.
+    assert quads([3, 1, 1], ["water", "slab[waterlogged=true]", "water"], 9)? == 19
+    // Seen from within water all is tinted, and the same place without it is not.
+    let row: Vec<str> = ["water", "water", "water", "die[facing=north]"]
+    let (wet, _) = picture(args(["--from", "0.5,0.5,0.5", "--to", "3,0.5,0.5"])?, small_jar()?, one([0, 0, 0], [4, 1, 1], row))?
+    let (dry, _) = picture(args(["--from", "0.5,0.5,0.5", "--to", "3,0.5,0.5"])?, small_jar()?, one([0, 0, 0], [4, 1, 1], ["air", "air", "air", "die[facing=north]"]))?
+    assert pixel(dry, 32, 32) >> 8 & 255 == 0 && pixel(wet, 32, 32) >> 8 & 255 > 0
 }
 
 test "a cut leaves out all above it and opens what it covered" {
