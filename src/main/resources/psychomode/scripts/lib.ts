@@ -504,7 +504,11 @@ export async function station(block: string, range = 16): Promise<{ at: Pos; don
     if (never(at) || !world.is(at, ['air', 'short_grass', 'tall_grass', 'snow']) || world.is({ ...at, y: at.y - 1 }, ['air', 'water', 'lava'])) continue
     try {
       await player.place(at, block)
-    } catch { continue }
+    } catch (error) {
+      // Where placing is not there at all, say that and not that there is no room.
+      if (error.name === 'NotThere') throw error
+      continue
+    }
     return {
       at,
       done: async () => {
