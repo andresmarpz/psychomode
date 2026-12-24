@@ -1,0 +1,356 @@
+namespace pm_text
+
+// JSON as JavaScript reads and writes it, without knowing what a script's values are: `json_read` gives a flat list of
+// nodes, and `JsonWriter` is told what comes next.
+
+/// How deep arrays and objects may be in one another, both ways.
+pub const JSON_DEEPEST: u64 = 512
+
+@derive(Copy)
+pub enum JsonError {
+    /// What `JSON.parse` throws a `SyntaxError` for; `at` is in code units.
+    Syntax { at: u64 }
+    /// Nested over `JSON_DEEPEST`.
+    TooDeep
+    /// The text written would get longer than `LONGEST`.
+    TooLong
+}
+
+pub enum JsonKind {
+    Null
+    Bool(bool)
+    Number(f64)
+    Text(Text)
+    /// How many values it holds; they follow, each with what it holds.
+    Array(u64)
+    Object(u64)
+}
+
+/// One value. The list is in the order of the text, a container before what it holds.
+pub struct JsonNode {
+    pub kind: JsonKind
+    /// The name it has in the object around it; empty elsewhere. A name may be there twice: the later one wins.
+    pub key: Text
+    /// The index of the next node that is not inside this one.
+    pub end: u64
+}
+
+@derive(Copy)
+priv struct Reader { at: u64 = 0 }
+
+priv fn unit_at(t: Text, i: u64) -> u32 { if i < t.len() { t.unit(i) } else { 0x110000 } }
+
+priv fn spaces(t: Text, mut r: Reader) {
+    loop {
+        let c = unit_at(t, r.at)
+        if c != 32 && c != 9 && c != 10 && c != 13 { break }
+        r.at += 1
+    }
+}
+
+priv fn wrong(r: Reader) -> JsonError { JsonError.Syntax { at: r.at } }
+
+priv fn hex_value(c: u32) -> u32 {
+    if c >= '0' && c <= '9' { return c - '0' }
+    let lower = c | 32
+    if lower >= 'a' && lower <= 'f' { return lower - 'a' + 10 }
+    16
+}
+
+/// A string, from its opening quote.
+priv fn read_string(t: Text, mut r: Reader) -> Text fails { JsonError } {
+    if unit_at(t, r.at) != '"' { fail wrong(r) }
+    r.at += 1
+    let out = Text.new()
+    let plain = r.at
+    loop {
+        let c = unit_at(t, r.at)
+        if c == '"' { break }
+        if c < 32 || c == 0x110000 { fail wrong(r) }
+        if c != '\\' {
+            r.at += 1
+            continue
+        }
+        out.push(t.part(plain, r.at))
+        let e = unit_at(t, r.at + 1)
+        r.at += 2
+        let put: u32 = 0
+        if e == '"' || e == '\\' || e == '/' {
+            put = e
+        } else if e == 'b' {
+            put = 8
+        } else if e == 'f' {
+            put = 12
+        } else if e == 'n' {
+            put = 10
+        } else if e == 'r' {
+            put = 13
+        } else if e == 't' {
+            put = 9
+        } else if e == 'u' {
+            for _ in 0..4 {
+                let d = hex_value(unit_at(t, r.at))
+                if d > 15 { fail wrong(r) }
+                put = put * 16 + d
+                r.at += 1
+            }
+        } else {
+            r.at -= 1
+            fail wrong(r)
+        }
+        out.push(Text.from_unit(put))
+        plain = r.at
+    }
+    let rest = t.part(plain, r.at)
+    r.at += 1
+    if out.len() == 0 { return rest }
+    out.push(rest)
+    out
+}
+
+priv fn digits(t: Text, mut r: Reader) fails { JsonError } {
+    let from = r.at
+    while unit_at(t, r.at) >= '0' && unit_at(t, r.at) <= '9' { r.at += 1 }
+    if r.at == from { fail wrong(r) }
+}
+
+priv fn read_number(t: Text, mut r: Reader) -> f64 fails { JsonError } {
+    let from = r.at
+    if unit_at(t, r.at) == '-' { r.at += 1 }
+    if unit_at(t, r.at) == '0' { r.at += 1 } else { digits(t, mut r)? }
+    if unit_at(t, r.at) == '.' {
+        r.at += 1
+        digits(t, mut r)?
+    }
+    if (unit_at(t, r.at) | 32) == 'e' {
+        r.at += 1
+        if unit_at(t, r.at) == '+' || unit_at(t, r.at) == '-' { r.at += 1 }
+        digits(t, mut r)?
+    }
+    to_number(t.part(from, r.at).to_str())
+}
+
+/// `true`, `false` or `null`.
+priv fn word(t: Text, mut r: Reader, expected: str) fails { JsonError } {
+    for i in 0..expected.len() {
+        if unit_at(t, r.at) != expected.byte(i).to_u32() { fail wrong(r) }
+        r.at += 1
+    }
+}
+
+/// `JSON.parse` without a reviver. It keeps its own stack, so that no text can run out of the program's.
+pub fn json_read(text: Text) -> Vec<JsonNode> fails { JsonError } {
+    let r = Reader {}
+    let nodes: Vec<JsonNode> = []
+    // The containers that are open, as indices into `nodes`.
+    let open: Vec<u64> = []
+    let counts: Vec<u64> = []
+    loop {
+        spaces(text, mut r)
+        let key = Text.new()
+        if !open.is_empty() && nodes[open[open.len() - 1]].kind is .Object(_) {
+            key = read_string(text, mut r)?
+            spaces(text, mut r)
+            if unit_at(text, r.at) != ':' { fail wrong(r) }
+            r.at += 1
+            spaces(text, mut r)
+        }
+        let c = unit_at(text, r.at)
+        if c == '[' || c == '{' {
+            if open.len() >= JSON_DEEPEST { fail .TooDeep }
+            r.at += 1
+            open.push(nodes.len())
+            counts.push(0)
+            nodes.push(JsonNode { kind: if c == '[' { JsonKind.Array(0) } else { JsonKind.Object(0) }, key, end: 0 })
+            spaces(text, mut r)
+            if unit_at(text, r.at) != if c == '[' { ']' } else { '}' } { continue }
+        } else {
+            let kind = if c == '"' {
+                JsonKind.Text(read_string(text, mut r)?)
+            } else if c == 't' {
+                word(text, mut r, "true")?
+                JsonKind.Bool(true)
+            } else if c == 'f' {
+                word(text, mut r, "false")?
+                JsonKind.Bool(false)
+            } else if c == 'n' {
+                word(text, mut r, "null")?
+                JsonKind.Null
+            } else {
+                JsonKind.Number(read_number(text, mut r)?)
+            }
+            nodes.push(JsonNode { kind, key, end: nodes.len() + 1 })
+            if !open.is_empty() { counts[counts.len() - 1] += 1 }
+        }
+        // Close what ends here, then go on to the next value.
+        loop {
+            spaces(text, mut r)
+            if open.is_empty() {
+                if r.at != text.len() { fail wrong(r) }
+                return nodes
+            }
+            let top = open[open.len() - 1]
+            let array = nodes[top].kind is .Array(_)
+            let next = unit_at(text, r.at)
+            if next == ',' {
+                r.at += 1
+                break
+            }
+            if next != if array { ']' } else { '}' } { fail wrong(r) }
+            r.at += 1
+            let n = counts[counts.len() - 1]
+            nodes[top].kind = if array { JsonKind.Array(n) } else { JsonKind.Object(n) }
+            nodes[top].end = nodes.len()
+            open.truncate(open.len() - 1)
+            counts.truncate(counts.len() - 1)
+            if !open.is_empty() { counts[counts.len() - 1] += 1 }
+        }
+    }
+}
+
+// ---------- writing ----------
+
+/// Appends `s` in quotes, as `JSON.stringify` writes a string.
+pub fn json_quote(mut out: Text, s: Text) {
+    out.push(Text.from_unit('"'))
+    let plain: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.unit(i)
+        if c >= 32 && c != '"' && c != '\\' && (c < 0xD800 || c > 0xDFFF) {
+            i += 1
+            continue
+        }
+        // A pair stands as it is; half of one is written as an escape.
+        if c >= 0xD800 && c <= 0xDBFF && s.point(i) > 0xFFFF {
+            i += 2
+            continue
+        }
+        out.push(s.part(plain, i))
+        let e = if c == '"' {
+            "\\\""
+        } else if c == '\\' {
+            "\\\\"
+        } else if c == 8 {
+            "\\b"
+        } else if c == 9 {
+            "\\t"
+        } else if c == 10 {
+            "\\n"
+        } else if c == 12 {
+            "\\f"
+        } else if c == 13 {
+            "\\r"
+        } else {
+            ""
+        }
+        if e.is_empty() {
+            let long = "\\u"
+            for k in 0u32..4 { long.push_byte("0123456789abcdef".byte(((c >> (12 - 4 * k)) & 15).to_u64()) & 127) }
+            out.push(Text.Ascii(long))
+        } else {
+            out.push(Text.Ascii(e.clone()))
+        }
+        i += 1
+        plain = i
+    }
+    out.push(s.part(plain, s.len()))
+    out.push(Text.from_unit('"'))
+}
+
+/// Writes JSON value by value: `begin_array`, what is in it, `end`; in an object `key` before each value. What
+/// `stringify` leaves out, such as a property that is a function, is simply not written.
+pub struct JsonWriter {
+    pub out: Text
+    priv indent: Text
+    /// For each open container, whether it is an object and whether it has something yet.
+    priv object: Vec<bool> = []
+    priv filled: Vec<bool> = []
+    priv keyed: bool = false
+}
+
+/// `indent` is the third argument of `stringify` as text: `json_spaces(n)` for a number.
+pub fn JsonWriter.new(indent: Text) -> JsonWriter {
+    JsonWriter { out: Text.new(), indent: indent.slice(0, 10) }
+}
+
+/// The indent that the number `n` stands for.
+pub fn json_spaces(n: i64) -> Text {
+    let s = ""
+    for _ in 0..std.num.clamp(n, 0, 10) { s.push(" ") }
+    Text.Ascii(s)
+}
+
+priv fn line(mut w: JsonWriter, depth: u64) {
+    if w.indent.len() == 0 { return }
+    w.out.push(Text.from_unit(10))
+    for _ in 0..depth { w.out.push(w.indent) }
+}
+
+/// The comma and line before a value or a name.
+priv fn separate(mut w: JsonWriter) fails { JsonError } {
+    if w.out.len() > LONGEST { fail .TooLong }
+    if w.filled.is_empty() { return }
+    let top = w.filled.len() - 1
+    if w.filled[top] { w.out.push(Text.from_unit(',')) }
+    w.filled[top] = true
+    line(mut w, w.filled.len())
+}
+
+priv fn before_value(mut w: JsonWriter) fails { JsonError } {
+    if w.keyed {
+        w.keyed = false
+        return
+    }
+    separate(mut w)?
+}
+
+/// The name of the next value, inside an object.
+pub fn JsonWriter.key(mut w: JsonWriter, name: Text) fails { JsonError } {
+    separate(mut w)?
+    json_quote(mut w.out, name)
+    w.out.push(Text.Ascii(if w.indent.len() == 0 { ":" } else { ": " }))
+    w.keyed = true
+}
+
+pub fn JsonWriter.null(mut w: JsonWriter) fails { JsonError } {
+    before_value(mut w)?
+    w.out.push(Text.Ascii("null"))
+}
+
+pub fn JsonWriter.boolean(mut w: JsonWriter, v: bool) fails { JsonError } {
+    before_value(mut w)?
+    w.out.push(Text.Ascii(if v { "true" } else { "false" }))
+}
+
+/// A number that is not finite is written as `null`.
+pub fn JsonWriter.number(mut w: JsonWriter, v: f64) fails { JsonError } {
+    before_value(mut w)?
+    w.out.push(Text.Ascii(if std.f64.is_finite(v) { number_to_str(v) } else { "null" }))
+}
+
+pub fn JsonWriter.string(mut w: JsonWriter, v: Text) fails { JsonError } {
+    before_value(mut w)?
+    json_quote(mut w.out, v)
+}
+
+priv fn begin(mut w: JsonWriter, object: bool) fails { JsonError } {
+    before_value(mut w)?
+    if w.object.len() >= JSON_DEEPEST { fail .TooDeep }
+    w.out.push(Text.from_unit(if object { '{' } else { '[' }))
+    w.object.push(object)
+    w.filled.push(false)
+}
+
+pub fn JsonWriter.begin_array(mut w: JsonWriter) fails { JsonError } { begin(mut w, false)? }
+
+pub fn JsonWriter.begin_object(mut w: JsonWriter) fails { JsonError } { begin(mut w, true)? }
+
+/// Closes the innermost array or object, of which there is one.
+pub fn JsonWriter.end(mut w: JsonWriter) {
+    let top = w.object.len() - 1
+    if w.filled[top] { line(mut w, top) }
+    w.out.push(Text.from_unit(if w.object[top] { '}' } else { ']' }))
+    w.object.truncate(top)
+    w.filled.truncate(top)
+}

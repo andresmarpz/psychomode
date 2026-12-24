@@ -8,6 +8,8 @@ Node: `marrow/golden/TextGolden.mjs` wrote the golden files, `case_tables.mjs` t
 | `numbers.blood` | `number_to_str`/`push_number` (`String(n)`), `to_fixed`, `to_radix`, `to_number` (`Number(s)`), `parse_float`, `parse_int`, `is_space` |
 | `text.blood` | `Text`, a JavaScript string, and its methods; `substitute` for the `$` patterns of `replace` |
 | `regex_*.blood` | `Regex`, JavaScript's regular expressions |
+| `json.blood` | `json_read` (a flat list of nodes), `JsonWriter`, `json_quote`, `json_spaces` |
+| `date.blood` | `date_fields`, `date_utc`, `date_to_iso`, `date_parse`, `time_clip` |
 
 ## Strings: the decision
 
@@ -41,8 +43,8 @@ The standard does not, and neither does this.
 
 Each call takes a `Budget`, which counts down and can be shared by several calls.
 
-**About 100,000 steps are a millisecond.** Measured between 50,000 (groups repeated over a long text) and 280,000 a ms
-in a release build. So a limit of 2,000,000 steps ends a runaway pattern within some 40 ms. It is enough for most
+**About 100,000 steps are a millisecond.** Measured between 40,000 (groups repeated over a long text) and 280,000 a ms
+in a release build; a debug build does some 20,000. So a limit of 2,000,000 steps ends a runaway pattern within some 40 ms. It is enough for most
 patterns over 1 MB of text, but one that has to try every place takes far more: `(\w+)_ore\b` uses 1.7 million for
 100 KB.
 
@@ -52,10 +54,27 @@ patterns over 1 MB of text, but one that has to try every place takes far more: 
   round, so it ends in `TooDeep` past some 250,000 rounds, where Node goes on. `[ab]*` needs one.
 - Compiling is outside the budget: microseconds for the patterns of our scripts.
 
+## JSON
+
+`json_read(text)` is `JSON.parse` without a reviver: one `JsonNode` per value in the order of the text, a container
+before what it holds, with `key` and `end` (where the next one outside it begins). A name can be there twice: the engine
+sets them in order, which keeps JavaScript's place and value. So does a name that is a number, which JavaScript moves
+to the front: that is the engine's object to do.
+
+`JsonWriter` writes as `JSON.stringify` does: `begin_object`, `key`, a value, `end`. Which values are left out,
+`toJSON`, a replacer and cycles are the engine's. Both ways 512 levels are the limit (`TooDeep`, a script's
+`RangeError`); `.Syntax { at }` is a `SyntaxError`.
+
+## Dates
+
+A moment is milliseconds since 1970 in UTC; `Date.now()` and the time zone come from the host. `date_parse` reads the
+one format the language prescribes and says NaN to the others that browsers guess at (`"Dec 24 2026"`). With
+`local` set, the text had a time and no zone: take the host's offset off.
+
 ## Left out
 
 No script of ours uses these: `localeCompare`, `toLocale*`, `normalize`, `toPrecision`, `toExponential`,
-`toLocaleString`, `split` without a separator (the engine answers `[t]`).
+`toLocaleString`, the local-time methods of `Date` and its `toString`, `split` without a separator (the engine answers `[t]`).
 
 A radix other than 10 and a power of two is rounded as V8 rounds it, past 2^53.
 
@@ -76,6 +95,8 @@ Release build, on a computer that others were building on:
 | 100 KB against `water\|lava\|torch\|…`, `^.*zebra`, `^.*?zebra` | 1.2 ms |
 | 100 KB against `(\w+)_ore\b`, which has to try every place | 9 ms |
 | 100 KB against `^(a\|b)*$` | 17 ms |
+| read 118 KB of JSON (9,001 values) / and write it again | 1.3 / 2.7 ms |
+| 100,000 `toISOString` | 28 ms |
 
 ## Tests
 

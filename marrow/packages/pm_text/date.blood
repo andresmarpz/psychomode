@@ -1,0 +1,225 @@
+namespace pm_text
+
+// The parts of `Date` that need no time zone: a moment is milliseconds since 1970 in UTC, as `Date.now()` gives them.
+// Local time is the host's to know.
+
+/// The furthest a moment can be from 1970, either way.
+priv const FURTHEST: f64 = 8.64e15
+priv const DAY: i64 = 86_400_000
+
+/// What `toISOString` shows; the month is 0 for January and the weekday 0 for Sunday, as `getUTCMonth` and
+/// `getUTCDay` count.
+@derive(Copy)
+pub struct DateFields {
+    pub year: i64
+    pub month: i64
+    pub day: i64
+    pub hours: i64
+    pub minutes: i64
+    pub seconds: i64
+    pub millis: i64
+    pub weekday: i64
+}
+
+priv fn floor_div(a: i64, b: i64) -> i64 {
+    let q = a / b
+    if a % b != 0 && (a < 0) != (b < 0) { q - 1 } else { q }
+}
+
+/// Days from 1970-01-01 to the first of March based date; `month` is 1 to 12.
+priv fn days_from(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year }
+    let era = floor_div(y, 400)
+    let of_era = y - era * 400
+    let m = if month > 2 { month - 3 } else { month + 9 }
+    let of_year = (153 * m + 2) / 5 + day - 1
+    era * 146097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719468
+}
+
+/// What a `Date` keeps of a number: whole milliseconds, or NaN when it is too far.
+pub fn time_clip(t: f64) -> f64 {
+    if !std.f64.is_finite(t) || std.f64.abs(t) > FURTHEST { return std.f64.NAN }
+    // Adding 0 makes -0 into 0.
+    std.f64.trunc(t) + 0.0
+}
+
+/// `getUTCFullYear` and the others; `None` for an invalid date.
+pub fn date_fields(t: f64) -> Option<DateFields> {
+    let clipped = time_clip(t)
+    if std.f64.is_nan(clipped) { return .None }
+    let ms = clipped.to_i64()
+    let days = floor_div(ms, DAY)
+    let rest = ms - days * DAY
+    let z = days + 719468
+    let era = floor_div(z, 146097)
+    let of_era = z - era * 146097
+    let year_of_era = (of_era - of_era / 1460 + of_era / 36524 - of_era / 146096) / 365
+    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100)
+    let m = (5 * of_year + 2) / 153
+    let day = of_year - (153 * m + 2) / 5 + 1
+    let month = if m < 10 { m + 3 } else { m - 9 }
+    let year = year_of_era + era * 400 + if month <= 2 { 1 } else { 0 }
+    let shifted = days + 4
+    .Some(DateFields {
+        year,
+        month: month - 1,
+        day,
+        hours: rest / 3_600_000,
+        minutes: rest / 60_000 % 60,
+        seconds: rest / 1000 % 60,
+        millis: rest % 1000,
+        weekday: shifted - floor_div(shifted, 7) * 7,
+    })
+}
+
+/// `Date.UTC(year, month, day, hours, minutes, seconds, ms)`: give what the script gave, 1 to 7 numbers. Fields past
+/// their end carry over.
+pub fn date_utc(args: [f64]) -> f64 {
+    let all: Vec<f64> = [std.f64.NAN, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+    for i in 0..std.num.min(args.len(), 7) { all[i] = args[i] }
+    for v in mut all {
+        if !std.f64.is_finite(v) { return std.f64.NAN }
+        v = std.f64.trunc(v)
+    }
+    let year = all[0]
+    if year >= 0.0 && year <= 99.0 { year += 1900.0 }
+    let month = all[1]
+    let whole = year + std.f64.floor(month / 12.0)
+    // Further than this no day is in reach, whatever the other fields say.
+    if std.f64.abs(whole) > 400_000.0 { return std.f64.NAN }
+    let in_year = month - std.f64.floor(month / 12.0) * 12.0
+    let day = days_from(whole.to_i64(), in_year.to_i64() + 1, 1).to_f64() + all[2] - 1.0
+    let time = all[3] * 3_600_000.0 + all[4] * 60_000.0 + all[5] * 1000.0 + all[6]
+    time_clip(day * 86_400_000.0 + time)
+}
+
+priv fn padded(mut out: str, v: i64, width: u64) {
+    let digits = ""
+    std.text.push_i64(mut digits, v)
+    for _ in digits.len()..width { out.push("0") }
+    out.push(digits)
+}
+
+/// `toISOString()`; `None` where it throws a `RangeError`.
+pub fn date_to_iso(t: f64) -> Option<str> {
+    let .Some(f) = date_fields(t) else { return .None }
+    let out = ""
+    if f.year >= 0 && f.year <= 9999 {
+        padded(mut out, f.year, 4)
+    } else {
+        out.push(if f.year < 0 { "-" } else { "+" })
+        padded(mut out, f.year.abs(), 6)
+    }
+    out.push("-")
+    padded(mut out, f.month + 1, 2)
+    out.push("-")
+    padded(mut out, f.day, 2)
+    out.push("T")
+    padded(mut out, f.hours, 2)
+    out.push(":")
+    padded(mut out, f.minutes, 2)
+    out.push(":")
+    padded(mut out, f.seconds, 2)
+    out.push(".")
+    padded(mut out, f.millis, 3)
+    out.push("Z")
+    .Some(out)
+}
+
+/// What `date_parse` read. With `local`, the text had a time and no zone: `time` is as if in UTC, and the engine takes
+/// the host's offset off.
+@derive(Copy)
+pub struct Parsed {
+    pub time: f64
+    pub local: bool
+}
+
+@derive(Copy)
+priv struct Scan { at: u64 = 0, ok: bool = true }
+
+/// Exactly `n` digits.
+priv fn field(s: str, mut c: Scan, n: u64) -> i64 {
+    let v: i64 = 0
+    for _ in 0..n {
+        if c.at >= s.len() || s.byte(c.at) < '0' || s.byte(c.at) > '9' {
+            c.ok = false
+            return 0
+        }
+        v = v * 10 + (s.byte(c.at) - '0').to_i64()
+        c.at += 1
+    }
+    v
+}
+
+priv fn skip(s: str, mut c: Scan, b: u8) -> bool {
+    if c.at >= s.len() || s.byte(c.at) != b { return false }
+    c.at += 1
+    true
+}
+
+/// `Date.parse` of the format the language prescribes, `YYYY[-MM[-DD]][THH:mm[:ss[.sss]]][Z|+HH:mm]`; NaN for all
+/// else, also for the other formats that browsers guess at.
+pub fn date_parse(s: str) -> Parsed {
+    let nothing = Parsed { time: std.f64.NAN, local: false }
+    let c = Scan {}
+    let year: i64 = 0
+    if skip(s, mut c, '+') {
+        year = field(s, mut c, 6)
+    } else if skip(s, mut c, '-') {
+        year = -field(s, mut c, 6)
+        // There is no year -0.
+        if year == 0 { return nothing }
+    } else {
+        year = field(s, mut c, 4)
+    }
+    let month: i64 = 1
+    let day: i64 = 1
+    if skip(s, mut c, '-') {
+        month = field(s, mut c, 2)
+        if skip(s, mut c, '-') { day = field(s, mut c, 2) }
+    }
+    let hours: i64 = 0
+    let minutes: i64 = 0
+    let seconds: i64 = 0
+    let millis: i64 = 0
+    let offset: i64 = 0
+    let local = false
+    if skip(s, mut c, 'T') {
+        hours = field(s, mut c, 2)
+        if !skip(s, mut c, ':') { return nothing }
+        minutes = field(s, mut c, 2)
+        if skip(s, mut c, ':') {
+            seconds = field(s, mut c, 2)
+            if skip(s, mut c, '.') {
+                // Past the third digit nothing counts.
+                let scale: i64 = 100
+                let from = c.at
+                while c.at < s.len() && s.byte(c.at) >= '0' && s.byte(c.at) <= '9' {
+                    millis += (s.byte(c.at) - '0').to_i64() * scale
+                    scale /= 10
+                    c.at += 1
+                }
+                if c.at == from { return nothing }
+            }
+        }
+        if !skip(s, mut c, 'Z') {
+            let east = skip(s, mut c, '+')
+            if east || skip(s, mut c, '-') {
+                let h = field(s, mut c, 2)
+                if !skip(s, mut c, ':') { return nothing }
+                let m = field(s, mut c, 2)
+                if h > 23 || m > 59 { return nothing }
+                offset = (h * 60 + m) * 60_000
+                if !east { offset = -offset }
+            } else {
+                local = true
+            }
+        }
+    }
+    let past_midnight = hours == 24 && (minutes > 0 || seconds > 0 || millis > 0)
+    if !c.ok || c.at != s.len() || month < 1 || month > 12 || day < 1 || day > 31 || hours > 24 || past_midnight || minutes > 59 || seconds > 59 {
+        return nothing
+    }
+    let ms = days_from(year, month, day) * DAY + hours * 3_600_000 + minutes * 60_000 + seconds * 1000 + millis - offset
+    Parsed { time: time_clip(ms.to_f64()), local }
+}

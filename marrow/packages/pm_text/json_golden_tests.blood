@@ -1,0 +1,156 @@
+namespace pm_text
+
+// JSON and Date against Node (marrow/golden/JsonGolden.mjs), and what neither may do.
+
+/// The value at `i` and what it holds, written again.
+priv fn rewrite(mut w: JsonWriter, nodes: Vec<JsonNode>, i: u64) fails { JsonError } {
+    match nodes[i].kind {
+        .Null => w.null()?,
+        .Bool(b) => w.boolean(b)?,
+        .Number(n) => w.number(n)?,
+        .Text(s) => w.string(s)?,
+        .Array(_) | .Object(_) => {
+            let object = nodes[i].kind is .Object(_)
+            if object { w.begin_object()? } else { w.begin_array()? }
+            // As an object of JavaScript keeps them: a name in the place it came first, with the value it had last.
+            let at = i + 1
+            while at < nodes[i].end {
+                if !object {
+                    rewrite(mut w, nodes, at)?
+                } else {
+                    let again = false
+                    let before = i + 1
+                    while before < at {
+                        if nodes[before].key.equals(nodes[at].key) { again = true }
+                        before = nodes[before].end
+                    }
+                    if !again {
+                        let last = at
+                        let after = nodes[at].end
+                        while after < nodes[i].end {
+                            if nodes[after].key.equals(nodes[at].key) { last = after }
+                            after = nodes[after].end
+                        }
+                        w.key(nodes[at].key)?
+                        rewrite(mut w, nodes, last)?
+                    }
+                }
+                at = nodes[at].end
+            }
+            w.end()
+        }
+    }
+}
+
+priv fn stringified(text: Text, indent: Text) -> str {
+    try {
+        let nodes = json_read(text)?
+        let w = JsonWriter.new(indent)
+        rewrite(mut w, nodes, 0)?
+        w.out.to_str()
+    } catch {
+        JsonError.Syntax { .. } => "bad",
+        JsonError.TooDeep => "too deep",
+        JsonError.TooLong => "too long",
+    }
+}
+
+test "reads and writes JSON as Node does" {
+    provide { std.sys.Host } {
+        let t = Tally {}
+        let n: u64 = 0
+        for line in golden("json.txt")? {
+            n += 1
+            let f = fields(line)
+            let kind = f[1].byte(0)
+            let rest = f[1][1..].clone()
+            let indent = if kind == 'n' { json_spaces(count(rest)) } else { unescaped(rest) }
+            let expected = unescaped(f[2]).to_str()
+            want(mut t, f[0], stringified(unescaped(f[0]), indent), expected, n)
+        }
+        std.sys.Stdio.eprintln("json golden: ${t.seen} cases, ${t.wrong} differ")
+        assert n > 550
+        assert t.wrong == 0
+    }
+}
+
+test "JSON that is too deep is refused, not run into" {
+    let open = Text.from_str("[").repeat(100_000) ?? Text.new()
+    assert stringified(open, Text.new()) == "too deep"
+    let fine = (Text.from_str("[").repeat(512) ?? Text.new()).concat(Text.from_str("]").repeat(512) ?? Text.new())
+    assert stringified(fine, Text.new()) == fine.to_str()
+    let w = JsonWriter.new(Text.new())
+    let refused = false
+    for _ in 0..600 {
+        if (try w.begin_array()).is_err() { refused = true }
+    }
+    assert refused
+}
+
+priv fn number_of(s: str) -> f64 { to_number(s) }
+
+priv fn fields_text(f: DateFields) -> str {
+    "${f.year},${f.month},${f.day},${f.hours},${f.minutes},${f.seconds},${f.millis},${f.weekday}"
+}
+
+test "tells dates as Node does" {
+    provide { std.sys.Host } {
+        let t = Tally {}
+        let n: u64 = 0
+        for line in golden("date.txt")? {
+            n += 1
+            let f = fields(line)
+            if f[0] == "t" {
+                let at = number_of(f[1])
+                want(mut t, "toISOString ${f[1]}", date_to_iso(at) ?? "RangeError", f[2], n)
+                want(mut t, "fields ${f[1]}", if date_fields(at) is .Some(d) { fields_text(d) } else { "-" }, f[3], n)
+            } else if f[0] == "u" {
+                let args: Vec<f64> = []
+                for a in f[1].split(",") { args.push(number_of(a)) }
+                want(mut t, "Date.UTC ${f[1]}", number_to_str(date_utc(args)), f[2], n)
+            } else {
+                let got = date_parse(unescaped(f[1]).to_str())
+                want(mut t, "parse ${f[1]}", number_to_str(got.time), f[2], n)
+            }
+        }
+        std.sys.Stdio.eprintln("date golden: ${t.seen} answers, ${t.wrong} differ")
+        assert n > 750
+        assert t.wrong == 0
+    }
+}
+
+test "speed of JSON and dates" {
+    provide { std.sys.Host } {
+        let w = JsonWriter.new(Text.new())
+        try {
+            w.begin_array()?
+            for i in 0..3000 {
+                w.begin_object()?
+                w.key(Text.from_str("id"))?
+                w.string(Text.from_str("minecraft:oak_log"))?
+                w.key(Text.from_str("count"))?
+                w.number(i.to_f64())?
+                w.end()
+            }
+            w.end()
+        } catch {
+            JsonError.Syntax { .. } | JsonError.TooDeep | JsonError.TooLong => std.sys.Stdio.eprintln("the text could not be written")
+        }
+        let text = w.out.clone()
+        let start = std.sys.Clock.now()
+        let nodes: u64 = 0
+        for _ in 0..100 {
+            nodes += try { json_read(text)?.len() } catch { JsonError.Syntax { .. } | JsonError.TooDeep | JsonError.TooLong => 0 }
+        }
+        std.sys.Stdio.eprintln("reading ${text.len() / 1000} KB of JSON: ${(std.sys.Clock.now() - start) / 100_000} us, ${nodes / 100} values")
+        start = std.sys.Clock.now()
+        let written: u64 = 0
+        for _ in 0..100 { written += stringified(text, Text.new()).len() }
+        std.sys.Stdio.eprintln("reading and writing it again: ${(std.sys.Clock.now() - start) / 100_000} us")
+        start = std.sys.Clock.now()
+        for i in 0..100_000 { written += (date_to_iso(1_700_000_000_000.0 + i.to_f64()) ?? "").len() }
+        std.sys.Stdio.eprintln("100000 toISOString: ${(std.sys.Clock.now() - start) / 1_000_000} ms")
+        assert nodes == 100 * 9001
+        assert written > 0
+    }
+}
