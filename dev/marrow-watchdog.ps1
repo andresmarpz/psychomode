@@ -37,7 +37,11 @@ public static class Eye {
 if ($Close) { "asked $([Eye]::Ask([uint32]$Close))"; exit }
 if (-not $Dir) { throw 'give the folder of the game with -Dir' }
 if (-not $Log) { $Log = Join-Path $Dir 'watchdog.log' }
-function Say($text) { Add-Content -Path $Log -Value "$(Get-Date -Format 'HH:mm:ss.fff') $text" }
+# Whoever reads the log can hold it for a moment. A line that can't be written is no reason to stop watching.
+function Say($text) {
+  $line = "$(Get-Date -Format 'HH:mm:ss.fff') $text"
+  foreach ($try in 1..10) { try { Add-Content -Path $Log -Value $line; return } catch { Start-Sleep -Milliseconds 10 } }
+}
 # The player's own game holds the mouse while it is played; that is theirs, not ours.
 function Theirs { $front = Get-Process -Id ([Eye]::Front()) -ErrorAction SilentlyContinue; $front -and $front.ProcessName -match '^(javaw|Minecraft.*)$' }
 
