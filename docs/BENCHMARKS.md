@@ -1,7 +1,8 @@
 # Benchmarks
 
-Whole jobs in survival in the test game, by the job's own means. Each has a script in `dev/bench`. Compare only rows with
-the same job and clock speed. Rows marked "before" were measured by the first threads, without a script to repeat them.
+Whole jobs in survival in the test game, by the job's own means. Each has a script in `dev/bench`. Compare only rows
+with the same job and clock speed. Rows marked "before" were measured by the first threads, without a script to repeat
+them.
 
 | Date | Commit | Job | Done | Seconds | Deaths | Clock | Note |
 |---|---|---|---|---|---|---|---|
@@ -19,20 +20,35 @@ the same job and clock speed. Rows marked "before" were measured by the first th
 | 2026-12-23 | `daee314` | Materials, `materials.ts` | 116 of 116 | 497, 469 | 0 | 1x | two runs, 80 menus |
 | 2026-12-23 | `537dad5` | House, 1085 blocks, `schematic.ts` | 1075 of 1085 | 1014 | 0 | 1x | 2 trips; failed, no way to the last cobblestone; snow fell |
 | 2026-12-23 | scripts of `8118434` | 12 cobblestone without `dig` in six places, `gather.ts` | 3 of 6 places | 78 | 0 | 1x | on average, 120 when never; first after 46; searched ways to buried stone |
-| 2026-12-23 | the same, with open blocks first | 12 cobblestone without `dig` in six places, `gather.ts` | 6 and 5 of 6 places | 56, 54 | 0 | 1x | two runs, on average; first after 10 and 11; the slope at -3988 136 2510 once stopped at 5 of 12 |
+| 2026-12-23 | the same, with open blocks first | 12 cobblestone without `dig` in six places, `gather.ts` | 6 and 5 of 6 places | 56, 54 | 0 | 1x | two runs, on average; first after 10 and 11; the one on a steep slope once stopped at 5 of 12 |
 | 2026-12-23 | `665a5cc` | Field of 160 wheat, harvested and planted again, `fields.ts` | 160 of 160 | 164 | 0 | 1x | stands still at each few plants; all farmland left |
+
+Some commits were measured before they were rebased, and have another name on `main`: `7040e6b` and `530b993` landed as
+`cba7135`, `665a5cc` as `766da64`, `ffe1c3c` as `a6abada`, `1cb5531` as `7042e0a`, `db2ac05` as `e411e60`, `9f952e5` as
+`6efd0c1`.
+
+## A long build again and again
+
+`dev/bench/schematic.ts` saves the world once a minute as `bench0` to `bench3` in turn, and as `benchstuck` where it
+stops. `node dev/game.mjs load` one from before the fault and run it with `resume=true`: a minute instead of six. A load
+comes back to the same phase of the job, not to the same block: the same checkpoint once ended whole and once with 58
+blocks left. So run it several times, and never take one good run for a repair. Then make a scene of a few blocks in
+`edges` or `ways` that fails without the repair: those showed causes within minutes that whole houses had hidden for
+hours.
 
 ## How it moves
 
-What a watcher sees, measured in each frame by `dev/bench/motion.ts`, at 1x in a game started with `up fps=0`; fewer than
-50 frames a second are no result. `film=true` keeps pictures instead, of which `dev/bench/clips.mjs` makes clips.
+What a watcher sees, measured in each frame by `dev/bench/motion.ts`, at 1x in a game started with `up fps=0`; fewer
+than 50 frames a second are no result. `film=true` keeps pictures instead, of which `dev/bench/clips.mjs` makes clips. A
+frame of 4 ms after a hitch of 33 ms counts as a jump that nobody sees: look at the frames in `run/motion/` first.
 
 - **Fastest**: the highest speed of the view. **Jumps**: how often that speed changed by more than 300 degrees a second
   within a 60th of a second. **Hardest**: the highest acceleration, in thousands of degrees a second each second.
 - **Back**: how often the view went 3 degrees one way and back again within 0.3 s.
-- **Lock**: of the time the nearest monster moved across the view, how much the view kept to one point of it within half a degree.
-- **Short keys**: movement keys held for under 3 ticks, of all presses. **Stops**: stood still for 2 ticks or more between
-  two steps, with no menu open and nothing to dig or place.
+- **Lock**: of the time the nearest monster moved across the view, how much the view kept to one point of it within half
+  a degree.
+- **Short keys**: movement keys held for under 3 ticks, of all presses. **Stops**: stood still for 2 ticks or more
+  between two steps, with no menu open and nothing to dig or place.
 
 | Date | Commit | Job | Runs | Seconds | Fastest | Hardest | Jumps | Back | Lock | Short keys | Stops |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -47,10 +63,10 @@ What a watcher sees, measured in each frame by `dev/bench/motion.ts`, at 1x in a
 
 ## How fast an agent controls the game
 
-Measured by `dev/bench/agent.mjs` through `psychomode-mcp.exe`, at 1x in a game started with `up fps=0`. Milliseconds from
-the call to its answer, median / worst of 50 calls, or of 30 at 10 frames a second, which is what the game draws when it is
-minimised. Other games and builds ran beside it, so the worst are partly theirs; "busy" is the processor's median. The
-commits are those that were measured, on `e27007c`; `docs/handoff/agent-speed.md` has their names after the rebase.
+Measured by `dev/bench/agent.mjs` through `psychomode-mcp.exe`, at 1x in a game started with `up fps=0`. Milliseconds
+from the call to its answer, median / worst of 50 calls, or of 30 at 10 frames a second, which is what the game draws
+when it is minimised. Other games and builds ran beside it, so the worst are partly theirs; "busy" is the processor's
+median. The proxy costs about 1 ms of it, compiling and starting a small script less than 1 ms.
 
 | Date | Commit | Frames | Busy | `run` of `1` | of it the type check | `run` that waits a tick | `status` | `send` | `answer` |
 |---|---|---|---|---|---|---|---|---|---|

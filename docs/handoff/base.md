@@ -1,15 +1,16 @@
 # base: what is left of the API review
 
-For the thread that takes part 2 of the review. Delete this file and `api-review/` beside it when it is done. The names of
-the API (points 4 and 6) are settled: `api.d.ts` says at its top what `block` and `state` mean everywhere.
+Kept for the thread `newcomer`, which takes part 2 of the review: `api-review/` beside it is code to run. Delete both
+when it is done. The names of the API (points 4 and 6) are settled: `api.d.ts` says at its top what `block` and `state`
+mean everywhere.
 
 ## Part 2 of the review: ten first scripts
 
 `api-review/` has ten small scripts, written from `api.d.ts`, `FIRST-STEPS.md` and `README.md` alone, and `driver.ts`,
-which plays each in a scene of its own and then makes about 75 mistakes to see whether the errors help. **None of it
-has run**: it waited for the game when the names of the API were decided. They have the new names since, and pass the type
-checker but for `bridge.ts`, whose empty list has no type. To run it: `up`, copy the ten to `api/` in the scripts folder of
-the test game, then `node dev/game.mjs run <driver.ts> 540`; look for `TRY` and `WRONG` in the log.
+which plays each in a scene of its own and then makes about 75 mistakes to see whether the errors help. **None of it has
+run**: it waited for the game when the names of the API were decided. They have the new names since, and pass the type
+checker but for `bridge.ts`, whose empty list has no type. To run it: `up`, copy the ten to `api/` in the scripts folder
+of the test game, then `node dev/game.mjs run <driver.ts> 540`; look for `TRY` and `WRONG` in the log.
 
 What writing them showed already:
 
