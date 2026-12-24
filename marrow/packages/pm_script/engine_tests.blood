@@ -178,7 +178,7 @@ test "tick waits for ticks, and async functions take their turns in order" {
         console.log('asked')
         console.log(await b, await a)
         """
-    assert script_says(source, 5u64) == "asked\na 2\nb 3\nb a\nexit 1 true undefined"
+    assert script_says(source, 5u64) == "asked\na 2\nb 3\nb a\nexit 1 true null"
 }
 
 test "await runs in the order of microtasks" {
@@ -193,7 +193,7 @@ test "await runs in the order of microtasks" {
         await y
         console.log(log)
         """
-    assert script_says(source, 2u64) == "[\"one\",\"two\",\"three\",\"outer\"]\nexit 1 true undefined"
+    assert script_says(source, 2u64) == "[\"one\",\"two\",\"three\",\"outer\"]\nexit 1 true null"
 }
 
 test "closures share variables, and each round of a loop has its own" {
@@ -207,7 +207,7 @@ test "closures share variables, and each round of a loop has its own" {
         function twice(x) { return x * 2 }
         console.log(fs[0](), fs[1](), fs[2](), n, later_(), n++, n, typeof up)
         """
-    assert script_says(source, 1u64) == "0 1 2 2 4 2 3 function\nexit 1 true undefined"
+    assert script_says(source, 1u64) == "0 1 2 2 4 2 3 function\nexit 1 true null"
 }
 
 test "numbers and strings are JavaScript's" {
@@ -215,7 +215,7 @@ test "numbers and strings are JavaScript's" {
         const e = '\u{e9}', words = { ['\u{e9}t\u{e9}']: 1 }
         console.log('\u{1F642}'.length, e + 'a' === '\u{e9}a', words.\u{e9}t\u{e9}, `$${0.1 + 0.2} $${1e21} $${-0} $${100} $${[1, [2]]}`, '0x10' * 2)
         """
-    assert script_says(source, 1u64) == "2 true 1 0.30000000000000004 1e+21 0 100 1,2 32\nexit 1 true undefined"
+    assert script_says(source, 1u64) == "2 true 1 0.30000000000000004 1e+21 0 100 1,2 32\nexit 1 true null"
 }
 
 test "an error of the game is thrown into the script, and one not caught ends it with its line" {
@@ -228,8 +228,8 @@ test "an error of the game is thrown into the script, and one not caught ends it
 test "what is not supported fails at load with its name and line" {
     assert script_says("const a = 1\nclass A {}", 1u64)
         == "exit 1 false {kind=SyntaxError message=not supported: `class` line=2 column=0 suggestions=[] }"
-    assert script_says("const [a] = [1]", 1u64).contains("not supported: destructuring")
-    assert script_says("const a = /x/", 1u64).contains("not supported: regular expressions")
+    assert script_says("try {} finally {}", 1u64).contains("not supported: `try`")
+    assert script_says("new Map()", 1u64).contains("not supported: `new`")
 }
 
 priv fn loops_for_ever(state: std.sync.Mutex<State>) fails { pm_host.LoadError, pm_host.ValueError } {
@@ -276,7 +276,7 @@ test "what nothing reaches is freed while the script runs" {
         console.log(keep.list.length, keep.list[9], last.get())
         """
     let state: std.sync.Mutex<State> = engine_with(Limits { heap_bytes: 8_000_000u64 })
-    assert run_for(state, source, 1000u64) == "10 number 90000 99999\nexit 1 true undefined"
+    assert run_for(state, source, 1000u64) == "10 number 90000 99999\nexit 1 true null"
     drop_state(move state)
 }
 

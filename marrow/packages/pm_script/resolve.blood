@@ -51,8 +51,7 @@ priv fn use_name(mut n: Names, t: Tree, node: u32, func: u32) {
 }
 
 /// The names a list of statements declares, so that all of it can see them.
-priv fn hoist(mut n: Names, t: Tree, statements: u32, func: u32) fails { LoadFault } {
-    let from: u64 = n.visible.len()
+priv fn hoist(mut n: Names, t: Tree, statements: u32, func: u32, from: u64) fails { LoadFault } {
     for i in 0u64..t.nodes[statements.to_u64()].list.len() {
         let s: u32 = t.nodes[statements.to_u64()].list[i]
         if t.nodes[s.to_u64()].kind == Kind.FunctionStatement {
@@ -70,8 +69,46 @@ priv fn declare_list(mut n: Names, t: Tree, statement: u32, func: u32, from: u64
     let constant: bool = t.nodes[statement.to_u64()].op == "const"
     for i in 0u64..t.nodes[statement.to_u64()].list.len() {
         let d: u32 = t.nodes[statement.to_u64()].list[i]
-        let name: str = t.nodes[d.to_u64()].text.clone()
-        declare(mut n, t, d, name, func, constant, from)?
+        declare_target(mut n, t, d, func, constant, from)?
+    }
+}
+
+/// The names of a declarator, a parameter or a part of a pattern.
+priv fn declare_target(mut n: Names, t: Tree, node: u32, func: u32, constant: bool, from: u64) fails { LoadFault } {
+    let at: u64 = node.to_u64()
+    let kind: Kind = t.nodes[at].kind
+    if kind == Kind.Name || (kind == Kind.Declarator && t.nodes[at].b == 0u32) {
+        let name: str = t.nodes[at].text.clone()
+        declare(mut n, t, node, name, func, constant, from)?
+    } else if kind == Kind.Declarator || kind == Kind.Property {
+        declare_target(mut n, t, t.nodes[at].b, func, constant, from)?
+    } else if kind == Kind.Assign || kind == Kind.Spread {
+        declare_target(mut n, t, t.nodes[at].a, func, constant, from)?
+    } else {
+        for i in 0u64..t.nodes[at].list.len() {
+            declare_target(mut n, t, t.nodes[at].list[i], func, constant, from)?
+        }
+    }
+}
+
+/// Marks the names declared from here on as having their values.
+priv fn declared(mut n: Names, from: u64) {
+    for i in from..n.done.len() { n.done[i] = true }
+}
+
+/// The same for the names of one declarator or part of a pattern.
+priv fn finish(mut n: Names, t: Tree, node: u32) {
+    if node == 0u32 { return }
+    let at: u64 = node.to_u64()
+    let found: u32 = n.of_node[at]
+    if found != 0u32 { n.done[found.to_u64() - 1] = true }
+    let kind: Kind = t.nodes[at].kind
+    if kind == Kind.Declarator || kind == Kind.Property {
+        finish(mut n, t, t.nodes[at].b)
+    } else if kind == Kind.Assign || kind == Kind.Spread {
+        finish(mut n, t, t.nodes[at].a)
+    } else if kind == Kind.ArrayLiteral || kind == Kind.ObjectLiteral {
+        for i in 0u64..t.nodes[at].list.len() { finish(mut n, t, t.nodes[at].list[i]) }
     }
 }
 
@@ -83,17 +120,50 @@ priv fn walk(mut n: Names, t: Tree, node: u32, func: u32) fails { LoadFault } {
     match kind {
         .Name => use_name(mut n, t, node, func),
         .Function => {
+            // The name of a function expression is known inside it.
+            if t.nodes[at].text.len() > 0 && n.of_node[at] == 0u32 {
+                let name: str = t.nodes[at].text.clone()
+                declare(mut n, t, node, name, node, false, mark)?
+                n.done[n.decls.len() - 1] = true
+            }
+            let from: u64 = n.visible.len()
             for i in 0u64..t.nodes[at].list.len() {
                 let p: u32 = t.nodes[at].list[i]
-                let name: str = t.nodes[p.to_u64()].text.clone()
-                declare(mut n, t, p, name, node, false, mark)?
-                n.done[n.decls.len() - 1] = true
+                let first: u64 = n.decls.len()
+                declare_target(mut n, t, p, node, false, from)?
+                declared(mut n, first)
+                walk(mut n, t, t.nodes[p.to_u64()].a, node)?
+                walk(mut n, t, t.nodes[p.to_u64()].b, node)?
             }
             walk(mut n, t, t.nodes[at].a, node)?
             n.visible.truncate(mark)
         }
+        .Switch => {
+            walk(mut n, t, t.nodes[at].a, func)?
+            for c in 0u64..t.nodes[at].list.len() {
+                let case: u64 = t.nodes[at].list[c].to_u64()
+                walk(mut n, t, t.nodes[case].a, func)?
+                hoist(mut n, t, case.to_u32(), func, mark)?
+            }
+            for c in 0u64..t.nodes[at].list.len() {
+                let case: u64 = t.nodes[at].list[c].to_u64()
+                for i in 0u64..t.nodes[case].list.len() { walk(mut n, t, t.nodes[case].list[i], func)? }
+            }
+            n.visible.truncate(mark)
+        }
+        .ForOf => {
+            let target: u32 = t.nodes[at].a
+            let declares: bool = t.nodes[target.to_u64()].kind == Kind.Declare
+            let first: u64 = n.decls.len()
+            if declares { declare_list(mut n, t, target, func, mark)? }
+            walk(mut n, t, t.nodes[at].b, func)?
+            declared(mut n, first)
+            walk(mut n, t, target, func)?
+            walk(mut n, t, t.nodes[at].d, func)?
+            n.visible.truncate(mark)
+        }
         .Block => {
-            hoist(mut n, t, node, func)?
+            hoist(mut n, t, node, func, mark)?
             for i in 0u64..t.nodes[at].list.len() { walk(mut n, t, t.nodes[at].list[i], func)? }
             n.visible.truncate(mark)
         }
@@ -112,8 +182,8 @@ priv fn walk(mut n: Names, t: Tree, node: u32, func: u32) fails { LoadFault } {
             for i in 0u64..t.nodes[at].list.len() {
                 let d: u32 = t.nodes[at].list[i]
                 walk(mut n, t, t.nodes[d.to_u64()].a, func)?
-                let decl: u32 = n.of_node[d.to_u64()]
-                if decl != 0u32 { n.done[decl.to_u64() - 1] = true }
+                walk(mut n, t, t.nodes[d.to_u64()].b, func)?
+                finish(mut n, t, d)
             }
         }
         // Its own name is already declared by the block around it.

@@ -4,6 +4,9 @@ namespace pm_oracle
 // marrow/golden/script_bench, and the golden answers. A program and not a test, as it needs the built Rust library.
 //
 //     pm_oracle rust|blood <psychomode.dll> <a scripts folder> <file.ts>..
+//     pm_oracle rust-golden|blood-golden <psychomode.dll> <a scripts folder> <file.ts>..
+//
+// The `-golden` forms print `=== name` and what was said, without times: `rust-golden` writes marrow/golden/script.txt.
 
 /// What one script did.
 struct Outcome {
@@ -100,12 +103,22 @@ priv fn operations(source: str) -> u64 {
     0u64
 }
 
-priv fn each(files: [str]) needs { pm_host.Engine, std.sys.Fs, std.sys.Stdio }
+priv fn each(files: [str], golden: bool) needs { pm_host.Engine, std.sys.Fs, std.sys.Stdio }
     fails { pm_host.ValueError, std.sys.IoError, std.Malformed }
 {
     for file in files {
         let code: str = std.sys.Fs.read_text(file)?
         let out: Outcome = play("bench.ts", code, 120u64)?
+        if golden {
+            let cut: u64 = 0u64
+            for i in 0u64..file.len() {
+                if file.byte(i) == '\\' || file.byte(i) == '/' { cut = i + 1u64 }
+            }
+            let name: str = file[cut..file.len() - 3u64].clone()
+            let section: str = "=== $name\n${out.said}"
+            std.sys.Stdio.write_out(section)?
+            continue
+        }
         let ops: u64 = operations(code)
         let ms: u64 = out.ns / 1_000_000u64
         let tenths: u64 = if ops > 0u64 { out.ns * 10u64 / ops } else { 0u64 }
@@ -117,11 +130,11 @@ priv fn each(files: [str]) needs { pm_host.Engine, std.sys.Fs, std.sys.Stdio }
 }
 
 /// A layer can't borrow a local of `main`, so the state comes in as a parameter.
-priv fn ours(state: std.sync.Mutex<pm_script.State>, dir: str, files: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+priv fn ours(state: std.sync.Mutex<pm_script.State>, dir: str, files: [str], golden: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     provide { pm_script.Engine.Blood(state) } {
         try {
             pm_host.Engine.load("", dir)?
-            each(files)?
+            each(files, golden)?
             0u8
         } catch {
             pm_host.LoadError.Unavailable { .. } | pm_host.LoadError.Twice => 1u8,
@@ -140,17 +153,18 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     }
     let files: [str] = args.view_of()[3u64..args.len()]
     try {
-        if args[0u64] == "rust" {
+        let golden: bool = args[0u64] == "rust-golden" || args[0u64] == "blood-golden"
+        if args[0u64] == "rust" || args[0u64] == "rust-golden" {
             provide { pm_engine.Native, pm_engine.Engine.Rust(args[1u64]) } {
                 pm_host.Engine.load("", args[2u64])?
-                each(files)?
+                each(files, golden)?
             }
         } else {
             let state: std.sync.Mutex<pm_script.State> = std.sync.Mutex.new(pm_script.State.new())
-            let status: u8 = ours(state, args[2u64], files)
+            let status: u8 = ours(state, args[2u64], files, golden)
             let after: pm_script.State = std.sync.Mutex.into_inner(move state)
             let line: str = "longest slice of a collection ${after.longest_slice_ns / 1000u64} us\n"
-            try { std.sys.Stdio.write_out(line)? } catch { std.sys.IoError { .. } => return 1u8, }
+            if !golden { try { std.sys.Stdio.write_out(line)? } catch { std.sys.IoError { .. } => return 1u8, } }
             if status != 0u8 { return status }
         }
         0u8

@@ -2,6 +2,8 @@ Package {
     name: "pm_script"
     version: "0.1.0"
     caps: []
+    // Only the tests read files: the golden answers of the Rust engine.
+    test_caps: [.Fs, .Stdio]
     deps: [
         Dep { name: "pm_host", caps: [] },
         Dep { name: "pm_text", caps: [] },

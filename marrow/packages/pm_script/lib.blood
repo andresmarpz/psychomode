@@ -182,7 +182,11 @@ priv fn error_report(mut s: Script, kind: str, message: str, line: f64) -> pm_ho
 /// The script's value, or what it threw as the Rust engine reports it.
 priv fn report(mut s: Script, value: Value, thrown: bool) -> (bool, pm_host.Value) {
     try {
-        if !thrown { return (true, to_wire(mut s, value, 0u64)?) }
+        if !thrown {
+            // As the Rust engine, whose values are JSON.
+            if value is .Undefined { return (true, pm_host.Value.Null) }
+            return (true, to_wire(mut s, value, 0u64)?)
+        }
         let kind: str = "Error"
         let message: str = ""
         let line: f64 = 0.0

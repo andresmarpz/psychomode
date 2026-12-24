@@ -395,6 +395,29 @@ pub fn set_property(mut h: Heap, object: u32, key: u32, v: Value) {
     }
 }
 
+/// Takes a property away; the ones after it move up.
+pub fn delete_property(mut h: Heap, object: u32, key: u32) {
+    let at: u32 = find(h, object, key)
+    if at == NONE { return }
+    let b: u64 = object.to_u64() >> 10u64
+    let o: u64 = object.to_u64() & 1023u64
+    let keys: Vec<u32> = Vec.new<u32>()
+    let vals: Vec<Value> = Vec.new<Value>()
+    for i in 0u64..h.objects.at[b][o].keys.len() {
+        if i == at.to_u64() { continue }
+        keys.push(h.objects.at[b][o].keys[i])
+        vals.push(h.objects.at[b][o].vals[i])
+    }
+    h.objects.at[b][o].table.clear()
+    if keys.len() >= TABLE_FROM {
+        let table: Map<u32, u32> = Map.new<u32, u32>()
+        for i in 0u64..keys.len() { table.insert(keys[i], i.to_u32()) }
+        h.objects.at[b][o].table.push(move table)
+    }
+    h.objects.at[b][o].keys = move keys
+    h.objects.at[b][o].vals = move vals
+}
+
 pub fn push_item(mut h: Heap, object: u32, v: Value) {
     shade(mut h, v)
     h.bytes += VALUE_BYTES

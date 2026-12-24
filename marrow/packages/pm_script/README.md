@@ -54,16 +54,22 @@ JSON.
 
 ## The language so far
 
-`const`, `let`, functions (declared, expressions without a name, arrows, `async`), `if`, `while`, `for (;;)`, `break`,
-`continue`, `return`, literals of numbers, texts, templates, arrays and objects (also `{ a }` and `{ [k]: v }`),
-members, indexes, calls, arithmetic, comparison, `&& || ??`, `?:`, assignment (also `+=` and the like), `++ --`,
-`typeof`, `await`, `interface`, `type`, annotations, `as` and `!`. Of the library: `console`, `tick`, `ticks`, `args`,
-the host functions, `length` and `push`.
+Variables with patterns, functions (named or not, arrows, `async`, default and rest parameters), `if`, the loops
+(`for`, `for of`, `for in`, `while`, `do`), `switch`, `break`, `continue`, `return`, all the operators but
+`instanceof`, `?.`, spread, `await`, and TypeScript's types, which are read over. Of the library: `console`, `tick`,
+`ticks`, `args`, `NaN`, `Infinity`, the host functions, `length` and `push`. A regular expression can be written but
+has no methods yet.
 
-The rest fails at load with a message that names it and its line: destructuring, spread, rest and default parameters,
-`?.`, `for of`, `for in`, classes, `this`, `new`, `try`, `throw`, generators, regular expressions, `switch`, `do`,
-`import`, `export`, `delete`, `in`, `instanceof`, bit operators, methods in object literals.
+The rest fails at load with a message that names it and its line: `class`, `this`, `new`, `try`, `throw`, generators,
+`import`, `export`, labels, `instanceof`, methods in object literals, holes in arrays.
 
+`for of` goes over arrays and texts. Assigning to a `const` fails at load, where the Rust engine fails when the line
+runs.
+
+## The golden file
+
+`marrow/golden/script/*.ts` are programs; `marrow/golden/script.txt` is what the Rust engine says to them, written by
+`pm_oracle rust-golden <psychomode.dll> <folder> <files>`. The tests of this package compare.
 ## Speed
 
 Measured on the shared Windows computer with `pm_oracle` (release), so give or take 30 %. The scripts are in
@@ -86,4 +92,4 @@ Not sliced: what one instruction does, the worst found being a `push` that moves
 
 - `wants` and `event` answer as if nobody listened; `on`, `next`, `until` and the rest of the prelude are not there.
 - A pure engine can't read the scripts folder that `load` names. Imports will need the mod to hand the sources over.
-- Nothing is compared with the Rust engine's answers yet.
+- Little is compared with the Rust engine's answers yet; not the errors it throws.

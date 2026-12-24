@@ -16,6 +16,8 @@ pub enum Tk {
     TemplateHead
     TemplateMiddle
     TemplateTail
+    /// `text`: the pattern, then a line break, then the flags.
+    Regex
     End
 }
 
@@ -244,6 +246,9 @@ pub fn lex(source: str) -> Vec<Token> fails { LoadFault } {
             let (text, open) = take_template(src, mut at, mut line)?
             if !open { templates.truncate(templates.len() - 1) }
             out.push(plain(if open { Tk.TemplateMiddle } else { Tk.TemplateTail }, move text, line, newline))
+        } else if c == '/' && (out.len() == 0 || !ends_a_value(out[out.len() - 1])) {
+            let text: str = take_regex(src, mut at, line)?
+            out.push(plain(.Regex, move text, line, newline))
         } else {
             let found: str = ""
             for p in PUNCTUATORS {
@@ -268,6 +273,49 @@ pub fn lex(source: str) -> Vec<Token> fails { LoadFault } {
     if templates.len() > 0 { fail LoadFault { message: "a template string does not end", line } }
     out.push(plain(.End, "", line, true))
     out
+}
+
+/// Whether a `/` after this token divides; else it begins a regular expression.
+priv fn ends_a_value(t: Token) -> bool {
+    if t.kind == Tk.Number || t.kind == Tk.Text || t.kind == Tk.Template || t.kind == Tk.TemplateTail
+        || t.kind == Tk.Regex {
+        return true
+    }
+    if t.kind == Tk.Punct { return t.text == ")" || t.text == "]" || t.text == "}" }
+    if t.kind != Tk.Name { return false }
+    for word in ["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else",
+        "yield", "await"] {
+        if t.text == word { return false }
+    }
+    true
+}
+
+/// A regular expression from its first `/`.
+priv fn take_regex(src: [u8], mut at: u64, line: u32) -> str fails { LoadFault } {
+    at += 1
+    let out: Vec<u8> = Vec.new<u8>()
+    let class: bool = false
+    loop {
+        if at >= src.len() || src[at] == '\n' { fail LoadFault { message: "a regular expression does not end", line } }
+        let c: u8 = src[at]
+        at += 1
+        if c == '\\' && at < src.len() {
+            out.push(c)
+            out.push(src[at])
+            at += 1
+            continue
+        }
+        if c == '[' { class = true }
+        if c == ']' { class = false }
+        if c == '/' && !class { break }
+        out.push(c)
+    }
+    out.push('\n')
+    while at < src.len() && is_name_part(src[at]) {
+        out.push(src[at])
+        at += 1
+    }
+    text_of(out)
 }
 
 priv fn take_number(src: [u8], mut at: u64, line: u32) -> f64 fails { LoadFault } {

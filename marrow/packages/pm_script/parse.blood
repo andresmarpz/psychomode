@@ -23,6 +23,14 @@ pub enum Kind {
     For
     Break
     Continue
+    /// `a`: the declaration or what is assigned to, `b`: what is gone over, `d`: the body; `op`: "of" or "in".
+    ForOf
+    /// `a`: the test, `b`: the body.
+    DoWhile
+    /// `a`: the value, `list`: the cases.
+    Switch
+    /// `a`: the test, or 0 for `default`; `list`: statements.
+    Case
     ExpressionStatement
     Empty
     // expressions
@@ -57,6 +65,12 @@ pub enum Kind {
     Conditional
     Await
     Sequence
+    /// `a`: what is spread; in a pattern, what takes the rest.
+    Spread
+    /// `a`: an expression with `?.` in it, which the whole of ends at.
+    Chain
+    /// `text`: pattern, line break, flags.
+    Regex
 }
 
 pub struct Node {
@@ -70,6 +84,8 @@ pub struct Node {
     pub op: str
     pub number: f64
     pub list: Vec<u32>
+    /// A member, index or call written with `?.`.
+    pub optional: bool
 }
 
 pub struct Tree {
@@ -87,7 +103,7 @@ struct Parser {
 priv fn node(mut p: Parser, kind: Kind, line: u32) -> u32 {
     p.nodes.push(Node {
         kind, line, a: 0u32, b: 0u32, c: 0u32, d: 0u32, text: "", op: "", number: 0.0,
-        list: Vec.new<u32>(),
+        list: Vec.new<u32>(), optional: false,
     })
     (p.nodes.len() - 1).to_u32()
 }
@@ -280,6 +296,8 @@ priv fn read_statement_inner(mut p: Parser) -> u32 fails { LoadFault } {
         return n
     }
     if eat_word(mut p, "for") { return read_for_statement(mut p, line)? }
+    if eat_word(mut p, "do") { return read_do_statement(mut p, line)? }
+    if eat_word(mut p, "switch") { return read_switch_statement(mut p, line)? }
     if is_word(p, 0u64, "break") || is_word(p, 0u64, "continue") {
         let n: u32 = node(mut p, if is_word(p, 0u64, "break") { Kind.Break } else { Kind.Continue }, line)
         read_advance(mut p)
@@ -290,7 +308,7 @@ priv fn read_statement_inner(mut p: Parser) -> u32 fails { LoadFault } {
         skip_type_declaration(mut p)?
         return node(mut p, .Empty, line)
     }
-    for word in ["class", "switch", "do", "try", "throw", "import", "export", "var", "enum", "namespace", "declare"] {
+    for word in ["class", "try", "throw", "import", "export", "var", "enum", "namespace", "declare"] {
         if is_word(p, 0u64, word) { fail unsupported(p, "`$word`") }
     }
     read_expression_statement(mut p)?
@@ -336,10 +354,7 @@ priv fn declaration(mut p: Parser) -> u32 fails { LoadFault } {
     let word: str = take_name(mut p)?
     p.nodes[n.to_u64()].op = move word
     loop {
-        if is_punct(p, 0u64, "{") || is_punct(p, 0u64, "[") { fail unsupported(p, "destructuring") }
-        let d: u32 = node(mut p, .Declarator, line_of(p))
-        let name: str = take_name(mut p)?
-        p.nodes[d.to_u64()].text = move name
+        let d: u32 = declarator(mut p)?
         skip_annotation(mut p)?
         if eat(mut p, "=") {
             let value: u32 = assignment(mut p)?
@@ -351,20 +366,185 @@ priv fn declaration(mut p: Parser) -> u32 fails { LoadFault } {
     n
 }
 
+/// A name, or a pattern that takes a value apart, in `b`.
+priv fn declarator(mut p: Parser) -> u32 fails { LoadFault } {
+    let d: u32 = node(mut p, .Declarator, line_of(p))
+    if is_punct(p, 0u64, "{") || is_punct(p, 0u64, "[") {
+        let shape: u32 = pattern(mut p)?
+        p.nodes[d.to_u64()].b = shape
+    } else {
+        let name: str = take_name(mut p)?
+        p.nodes[d.to_u64()].text = move name
+    }
+    d
+}
+
+/// A pattern of a declaration, as the same nodes as the literal that looks like it.
+priv fn pattern(mut p: Parser) -> u32 fails { LoadFault } {
+    enter(mut p)?
+    let line: u32 = line_of(p)
+    let out: u32 = 0u32
+    if eat(mut p, "[") {
+        out = node(mut p, .ArrayLiteral, line)
+        while !eat(mut p, "]") {
+            if is_punct(p, 0u64, ",") { fail unsupported(p, "a hole in a pattern") }
+            let item: u32 = 0u32
+            if is_punct(p, 0u64, "...") {
+                item = node(mut p, .Spread, line)
+                read_advance(mut p)
+                let rest: u32 = pattern_target(mut p)?
+                p.nodes[item.to_u64()].a = rest
+            } else {
+                item = pattern_element(mut p)?
+            }
+            p.nodes[out.to_u64()].list.push(item)
+            if !eat(mut p, ",") {
+                expect(mut p, "]")?
+                break
+            }
+        }
+    } else if eat(mut p, "{") {
+        out = node(mut p, .ObjectLiteral, line)
+        while !eat(mut p, "}") {
+            let at: u32 = line_of(p)
+            if eat(mut p, "...") {
+                let s: u32 = node(mut p, .Spread, at)
+                let rest: u32 = pattern_target(mut p)?
+                p.nodes[s.to_u64()].a = rest
+                p.nodes[out.to_u64()].list.push(s)
+            } else {
+                let property: u32 = node(mut p, .Property, at)
+                let key: u32 = 0u32
+                let value: u32 = 0u32
+                if eat(mut p, "[") {
+                    key = assignment(mut p)?
+                    expect(mut p, "]")?
+                    expect(mut p, ":")?
+                    value = pattern_element(mut p)?
+                } else {
+                    let kind: Tk = p.tokens[p.at].kind
+                    if !(kind == Tk.Name || kind == Tk.Text) { fail fault(p, "expected a property") }
+                    key = text_node(mut p)
+                    read_advance(mut p)
+                    if eat(mut p, ":") {
+                        value = pattern_element(mut p)?
+                    } else {
+                        let short: u32 = node(mut p, .Name, at)
+                        let name: str = p.nodes[key.to_u64()].text.clone()
+                        p.nodes[short.to_u64()].text = move name
+                        value = with_default(mut p, short)?
+                    }
+                }
+                p.nodes[property.to_u64()].a = key
+                p.nodes[property.to_u64()].b = value
+                p.nodes[out.to_u64()].list.push(property)
+            }
+            if !eat(mut p, ",") {
+                expect(mut p, "}")?
+                break
+            }
+        }
+    } else {
+        fail fault(p, "expected a pattern")
+    }
+    p.depth -= 1
+    out
+}
+
+priv fn pattern_target(mut p: Parser) -> u32 fails { LoadFault } {
+    if is_punct(p, 0u64, "{") || is_punct(p, 0u64, "[") { return pattern(mut p)? }
+    let n: u32 = node(mut p, .Name, line_of(p))
+    let name: str = take_name(mut p)?
+    p.nodes[n.to_u64()].text = move name
+    n
+}
+
+/// A target and what it gets when the value is `undefined`.
+priv fn pattern_element(mut p: Parser) -> u32 fails { LoadFault } {
+    let target: u32 = pattern_target(mut p)?
+    with_default(mut p, target)?
+}
+
+priv fn with_default(mut p: Parser, target: u32) -> u32 fails { LoadFault } {
+    if !is_punct(p, 0u64, "=") { return target }
+    let n: u32 = node(mut p, .Assign, line_of(p))
+    read_advance(mut p)
+    let value: u32 = assignment(mut p)?
+    p.nodes[n.to_u64()].a = target
+    p.nodes[n.to_u64()].b = value
+    p.nodes[n.to_u64()].op = "="
+    n
+}
+
+priv fn read_do_statement(mut p: Parser, line: u32) -> u32 fails { LoadFault } {
+    let n: u32 = node(mut p, .DoWhile, line)
+    let body: u32 = read_statement(mut p)?
+    if !eat_word(mut p, "while") { fail fault(p, "expected `while`") }
+    expect(mut p, "(")?
+    let test_node: u32 = read_expression(mut p)?
+    expect(mut p, ")")?
+    let _ = eat(mut p, ";")
+    p.nodes[n.to_u64()].a = test_node
+    p.nodes[n.to_u64()].b = body
+    n
+}
+
+priv fn read_switch_statement(mut p: Parser, line: u32) -> u32 fails { LoadFault } {
+    let n: u32 = node(mut p, .Switch, line)
+    expect(mut p, "(")?
+    let value: u32 = read_expression(mut p)?
+    p.nodes[n.to_u64()].a = value
+    expect(mut p, ")")?
+    expect(mut p, "{")?
+    let has_default: bool = false
+    while !eat(mut p, "}") {
+        let at: u32 = line_of(p)
+        let c: u32 = node(mut p, .Case, at)
+        if eat_word(mut p, "case") {
+            let test_node: u32 = read_expression(mut p)?
+            p.nodes[c.to_u64()].a = test_node
+        } else if eat_word(mut p, "default") {
+            if has_default { fail fault(p, "two `default` cases") }
+            has_default = true
+        } else {
+            fail fault(p, "expected `case` or `default`")
+        }
+        expect(mut p, ":")?
+        while !is_word(p, 0u64, "case") && !is_word(p, 0u64, "default") && !is_punct(p, 0u64, "}") {
+            if p.tokens[p.at].kind == Tk.End { fail fault(p, "expected `}`") }
+            let s: u32 = read_statement(mut p)?
+            p.nodes[c.to_u64()].list.push(s)
+        }
+        p.nodes[n.to_u64()].list.push(c)
+    }
+    n
+}
+
 priv fn read_for_statement(mut p: Parser, line: u32) -> u32 fails { LoadFault } {
     let n: u32 = node(mut p, .For, line)
     expect(mut p, "(")?
     let init: u32 = 0u32
     if !is_punct(p, 0u64, ";") {
         if is_word(p, 0u64, "const") || is_word(p, 0u64, "let") {
+            let head: u64 = p.at
+            let first: u32 = node(mut p, .Declare, line_of(p))
+            let word: str = take_name(mut p)?
+            p.nodes[first.to_u64()].op = move word
+            let d: u32 = declarator(mut p)?
+            skip_annotation(mut p)?
+            p.nodes[first.to_u64()].list.push(d)
+            if is_word(p, 0u64, "of") || is_word(p, 0u64, "in") { return for_of(mut p, n, first)? }
+            p.at = head
             init = declaration(mut p)?
+        } else if p.tokens[p.at].kind == Tk.Name && (is_word(p, 1u64, "of") || is_word(p, 1u64, "in")) {
+            let target: u32 = pattern_target(mut p)?
+            return for_of(mut p, n, target)?
         } else {
             let at: u32 = line_of(p)
             init = node(mut p, .ExpressionStatement, at)
             let e: u32 = read_expression(mut p)?
             p.nodes[init.to_u64()].a = e
         }
-        if is_word(p, 0u64, "of") || is_word(p, 0u64, "in") { fail unsupported(p, "`for of` and `for in`") }
     }
     expect(mut p, ";")?
     let test_node: u32 = if is_punct(p, 0u64, ";") { 0u32 } else { read_expression(mut p)? }
@@ -379,6 +559,20 @@ priv fn read_for_statement(mut p: Parser, line: u32) -> u32 fails { LoadFault } 
     n
 }
 
+/// From `of` or `in` on.
+priv fn for_of(mut p: Parser, n: u32, target: u32) -> u32 fails { LoadFault } {
+    let word: str = take_name(mut p)?
+    let over: u32 = if word == "of" { assignment(mut p)? } else { read_expression(mut p)? }
+    expect(mut p, ")")?
+    let body: u32 = read_statement(mut p)?
+    p.nodes[n.to_u64()].kind = .ForOf
+    p.nodes[n.to_u64()].a = target
+    p.nodes[n.to_u64()].b = over
+    p.nodes[n.to_u64()].d = body
+    p.nodes[n.to_u64()].op = move word
+    n
+}
+
 priv fn function_statement(mut p: Parser) -> u32 fails { LoadFault } {
     let line: u32 = line_of(p)
     let is_async: bool = eat_word(mut p, "async")
@@ -387,7 +581,6 @@ priv fn function_statement(mut p: Parser) -> u32 fails { LoadFault } {
     let name: str = take_name(mut p)?
     let n: u32 = node(mut p, .FunctionStatement, line)
     let f: u32 = function_rest(mut p, line, if is_async { "async" } else { "" })?
-    p.nodes[f.to_u64()].text = name.clone()
     p.nodes[n.to_u64()].text = move name
     p.nodes[n.to_u64()].a = f
     n
@@ -408,13 +601,21 @@ priv fn function_rest(mut p: Parser, line: u32, op: str) -> u32 fails { LoadFaul
 priv fn parameters(mut p: Parser, f: u32) fails { LoadFault } {
     expect(mut p, "(")?
     while !eat(mut p, ")") {
-        if is_punct(p, 0u64, "...") { fail unsupported(p, "rest parameters") }
-        if is_punct(p, 0u64, "{") || is_punct(p, 0u64, "[") { fail unsupported(p, "destructuring") }
-        let d: u32 = node(mut p, .Declarator, line_of(p))
-        let name: str = take_name(mut p)?
-        p.nodes[d.to_u64()].text = move name
+        // `this: T` says only what the type of `this` is.
+        if is_word(p, 0u64, "this") && is_punct(p, 1u64, ":") {
+            read_advance(mut p)
+            skip_annotation(mut p)?
+            let _ = eat(mut p, ",")
+            continue
+        }
+        let rest: bool = eat(mut p, "...")
+        let d: u32 = declarator(mut p)?
+        if rest { p.nodes[d.to_u64()].op = "..." }
         skip_annotation(mut p)?
-        if is_punct(p, 0u64, "=") { fail unsupported(p, "default values of parameters") }
+        if eat(mut p, "=") {
+            let value: u32 = assignment(mut p)?
+            p.nodes[d.to_u64()].a = value
+        }
         p.nodes[f.to_u64()].list.push(d)
         if !eat(mut p, ",") {
             expect(mut p, ")")?
@@ -522,18 +723,15 @@ priv fn assignment(mut p: Parser) -> u32 fails { LoadFault } {
 priv fn assignment_rest(mut p: Parser) -> u32 fails { LoadFault } {
     let left: u32 = conditional(mut p)?
     let op: str = ""
-    for candidate in ["=", "+=", "-=", "*=", "/=", "%=", "**="] {
+    for candidate in ["=", "+=", "-=", "*=", "/=", "%=", "**=", "&&=", "||=", "??=", "&=", "|=", "^=", "<<=", ">>=",
+        ">>>="] {
         if is_punct(p, 0u64, candidate) {
             op = if candidate == "=" { "=" } else { candidate[0u64..candidate.len() - 1].clone() }
         }
     }
-    for candidate in ["&&=", "||=", "??=", "&=", "|=", "^=", "<<=", ">>=", ">>>="] {
-        if is_punct(p, 0u64, candidate) { fail unsupported(p, "`$candidate`") }
-    }
     if op.len() == 0 { return left }
     let kind: Kind = p.nodes[left.to_u64()].kind
-    if !(kind == Kind.Name || kind == Kind.Member || kind == Kind.Index) {
-        if kind == Kind.ArrayLiteral || kind == Kind.ObjectLiteral { fail unsupported(p, "destructuring") }
+    if !changeable(p, left) && !(op == "=" && (kind == Kind.ArrayLiteral || kind == Kind.ObjectLiteral)) {
         fail fault(p, "this can't be assigned to")
     }
     let at: u32 = line_of(p)
@@ -544,6 +742,12 @@ priv fn assignment_rest(mut p: Parser) -> u32 fails { LoadFault } {
     p.nodes[n.to_u64()].b = value
     p.nodes[n.to_u64()].op = move op
     n
+}
+
+/// Whether something new can be written there.
+priv fn changeable(p: Parser, node: u32) -> bool {
+    let kind: Kind = p.nodes[node.to_u64()].kind
+    kind == Kind.Name || ((kind == Kind.Member || kind == Kind.Index) && !p.nodes[node.to_u64()].optional)
 }
 
 priv fn conditional(mut p: Parser) -> u32 fails { LoadFault } {
@@ -600,10 +804,7 @@ priv fn binary(mut p: Parser, least: u32) -> u32 fails { LoadFault } {
         let level: u32 = precedence(p)
         if level < least || level == 0u32 { break }
         let op: str = p.tokens[p.at].text.clone()
-        if op == "in" || op == "instanceof" || op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>"
-            || op == ">>>" {
-            fail unsupported(p, "`$op`")
-        }
+        if op == "instanceof" { fail unsupported(p, "`$op`") }
         let line: u32 = line_of(p)
         read_advance(mut p)
         // `**` groups to the right.
@@ -628,7 +829,6 @@ priv fn unary(mut p: Parser) -> u32 fails { LoadFault } {
     let line: u32 = line_of(p)
     for op in ["!", "-", "+", "~", "++", "--"] {
         if is_punct(p, 0u64, op) {
-            if op == "~" { fail unsupported(p, "`~`") }
             read_advance(mut p)
             enter(mut p)?
             let of_node: u32 = unary(mut p)?
@@ -638,16 +838,22 @@ priv fn unary(mut p: Parser) -> u32 fails { LoadFault } {
             p.nodes[n.to_u64()].a = of_node
             p.nodes[n.to_u64()].op = op.clone()
             p.nodes[n.to_u64()].number = 1.0
-            if update {
-                let kind: Kind = p.nodes[of_node.to_u64()].kind
-                if !(kind == Kind.Name || kind == Kind.Member || kind == Kind.Index) {
-                    fail fault(p, "this can't be changed")
-                }
-            }
+            if update && !changeable(p, of_node) { fail fault(p, "this can't be changed") }
             return n
         }
     }
-    for word in ["delete", "void", "new", "yield"] {
+    for word in ["delete", "void"] {
+        if eat_word(mut p, word) {
+            enter(mut p)?
+            let of_node: u32 = unary(mut p)?
+            p.depth -= 1
+            let n: u32 = node(mut p, .Unary, line)
+            p.nodes[n.to_u64()].a = of_node
+            p.nodes[n.to_u64()].op = word.clone()
+            return n
+        }
+    }
+    for word in ["new", "yield"] {
         if is_word(p, 0u64, word) { fail unsupported(p, "`$word`") }
     }
     if is_word(p, 0u64, "typeof") || is_word(p, 0u64, "await") {
@@ -667,14 +873,17 @@ priv fn unary(mut p: Parser) -> u32 fails { LoadFault } {
 priv fn postfix(mut p: Parser) -> u32 fails { LoadFault } {
     let left: u32 = primary(mut p)?
     let chain: u64 = 0u64
+    let optional: bool = false
     loop {
         let line: u32 = line_of(p)
-        if is_punct(p, 0u64, "?.") { fail unsupported(p, "optional chaining") }
-        if eat(mut p, ".") {
+        let careful: bool = eat(mut p, "?.")
+        if careful { optional = true }
+        if eat(mut p, ".") || (careful && !is_punct(p, 0u64, "(") && !is_punct(p, 0u64, "[")) {
             let n: u32 = node(mut p, .Member, line)
             let name: str = take_name(mut p)?
             p.nodes[n.to_u64()].a = left
             p.nodes[n.to_u64()].text = move name
+            p.nodes[n.to_u64()].optional = careful
             left = n
         } else if eat(mut p, "[") {
             let n: u32 = node(mut p, .Index, line)
@@ -682,14 +891,14 @@ priv fn postfix(mut p: Parser) -> u32 fails { LoadFault } {
             expect(mut p, "]")?
             p.nodes[n.to_u64()].a = left
             p.nodes[n.to_u64()].b = key
+            p.nodes[n.to_u64()].optional = careful
             left = n
-        } else if is_punct(p, 0u64, "(") {
-            read_advance(mut p)
+        } else if eat(mut p, "(") {
             let n: u32 = node(mut p, .Call, line)
             p.nodes[n.to_u64()].a = left
+            p.nodes[n.to_u64()].optional = careful
             while !eat(mut p, ")") {
-                if is_punct(p, 0u64, "...") { fail unsupported(p, "spread") }
-                let argument: u32 = assignment(mut p)?
+                let argument: u32 = element(mut p)?
                 p.nodes[n.to_u64()].list.push(argument)
                 if !eat(mut p, ",") {
                     expect(mut p, ")")?
@@ -698,8 +907,7 @@ priv fn postfix(mut p: Parser) -> u32 fails { LoadFault } {
             }
             left = n
         } else if (is_punct(p, 0u64, "++") || is_punct(p, 0u64, "--")) && !p.tokens[p.at].newline {
-            let kind: Kind = p.nodes[left.to_u64()].kind
-            if !(kind == Kind.Name || kind == Kind.Member || kind == Kind.Index) { fail fault(p, "this can't be changed") }
+            if !changeable(p, left) { fail fault(p, "this can't be changed") }
             let n: u32 = node(mut p, .Update, line)
             let op: str = p.tokens[p.at].text.clone()
             read_advance(mut p)
@@ -710,6 +918,9 @@ priv fn postfix(mut p: Parser) -> u32 fails { LoadFault } {
             // `x!` says to the type checker that x is there.
             read_advance(mut p)
             continue
+        } else if is_punct(p, 0u64, "<") && type_arguments_ahead(p) {
+            skip_brackets(mut p)?
+            continue
         } else if p.tokens[p.at].kind == Tk.Template || p.tokens[p.at].kind == Tk.TemplateHead {
             fail unsupported(p, "tagged templates")
         } else {
@@ -719,7 +930,45 @@ priv fn postfix(mut p: Parser) -> u32 fails { LoadFault } {
         enter(mut p)?
     }
     p.depth -= chain
+    if optional {
+        let n: u32 = node(mut p, .Chain, line_of(p))
+        p.nodes[n.to_u64()].a = left
+        return n
+    }
     left
+}
+
+/// Whether `<` here opens the types of a call, as in `f<T>(x)`, and is no comparison.
+priv fn type_arguments_ahead(p: Parser) -> bool {
+    let open: u64 = 0u64
+    let i: u64 = p.at
+    while i + 1 < p.tokens.len() && i < p.at + 64 {
+        if p.tokens[i].kind == Tk.Punct {
+            let t: str = p.tokens[i].text.clone()
+            if t == "<" {
+                open += 1
+            } else if t == ">" || t == ">>" || t == ">>>" {
+                let n: u64 = t.len()
+                if n >= open { return p.tokens[i + 1].kind == Tk.Punct && p.tokens[i + 1].text == "(" }
+                open -= n
+            } else if !(t == "," || t == "." || t == "|" || t == "&" || t == "[" || t == "]" || t == "{" || t == "}"
+                || t == ":" || t == ";" || t == "?") {
+                return false
+            }
+        }
+        i += 1
+    }
+    false
+}
+
+/// An item of an array or of a call, which may be spread.
+priv fn element(mut p: Parser) -> u32 fails { LoadFault } {
+    let line: u32 = line_of(p)
+    if !eat(mut p, "...") { return assignment(mut p)? }
+    let n: u32 = node(mut p, .Spread, line)
+    let of_node: u32 = assignment(mut p)?
+    p.nodes[n.to_u64()].a = of_node
+    n
 }
 
 priv fn text_node(mut p: Parser) -> u32 {
@@ -766,14 +1015,22 @@ priv fn primary(mut p: Parser) -> u32 fails { LoadFault } {
             n
         }
         .Template | .TemplateHead => template(mut p)?,
+        .Regex => {
+            let n: u32 = text_node(mut p)
+            p.nodes[n.to_u64()].kind = .Regex
+            read_advance(mut p)
+            n
+        }
         .Name => {
             let word: str = p.tokens[p.at].text.clone()
             if word == "function" || (word == "async" && is_word(p, 1u64, "function")) {
                 let is_async: bool = eat_word(mut p, "async")
                 read_advance(mut p)
                 if is_punct(p, 0u64, "*") { fail unsupported(p, "generators") }
-                if p.tokens[p.at].kind == Tk.Name { fail unsupported(p, "a named function expression") }
-                return function_rest(mut p, line, if is_async { "async" } else { "" })?
+                let name: str = if p.tokens[p.at].kind == Tk.Name { take_name(mut p)? } else { "" }
+                let f: u32 = function_rest(mut p, line, if is_async { "async" } else { "" })?
+                p.nodes[f.to_u64()].text = move name
+                return f
             }
             if word == "class" || word == "this" || word == "super" { fail unsupported(p, "`$word`") }
             let kind: Kind = if word == "true" { Kind.True }
@@ -804,9 +1061,8 @@ priv fn primary(mut p: Parser) -> u32 fails { LoadFault } {
 priv fn array_literal(mut p: Parser, line: u32) -> u32 fails { LoadFault } {
     let n: u32 = node(mut p, .ArrayLiteral, line)
     while !eat(mut p, "]") {
-        if is_punct(p, 0u64, "...") { fail unsupported(p, "spread") }
         if is_punct(p, 0u64, ",") { fail unsupported(p, "a hole in an array") }
-        let item: u32 = assignment(mut p)?
+        let item: u32 = element(mut p)?
         p.nodes[n.to_u64()].list.push(item)
         if !eat(mut p, ",") {
             expect(mut p, "]")?
@@ -819,7 +1075,15 @@ priv fn array_literal(mut p: Parser, line: u32) -> u32 fails { LoadFault } {
 priv fn object_literal(mut p: Parser, line: u32) -> u32 fails { LoadFault } {
     let n: u32 = node(mut p, .ObjectLiteral, line)
     while !eat(mut p, "}") {
-        if is_punct(p, 0u64, "...") { fail unsupported(p, "spread") }
+        if is_punct(p, 0u64, "...") {
+            let spread: u32 = element(mut p)?
+            p.nodes[n.to_u64()].list.push(spread)
+            if !eat(mut p, ",") {
+                expect(mut p, "}")?
+                break
+            }
+            continue
+        }
         let at: u32 = line_of(p)
         let property: u32 = node(mut p, .Property, at)
         let kind: Tk = p.tokens[p.at].kind
@@ -830,7 +1094,7 @@ priv fn object_literal(mut p: Parser, line: u32) -> u32 fails { LoadFault } {
             expect(mut p, "]")?
         } else if kind == Tk.Name || kind == Tk.Text {
             key = text_node(mut p)
-            short = kind == Tk.Name && (is_punct(p, 1u64, ",") || is_punct(p, 1u64, "}"))
+            short = kind == Tk.Name && (is_punct(p, 1u64, ",") || is_punct(p, 1u64, "}") || is_punct(p, 1u64, "="))
             read_advance(mut p)
         } else if kind == Tk.Number {
             key = node(mut p, .Number, at)
@@ -845,6 +1109,11 @@ priv fn object_literal(mut p: Parser, line: u32) -> u32 fails { LoadFault } {
             value = node(mut p, .Name, at)
             let name: str = p.nodes[key.to_u64()].text.clone()
             p.nodes[value.to_u64()].text = move name
+            // `{ a = 1 }` can only be a pattern that is assigned to; as a value it is refused.
+            if is_punct(p, 0u64, "=") {
+                value = with_default(mut p, value)?
+                p.nodes[property.to_u64()].op = "="
+            }
         } else if is_punct(p, 0u64, "(") {
             fail unsupported(p, "methods in object literals")
         } else {

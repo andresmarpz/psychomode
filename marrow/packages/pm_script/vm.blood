@@ -5,6 +5,8 @@ namespace pm_script
 
 /// As deep as calls of a script may be in one another, as in the Rust engine.
 const MAX_DEPTH: u64 = 10_000
+/// As many arguments as a spread may give a call.
+const MAX_ARGUMENTS: u64 = 100_000
 /// Rounds of loops and calls between two looks at the clock.
 const FUEL: u64 = 200
 /// Bytes allocated between two slices of a collection, and the entries one slice looks into.
@@ -184,6 +186,8 @@ pub fn new_script(id: u64, source: str, args: pm_host.Value, functions: Vec<Host
     set_up(mut s, functions)
     let given: Value = from_wire(mut s.heap, args, 0u64)
     define(mut s, s.globals, "args", given)
+    define(mut s, s.globals, "NaN", Value.Num(std.f64.from_bits(0x7FF8_0000_0000_0000u64)))
+    define(mut s, s.globals, "Infinity", Value.Num(std.f64.from_bits(0x7FF0_0000_0000_0000u64)))
     try {
         let program: Program = compile(source, mut s.heap)?
         s.caches = Vec.filled(program.caches.to_u64(), 0u32)
@@ -842,6 +846,14 @@ priv fn call(mut s: Script, d: u32, base_register: u32, n: u32, functions: Vec<H
     if kind != ObjKind.Function { fail type_error(mut s, "this is not a function") }
     if s.stack.len() >= MAX_DEPTH { fail error(mut s, "RangeError", "Maximum call stack size exceeded") }
     let code: u64 = which.to_u64()
+    if s.codes[code].rest {
+        let named: u64 = s.codes[code].parameters.to_u64() - 1
+        grow(mut s.registers, base + 2 + std.num.max(count, named) + 1)
+        let rest: u32 = new_object(mut s.heap, .Array, 0u32)
+        for i in named..count { push_item(mut s.heap, rest, s.registers[base + 2 + i]) }
+        s.registers[base + 2 + named] = Value.Obj(rest)
+        count = named + 1
+    }
     enter_registers(mut s, code, base + 2, count)
     let promise: u32 = if s.codes[code].is_async { new_object(mut s.heap, .Promise, 0u32) } else { NONE }
     s.stack.push(Activation { code: which, pc: 0u32, func: o, base: base + 2, into, promise })
@@ -1154,6 +1166,140 @@ priv fn execute(mut s: Script, functions: Vec<HostFunction>, mut next_call: u64,
                     }
                     break
                 }
+                .Bit { d, a: x, b: y, kind } => {
+                    let n: f64 = to_number(mut s, s.registers[b + x.to_u64()])?
+                    let m: f64 = to_number(mut s, s.registers[b + y.to_u64()])?
+                    s.registers[b + d.to_u64()] = Value.Num(bits(to_int32(n), to_int32(m), kind))
+                }
+                .BitNot { d, s: from } => {
+                    let n: f64 = to_number(mut s, s.registers[b + from.to_u64()])?
+                    s.registers[b + d.to_u64()] = Value.Num(signed(to_int32(n) ^ 0xFFFF_FFFFu32))
+                }
+                .In { d, a: x, b: y } => {
+                    let r: bool = has(mut s, s.registers[b + y.to_u64()], s.registers[b + x.to_u64()])?
+                    s.registers[b + d.to_u64()] = Value.Bool(r)
+                }
+                .Delete { d, o, key } => {
+                    remove_property(mut s, s.registers[b + o.to_u64()], s.registers[b + key.to_u64()])?
+                    s.registers[b + d.to_u64()] = Value.Bool(true)
+                }
+                .JumpIfNullish { r, to } => {
+                    if nullish(s.registers[b + r.to_u64()]) { s.pc = to.to_u64() }
+                }
+                .JumpIfDefined { r, to } => {
+                    if !(s.registers[b + r.to_u64()] is .Undefined) { s.pc = to.to_u64() }
+                }
+                .ToArray { d, s: from } => {
+                    let v: Value = s.registers[b + from.to_u64()]
+                    if v is .Obj(o) && kind_of(s, o) == ObjKind.Array {
+                        s.registers[b + d.to_u64()] = v
+                    } else {
+                        let array: u32 = new_object(mut s.heap, .Array, 0u32)
+                        extend(mut s, array, v)?
+                        s.registers[b + d.to_u64()] = Value.Obj(array)
+                    }
+                }
+                .Append { a: x, s: from } => {
+                    if s.registers[b + x.to_u64()] is .Obj(array) {
+                        if items_of(s, array) >= MAX_ITEMS {
+                            fail error(mut s, "RangeError", "Invalid array length")
+                        }
+                        push_item(mut s.heap, array, s.registers[b + from.to_u64()])
+                    }
+                }
+                .Extend { a: x, s: from } => {
+                    if s.registers[b + x.to_u64()] is .Obj(array) {
+                        extend(mut s, array, s.registers[b + from.to_u64()])?
+                    }
+                }
+                .Assignn { o, s: from } => {
+                    if s.registers[b + o.to_u64()] is .Obj(into) {
+                        copy_properties(mut s, into, s.registers[b + from.to_u64()], Vec.new<u32>())
+                    }
+                }
+                .RestItems { d, s: from, from: first } => {
+                    let rest: u32 = new_object(mut s.heap, .Array, 0u32)
+                    if s.registers[b + from.to_u64()] is .Obj(array) {
+                        for i in first.to_u64()..items_of(s, array) {
+                            push_item(mut s.heap, rest, item_of(s, array, i))
+                        }
+                    }
+                    s.registers[b + d.to_u64()] = Value.Obj(rest)
+                }
+                .RestObject { d, s: from, base: keys, n } => {
+                    let without: Vec<u32> = Vec.new<u32>()
+                    for i in 0u64..n.to_u64() {
+                        let name: u32 = name_of(mut s, s.registers[b + keys.to_u64() + i])?
+                        without.push(name)
+                    }
+                    let rest: u32 = new_object(mut s.heap, .Plain, 0u32)
+                    copy_properties(mut s, rest, s.registers[b + from.to_u64()], without)
+                    s.registers[b + d.to_u64()] = Value.Obj(rest)
+                }
+                .CallSpread { d, base } => {
+                    let first: u64 = b + base.to_u64() + 2
+                    let n: u64 = 0u64
+                    if s.registers[first] is .Obj(array) {
+                        n = items_of(s, array)
+                        if n > MAX_ARGUMENTS { fail error(mut s, "RangeError", "Maximum call stack size exceeded") }
+                        grow(mut s.registers, first + n)
+                        for i in 0u64..n { s.registers[first + i] = item_of(s, array, i) }
+                    }
+                    s.stack[top].pc = s.pc.to_u32()
+                    if call(mut s, d, base, n.to_u32(), functions, mut next_call)? is .Some(why) {
+                        return .Some(why)
+                    }
+                    if poll(mut s, mut budget) is .Some(why) {
+                        s.stack[s.stack.len() - 1].pc = s.pc.to_u32()
+                        return .Some(why)
+                    }
+                    break
+                }
+                .IterNext { d, it, to } => {
+                    let over: Value = s.registers[b + it.to_u64()]
+                    let .Num(place) = s.registers[b + it.to_u64() + 1] else { fail type_error(mut s, "no place") }
+                    let i: u64 = place.to_u64()
+                    let done: bool = true
+                    match over {
+                        .Obj(o) => {
+                            if kind_of(s, o) != ObjKind.Array { fail type_error(mut s, "object is not iterable") }
+                            if i < items_of(s, o) {
+                                s.registers[b + d.to_u64()] = item_of(s, o, i)
+                                s.registers[b + it.to_u64() + 1] = Value.Num(place + 1.0)
+                                done = false
+                            }
+                        }
+                        .Str(t) => {
+                            if i < text_length(s.heap, t) {
+                                let text: pm_text.Text = text_at(mut s, t)
+                                let point: u32 = text.point(i)
+                                let one: pm_text.Text = pm_text.Text.from_code_point(point)
+                                let width: u64 = one.len()
+                                s.registers[b + d.to_u64()] = Value.Str(new_string(mut s.heap, move one))
+                                s.registers[b + it.to_u64() + 1] = Value.Num((i + width).to_f64())
+                                done = false
+                            }
+                        }
+                        _ => fail type_error(mut s, "object is not iterable"),
+                    }
+                    if done { s.pc = to.to_u64() }
+                }
+                .Keys { d, s: from } => {
+                    let names: u32 = keys_of(mut s, s.registers[b + from.to_u64()])
+                    s.registers[b + d.to_u64()] = Value.Obj(names)
+                }
+                .Itself { d } => s.registers[b + d.to_u64()] = Value.Obj(a.func),
+                .Regex { d, k } => {
+                    let .Str(source) = s.codes[code].constants[k.to_u64()] else { fail type_error(mut s, "no pattern") }
+                    let text: str = text_at(mut s, source).to_str()
+                    let parts: Vec<str> = text.split("\n")
+                    let o: u32 = new_object(mut s.heap, .Plain, 0u32)
+                    let pattern: Value = text_value(mut s, parts[0])
+                    define(mut s, o, "source", pattern)
+                    let flags: Value = text_value(mut s, parts[1])
+                    define(mut s, o, "flags", flags)
+                    s.registers[b + d.to_u64()] = Value.Obj(o)
+                }
                 .Await { d, s: from } => {
                     suspend(mut s, d, s.registers[b + from.to_u64()])
                     break
@@ -1162,6 +1308,150 @@ priv fn execute(mut s: Script, functions: Vec<HostFunction>, mut next_call: u64,
         }
     }
     .None
+}
+
+/// As JavaScript turns a number into 32 bits.
+priv fn to_int32(n: f64) -> u32 {
+    if n != n || n - n != 0.0 { return 0u32 }
+    let whole: f64 = n - n % 1.0
+    let m: f64 = whole % 4294967296.0
+    let positive: f64 = if m < 0.0 { m + 4294967296.0 } else { m }
+    positive.to_u64().to_u32()
+}
+
+priv fn signed(x: u32) -> f64 {
+    if x >= 0x8000_0000u32 { x.to_u64().to_f64() - 4294967296.0 } else { x.to_u64().to_f64() }
+}
+
+priv fn bits(x: u32, y: u32, kind: u32) -> f64 {
+    let by: u32 = y & 31u32
+    if kind == 0u32 { return signed(x & y) }
+    if kind == 1u32 { return signed(x | y) }
+    if kind == 2u32 { return signed(x ^ y) }
+    if kind == 3u32 { return signed(((x.to_u64() << by) & 0xFFFF_FFFFu64).to_u32()) }
+    if kind == 4u32 {
+        // The sign goes along.
+        let high: u32 = if x >= 0x8000_0000u32 && by > 0u32 { 0xFFFF_FFFFu32 ^ (0xFFFF_FFFFu32 >> by) } else { 0u32 }
+        return signed((x >> by) | high)
+    }
+    (x >> by).to_u64().to_f64()
+}
+
+/// Appends all of what a value is gone over by.
+priv fn extend(mut s: Script, array: u32, v: Value) fails { Thrown } {
+    match v {
+        .Obj(o) => {
+            if kind_of(s, o) != ObjKind.Array { fail type_error(mut s, "object is not iterable") }
+            let n: u64 = items_of(s, o)
+            if items_of(s, array) + n > MAX_ITEMS { fail error(mut s, "RangeError", "Invalid array length") }
+            for i in 0u64..n { push_item(mut s.heap, array, item_of(s, o, i)) }
+        }
+        .Str(t) => {
+            let text: pm_text.Text = text_at(mut s, t)
+            let i: u64 = 0u64
+            while i < text.len() {
+                let one: pm_text.Text = pm_text.Text.from_code_point(text.point(i))
+                i += one.len()
+                push_item(mut s.heap, array, Value.Str(new_string(mut s.heap, move one)))
+            }
+        }
+        _ => fail type_error(mut s, "object is not iterable"),
+    }
+}
+
+/// The names of an object's properties in the language's order: whole numbers by size, then as they were added.
+priv fn ordered_keys(mut s: Script, o: u32) -> Vec<u32> {
+    let high: u64 = o.to_u64() >> 10u64
+    let low: u64 = o.to_u64() & 1023u64
+    let numbers: Vec<u64> = Vec.new<u64>()
+    let named: Vec<u32> = Vec.new<u32>()
+    let found: Vec<u32> = Vec.new<u32>()
+    for i in 0u64..s.heap.objects.at[high][low].keys.len() {
+        let key: u32 = s.heap.objects.at[high][low].keys[i]
+        if index_of(mut s, Value.Str(key)) is .Some(n) {
+            // Few names are numbers: put where it belongs.
+            let at: u64 = numbers.len()
+            numbers.push(n)
+            found.push(key)
+            while at > 0u64 && numbers[at - 1] > n {
+                numbers[at] = numbers[at - 1]
+                found[at] = found[at - 1]
+                at -= 1
+            }
+            numbers[at] = n
+            found[at] = key
+        } else {
+            named.push(key)
+        }
+    }
+    for k in named { found.push(k) }
+    found
+}
+
+priv fn keys_of(mut s: Script, v: Value) -> u32 {
+    let out: u32 = new_object(mut s.heap, .Array, 0u32)
+    if v is .Obj(o) {
+        for i in 0u64..items_of(s, o) {
+            let name: Value = text_value(mut s, "$i")
+            push_item(mut s.heap, out, name)
+        }
+        if kind_of(s, o) == ObjKind.Array || kind_of(s, o) == ObjKind.Plain {
+            let keys: Vec<u32> = ordered_keys(mut s, o)
+            for k in keys { push_item(mut s.heap, out, Value.Str(k)) }
+        }
+    }
+    out
+}
+
+/// The own properties of `from` but those in `without`, put into `into`.
+priv fn copy_properties(mut s: Script, into: u32, from: Value, without: Vec<u32>) {
+    let .Obj(o) = from else { return }
+    let n: u64 = items_of(s, o)
+    if kind_of(s, o) == ObjKind.Array {
+        for i in 0u64..n {
+            let name: u32 = intern(mut s.heap, "$i")
+            set_property(mut s.heap, into, name, item_of(s, o, i))
+        }
+    }
+    let keys: Vec<u32> = ordered_keys(mut s, o)
+    for key in keys {
+        let left_out: bool = false
+        for w in 0u64..without.len() {
+            if without[w] == key { left_out = true }
+        }
+        if !left_out {
+            let v: Value = own(s, o, key)
+            set_property(mut s.heap, into, key, v)
+        }
+    }
+}
+
+priv fn has(mut s: Script, object: Value, key: Value) -> bool fails { Thrown } {
+    let .Obj(o) = object else {
+        let what: str = to_text(mut s, key, 0u64)?.to_str()
+        fail type_error(mut s, "cannot use 'in' to look for '$what' in this")
+    }
+    if kind_of(s, o) == ObjKind.Array {
+        if index_of(mut s, key) is .Some(i) { return i < items_of(s, o) }
+        let name: u32 = name_of(mut s, key)?
+        return name == s.length_name || find(s.heap, s.array_methods, name) != NONE || find(s.heap, o, name) != NONE
+    }
+    let name: u32 = name_of(mut s, key)?
+    find(s.heap, o, name) != NONE
+}
+
+priv fn remove_property(mut s: Script, object: Value, key: Value) fails { Thrown } {
+    let .Obj(o) = object else { return }
+    if kind_of(s, o) == ObjKind.Array {
+        if index_of(mut s, key) is .Some(i) {
+            let high: u64 = o.to_u64() >> 10u64
+            let low: u64 = o.to_u64() & 1023u64
+            if i < items_of(s, o) { s.heap.objects.at[high][low].items[i] = Value.Undefined }
+            return
+        }
+    }
+    let name: u32 = name_of(mut s, key)?
+    delete_property(mut s.heap, o, name)
 }
 
 /// As JavaScript's `%`: whole numbers, the usual case, without the call to the library.
