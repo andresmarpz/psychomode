@@ -129,6 +129,8 @@ pub struct Script {
     pub asked: Vec<str>
     /// The values it was given: those of `answer` and `resolve`, in order.
     pub given: Vec<Value>
+    /// How many scripts were started; each gets the next number as its id.
+    pub started: u64 = 0u64
 }
 
 pub fn Script.new() -> Script {
@@ -156,7 +158,10 @@ pub layer Engine.Scripted(state: std.sync.Mutex<Script>): Engine {
     fn load(functions: str, scripts: str) { note(state, "load") }
     fn start(name: str, code: str, args: Value) -> u64 {
         note(state, "start ${name}")
-        1u64
+        std.sync.Mutex.with(state) { mut s =>
+            s.started += 1u64
+            s.started
+        }
     }
     fn stop(script: u64) -> Step { take(state, "stop ${script}") }
     fn pause(script: u64, paused: bool) { note(state, "pause ${script}") }

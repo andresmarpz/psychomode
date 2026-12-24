@@ -196,6 +196,19 @@ function moved(dir, from, to) {
 }
 
 /**
+ * What the mod reads with `marrow.Assets`: the bundled scripts, and for test games, which are all that is built so
+ * far, the scripts of the live tests under `test/`, listed in dev.txt.
+ */
+function stageAssets(root, assets) {
+  const scripts = join(assets, 'scripts'), bundled = join(root, 'src', 'main', 'resources', 'psychomode')
+  cpSync(join(bundled, 'scripts'), scripts, { recursive: true })
+  cpSync(join(bundled, 'api.d.ts'), join(assets, 'api.d.ts'))
+  const tests = join(root, 'dev', 'tests', 'scripts')
+  cpSync(tests, join(scripts, 'test'), { recursive: true })
+  writeFileSync(join(scripts, 'dev.txt'), readdirSync(tests).map((f) => `test/${f}\n`).join(''))
+}
+
+/**
  * A workspace for the mod in `ws`: Marrow's packages from `src` with ours beside them. Its build finds a package only
  * in the tree of its SDK, and ours does not lie in that one. The mod goes into `mods`, and with it each package of ours
  * that has a `marrow.blood`: a library with native code has to be in the pack.
@@ -213,6 +226,7 @@ export function stageMod(root, src, ws, check) {
   })
   cpSync(join(root, 'marrow', 'psychomode'), join(ws, 'mods', 'psychomode'), { recursive: true })
   moved(join(ws, 'mods', 'psychomode'), 'psychomode', 'mods/psychomode')
+  stageAssets(root, join(ws, 'mods', 'psychomode', 'assets', 'psychomode'))
   if (check) cpSync(join(root, 'marrow', check), join(ws, check), { recursive: true })
   const members = [...theirs, ...ours, '"mods/psychomode"', ...(check ? [`"${check}"`] : [])].map((w) => `        ${w},`)
   writeFileSync(join(ws, 'workspace.blood'), `Workspace {\n    members: [\n${members.join('\n')}\n    ]\n}\n`)

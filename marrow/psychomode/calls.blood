@@ -5,7 +5,7 @@ namespace psychomode
 
 /// The services of the game that parts may use. A part that needs one that is not here adds it, and to `caps` in
 /// marrow.blood and to the `needs` of the hooks in engine.blood (Marrow does not read a bundle there).
-pub bundle Game = { marrow.Core, marrow.Data, marrow.Input, marrow.InputWrite, marrow.MenuWrite, marrow.Ui, marrow.WorldRead }
+pub bundle Game = { marrow.Assets, marrow.Core, marrow.Data, marrow.Input, marrow.InputWrite, marrow.MenuWrite, marrow.Ui, marrow.WorldRead }
 
 /// An asynchronous call that goes on: its part looks at it every tick until it gives the answer.
 pub struct Job {
@@ -16,6 +16,9 @@ pub struct Job {
     pub data: pm_host.Value
     /// A tick the part chose, for how long it goes on.
     pub until: u64
+    /// Whether it is an action of body.blood: asked only while it may move the character, and counted in `age`.
+    pub action: bool = false
+    pub age: u64 = 0u64
 }
 
 /// What a part sees of the host.
@@ -39,6 +42,19 @@ pub struct Calls {
     pub moving: Option<Move>
     /// The clicks in the player's own inventory, and closing.
     pub hands: Hands
+    /// The scripts that run, and the last run of those that did.
+    pub runs: Vec<Run>
+    /// What the sources say at their tops, once they have been read.
+    pub files: Vec<ScriptFile>
+    /// Whose turn the character is.
+    pub turns: pm_act.Turns
+    /// The keys that actions ask for in this tick, and those that are held.
+    pub keys: u32 = 0u32
+    pub held: u32 = 0u32
+    /// The player has the controls.
+    pub paused: bool = false
+    /// How many calls were answered, for the line about what scripts cost.
+    pub answered: u64 = 0u64
 }
 
 pub fn Calls.new() -> Calls {
@@ -51,6 +67,9 @@ pub fn Calls.new() -> Calls {
         types: TypeNames.new(),
         moving: .None,
         hands: Hands.new(),
+        runs: Vec.new<Run>(),
+        files: Vec.new<ScriptFile>(),
+        turns: pm_act.Turns.new(),
     }
 }
 
@@ -169,7 +188,7 @@ pub fn name_of(id: u32) -> str {
 }
 
 /// The answer to `c.name`.
-pub fn answer(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Game } {
+pub fn answer(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Game, pm_host.Engine } {
     let name: str = c.name.clone()
     let part: str = part_of(name)
     let answered: Option<pm_host.Answer> = match part {
@@ -192,7 +211,7 @@ pub fn answer(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Gam
 }
 
 /// The value of a job that is over, or `.None` while it goes on.
-pub fn job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
+pub fn job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game, pm_host.Engine } {
     let part: str = part_of(j.name)
     match part {
         "player" => player_job(mut c, j),

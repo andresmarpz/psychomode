@@ -1,6 +1,21 @@
-// `body.*`. Nothing of it is there yet.
+// `body.*`: whose turn the character is; body.blood keeps it.
 namespace psychomode
 
-pub fn body_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } { .None }
+pub fn body_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer>
+    needs { Game, pm_host.Engine }
+{
+    match name {
+        "body.take" => {
+            let priority: i32 = if arg(args, 0u64) is .Number(n) && n > -1000000.0 && n < 1000000.0 { n.to_i32() } else { 0i32 }
+            .Some(body_take(mut c, priority))
+        }
+        "body.free" => {
+            body_free(mut c)
+            .Some(done(pm_host.Value.Null))
+        }
+        _ => .None,
+    }
+}
+
 pub fn body_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } { .Some(pm_host.Value.Undefined) }
 pub fn body_drop(mut c: Calls, j: Job) needs { Game } {}

@@ -8,7 +8,7 @@ priv fn has(s: str, part: str) -> bool { std.text.split(s, part).len() > 1u64 }
 
 priv fn pump_once(state: std.sync.Mutex<pm_host.Script>, mut h: Host) needs { Game } {
     provide { pm_host.Engine.Scripted(state) } {
-        drive(mut h, pm_host.Engine.pump(false, 1000u64))
+        drive(mut h.calls, pm_host.Engine.pump(false, 1000u64))
     }
 }
 

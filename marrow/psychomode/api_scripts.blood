@@ -1,6 +1,152 @@
-// `scripts.*`. Nothing of it is there yet.
+// `scripts.*`. `store.*` is not there yet.
 namespace psychomode
 
-pub fn scripts_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } { .None }
+pub fn scripts_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer>
+    needs { Game, pm_host.Engine }
+{
+    match name {
+        "scripts.list" => .Some(list(mut c)),
+        "scripts.run" => .Some(run_one(mut c, arg(args, 0u64), arg(args, 1u64))),
+        "scripts.call" => .Some(call_one(mut c, arg(args, 0u64), arg(args, 1u64))),
+        "scripts.stop" => .Some(stop_one(mut c, arg(args, 0u64))),
+        "scripts.send" => .Some(send(mut c, arg(args, 0u64), arg(args, 1u64), arg(args, 2u64))),
+        _ => .None,
+    }
+}
+
 pub fn scripts_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } { .Some(pm_host.Value.Undefined) }
 pub fn scripts_drop(mut c: Calls, j: Job) needs { Game } {}
+
+priv fn state_of(r: Run) -> str {
+    match r.state {
+        .Done => "done".clone(),
+        .Stopped => "stopped".clone(),
+        .Failed => "failed".clone(),
+        .Alive => if r.paused { "paused".clone() } else if r.held { "waiting".clone() } else { "running".clone() },
+    }
+}
+
+priv fn list(mut c: Calls) -> pm_host.Answer needs { marrow.Assets } {
+    let files: Vec<ScriptFile> = script_files(mut c)
+    let shown_files: Vec<ScriptFile> = Vec.new<ScriptFile>()
+    for f in files {
+        if !f.library { shown_files.push(f.clone()) }
+    }
+    shown_files.sort_by(|a: ScriptFile, b: ScriptFile| -> Ordering { std.bytes.cmp(lower(a.title), lower(b.title)) })
+    let out: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    for f in shown_files {
+        let id: str = script_id(f.file)
+        let state: pm_host.Value = pm_host.Value.Null
+        let status: pm_host.Value = pm_host.Value.Null
+        for r in c.runs {
+            if r.script != id { continue }
+            state = text(state_of(r))
+            status = text(r.status)
+        }
+        let entry = object()
+        put(mut entry, "name", text(id))
+        put(mut entry, "title", text(f.title))
+        put(mut entry, "description", text(f.description))
+        put(mut entry, "state", move state)
+        put(mut entry, "status", move status)
+        out.push(record(move entry))
+    }
+    done(pm_host.Value.List(move out))
+}
+
+priv fn not_a_name(c: Calls) -> pm_host.Answer { fails_with("TypeError", "${c.name} takes the name of a script") }
+
+priv fn run_one(mut c: Calls, name: pm_host.Value, given: pm_host.Value) -> pm_host.Answer
+    needs { Game, pm_host.Engine }
+{
+    let .Text(wanted) = name else { return not_a_name(c) }
+    match launch(mut c, wanted, given, 0u64) {
+        .Ok(id) => {
+            let .Some(i) = run_at(c, id) else { return done(pm_host.Value.Null) }
+            done(text(c.runs[i].script))
+        }
+        .Err(why) => fails_with(why.name, why.message),
+    }
+}
+
+priv fn call_one(mut c: Calls, name: pm_host.Value, given: pm_host.Value) -> pm_host.Answer
+    needs { Game, pm_host.Engine }
+{
+    let .Text(wanted) = name else { return not_a_name(c) }
+    let call: u64 = c.call
+    match launch(mut c, wanted, given, c.script) {
+        .Ok(id) => {
+            if run_at(c, id) is .Some(i) { c.runs[i].call = call }
+            pm_host.Answer.Pending
+        }
+        .Err(why) => fails_with(why.name, why.message),
+    }
+}
+
+/// The last run of a script: by its file, or else by its title, of which one that still runs comes first.
+priv fn by_name(c: Calls, name: str) -> Option<u64> {
+    let id: str = lower(script_id(name))
+    for r in c.runs {
+        if lower(r.script) == id { return .Some(r.id) }
+    }
+    let wanted: str = lower(name)
+    let found: Option<u64> = .None
+    for r in c.runs {
+        if lower(r.title) != wanted { continue }
+        if found is .None || r.state == RunState.Alive { found = .Some(r.id) }
+    }
+    found
+}
+
+priv fn stop_one(mut c: Calls, name: pm_host.Value) -> pm_host.Answer needs { Game, pm_host.Engine } {
+    let id: u64 = match name {
+        .Text(wanted) => by_name(c, wanted) ?? 0u64,
+        _ => c.script,
+    }
+    let .Some(i) = run_at(c, id) else { return done(flag(false)) }
+    if c.runs[i].state != RunState.Alive { return done(flag(false)) }
+    // One that is stopped by name does not leave a caller waiting.
+    stop_run(mut c, id)
+    done(flag(true))
+}
+
+priv fn send(mut c: Calls, to: pm_host.Value, kind: pm_host.Value, value: pm_host.Value) -> pm_host.Answer
+    needs { Game, pm_host.Engine }
+{
+    let .Text(name) = to else { return not_a_name(c) }
+    let .Text(event) = kind else { return fails_with("TypeError", "scripts.send takes the type of an event") }
+    if name == "*" {
+        if event == "retarget" {
+            return fails_with("TypeError", "scripts.send: retarget goes to one script, by its name, as each has options of its own")
+        }
+        try {
+            let _ = pm_host.Engine.event(0u64, event, value.clone())?
+        } catch {
+            pm_host.ValueError.TooDeep | pm_host.ValueError.TooLong => {},
+        }
+        return done(pm_host.Value.Null)
+    }
+    let .Some(id) = by_name(c, name) else { return fails_with("NoScript", "no script ${name} has run") }
+    let .Some(i) = run_at(c, id) else { return fails_with("NoScript", "no script ${name} has run") }
+    let title: str = c.runs[i].title.clone()
+    if c.runs[i].state != RunState.Alive { return fails_with("Error", "${title} is not running") }
+    if event == "retarget" {
+        let script: str = c.runs[i].script.clone()
+        if value is .Map(fields) && fields.len() > 0u64 {
+            if find_script(script_files(mut c), script) is .Some(f) {
+                if wrong_options(f, value) is .Some(why) { return fails_with("TypeError", why) }
+            }
+        } else {
+            return fails_with("TypeError", "retarget takes new values for the options, such as { \"count\": 64 }")
+        }
+    }
+    let heard: u32 = try {
+        pm_host.Engine.event(id, event, value.clone())?
+    } catch {
+        pm_host.ValueError.TooDeep | pm_host.ValueError.TooLong => {
+            return fails_with("TypeError", "scripts.send: that value is too large")
+        }
+    }
+    if heard == 0u32 { return fails_with("Error", "${title} does not listen for \"${event}\"") }
+    done(pm_host.Value.Null)
+}

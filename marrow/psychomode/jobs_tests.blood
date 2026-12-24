@@ -1,0 +1,301 @@
+// `scripts.*`, `body.*` and whose turn it is, through the host against the scripted engine and the simulated game.
+namespace psychomode
+
+priv fn asset_of(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, name: str, content: str) {
+    let hash: u64 = std.hash.xxh64(name, 0u64)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.assets.insert(hash, std.bytes.of_str(content))
+    })
+}
+
+/// A player in a world, and these scripts in the mod's assets: a job, one it calls, a background one and a library.
+priv fn scripted_world() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
+    let sim = player_world()
+    asset_of(sim, "psychomode:scripts/index.txt", "job.ts\nhelp.ts\nquiet.ts\nlib.ts\n")
+    asset_of(sim, "psychomode:scripts/job.ts", "// @name A job\n// @description Works.\n// @param count number 32 How many\n// @param kind choice(oak|fir) oak\n")
+    asset_of(sim, "psychomode:scripts/help.ts", "// @name Helps\n")
+    asset_of(sim, "psychomode:scripts/quiet.ts", "// @background\n")
+    asset_of(sim, "psychomode:scripts/lib.ts", "// @library\n")
+    sim
+}
+
+/// One script makes a call; what it is given, and the engine's notes, are in `state` afterwards.
+priv fn make_call(
+    state: std.sync.Mutex<pm_host.Script>, sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host,
+    script: u64, name: str, call: u64, move args: Vec<pm_host.Value>,
+) {
+    std.sync.Mutex.with(state) { mut s =>
+        s.steps.push(pm_host.Step.Call { script: script, function: id_of(name), call: call, args: args.clone() })
+    }
+    provide { marrow.SimHost(sim) } { drive_scripted(state, mut h) }
+}
+
+priv fn tick_scripted(state: std.sync.Mutex<pm_host.Script>, sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host) {
+    provide { marrow.SimHost(sim) } { finish_scripted(state, mut h) }
+}
+
+/// What the last call of any script was given.
+priv fn last_given(state: std.sync.Mutex<pm_host.Script>) -> str {
+    std.sync.Mutex.with(state) { mut s =>
+        if s.given.len() == 0u64 { "nothing".clone() } else { shown(s.given[s.given.len() - 1u64], 0u64) }
+    }
+}
+
+priv fn was_asked(state: std.sync.Mutex<pm_host.Script>, what: str) -> u64 {
+    std.sync.Mutex.with(state) { mut s =>
+        let n: u64 = 0u64
+        for line in s.asked {
+            if line == what { n += 1u64 }
+        }
+        n
+    }
+}
+
+priv fn words(a: str) -> Vec<pm_host.Value> {
+    let out = Vec.new<pm_host.Value>()
+    out.push(text(a))
+    out
+}
+
+priv fn no_args() -> Vec<pm_host.Value> { Vec.new<pm_host.Value>() }
+
+priv fn priority(n: f64) -> Vec<pm_host.Value> {
+    let out = Vec.new<pm_host.Value>()
+    out.push(num(n))
+    out
+}
+
+priv fn spent(move state: std.sync.Mutex<pm_host.Script>) {
+    let _ = std.sync.Mutex.into_inner(move state)
+}
+
+priv fn new_state() -> std.sync.Mutex<pm_host.Script> { std.sync.Mutex.new(pm_host.Script.new()) }
+
+priv fn sent(to: str, kind: str, value: pm_host.Value) -> Vec<pm_host.Value> {
+    let out = words(to)
+    out.push(text(kind))
+    out.push(value.clone())
+    out
+}
+
+priv fn pressed(key: str, ticks: f64) -> Vec<pm_host.Value> {
+    let out = words(key)
+    out.push(num(ticks))
+    out
+}
+
+/// The player takes the controls, or gives them back.
+priv fn hands(state: std.sync.Mutex<pm_host.Script>, mut h: Host, take: bool) needs { Game } {
+    provide { pm_host.Engine.Scripted(state) } {
+        if take { take_over(mut h.calls) } else { resume(mut h.calls) }
+    }
+}
+
+test "a script's header is read" {
+    let f = parse_script("a/tree-farm.ts", "// @description Cuts.\n// @param radius number 16 How far\n// @param tool choice(axe|hand) axe\n// @param say text \"two words\" x\n\n// @background\nconst a = 1\n// @library\n")
+    assert f.title == "Tree farm" && f.description == "Cuts." && f.background && !f.library
+    assert f.params.len() == 3u64
+    assert shown(script_args(f, pm_host.Value.Undefined), 0u64) == "{radius:16,tool:\"axe\",say:\"two words\"}"
+    assert usage(f) == "a/tree-farm(radius=16, tool=\"axe\" of axe|hand, say=\"two words\")"
+}
+
+test "scripts.list has each script but no library, by title, with no state before it runs" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = Host.new("")
+    make_call(state, sim, mut h, 0u64, "scripts.list", 0u64, no_args())
+    assert last_given(state) == "[{name:\"job\",title:\"A job\",description:\"Works.\",state:null,status:null},{name:\"help\",title:\"Helps\",description:\"\",state:null,status:null},{name:\"quiet\",title:\"Quiet\",description:\"\",state:null,status:null}]"
+    marrow.sim_close(move sim)
+    spent(move state)
+}
+
+test "scripts.run starts one, anew when it runs already" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = Host.new("")
+    make_call(state, sim, mut h, 0u64, "scripts.run", 0u64, words("job"))
+    assert last_given(state) == "job" && was_asked(state, "start job.ts") == 1u64
+    make_call(state, sim, mut h, 0u64, "scripts.run", 0u64, words("A job"))
+    assert last_given(state) == "job"
+    assert h.calls.runs.len() == 1u64 && h.calls.runs[0u64].id == 2u64
+    assert was_asked(state, "stop 1") == 1u64
+    marrow.sim_close(move sim)
+    spent(move state)
+}
+
+test "a script that is not there is named with those that are" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = Host.new("")
+    make_call(state, sim, mut h, 0u64, "scripts.run", 0u64, words("lib"))
+    assert last_given(state) == "NoScript: there is no script lib; there are job, help, quiet"
+    marrow.sim_close(move sim)
+    spent(move state)
+}
+
+test "scripts.call gives the result of the script it runs" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = Host.new("")
+    make_call(state, sim, mut h, 0u64, "scripts.run", 0u64, words("job"))
+    make_call(state, sim, mut h, 1u64, "scripts.call", 5u64, words("help"))
+    assert h.calls.runs[1u64].parent == 1u64 && h.calls.runs[1u64].call == 5u64
+    std.sync.Mutex.with(state) { mut s => s.steps.push(pm_host.Step.Exit { script: 2u64, ok: true, value: num(7.0) }) }
+    provide { marrow.SimHost(sim) } { drive_scripted(state, mut h) }
+    assert last_given(state) == "7" && was_asked(state, "resolve 5") == 1u64
+    assert h.calls.runs[1u64].state == RunState.Done
+    marrow.sim_close(move sim)
+    spent(move state)
+}
+
+test "scripts.call fails with the error of the script, by its name and where it happened" {
+    let failed = pm_host.Value.Map([
+        pm_host.Field { key: "message".clone(), value: text("NoItem: there is no bedrock") },
+        pm_host.Field { key: "line".clone(), value: num(4.0) },
+    ])
+    assert shown(failure(failed, "test/child"), 0u64) == "NoItem: there is no bedrock (line 4) in test/child"
+    assert shown(failure(text("x"), "a"), 0u64) == "Error: x in a"
+}
+
+test "no going round in circles" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = Host.new("")
+    make_call(state, sim, mut h, 0u64, "scripts.run", 0u64, words("job"))
+    make_call(state, sim, mut h, 1u64, "scripts.call", 5u64, words("help"))
+    make_call(state, sim, mut h, 2u64, "scripts.call", 6u64, words("job"))
+    assert last_given(state) == "Error: A job waits for this script, so it can't be called by it"
+    marrow.sim_close(move sim)
+    spent(move state)
+}
+
+test "scripts.stop ends a script and those it called, and says whether there was one" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = Host.new("")
+    make_call(state, sim, mut h, 0u64, "scripts.run", 0u64, words("job"))
+    make_call(state, sim, mut h, 1u64, "scripts.call", 5u64, words("help"))
+    make_call(state, sim, mut h, 0u64, "scripts.stop", 0u64, words("job"))
+    assert last_given(state) == "true"
+    assert alive_count(h.calls) == 0u64
+    assert was_asked(state, "stop 1") == 1u64 && was_asked(state, "stop 2") == 1u64
+    make_call(state, sim, mut h, 0u64, "scripts.stop", 0u64, words("job"))
+    assert last_given(state) == "false"
+    marrow.sim_close(move sim)
+    spent(move state)
+}
+
+test "a caller hears that the script it called was stopped" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = Host.new("")
+    make_call(state, sim, mut h, 0u64, "scripts.run", 0u64, words("job"))
+    make_call(state, sim, mut h, 1u64, "scripts.call", 5u64, words("help"))
+    make_call(state, sim, mut h, 0u64, "scripts.stop", 0u64, words("help"))
+    assert was_asked(state, "resolve 5") == 1u64
+    std.sync.Mutex.with(state) { mut s =>
+        assert s.given.len() == 3u64
+        assert shown(s.given[1u64], 0u64) == "Stopped: Helps was stopped"
+    }
+    marrow.sim_close(move sim)
+    spent(move state)
+}
+
+test "scripts.send checks who listens and what a retarget says" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = Host.new("")
+    make_call(state, sim, mut h, 0u64, "scripts.send", 0u64, sent("job", "ping", pm_host.Value.Undefined))
+    assert last_given(state) == "NoScript: no script job has run"
+    make_call(state, sim, mut h, 0u64, "scripts.run", 0u64, words("job"))
+    make_call(state, sim, mut h, 0u64, "scripts.send", 0u64, sent("job", "pin", pm_host.Value.Undefined))
+    assert last_given(state) == "Error: A job does not listen for \"pin\""
+    make_call(state, sim, mut h, 0u64, "scripts.send", 0u64, sent("*", "retarget", pm_host.Value.Undefined))
+    assert std.text.starts_with(last_given(state), "TypeError:")
+    let bad = pm_host.Value.Map([pm_host.Field { key: "nothing".clone(), value: num(1.0) }])
+    make_call(state, sim, mut h, 0u64, "scripts.send", 0u64, sent("job", "retarget", bad))
+    assert std.text.starts_with(last_given(state), "TypeError: there is no option nothing in job(")
+    make_call(state, sim, mut h, 0u64, "scripts.stop", 0u64, words("job"))
+    make_call(state, sim, mut h, 0u64, "scripts.send", 0u64, sent("job", "ping", pm_host.Value.Undefined))
+    assert last_given(state) == "Error: A job is not running"
+    marrow.sim_close(move sim)
+    spent(move state)
+}
+
+test "a higher priority has the character, and the other script stands still until it is free" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = Host.new("")
+    make_call(state, sim, mut h, 0u64, "scripts.run", 0u64, words("job"))
+    make_call(state, sim, mut h, 0u64, "scripts.run", 0u64, words("help"))
+    make_call(state, sim, mut h, 1u64, "body.take", 3u64, no_args())
+    assert last_given(state) == "true"
+    make_call(state, sim, mut h, 2u64, "body.take", 4u64, no_args())
+    assert last_given(state) == "true" || was_asked(state, "answer pending") == 1u64
+    make_call(state, sim, mut h, 2u64, "body.take", 6u64, priority(10.0))
+    assert last_given(state) == "true" && h.calls.runs[0u64].held
+    // Its second take had the first one with it, so both are given back.
+    make_call(state, sim, mut h, 2u64, "body.free", 0u64, no_args())
+    assert h.calls.runs[0u64].held
+    make_call(state, sim, mut h, 2u64, "body.free", 0u64, no_args())
+    assert !h.calls.runs[0u64].held
+    make_call(state, sim, mut h, 1u64, "body.free", 0u64, no_args())
+    // The one that waited from the start has it now.
+    assert was_asked(state, "resolve 4") == 1u64
+    marrow.sim_close(move sim)
+    spent(move state)
+}
+
+test "a newer action of a script that needs the legs replaces the older one" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = Host.new("")
+    make_call(state, sim, mut h, 0u64, "scripts.run", 0u64, words("job"))
+    make_call(state, sim, mut h, 1u64, "player.press", 3u64, pressed("forward", 50.0))
+    tick_scripted(state, sim, mut h)
+    assert marrow.sim_mod_held_actions(sim) == 0x1u32
+    make_call(state, sim, mut h, 1u64, "player.press", 4u64, pressed("back", 50.0))
+    assert was_asked(state, "resolve 3") == 1u64
+    tick_scripted(state, sim, mut h)
+    assert marrow.sim_mod_held_actions(sim) == 0x2u32
+    marrow.sim_close(move sim)
+    spent(move state)
+}
+
+test "an action waits for the character, and a script that ends lets go of it" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = Host.new("")
+    make_call(state, sim, mut h, 0u64, "scripts.run", 0u64, words("job"))
+    make_call(state, sim, mut h, 0u64, "scripts.run", 0u64, words("help"))
+    make_call(state, sim, mut h, 1u64, "body.take", 3u64, no_args())
+    make_call(state, sim, mut h, 2u64, "player.press", 4u64, pressed("jump", 9.0))
+    tick_scripted(state, sim, mut h)
+    assert marrow.sim_mod_held_actions(sim) == 0u32
+    make_call(state, sim, mut h, 0u64, "scripts.stop", 0u64, words("job"))
+    tick_scripted(state, sim, mut h)
+    assert marrow.sim_mod_held_actions(sim) == 0x10u32
+    make_call(state, sim, mut h, 0u64, "scripts.stop", 0u64, words("help"))
+    tick_scripted(state, sim, mut h)
+    assert marrow.sim_mod_held_actions(sim) == 0u32
+    marrow.sim_close(move sim)
+    spent(move state)
+}
+
+test "the player who takes the controls stops the keys and the scripts, but not one in the background" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = Host.new("")
+    make_call(state, sim, mut h, 0u64, "scripts.run", 0u64, words("job"))
+    make_call(state, sim, mut h, 0u64, "scripts.run", 0u64, words("quiet"))
+    make_call(state, sim, mut h, 1u64, "player.press", 4u64, pressed("forward", 9.0))
+    tick_scripted(state, sim, mut h)
+    provide { marrow.SimHost(sim) } { hands(state, mut h, true) }
+    assert marrow.sim_mod_held_actions(sim) == 0u32
+    assert h.calls.runs[0u64].paused && !h.calls.runs[1u64].paused
+    provide { marrow.SimHost(sim) } { hands(state, mut h, false) }
+    tick_scripted(state, sim, mut h)
+    assert marrow.sim_mod_held_actions(sim) == 0x1u32 && !h.calls.runs[0u64].paused
+    marrow.sim_close(move sim)
+    spent(move state)
+}

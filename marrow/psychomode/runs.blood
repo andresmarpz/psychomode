@@ -1,0 +1,278 @@
+// The scripts that run, or did: starting and stopping them, who calls whom, and who has the controls (Java's
+// script/Scripts and Run). Whose turn the character is, is in body.blood.
+namespace psychomode
+
+@derive(Copy, Eq)
+pub enum RunState { Alive, Done, Stopped, Failed }
+
+/// A script that runs, or did.
+pub struct Run {
+    /// Of the engine.
+    pub id: u64
+    /// Its file without the ending, and its title.
+    pub script: str
+    pub title: str
+    pub background: bool = false
+    /// The script that waits for this one, or 0; and the call it waits with, or 0 when it waits no more.
+    pub parent: u64 = 0u64
+    pub call: u64 = 0u64
+    pub state: RunState
+    /// The player has the controls, or a script with a higher priority the character.
+    pub paused: bool = false
+    pub held: bool = false
+    pub status: str
+    pub progress: f64 = -1.0
+    /// The tag its lines are logged under, for one that was started by the config; empty for the others.
+    pub tag: str
+}
+
+/// Why a script did not start.
+pub struct Refused {
+    pub name: str
+    pub message: str
+}
+
+priv fn refused(name: str, message: str) -> Result<u64, Refused> {
+    .Err(Refused { name: name.clone(), message: message.clone() })
+}
+
+pub fn report(tag: str, line: str) needs { marrow.Core } {
+    marrow.Core.log(.Info, "psychomode: ${tag} ${line}")
+}
+
+pub fn run_at(c: Calls, id: u64) -> Option<u64> {
+    for i in 0u64..c.runs.len() {
+        if c.runs[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn alive_count(c: Calls) -> u64 {
+    let n: u64 = 0u64
+    for r in c.runs {
+        if r.state == RunState.Alive { n += 1u64 }
+    }
+    n
+}
+
+/// The tag of a script, or of the one that waits for it.
+pub fn tag_of(c: Calls, id: u64) -> str {
+    let at: u64 = id
+    loop {
+        let .Some(i) = run_at(c, at) else { return "-".clone() }
+        if c.runs[i].tag != "" { return c.runs[i].tag.clone() }
+        at = c.runs[i].parent
+    }
+    "-".clone()
+}
+
+// ---------- the files ----------
+
+/// What all sources say at their tops, read once: assets do not change.
+pub fn script_files(mut c: Calls) -> Vec<ScriptFile> needs { marrow.Assets } {
+    if c.files.len() == 0u64 {
+        for file in source_files() {
+            let .Some(code) = source(file) else { continue }
+            c.files.push(parse_script(file, code))
+        }
+    }
+    c.files.clone()
+}
+
+/// By its file, or else by its title, which a copy of it has too. Libraries are not run.
+pub fn find_script(files: Vec<ScriptFile>, name: str) -> Option<ScriptFile> {
+    let id: str = lower(script_id(name))
+    for f in files {
+        if !f.library && lower(script_id(f.file)) == id { return .Some(f.clone()) }
+    }
+    let wanted: str = lower(name)
+    for f in files {
+        if !f.library && lower(f.title) == wanted { return .Some(f.clone()) }
+    }
+    .None
+}
+
+// ---------- starting ----------
+
+/// Runs the script of this name for another one, or for the config.
+pub fn launch(mut c: Calls, name: str, given: pm_host.Value, parent: u64) -> Result<u64, Refused>
+    needs { Game, pm_host.Engine }
+{
+    let files: Vec<ScriptFile> = script_files(mut c)
+    let .Some(f) = find_script(files, name) else {
+        let there: Vec<str> = Vec.new<str>()
+        for one in files {
+            if !one.library { there.push(script_id(one.file)) }
+        }
+        return refused("NoScript", "there is no script ${name}; there are ${std.text.join(there, ", ")}")
+    }
+    let .Some(code) = source(f.file) else { return refused("Error", "could not read ${f.file}") }
+    begin(mut c, f, code, given, parent, "")
+}
+
+/// Starts `code` as the script `f`. `tag` is what its lines are logged under.
+pub fn begin(mut c: Calls, f: ScriptFile, code: str, given: pm_host.Value, parent: u64, tag: str)
+    -> Result<u64, Refused> needs { Game, pm_host.Engine }
+{
+    if marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) is .None {
+        return refused("NoWorld", "scripts run in a world; join one first")
+    }
+    let script: str = script_id(f.file)
+    let at: u64 = parent
+    while at != 0u64 {
+        let .Some(i) = run_at(c, at) else { break }
+        if c.runs[i].script == script {
+            return refused("Error", "${f.title} waits for this script, so it can't be called by it")
+        }
+        at = c.runs[i].parent
+    }
+    // One that runs already is stopped and begins anew, and only the last run of a script is remembered.
+    let old: Vec<u64> = Vec.new<u64>()
+    for r in c.runs {
+        if r.script == script { old.push(r.id) }
+    }
+    for id in old {
+        stop_run(mut c, id)
+        if run_at(c, id) is .Some(i) { let _ = c.runs.try_remove(i) }
+    }
+    let id: u64 = try {
+        pm_host.Engine.start(f.file, code, script_args(f, given))?
+    } catch {
+        pm_host.ValueError.TooDeep | pm_host.ValueError.TooLong => 0u64,
+    }
+    if id == 0u64 { return refused("Error", "the engine took no script") }
+    let run = Run {
+        id: id,
+        script: script,
+        title: f.title.clone(),
+        background: f.background,
+        parent: parent,
+        state: RunState.Alive,
+        status: "".clone(),
+        tag: tag.clone(),
+    }
+    run.paused = c.paused && !f.background
+    if run_at(c, parent) is .Some(i) { run.held = c.runs[i].held }
+    let stands: bool = run.paused || run.held
+    c.runs.push(move run)
+    if stands { pm_host.Engine.pause(id, true) }
+    .Ok(id)
+}
+
+// ---------- ending ----------
+
+/// Stops a script that runs: it is gone at once, and with it what it calls.
+pub fn stop_run(mut c: Calls, id: u64) needs { Game, pm_host.Engine } {
+    let .Some(i) = run_at(c, id) else { return }
+    if c.runs[i].state != RunState.Alive { return }
+    c.runs[i].state = RunState.Stopped
+    let tag: str = c.runs[i].tag.clone()
+    let title: str = c.runs[i].title.clone()
+    // The engine lets go of its calls, which drive takes back one by one.
+    let script: u64 = c.script
+    let call: u64 = c.call
+    let name: str = c.name.clone()
+    drive(mut c, pm_host.Engine.stop(id))
+    c.script = script
+    c.call = call
+    c.name = name
+    if tag != "" { report(tag, "stopped") }
+    ended(mut c, id, pm_host.Value.Error { name: "Stopped".clone(), message: "${title} was stopped" })
+}
+
+/// What a script leaves behind when it has ended, and the answer for one that waits for it.
+pub fn ended(mut c: Calls, id: u64, move result: pm_host.Value) needs { Game, pm_host.Engine } {
+    let children: Vec<u64> = Vec.new<u64>()
+    for r in c.runs {
+        if r.parent == id && r.state == RunState.Alive { children.push(r.id) }
+    }
+    for child in children { stop_run(mut c, child) }
+    let i: u64 = 0u64
+    while i < c.jobs.len() {
+        if c.jobs[i].script == id {
+            if c.jobs.try_remove(i) is .Some(j) { drop_job(mut c, j) }
+        } else {
+            i += 1u64
+        }
+    }
+    body_forget(mut c, id)
+    if run_at(c, id) is .Some(k) {
+        let call: u64 = c.runs[k].call
+        c.runs[k].call = 0u64
+        if call != 0u64 { pm_host.Engine.resolve(call, result) }
+    }
+    if alive_count(c) == 0u64 && c.paused { resume(mut c) }
+}
+
+/// What a script that failed gives the one that waits for it: its error by name, with the script it happened in.
+pub fn failure(value: pm_host.Value, script: str) -> pm_host.Value {
+    let message: str = if get(value, "message") is .Text(m) { m.clone() } else { shown(value, 0u64) }
+    let lines: Vec<str> = std.text.lines(message)
+    let first: str = if lines.len() > 0u64 { lines[0u64].clone() } else { "failed".clone() }
+    if get(value, "line") is .Number(n) && n > 0.0 { first.push(" (line ${shown(num(n), 0u64)})") }
+    let name: str = "Error".clone()
+    let pieces: Vec<str> = std.text.split(first, ": ")
+    if pieces.len() > 1u64 && is_word(pieces[0u64]) {
+        name = pieces[0u64].clone()
+        first = first[name.len() + 2u64..first.len()].clone()
+    }
+    pm_host.Value.Error { name: name, message: "${first} in ${script}" }
+}
+
+priv fn is_word(s: str) -> bool {
+    if s == "" { return false }
+    for i in 0u64..s.len() {
+        let b: u8 = s.byte(i)
+        let letter: bool = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+        if !letter { return false }
+    }
+    true
+}
+
+pub fn stop_all(mut c: Calls) needs { Game, pm_host.Engine } {
+    loop {
+        let next: u64 = 0u64
+        for r in c.runs {
+            if r.state == RunState.Alive {
+                next = r.id
+                break
+            }
+        }
+        if next == 0u64 { break }
+        stop_run(mut c, next)
+    }
+    c.paused = false
+}
+
+// ---------- who has the controls ----------
+
+/// Tells the engine whether a script stands still.
+pub fn apply_pause(c: Calls, i: u64) needs { pm_host.Engine } {
+    if c.runs[i].state == RunState.Alive { pm_host.Engine.pause(c.runs[i].id, c.runs[i].paused || c.runs[i].held) }
+}
+
+/// The player takes the controls. Background scripts go on, but the character is the player's.
+pub fn take_over(mut c: Calls) needs { Game, pm_host.Engine } {
+    if c.paused { return }
+    c.paused = true
+    for i in 0u64..c.runs.len() {
+        if c.runs[i].background || c.runs[i].state != RunState.Alive { continue }
+        c.runs[i].paused = true
+        apply_pause(c, i)
+    }
+    // The keys are theirs at once, not only with the next tick.
+    c.keys = 0u32
+    apply_keys(mut c)
+    marrow.Core.log(.Info, "psychomode: the player has taken the controls")
+}
+
+pub fn resume(mut c: Calls) needs { Game, pm_host.Engine } {
+    if !c.paused { return }
+    c.paused = false
+    for i in 0u64..c.runs.len() {
+        if c.runs[i].background || c.runs[i].state != RunState.Alive { continue }
+        c.runs[i].paused = false
+        apply_pause(c, i)
+    }
+    marrow.Core.log(.Info, "psychomode: the player has given the controls back")
+}

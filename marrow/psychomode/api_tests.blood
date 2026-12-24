@@ -12,7 +12,7 @@ priv fn id_of(name: str) -> u32 {
 /// Lets the host take the steps that `state` holds.
 priv fn drive_scripted(state: std.sync.Mutex<pm_host.Script>, mut h: Host) needs { Game } {
     provide { pm_host.Engine.Scripted(state) } {
-        drive(mut h, pm_host.Engine.pump(false, 1000u64))
+        drive(mut h.calls, pm_host.Engine.pump(false, 1000u64))
     }
 }
 
@@ -86,11 +86,12 @@ test "a key is held for its ticks and then the call ends" {
     args.push(num(2.0))
     let state = calling("player.press", 7u64, move args)
     let h = Host.new("")
-    h.calls.tick = 10u64
     provide { marrow.SimHost(sim) } { drive_scripted(state, mut h) }
-    assert marrow.sim_mod_held_actions(sim) == 0x11u32
     assert h.calls.jobs.len() == 1u64
-    h.calls.tick = 12u64
+    for _ in 0..2 {
+        provide { marrow.SimHost(sim) } { finish_scripted(state, mut h) }
+        assert marrow.sim_mod_held_actions(sim) == 0x11u32
+    }
     provide { marrow.SimHost(sim) } { finish_scripted(state, mut h) }
     assert marrow.sim_mod_held_actions(sim) == 0u32
     assert h.calls.jobs.len() == 0u64

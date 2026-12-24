@@ -16,7 +16,7 @@ pub fn on_init() needs { marrow.Core } {
 pub fn on_config_reload() needs { marrow.Core, marrow.InputWrite } { walk_config() }
 
 pub fn on_client_tick() -> u64
-    needs { marrow.Core, marrow.Data, marrow.Input, marrow.InputWrite, marrow.MenuWrite, marrow.Ui, marrow.WorldRead, pm_engine.Native }
+    needs { marrow.Assets, marrow.Core, marrow.Data, marrow.Input, marrow.InputWrite, marrow.MenuWrite, marrow.Ui, marrow.WorldRead, pm_engine.Native }
 {
     match claim() {
         .Some(lease) => {
@@ -33,7 +33,7 @@ pub fn on_client_tick() -> u64
 }
 
 pub fn on_frame_begin()
-    needs { marrow.Core, marrow.Data, marrow.Input, marrow.InputWrite, marrow.MenuWrite, marrow.Ui, marrow.WorldRead, pm_engine.Native }
+    needs { marrow.Assets, marrow.Core, marrow.Data, marrow.Input, marrow.InputWrite, marrow.MenuWrite, marrow.Ui, marrow.WorldRead, pm_engine.Native }
 {
     let .Some(lease) = claim() else { return }
     walk_frame(mut lease.value)
@@ -44,11 +44,11 @@ pub fn on_frame_begin()
 }
 
 pub fn on_shutdown()
-    needs { marrow.Core, marrow.Data, marrow.Input, marrow.InputWrite, marrow.MenuWrite, marrow.Ui, marrow.WorldRead, pm_engine.Native }
+    needs { marrow.Assets, marrow.Core, marrow.Data, marrow.Input, marrow.InputWrite, marrow.MenuWrite, marrow.Ui, marrow.WorldRead, pm_engine.Native }
 {
     if claim() is .Some(lease) {
         provide { pm_engine.Engine.Rust(ENGINE) } {
-            stop_all(mut lease.value.scripts)
+            stop_all(mut lease.value.scripts.calls)
         }
         marrow.state_release<Mod>(move lease)
     }

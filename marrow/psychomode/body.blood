@@ -1,0 +1,210 @@
+// The character, shared by all scripts: `pm_act.Turns` says whose it is (Java's act/Body).
+//
+// An action of a part, anything that moves the character over some ticks, goes through `act`: its job is only asked
+// while its script has the character and no newer action has taken its place. Keys are held as Java holds them: each
+// tick an action says anew which it needs (`press_keys`), so one that stops being asked lets go by itself.
+namespace psychomode
+
+/// What an action uses; two of one script run together only when they share nothing.
+pub const USES_HANDS: u32 = 1u32
+pub const USES_LEGS: u32 = 2u32
+pub const USES_HEAD: u32 = 4u32
+
+/// `SDL` code of the key that takes the controls back and forth, H.
+const HAND_KEY: u32 = 104u32
+
+/// What `Turns` tells, to be done when it has returned.
+priv enum Effect {
+    Still(u64, bool),
+    Taken(u64),
+    Replaced(u64),
+    Ended(u64),
+    LetGo,
+}
+
+/// `Turns` asks who called whom through this, and tells what happened.
+priv struct Fx {
+    /// Each script that was called, and who waits for it.
+    parents: Vec<(u64, u64)>,
+    done: Vec<Effect>,
+}
+
+impl pm_act.Body for Fx {
+    fn root(mut b: Fx, run: u64) -> u64 {
+        let at: u64 = run
+        loop {
+            let up: u64 = 0u64
+            for pair in b.parents {
+                if pair.0 == at { up = pair.1 }
+            }
+            if up == 0u64 { break }
+            at = up
+        }
+        at
+    }
+
+    fn still(mut b: Fx, root: u64, stands: bool) { b.done.push(.Still(root, stands)) }
+
+    fn taken(mut b: Fx, call: u64) { b.done.push(.Taken(call)) }
+
+    fn replaced(mut b: Fx, call: u64) { b.done.push(.Replaced(call)) }
+
+    fn begun(mut b: Fx, action: pm_act.Action) {}
+
+    fn ended(mut b: Fx, action: pm_act.Action) { b.done.push(.Ended(action.call)) }
+
+    fn let_go(mut b: Fx) { b.done.push(.LetGo) }
+}
+
+priv fn fx(c: Calls) -> Fx {
+    let parents: Vec<(u64, u64)> = Vec.new<(u64, u64)>()
+    for r in c.runs {
+        if r.parent != 0u64 { parents.push((r.id, r.parent)) }
+    }
+    Fx { parents: parents, done: Vec.new<Effect>() }
+}
+
+/// Does what `Turns` told of, in the order it told it.
+priv fn follow(mut c: Calls, move told: Fx) needs { Game, pm_host.Engine } {
+    for effect in told.done {
+        match effect {
+            .Still(root, stands) => {
+                let tree: Fx = fx(c)
+                for i in 0u64..c.runs.len() {
+                    if pm_act.Body.root(mut tree, c.runs[i].id) != root { continue }
+                    c.runs[i].held = stands
+                    apply_pause(c, i)
+                }
+            }
+            .Taken(call) => pm_host.Engine.resolve(call, flag(true)),
+            .Replaced(call) => pm_host.Engine.resolve(call, pm_host.Value.Error {
+                name: "Replaced".clone(),
+                message: "replaced by a newer action".clone(),
+            }),
+            .Ended(call) => {
+                let i: u64 = 0u64
+                while i < c.jobs.len() {
+                    if c.jobs[i].call == call {
+                        if c.jobs.try_remove(i) is .Some(j) { drop_job(mut c, j) }
+                    } else {
+                        i += 1u64
+                    }
+                }
+            }
+            .LetGo => {
+                c.keys = 0u32
+                apply_keys(mut c)
+            }
+        }
+    }
+}
+
+// ---------- body.take and free ----------
+
+/// True at once when the script has the character, or later.
+pub fn body_take(mut c: Calls, priority: i32) -> pm_host.Answer needs { Game, pm_host.Engine } {
+    let told: Fx = fx(c)
+    let now: bool = c.turns.take(mut told, c.script, priority, c.call)
+    follow(mut c, move told)
+    if now { done(flag(true)) } else { pm_host.Answer.Pending }
+}
+
+pub fn body_free(mut c: Calls) needs { Game, pm_host.Engine } {
+    let told: Fx = fx(c)
+    c.turns.free(mut told, c.script)
+    follow(mut c, move told)
+}
+
+// ---------- actions ----------
+
+/// Ends the answer to the call that is answered now with an action: a job like one of `wait`, that waits for the
+/// character, gives up its turn to a newer action that uses the same, and counts `age` only while it runs.
+pub fn act(mut c: Calls, uses: u32, move data: pm_host.Value, until: u64) -> pm_host.Answer
+    needs { Game, pm_host.Engine }
+{
+    let call: u64 = c.call
+    let script: u64 = c.script
+    let answer: pm_host.Answer = wait(mut c, move data, until)
+    c.jobs[c.jobs.len() - 1u64].action = true
+    let told: Fx = fx(c)
+    c.turns.start(mut told, pm_act.Action { run: script, call: call, uses: uses })
+    follow(mut c, move told)
+    move answer
+}
+
+/// An action is over: its job goes, and its keys with the next `apply_keys`.
+pub fn act_end(mut c: Calls, call: u64) needs { Game, pm_host.Engine } {
+    let told: Fx = fx(c)
+    let _ = c.turns.end(mut told, call)
+    follow(mut c, move told)
+}
+
+/// Whether the job of this call may go on in this tick.
+pub fn may_act(c: Calls, call: u64) -> bool { !c.paused && c.turns.runs(call) }
+
+/// Nobody waits for this call any more.
+pub fn body_cancel(mut c: Calls, call: u64) needs { Game, pm_host.Engine } {
+    let told: Fx = fx(c)
+    c.turns.cancel(mut told, call)
+    follow(mut c, move told)
+}
+
+/// The script has ended: whatever it held is free.
+pub fn body_forget(mut c: Calls, script: u64) needs { Game, pm_host.Engine } {
+    let told: Fx = fx(c)
+    c.turns.forget(mut told, script)
+    follow(mut c, move told)
+}
+
+/// After the jobs of a tick: passes the character on when its holder is done with it.
+pub fn body_settle(mut c: Calls) needs { Game, pm_host.Engine } {
+    let told: Fx = fx(c)
+    c.turns.settle(mut told)
+    follow(mut c, move told)
+}
+
+/// The dead do nothing: every action of the holder fails.
+pub fn body_died(mut c: Calls) needs { Game, pm_host.Engine } {
+    let calls: Vec<u64> = Vec.new<u64>()
+    for job in c.jobs {
+        if job.action && c.turns.runs(job.call) { calls.push(job.call) }
+    }
+    for call in calls {
+        act_end(mut c, call)
+        pm_host.Engine.resolve(call, pm_host.Value.Error { name: "Died".clone(), message: "the character died".clone() })
+    }
+}
+
+// ---------- keys ----------
+
+/// An action needs these keys (bits of `marrow.ACTION_*`) in this tick.
+pub fn press_keys(mut c: Calls, mask: u32) { c.keys = c.keys | mask }
+
+/// Holds what was asked for in this tick and lets go of what was held before and not asked again.
+pub fn apply_keys(mut c: Calls) needs { marrow.InputWrite } {
+    for action in 0u32..marrow.ACTION_COUNT {
+        let bit: u32 = 1u32 << action
+        if (c.keys & bit) != (c.held & bit) {
+            marrow.InputWrite.action_set_held(action, (c.keys & bit) != 0u32)
+        }
+    }
+    c.held = c.keys
+}
+
+// ---------- the player ----------
+
+/// The controls go to the player when they move while a script has the character, and with H they go back and forth.
+pub fn body_player(mut c: Calls) needs { Game, pm_host.Engine } {
+    if marrow.Ui.gui_screen_open() { return }
+    if marrow.Input.key_just_pressed(HAND_KEY) {
+        if c.paused { resume(mut c) } else { take_over(mut c) }
+        return
+    }
+    if c.paused || c.turns.holder() is .None { return }
+    for action in 0u32..PLAYER_KEYS {
+        if marrow.Input.action_raw_down(action) {
+            take_over(mut c)
+            return
+        }
+    }
+}

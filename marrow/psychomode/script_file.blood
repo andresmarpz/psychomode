@@ -1,0 +1,222 @@
+// What the comment at the top of a script says about it (Java's script/ScriptFile). Knows nothing of the game.
+//
+//     // @name Tree farmer
+//     // @param radius number 16 How far it looks for trees
+//     // @param tool choice(axe|hand) axe
+//     // @background
+//     // @library
+namespace psychomode
+
+/// An option of a script. `kind` is "number", "boolean", "text" or "choice".
+pub struct Param {
+    pub name: str
+    pub kind: str
+    pub choices: Vec<str>
+    /// The value it has when nothing else is said.
+    pub value: pm_host.Value
+}
+
+pub struct ScriptFile {
+    /// Such as "test/child.ts".
+    pub file: str
+    pub title: str
+    pub description: str
+    pub background: bool = false
+    pub library: bool = false
+    pub params: Vec<Param>
+}
+
+/// What the script is called in commands and by other scripts: its file without the ending.
+pub fn script_id(file: str) -> str {
+    let n: u64 = file.len()
+    if n > 3u64 && (std.text.ends_with(file, ".ts") || std.text.ends_with(file, ".js")) {
+        return file[0u64..n - 3u64].clone()
+    }
+    file.clone()
+}
+
+/// Letters of ASCII in lower case, for names that are alike but for their case.
+pub fn lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0u64..s.len() {
+        let b: u8 = s.byte(i)
+        out.push_byte(if b >= 'A' && b <= 'Z' { b + 32u8 } else { b })
+    }
+    try {
+        out.to_str()?
+    } catch {
+        std.Malformed => s.clone(),
+    }
+}
+
+/// `tree-farmer.ts` is "Tree farmer".
+priv fn titled(file: str) -> str {
+    let id: str = script_id(file)
+    let pieces: Vec<str> = std.text.split(id, "/")
+    if pieces.len() == 0u64 { return file.clone() }
+    let last: str = pieces[pieces.len() - 1u64].replace("-", " ").replace("_", " ")
+    if last == "" { return file.clone() }
+    let out = std.bytes.Bytes.with_capacity(last.len())
+    let first: u8 = last.byte(0u64)
+    out.push_byte(if first >= 'a' && first <= 'z' { first - 32u8 } else { first })
+    for i in 1u64..last.len() { out.push_byte(last.byte(i)) }
+    try {
+        out.to_str()?
+    } catch {
+        std.Malformed => last.clone(),
+    }
+}
+
+/// The first word, and what follows it.
+priv fn word(s: str) -> (str, str) {
+    let t: str = s.trim()
+    for i in 0u64..t.len() {
+        let b: u8 = t.byte(i)
+        if b == ' ' || b == '\t' { return (t[0u64..i].clone(), t[i..t.len()].trim()) }
+    }
+    (t.clone(), "".clone())
+}
+
+/// A value of a kind from its text, or its closest legal one.
+pub fn param_value(kind: str, choices: Vec<str>, text_of: str) -> pm_host.Value {
+    match kind {
+        "number" => {
+            let n: f64 = try {
+                std.num.parse_f64(text_of)?
+            } catch {
+                std.Malformed => 0.0,
+            }
+            pm_host.Value.Number(n)
+        }
+        "boolean" => pm_host.Value.Bool(text_of == "true"),
+        "choice" => {
+            for c in choices {
+                if c == text_of { return pm_host.Value.Text(text_of.clone()) }
+            }
+            if choices.len() == 0u64 { return pm_host.Value.Text("".clone()) }
+            pm_host.Value.Text(choices[0u64].clone())
+        }
+        _ => pm_host.Value.Text(text_of.clone()),
+    }
+}
+
+/// The rest of an `@param` line: name, kind, default and a help that is for screens only.
+priv fn param(rest: str) -> Option<Param> {
+    let (name, after): (str, str) = word(rest)
+    let (kind_word, more): (str, str) = word(after)
+    let choices: Vec<str> = Vec.new<str>()
+    let kind: str = kind_word.clone()
+    if std.text.starts_with(kind_word, "choice(") && std.text.ends_with(kind_word, ")") {
+        choices = std.text.split(kind_word[7u64..kind_word.len() - 1u64].clone(), "|")
+        kind = "choice".clone()
+    } else if kind_word != "number" && kind_word != "boolean" && kind_word != "text" {
+        return .None
+    }
+    if name == "" { return .None }
+    let given: str = if std.text.starts_with(more, "\"") {
+        let pieces: Vec<str> = std.text.split(more, "\"")
+        if pieces.len() > 1u64 { pieces[1u64].clone() } else { "".clone() }
+    } else {
+        let (first, _): (str, str) = word(more)
+        first
+    }
+    let value: pm_host.Value = param_value(kind, choices, given)
+    .Some(Param { name: name, kind: kind, choices: choices, value: value })
+}
+
+pub fn parse_script(file: str, code: str) -> ScriptFile {
+    let out = ScriptFile {
+        file: file.clone(),
+        title: titled(file),
+        description: "".clone(),
+        params: Vec.new<Param>(),
+    }
+    let seen: u64 = 0u64
+    for line in std.text.lines(code) {
+        seen += 1u64
+        if seen > 80u64 { break }
+        let t: str = line.trim()
+        if t == "" || t == "*/" { continue }
+        let after: str = if std.text.starts_with(t, "//") {
+            t[2u64..t.len()].trim()
+        } else if std.text.starts_with(t, "/**") {
+            t[3u64..t.len()].trim()
+        } else if std.text.starts_with(t, "/*") {
+            t[2u64..t.len()].trim()
+        } else if std.text.starts_with(t, "*") {
+            t[1u64..t.len()].trim()
+        } else {
+            break
+        }
+        if !std.text.starts_with(after, "@") { continue }
+        let (tag, tail): (str, str) = word(after[1u64..after.len()])
+        let rest: str = if std.text.ends_with(tail, "*/") { tail[0u64..tail.len() - 2u64].trim() } else { tail.clone() }
+        match tag {
+            "name" => { if rest != "" { out.title = rest.clone() } }
+            "description" => { out.description = rest.clone() }
+            "background" => { out.background = true }
+            "library" => { out.library = true }
+            "param" => {
+                if param(rest) is .Some(p) { out.params.push(p.clone()) }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The options a run gets: the defaults, then what the caller says.
+pub fn script_args(f: ScriptFile, given: pm_host.Value) -> pm_host.Value {
+    let out = object()
+    for p in f.params {
+        if get(given, p.name) is .Undefined { put(mut out, p.name, p.value.clone()) }
+    }
+    if given is .Map(fields) {
+        for field in fields { put(mut out, field.key, field.value.clone()) }
+    }
+    record(move out)
+}
+
+/// How it is run, such as `gather(block="*_log", count=32)`.
+pub fn usage(f: ScriptFile) -> str {
+    let out: str = script_id(f.file)
+    if f.params.len() == 0u64 { return out }
+    out.push("(")
+    let comma: bool = false
+    for p in f.params {
+        if comma { out.push(", ") }
+        comma = true
+        out.push(p.name)
+        out.push("=")
+        out.push(shown(p.value, 1u64))
+        if p.kind == "choice" {
+            out.push(" of ")
+            out.push(std.text.join(p.choices, "|"))
+        }
+    }
+    out.push(")")
+    out
+}
+
+/// What is wrong with new values for some of the options, or `.None`.
+pub fn wrong_options(f: ScriptFile, given: pm_host.Value) -> Option<str> {
+    let .Map(fields) = given else { return .Some("it takes new values for the options".clone()) }
+    for field in fields {
+        let found: bool = false
+        for p in f.params {
+            if p.name != field.key { continue }
+            found = true
+            let good: bool = match p.kind {
+                "number" => field.value is .Number(_),
+                "boolean" => field.value is .Bool(_),
+                "choice" => if field.value is .Text(s) { p.choices.contains(s) } else { false },
+                _ => field.value is .Text(_),
+            }
+            if good { continue }
+            let want: str = if p.kind == "choice" { "one of ${std.text.join(p.choices, ", ")}" } else { "a ${p.kind}" }
+            return .Some("${p.name} must be ${want}, not ${shown(field.value, 0u64)}")
+        }
+        if !found { return .Some("there is no option ${field.key} in ${usage(f)}") }
+    }
+    .None
+}

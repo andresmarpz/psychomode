@@ -5,7 +5,9 @@ namespace psychomode
 const TALK_AT_ONCE: u64 = 5u64
 const TALK_EVERY_TICKS: u64 = 60u64
 
-pub fn player_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } {
+pub fn player_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer>
+    needs { Game, pm_host.Engine }
+{
     match name {
         "player.pos" => .Some(at_feet(|pos, v| -> pm_host.Answer { done(point(pos.0, pos.1, pos.2)) })),
         "player.state" => .Some(state()),
@@ -18,14 +20,13 @@ pub fn player_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_
 }
 
 pub fn player_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
-    if c.tick < j.until { return .None }
-    player_drop(mut c, j)
-    .Some(pm_host.Value.Bool(true))
+    // `player.press`: the only action so far.
+    if j.age >= j.until { return .Some(pm_host.Value.Bool(true)) }
+    if j.data is .Number(mask) { press_keys(mut c, mask.to_i32().to_u32()) }
+    .None
 }
 
-pub fn player_drop(mut c: Calls, j: Job) needs { Game } {
-    if j.data is .Number(mask) { hold_keys(mask.to_i32().to_u32(), false) }
-}
+pub fn player_drop(mut c: Calls, j: Job) needs { Game } {}
 
 /// `hurt` and `death`, as the health falls.
 pub fn player_tick(mut c: Calls) needs { Game } {
@@ -144,11 +145,6 @@ fn key_bit(name: str) -> u32 {
     if action == marrow.ACTION_COUNT { 0u32 } else { 1u32 << action }
 }
 
-fn hold_keys(mask: u32, held: bool) needs { marrow.InputWrite } {
-    for action in 0u32..marrow.ACTION_COUNT {
-        if (mask & (1u32 << action)) != 0u32 { marrow.InputWrite.action_set_held(action, held) }
-    }
-}
 
 /// The names in "forward+jump" or ["forward", "jump"], as a mask; `.None` when one is no key.
 fn key_mask(keys: pm_host.Value) -> Option<u32> {
@@ -172,11 +168,11 @@ fn key_mask(keys: pm_host.Value) -> Option<u32> {
     if mask == 0u32 { .None } else { .Some(mask) }
 }
 
-fn press(mut c: Calls, keys: pm_host.Value, ticks: pm_host.Value) -> pm_host.Answer needs { marrow.InputWrite } {
+fn press(mut c: Calls, keys: pm_host.Value, ticks: pm_host.Value) -> pm_host.Answer needs { Game, pm_host.Engine } {
     let .Some(mask) = key_mask(keys) else {
         return fails_with("TypeError", "player.press takes keys such as \"forward+jump\"")
     }
     let lasts: u64 = if ticks is .Number(n) && n >= 1.0 && n <= 1000000.0 { n.to_i32().to_u32().to_u64() } else { 1u64 }
-    hold_keys(mask, true)
-    wait(mut c, num(mask.to_f64()), c.tick + lasts)
+    let uses: u32 = if (mask & 0x180u32) != 0u32 { USES_LEGS | USES_HANDS } else { USES_LEGS }
+    act(mut c, uses, num(mask.to_f64()), lasts)
 }

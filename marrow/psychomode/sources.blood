@@ -1,0 +1,41 @@
+// Where the source of a script comes from: its file name, such as "gather.ts" or "test/check.ts", and its text. All
+// that reads scripts goes through here, so that more places, such as a folder of the player's, are added in one place.
+//
+// Today that is the mod's own assets: the bundled scripts, and in test games those of the live tests. `marrow.Assets`
+// reads them by the hash of their name (dev/marrow.mjs puts them into the mod).
+namespace psychomode
+
+const SCRIPTS: str = "psychomode:scripts/"
+
+/// The text of an asset, or `.None` when there is none or it is no UTF-8.
+fn asset(name: str) -> Option<str> needs { marrow.Assets } {
+    let hash: u64 = std.hash.xxh64(name, 0u64)
+    let none: Vec<u8> = Vec.new<u8>()
+    let total: i64 = marrow.Assets.read_asset(hash, mut none)
+    if total < 0i64 { return .None }
+    let bytes: Vec<u8> = Vec.filled(total.to_u64(), 0u8)
+    if marrow.Assets.read_asset(hash, mut bytes) != total { return .None }
+    try {
+        .Some(std.text.from_utf8_slice(bytes)?)
+    } catch {
+        std.Malformed => .None,
+    }
+}
+
+/// The file names of all scripts and libraries: index.txt lists the bundled ones, dev.txt those of a test game.
+pub fn source_files() -> Vec<str> needs { marrow.Assets } {
+    let out: Vec<str> = Vec.new<str>()
+    for list in ["index.txt", "dev.txt"] {
+        let .Some(text) = asset("${SCRIPTS}${list}") else { continue }
+        for line in std.text.lines(text) {
+            let file: str = line.trim()
+            if file != "" { out.push(file) }
+        }
+    }
+    out
+}
+
+/// The source of one of them.
+pub fn source(file: str) -> Option<str> needs { marrow.Assets } {
+    asset("${SCRIPTS}${file}")
+}
