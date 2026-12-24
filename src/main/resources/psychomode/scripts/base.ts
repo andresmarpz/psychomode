@@ -1,7 +1,7 @@
 // @library
 // What the jobs share: the areas the player allows, what is in the chests, trips, furnaces, getting things, and a runner
 // that can be stopped and started again at any point. See docs/AUTOPILOT.md.
-import { allowed, areas, chestKey, distance, FILLERS, inside, keepOut, kind, landed, noteChest, pickUp, stackOf, type Area, type Chest } from './lib.ts'
+import { allowed, areas, arrived, chestKey, distance, FILLERS, inside, keepOut, kind, landed, noteChest, pickUp, stackOf, type Area, type Chest } from './lib.ts'
 import { FUELS, load, plan, slots, stops, total, type Count, type Plan, type Recipe, type Sources, type Step } from './plan.ts'
 
 export { allowed, areas, inside, kind, stackOf, type Area, type Chest }
@@ -351,8 +351,7 @@ async function collect(id: string, range = 7) {
   const given = new Set<number>()
   const next = () => world.entities({ type: 'item', range }).find((e) => e.item!.id === id && !given.has(e.id))
   // What was broken just now takes a moment to appear.
-  await until(next, 6)
-  for (let drop = next(); drop && inventory.free() > 0; drop = next()) {
+  for (let drop = await arrived(next, 6); drop && inventory.free() > 0; drop = await arrived(next)) {
     given.add(drop.id)
     const { id: it } = drop
     await until(() => { const e = world.entities({ type: 'item', range: range + 4 }).find((e) => e.id === it); return !e || landed(e) }, 40)
@@ -604,6 +603,7 @@ async function takeDown(block?: string) {
       await player.goTo(h, { see: true })
       await player.mine(h, { drop: true })
       await tick(3)
+      await world.settled(1200)
     }
     // With what was still in it.
     const mine = (e: Entity) => e.item!.id === h.block || burns(e.item!.id) > 0

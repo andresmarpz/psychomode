@@ -390,6 +390,13 @@ declare const world: {
   entities(options?: { type?: Names; range?: number; hostile?: boolean; visible?: boolean; limit?: number }): Entity[]
   /** An entity as it is now, or null when it is gone. */
   entity(entity: Entity | number): Entity | null
+  /**
+   * Waits until the server has answered all that was asked of it so far, and gives true; false when it has not after
+   * `ticks` ticks (200 when left out). The game shows a block as gone at once, but what it drops comes from the server: after
+   * this it is there. Blocks and items that were used take it a tick or two and the way there and back, all else, such as
+   * clicks in menus, attacks and commands, 2 to 3 seconds. A block that it still mines, as it was late, is waited for too. With nothing to wait for it is true at once. Steps do not count.
+   */
+  settled(ticks?: number): Promise<boolean>
 }
 
 // ---------- schematics ----------

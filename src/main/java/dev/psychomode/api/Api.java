@@ -119,6 +119,11 @@ public final class Api {
 		});
 	}
 
+	/** Before the scripts go on in a tick. */
+	public static void tick() {
+		WorldApi.tick();
+	}
+
 	public static void cancel(long call) {
 		Runnable cancel = WORKING.remove(call);
 		if (cancel != null) cancel.run();

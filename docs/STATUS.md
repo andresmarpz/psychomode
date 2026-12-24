@@ -143,8 +143,10 @@ The jar built from `6d67817` has no classes of the test game in it.
 - `making`: the server "does not craft" a furnace or sticks, once at 1x and once at 4x. A table that opens a second time
   gives just that error, as what was asked in the menu before is lost; crafting asks again now, and `late` tries it. What
   opened one twice in those runs is not known. Other crafting checks failed once each at 4x, not looked into.
-- What is mined while the server is more than about half a second late can be left on the ground: `pickUp` in `lib.ts` waits
-  8 ticks for it to appear. So `make` and `smelt` can leave their own table or furnace behind.
+- What is mined under water can be left there: the server often puts the block back and breaks it some 100 ticks later, and
+  `pickUp` does not wait for that, as the air runs out.
+- `gather`, "comes up for air when the stone is under water", fails about every second time on a busy computer: no way
+  there, or drowned. It did so in 4 of 8 rounds with the old `pickUp` too. Cause not known.
 - `bundled`, "backs off and eats when hurt": once at 1x the character was dead before `guard` began.
 - Events go through a beta of MCP, on its protocol 2026-07-28 only. An OpenCode that is told to use the old one with
   `"protocol": "legacy"`, and programs without events, have the tools and nothing else. After OpenCode was killed, its

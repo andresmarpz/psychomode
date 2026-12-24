@@ -374,6 +374,7 @@ export class Game {
           return out.sort((a, b) => a.distance - b.distance).slice(0, o.limit ?? 16)
         },
         entities: () => game.drops.filter((d) => far(d, game.me) < 32).map((d) => ({ ...d, type: 'item', uuid: `${d.id}`, motion: { x: 0, y: 0, z: 0 }, distance: far(d, game.me) })).sort((a, b) => a.distance - b.distance),
+        settled: async () => true,
         entity: (e: { id: number }) => game.drops.find((d) => d.id === e.id) ?? null,
       },
       places: {

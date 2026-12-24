@@ -72,17 +72,30 @@ export function landed(e: Entity) {
 }
 
 /**
- * Walks over what lies on the ground nearby. What was mined just now takes a moment to appear. `given` has the drops it
+ * Waits for what comes from the server, such as what a block drops, and gives it as `look` does: for some ticks, and as long
+ * as the server has not answered, but for under water. Null when there is nothing.
+ */
+export async function arrived<T>(look: () => T, wait = 0): Promise<T | null> {
+  const found = await until(look, wait)
+  if (found) return found as T
+  // Under water a server breaks many blocks later than the game here shows it, and the air runs out meanwhile.
+  if (under()) return null
+  await world.settled(1200)
+  return look() || null
+}
+
+/**
+ * Walks over what lies on the ground nearby. What was mined just now takes a moment to appear, longer when the server is late. `given` has the drops it
  * leaves alone, as it has been after them: keep it from one call to the next to try each only once.
  */
 export async function pickUp(items: Names = '*', range = 8, given = new Set<number>()) {
   const wanted = (e: Entity) => matches(items, e.item!.id)
   const around = () => world.entities({ type: 'item', range }).filter((e) => !given.has(e.id) && wanted(e))
-  await until(() => around().length, 8)
-  while (inventory.free() > 0) {
+  for (let wait = 8; inventory.free() > 0 && await arrived(() => around().length, wait); wait = 0) {
     // One that still falls is left until it lies.
     const drop = await until(() => { const all = around(); return !all.length || all.filter(landed)[0] }, 40)
-    if (!drop || drop === true) return
+    if (!drop) return
+    if (drop === true) continue
     given.add(drop.id)
     try {
       // It may have rolled on while it was too new to be picked up: then right onto it.

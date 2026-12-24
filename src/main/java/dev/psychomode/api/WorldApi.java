@@ -2,7 +2,9 @@ package dev.psychomode.api;
 
 import dev.psychomode.act.Items;
 import dev.psychomode.act.Names;
+import dev.psychomode.act.Server;
 import dev.psychomode.act.Sight;
+import dev.psychomode.engine.Engine;
 import dev.psychomode.engine.ScriptError;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import net.minecraft.client.Minecraft;
@@ -44,6 +46,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 import static dev.psychomode.api.Api.later;
@@ -117,6 +120,35 @@ final class WorldApi {
 		now("world.entities", a -> entities(player(), a.options(0, "type", "range", "hostile", "visible", "limit")));
 		now("world.__region", a -> region((ClientLevel) player().level(), corner(a, false), corner(a, true)));
 		later("world.find", WorldApi::find);
+		later("world.settled", WorldApi::settled);
+	}
+
+	/** A script that waits until the server has answered. */
+	private static final class Waiting {
+		final Server.Moment since = Server.moment();
+		int left;
+		Consumer<Object> finish;
+	}
+
+	private static final List<Waiting> WAITING = new ArrayList<>();
+
+	private static Object settled(Args a) {
+		Waiting w = new Waiting();
+		w.left = (int) a.num(0, 200);
+		if (Server.answered(w.since)) return true;
+		if (w.left <= 0) return false;
+		w.finish = Api.finish(a, x -> x, () -> WAITING.remove(w));
+		WAITING.add(w);
+		return Engine.PENDING;
+	}
+
+	static void tick() {
+		for (Waiting w : List.copyOf(WAITING)) {
+			boolean answered = Server.answered(w.since);
+			if (!answered && --w.left > 0) continue;
+			WAITING.remove(w);
+			w.finish.accept(answered);
+		}
 	}
 
 	private static List<String> lines(SignBlockEntity s, SignTextSlot side) {

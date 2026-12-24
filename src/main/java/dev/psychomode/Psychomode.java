@@ -5,6 +5,7 @@ import dev.psychomode.act.Body;
 import dev.psychomode.agent.Progress;
 import dev.psychomode.agent.Bridge;
 import dev.psychomode.api.AgentApi;
+import dev.psychomode.api.Api;
 import dev.psychomode.api.ByHand;
 import dev.psychomode.api.Events;
 import dev.psychomode.api.Plugins;
@@ -177,6 +178,7 @@ public final class Psychomode implements ClientModInitializer {
 		drive("ending questions", () -> AgentApi.questions().tick(System.currentTimeMillis()));
 		Safely.run("watching the player", () -> Events.tick(mc.player));
 		Safely.run("watching for stuck scripts", Progress::tick);
+		drive("waiting for the server", Api::tick);
 		turn(false);
 	}
 
