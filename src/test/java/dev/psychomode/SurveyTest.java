@@ -5,6 +5,7 @@ import dev.psychomode.api.Survey;
 import dev.psychomode.api.Survey.Box;
 import dev.psychomode.api.Survey.Kind;
 import dev.psychomode.api.Survey.Thing;
+import dev.psychomode.api.SurveyMap;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
@@ -225,6 +226,75 @@ class SurveyTest {
 		Survey s = new Survey(w, new Box(0, 40, 0, 10, 120, 3));
 		assertEquals(List.of(10, 1, 1), s.things.stream().map(Thing::blocks).toList());
 		assertEquals("# 64 " + NONE + " " + NONE + " 65", heights(s, 5, 2));
+	}
+
+	/** The lines of a map without those above it. */
+	private static List<String> rows(String map) {
+		List<String> all = map.lines().toList();
+		return all.subList(all.stream().map(l -> l.strip().startsWith("|")).toList().indexOf(true) + 1, all.size());
+	}
+
+	private static char on(String map, Survey s, int x, int z) {
+		String row = rows(map).get(z - s.minZ);
+		return row.charAt(row.length() - s.width + x - s.minX);
+	}
+
+	@Test
+	void mapShowsWaterHeightBuiltAndNotLoaded() {
+		World w = land();
+		w.gone = 38;
+		Survey s = new Survey(w, AREA);
+		String map = SurveyMap.draw(s);
+		System.out.println(map + map.length() + " characters");
+		assertEquals(30, rows(map).size());
+		assertEquals("~--,", "" + on(map, s, -8, 8) + on(map, s, -5, 8) + on(map, s, -4, 8) + on(map, s, -3, 8));
+		assertEquals("0#=7?", "" + on(map, s, 0, 0) + on(map, s, 24, 3) + on(map, s, 10, 16) + on(map, s, 31, 23) + on(map, s, 38, 0));
+		assertTrue(map.contains("0 = y 64,"), map);
+	}
+
+	/** A mark above the map stands over the column that it names. */
+	@Test
+	void marksStandAboveTheirColumns() {
+		Survey s = new Survey(new World().set(-10, 64, 1, "bricks").set(10, 64, 1, "bricks"), new Box(-13, 40, -1, 20, 120, 2));
+		List<String> lines = SurveyMap.draw(s).lines().toList();
+		String marks = lines.get(lines.size() - 5), row = lines.get(lines.size() - 2);
+		assertTrue(row.startsWith(" 1 "), row);
+		assertEquals(row.indexOf('#'), marks.indexOf("|-10"));
+		assertEquals(row.lastIndexOf('#'), marks.indexOf("|10"));
+	}
+
+	@Test
+	void largeAreaIsDrawnCoarselyAndHidesNothing() {
+		World w = new World().set(151, 64, 101, "torch").fill(40, 62, 40, 40, 63, 40, "water");
+		w.gone = 299;
+		Survey s = new Survey(w, new Box(0, 60, 0, 299, 66, 299));
+		String map = SurveyMap.draw(s);
+		assertTrue(map.length() <= SurveyMap.ROOM, map.length() + "");
+		assertTrue(map.contains("each character is 3 x 3 columns"), map);
+		List<String> rows = rows(map);
+		assertEquals(100, rows.size());
+		assertEquals('#', rows.get(33).charAt(4 + 50));
+		assertEquals('-', rows.get(13).charAt(4 + 13));
+		assertTrue(rows.stream().allMatch(r -> r.endsWith("0?")));
+	}
+
+	@Test
+	void mapFitsWhateverItsShape() {
+		World w = new World();
+		for (int[] size : new int[][] {{1, 1}, {100, 130}, {1, 20_000}, {20_000, 1}, {500, 40}}) {
+			String map = SurveyMap.draw(new Survey(w, new Box(-1_000_000, 62, -1_000_000, -1_000_001 + size[0], 65, -1_000_001 + size[1])));
+			assertTrue(map.length() <= SurveyMap.ROOM, size[0] + " x " + size[1] + ": " + map.length());
+		}
+		assertTrue(SurveyMap.draw(new Survey(w, new Box(0, 62, 0, 99, 65, 129))).contains("one column"));
+	}
+
+	/** One deep hole must not make all other heights look the same. */
+	@Test
+	void aPitDoesNotFlattenTheMap() {
+		World w = new World().fill(5, 0, 5, 5, 63, 5, "air").set(5, -40, 5, "stone").set(6, 64, 5, "dirt");
+		Survey s = new Survey(w, new Box(0, -60, 0, 19, 120, 19));
+		String map = SurveyMap.draw(s);
+		assertEquals("<10", "" + on(map, s, 5, 5) + on(map, s, 6, 5) + on(map, s, 7, 5));
 	}
 
 	/** A name that the game does not have is a mistake, or a block that got another name. */
