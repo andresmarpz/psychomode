@@ -24,6 +24,10 @@ const USAGE: str = """
         --time NAME      day, dusk or night: day if left out. The sun stands in the south-east by day and in the west at
                          dusk; at night there are only the lamps and a little sky
         --flat           without light and shadows, only with the fixed shade of each direction
+        --dark           red stripes on the ground where monsters can appear at night: closed above, with room for one,
+                         and no light of lamps at all. The output says how many blocks these are and names the first.
+                         It knows only the file: not the light of lamps outside of it, nor what stands beyond its
+                         edge. Blocks above --cut count, also those that are not drawn
         --fov DEGREES    the angle from the top to the bottom of the picture: 40, or 70 with --from
         --size WxH       size of the picture: 1600x900 if left out, at most 4096x4096
 
@@ -37,6 +41,7 @@ const USAGE: str = """
         render draw 26.4.1.jar house.litematic floor.png --view top --cut 3 --grid
         render draw 26.4.1.jar house.litematic floor.png --view top --cut 67 --grid --origin 100,64,-200
         render draw 26.4.1.jar house.litematic rooms.png --label "4,1,3=KITCHEN" --label "9,1,3=HALL"
+        render draw 26.4.1.jar house.litematic dark.png --view top --cut 3 --grid --dark
         render draw 26.4.1.jar house.litematic hall.png --time night --from 2.5,2.6,9.5 --to 8,2,3
 
     render info FILE.litematic          size, palette and number of blocks of each kind

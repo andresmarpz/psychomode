@@ -1,5 +1,5 @@
-/// The light of the game: 0 to 15 for each cell, from the sky and from lamps; what of it falls on the corners of a face.
-/// Nothing is known of what lies outside of the file, so there is open air.
+/// The light of the game: 0 to 15 for each cell, from the sky and from lamps; what of it falls on the corners of a face; and
+/// where it is dark enough for monsters. Nothing is known of what lies outside of the file, so there is open air.
 namespace render.light
 
 /// Cells of air around the build, and around those a wall that ends every way.
@@ -258,4 +258,23 @@ pub fn Field.on_fluid(f: Field, x: i64, y: i64, z: i64) -> Sample {
     let a = f.sample(me)
     let b = f.sample(f.beside(me, 1))
     Sample { shade: 1.0, lamp: std.f32.max(a.lamp, b.lamp), sky: std.f32.max(a.sky, b.sky) }
+}
+
+/// The blocks on which monsters can appear at night, or at any time where the sky doesn't reach: no light of lamps on them
+/// at all, and room for a monster. Layer by layer from below. To be asked before `open`, which takes blocks away.
+pub fn Field.dark(f: Field) -> Vec<[i64; 3]> {
+    let out: Vec<[i64; 3]> = []
+    let r = RIM.to_i64()
+    for y in 0..f.size[1].to_i64() - 2 * r {
+        for z in 0..f.size[2].to_i64() - 2 * r {
+            for x in 0..f.size[0].to_i64() - 2 * r {
+                let ground = f.place(x, y, z)
+                if !f.bodies[f.cells[ground].to_u64()].floor { continue }
+                let legs = f.beside(ground, 1)
+                if f.lamp[legs] > 0 || !f.bodies[f.cells[legs].to_u64()].legs { continue }
+                if f.bodies[f.cells[f.beside(legs, 1)].to_u64()].head { out.push([x, y, z]) }
+            }
+        }
+    }
+    out
 }

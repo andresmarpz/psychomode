@@ -2,8 +2,8 @@
 
 `tools/render` draws a .litematic with the models and textures of the player's own jar: from a corner or side that fits the
 whole build, from a point to a point, or from above, with a cut to see inside. A map can have a grid with rulers, other
-views the coordinates of their corners, and all of them names at blocks. Its README says how to build and use it. Light is
-not written yet.
+views the coordinates of their corners, and all of them names at blocks. It has the light of the game, a sun with shadows,
+three times of day, and marks where monsters can appear. Its README says how to build and use it.
 
 ## Verified
 
@@ -12,18 +12,29 @@ half.
 
 | | |
 |---|---|
-| Tests | 53 in Blood, on a jar and schematics that they make: choice of models, turns, `uvlock`, hidden faces, regions with negative sizes, the cut, views that fit, water and glass, font, rulers, labels, options. With a mirror planted in the picture two of them fail |
+| Tests | 66 in Blood, on a jar and schematics that they make: choice of models, turns, `uvlock`, hidden faces, regions with negative sizes, the cut, views that fit, water and glass, font, rulers, labels, options. With a mirror planted in the picture two of them fail |
 | Coordinates | Tests ask in all nine views what lies at the point of a name: a block off the diagonal, one in a corner, one under another. The rulers are compared with the pixels of such a block, with an origin below zero; rulers planted one block off fail. By eye: the sample's magenta box at 13,32 of the world, and a pool of the real build at the same place as on a map that another program made |
 | Water | The colour of 330 columns of a real lake: before, only the bed decided it, and one block and seven over sand were the same; now each block of depth is darker than the last over the same bed |
 | Shapes | `render sample`, looked at from two corners, from above and from close by, with a 26.4.1 jar: stairs in all turns, halves and corners, slabs, logs, fences and walls with arms, gates, furnaces, doors, trapdoors, rails, ladder, torches, lanterns, carpet, leaves, plants, glass, water |
 | A real build | 48 x 24 x 40 with 295 states, drawn from the eye points of an earlier renderer in three.js: every edge in the same place |
 | One picture | 1600 x 900 of that build, from the start of the program to the PNG on the disk, nine runs each by its own clock: the whole 0.35 to 0.57 s, a map with grid and five labels 0.31 to 0.44 s, a lake close by 0.40 to 0.73 s. The version before was not faster in the same minutes |
 | Drawing alone | 25,000 quads at 3200 x 1800: best 106 ms, median 161 ms |
+| Levels of light | Reckoned by hand first, then asked: a closed room with one torch, a wall with a gap, a passage around a corner, slabs and stairs in it and over a torch, water, leaves, glass, a roof open at the sides, the shade of corners. All as expected at the first run but for glass, which the test's own jar had without holes |
+| What blocks do to light | Compared with the game's own classes for all 37,840 states: 26 differ, of short piston heads (their sides), and of `resin_clump` and `sculk_vein` on no side at all, which don't occur |
+| Sun and night | Tests: a post darkens the block to its north-west by day and to its east at dusk, none at night; at night the ground by a torch is more than twice as bright as far from it, and warmer. By eye: the real build by day from two corners, at dusk, at night, from a point inside at dusk, the map |
+| Dark places | A test with a row of 23 blocks, among them slabs, glass, leaves and stone under water: exactly the five expected. On the real build it names 8 blocks |
+| `--flat` | Three views of the real build, byte for byte as before there was light |
+| Time with light | The real build, 1600 x 900, nine runs in turn with the version before, middle values: whole 412 ms before, 691 by day, 432 at night; map 350, 581, 438; from inside 382, 750, 474. `--flat` 386, 436 and 402 |
 | `info` | The same, byte for byte, as a separate reader in Node on four real files |
 | `render.exe` | 2.0 MB; cold build 63 s, one line changed 8 to 9 s |
 
 ## Not verified
 
+- Dark places against a real game: whether monsters do appear there. The rules were read from its classes; whether the box of
+  a monster fits beside a block with an odd shape is taken from the middle of its place only.
+- Pictures beside screenshots of the game in the same place and time.
+- Very large builds with light: 6 bytes for each cell of the box around all regions, at most 134 million cells; above that
+  it refuses, and `--flat` still draws.
 - Other computers: Linux, macOS, processors without AVX2 (Blood's Windows target asks for it).
 - Other versions of the game than 26.4.1, resource packs, blocks of other mods (they become magenta boxes).
 - A region with a negative size that Litematica itself wrote; the rule is the one that the mod's own reader has.
@@ -35,15 +46,21 @@ half.
 
 ## What looks different from the game
 
-- No light of lamps, no soft corners, no sun: insides are as bright as outsides. The next slice.
+- The game has no shadows of the sun. Their edges have small steps, seen from close by: the sun's picture has 2048 x 2048
+  pixels for the whole build, 30 a block for one of 48 x 40.
+- Under water there is no shadow of the sun.
+- Dusk and night are chosen by eye: darker skies than the game's, and a floor of light in the darkest places.
+- At the edge of the file the sky shines on the cut sides of the ground, down to the lowest layer, and lamps shine out there.
+- With `--cut` the sky shines into what is opened; lamps above the cut still shine.
+- Lamps don't flicker, and fire and lava light like any other lamp.
 - In 26.4.1 these have no model and are boxes: banners, chests of all kinds, shulker boxes, heads and skulls, decorated pots,
   conduits, copper golem statues, end portals and gateways, moving pistons. Signs and beds do have models now.
 - A box is nearly as large as a block, so a banner on a wall hides more than it does in the game.
 - Plants stand in the middle of their block; the game moves some of them a little aside.
 - Of several looks of a block (grass, stone turned about) one is chosen by its place, but not the same as the game's.
 - Far textures are not smoothed beyond the four pixels that are mixed, so a very large build has some grain.
-- Water is darker the more of it one looks through. The game does this with its light, so the shades are not the same. It
-  has no surface from below.
+- Water is darker the more of it one looks through, and by its light as in the game, so the shades are not the same. It has
+  no surface from below.
 - Between blocks the order of glass and water is exact. Inside one block its clear faces are sorted by their middles, which
   can be wrong where they cross.
 - A name counts as hidden if less than a tenth of its block's sides can be seen. Leaves hide by their pixels, not whole.
@@ -79,11 +96,9 @@ What the reader showed, for whoever writes these files from the mod:
 - **Names:** NBT writes text in Java's modified UTF-8. The reader takes it as plain UTF-8, which differs only for
   characters outside the basic plane and for zero.
 
-## Next slices, in this order
+## Next slice
 
-1. **Light.** Soft corners (ambient occlusion), light from lamps spread through the blocks; then the sun's shadow with a
-   depth picture from the sun. `Shape.covers` in `bake.blood` already says which sides are closed.
-2. **What is no block model.** Block entities that the game draws in code: chests, banners with their patterns, shulker
+1. **What is no block model.** Block entities that the game draws in code: chests, banners with their patterns, shulker
    boxes, heads. Then villagers and other entities, whose shapes are not in the jar as data and have to be written here.
 
 ## How agents get it
