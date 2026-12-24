@@ -1,0 +1,233 @@
+/// Block states: their text, and the models that the game's blockstate files choose for them.
+namespace render.state
+
+/// `oak_door` and its properties. `minecraft:` is left out of the name, that of another mod is not.
+pub struct State {
+    pub id: str
+    pub props: Vec<(str, str)>
+}
+
+/// A model and how it is turned: quarter turns about x, then y, then z.
+pub struct Choice {
+    pub model: str
+    pub x: u64
+    pub y: u64
+    pub z: u64
+    pub uvlock: bool
+    pub weight: u64
+}
+
+/// What a file says about a state. Every part is drawn; of its choices the game takes one by the place of the block.
+pub struct Chosen {
+    pub parts: Vec<Vec<Choice>>
+    /// Properties that the state leaves out, with the value taken for them, such as `axis=y`.
+    pub assumed: Vec<str>
+}
+
+/// What the game takes for a property, if the file of the block knows that value. The first that fits counts.
+const USUAL: [(str, str); 14] = [
+    ("axis", "y")
+    ("facing", "north")
+    ("half", "bottom")
+    ("half", "lower")
+    ("shape", "straight")
+    ("shape", "north_south")
+    ("type", "bottom")
+    ("type", "single")
+    ("type", "normal")
+    ("face", "wall")
+    ("attachment", "floor")
+    ("hinge", "left")
+    ("part", "foot")
+    ("orientation", "north_up")
+]
+
+/// `minecraft:stone` and `stone` are one name.
+pub fn bare(name: str) -> str {
+    if name.starts_with("minecraft:") { name[10..].clone() } else { name.clone() }
+}
+
+/// Reads `minecraft:chest[facing=north,type=single]`.
+pub fn parse(text: str) -> State {
+    let open = text.find("[") ?? text.len()
+    let props: Vec<(str, str)> = []
+    if open + 1 < text.len() {
+        let inner = text[open + 1..text.len() - 1].clone()
+        for pair in inner.split(",") {
+            let eq = pair.find("=") ?? pair.len()
+            if eq < pair.len() { props.push((pair[..eq].clone(), pair[eq + 1..].clone())) }
+        }
+    }
+    State { id: bare(text[..open].clone()), props: move props }
+}
+
+/// The value of a property, or nothing.
+pub fn State.value(s: State, key: str) -> Option<str> {
+    for p in s.props {
+        if p.0 == key { return .Some(p.1.clone()) }
+    }
+    .None
+}
+
+pub fn State.has(s: State, key: str, value: str) -> bool {
+    for p in s.props {
+        if p.0 == key { return p.1 == value }
+    }
+    false
+}
+
+/// `side|up` is one of the two, `!up` anything else.
+priv fn meets(s: State, key: str, want: str) -> bool {
+    for term in want.split("|") {
+        if term.starts_with("!") {
+            if !s.has(key, term[1..]) { return true }
+        } else if s.has(key, term) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn note(mut seen: Map<str, Vec<str>>, key: str, values: str) {
+    for v in values.split("|") {
+        let value = if v.starts_with("!") { v[1..].clone() } else { v.clone() }
+        seen.push_entry(key.clone(), move value)
+    }
+}
+
+/// Values are texts, but true, false and numbers are allowed too.
+priv fn plain(c: std.json.Cursor) -> str fails { std.json.Bad } {
+    match c.kind()? {
+        .Str => c.as_str()?
+        _ => std.text.from_utf8_lossy(c.raw()?)
+    }
+}
+
+/// Every property that a condition asks for, and the values it knows.
+priv fn asked(when: std.json.Cursor, mut seen: Map<str, Vec<str>>) fails { std.json.Bad } {
+    let at = when
+    while at.next_field()? is .Some(f) {
+        if f.key_eq("OR") || f.key_eq("AND") {
+            let list = f.value
+            while list.next_elem()? is .Some(e) { asked(e, mut seen)? }
+        } else {
+            note(mut seen, f.key_str()?, plain(f.value)?)
+        }
+    }
+}
+
+priv fn holds(when: std.json.Cursor, s: State) -> bool fails { std.json.Bad } {
+    let at = when
+    while at.next_field()? is .Some(f) {
+        if f.key_eq("OR") {
+            let any = false
+            let list = f.value
+            while list.next_elem()? is .Some(e) {
+                if holds(e, s)? { any = true }
+            }
+            if !any { return false }
+        } else if f.key_eq("AND") {
+            let list = f.value
+            while list.next_elem()? is .Some(e) {
+                if !holds(e, s)? { return false }
+            }
+        } else if !meets(s, f.key_str()?, plain(f.value)?) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn quarters(c: std.json.Cursor, key: str) -> u64 fails { std.json.Bad } {
+    let degrees = c.i64_or(key, 0)?
+    ((degrees / 90 % 4 + 4) % 4).to_u64()
+}
+
+priv fn choice(c: std.json.Cursor) -> Choice fails { std.json.Bad } {
+    Choice {
+        model: c.field("model")?.as_str()?
+        x: quarters(c, "x")?
+        y: quarters(c, "y")?
+        z: quarters(c, "z")?
+        uvlock: c.bool_or("uvlock", false)?
+        weight: std.num.max(c.u64_or("weight", 1)?, 1)
+    }
+}
+
+priv fn choices(c: std.json.Cursor) -> Vec<Choice> fails { std.json.Bad } {
+    let out: Vec<Choice> = []
+    if c.kind()? is .Array {
+        let at = c
+        while at.next_elem()? is .Some(e) { out.push(choice(e)?) }
+    } else {
+        out.push(choice(c)?)
+    }
+    out
+}
+
+/// What the game most likely takes for a property that a schematic leaves out. The caller says so to the user.
+priv fn guess(id: str, key: str, values: Vec<str>) -> str {
+    if key == "lit" && (id.ends_with("campfire") || id.starts_with("redstone_") && id.ends_with("torch")) { return "true" }
+    if key == "up" && id.ends_with("_wall") { return "true" }
+    for u in USUAL {
+        if u.0 == key && values.contains(u.1) { return u.1.clone() }
+    }
+    if values.contains("true") || values.contains("false") { return "false" }
+    for v in ["none", "0", "1"] {
+        if values.contains(v) { return v.clone() }
+    }
+    if values.contains("low") || values.contains("side") { return "none" }
+    values[0].clone()
+}
+
+/// The models of a state by the blockstate file of its block. No parts at all: the file doesn't know this state.
+pub fn choose(json: [u8], state: State) -> Chosen fails { std.json.Bad } {
+    let root = std.json.Cursor.new(json)
+    let variants = root.opt_field("variants")?
+    let multipart = root.opt_field("multipart")?
+    let seen: Map<str, Vec<str>> = Map.new()
+    if variants is .Some(all) {
+        let at = all
+        while at.next_field()? is .Some(f) {
+            for p in parse("x[${f.key_str()?}]").props { note(mut seen, p.0, p.1) }
+        }
+    }
+    if multipart is .Some(all) {
+        let at = all
+        while at.next_elem()? is .Some(e) {
+            if e.opt_field("when")? is .Some(when) { asked(when, mut seen)? }
+        }
+    }
+    let s = state.clone()
+    let assumed: Vec<str> = []
+    for key in seen.keys() {
+        if s.value(key) is .None {
+            let value = guess(s.id, key, seen.get(key) ?? [])
+            assumed.push("$key=$value")
+            s.props.push((key.clone(), move value))
+        }
+    }
+    let parts: Vec<Vec<Choice>> = []
+    if variants is .Some(all) {
+        let at = all
+        while at.next_field()? is .Some(f) {
+            let fits = true
+            for p in parse("x[${f.key_str()?}]").props {
+                if !s.has(p.0, p.1) { fits = false }
+            }
+            if fits {
+                parts.push(choices(f.value)?)
+                break
+            }
+        }
+    }
+    if multipart is .Some(all) {
+        let at = all
+        while at.next_elem()? is .Some(e) {
+            let fits = true
+            if e.opt_field("when")? is .Some(when) { fits = holds(when, s)? }
+            if fits { parts.push(choices(e.field("apply")?)?) }
+        }
+    }
+    Chosen { parts: move parts, assumed: move assumed }
+}

@@ -1,6 +1,12 @@
 /// Reads block models and textures from the player's own Minecraft jar. Nothing of them is kept or shipped here.
 namespace render.assets
 
+/// The sides of a block, in the order of the game: below, above, -z, +z, -x, +x. The opposite of `s` is `s ^ 1`.
+pub const SIDES: [str; 6] = ["down", "up", "north", "south", "west", "east"]
+
+/// How many parents a model may have.
+const MAX_PARENTS: u64 = 32
+
 pub enum Error {
     /// Not a zip, or a damaged one.
     Zip
@@ -10,10 +16,40 @@ pub enum Error {
     Damaged { path: str }
 }
 
+/// A face of an element. `uv` is in sixteenths of the texture: left, top, right, bottom.
+pub struct Face {
+    pub side: u64
+    pub uv: Option<[f32; 4]>
+    pub texture: str
+    /// Quarter turns of the texture.
+    pub turn: u64
+    pub tint: Option<u64>
+}
+
+/// A turn of an element about `origin`: degrees about x, then y, then z.
+@derive(Copy)
+pub struct Turn {
+    pub origin: math.Vec3
+    pub degrees: math.Vec3
+    pub rescale: bool
+}
+
+/// A box in sixteenths of a block.
+pub struct Element {
+    pub from: math.Vec3
+    pub to: math.Vec3
+    pub turn: Option<Turn>
+    /// The side whose shade all faces take, if not each its own.
+    pub shade: Option<u64>
+    pub faces: Vec<Face>
+}
+
 pub struct Model {
     pub parent: Option<str>
     /// Texture names by the name of the slot; a value may be another slot, as `#side`.
     pub textures: Vec<(str, str)>
+    /// None if the model leaves them to its parent.
+    pub elements: Option<Vec<Element>>
 }
 
 pub fn open(jar: [u8]) -> zip.Archive fails { Error } {
@@ -21,14 +57,75 @@ pub fn open(jar: [u8]) -> zip.Archive fails { Error } {
     zip.Archive.from_bytes_with(jar, zip.Options { max_entries: 262_144, max_inflated_bytes: 1_073_741_824 }) catch { _ => fail Error.Zip }
 }
 
-priv fn bytes(jar: zip.Archive, path: str) -> Vec<u8> fails { Error } {
+pub fn bytes(jar: zip.Archive, path: str) -> Vec<u8> fails { Error } {
     if jar.find(path) is .None { fail Error.Missing { path: path.clone() } }
     jar.bytes(path, zip.Options {}) catch { _ => fail Error.Damaged { path: path.clone() } }
 }
 
-/// `minecraft:block/stone` and `block/stone` are one name.
-priv fn bare(name: str) -> view str {
-    if name.starts_with("minecraft:") { name[10..] } else { name }
+/// The path of a named file: `block/stone` and `minecraft:block/stone` are one, `mod:block/x` is in the folder of `mod`.
+pub fn path_of(kind: str, name: str, ending: str) -> str {
+    let colon = name.find(":") ?? name.len()
+    if colon == name.len() { return "assets/minecraft/$kind/$name.$ending" }
+    "assets/${name[..colon]}/$kind/${name[colon + 1..]}.$ending"
+}
+
+priv fn side_of(name: str) -> Option<u64> {
+    for i in 0u64..6 {
+        if SIDES[i] == name { return .Some(i) }
+    }
+    .None
+}
+
+priv fn vec3(c: std.json.Cursor) -> math.Vec3 fails { std.json.Bad } {
+    math.Vec3.new(c.index(0)?.as_f64()?.to_f32(), c.index(1)?.as_f64()?.to_f32(), c.index(2)?.as_f64()?.to_f32())
+}
+
+priv fn parse_turn(c: std.json.Cursor) -> Turn fails { std.json.Bad } {
+    let degrees = math.Vec3.new(c.f64_or("x", 0.0)?.to_f32(), c.f64_or("y", 0.0)?.to_f32(), c.f64_or("z", 0.0)?.to_f32())
+    if c.opt_str("axis")? is .Some(axis) {
+        let angle = c.field("angle")?.as_f64()?.to_f32()
+        degrees = if axis == "x" {
+            math.Vec3.new(angle, 0.0, 0.0)
+        } else if axis == "y" {
+            math.Vec3.new(0.0, angle, 0.0)
+        } else {
+            math.Vec3.new(0.0, 0.0, angle)
+        }
+    }
+    Turn { origin: vec3(c.field("origin")?)?, degrees, rescale: c.bool_or("rescale", false)? }
+}
+
+priv fn parse_element(c: std.json.Cursor) -> Element fails { std.json.Bad } {
+    let faces: Vec<Face> = []
+    let at = c.field("faces")?
+    while at.next_field()? is .Some(f) {
+        let .Some(side) = side_of(f.key_str()?) else { continue }
+        let uv: Option<[f32; 4]> = .None
+        if f.value.opt_field("uv")? is .Some(q) {
+            uv = .Some([
+                q.index(0)?.as_f64()?.to_f32()
+                q.index(1)?.as_f64()?.to_f32()
+                q.index(2)?.as_f64()?.to_f32()
+                q.index(3)?.as_f64()?.to_f32()
+            ])
+        }
+        // Below 0 means no tint, the same as nothing.
+        let tint = f.value.i64_or("tintindex", -1)?
+        faces.push(Face {
+            side
+            uv
+            texture: f.value.field("texture")?.as_str()?
+            turn: ((f.value.i64_or("rotation", 0)? / 90 % 4 + 4) % 4).to_u64()
+            tint: if tint < 0 { .None } else { .Some(tint.to_u64()) }
+        })
+    }
+    let turn: Option<Turn> = .None
+    if c.opt_field("rotation")? is .Some(r) { turn = .Some(parse_turn(r)?) }
+    let shade: Option<u64> = .None
+    if c.opt_str("shade_direction_override")? is .Some(name) { shade = side_of(name) }
+    // Older versions of the game had this in its place: as bright as from above.
+    if !c.bool_or("shade", true)? { shade = .Some(1) }
+    Element { from: vec3(c.field("from")?)?, to: vec3(c.field("to")?)?, turn, shade, faces: move faces }
 }
 
 priv fn parse_model(json: [u8]) -> Model fails { std.json.Bad } {
@@ -46,22 +143,84 @@ priv fn parse_model(json: [u8]) -> Model fails { std.json.Bad } {
             textures.push((f.key_str()?, move name))
         }
     }
-    Model { parent: move parent, textures: move textures }
+    let elements: Option<Vec<Element>> = .None
+    if root.opt_field("elements")? is .Some(list) {
+        let all: Vec<Element> = []
+        let at = list
+        while at.next_elem()? is .Some(e) { all.push(parse_element(e)?) }
+        elements = .Some(move all)
+    }
+    Model { parent: move parent, textures: move textures, elements: move elements }
 }
 
 /// The model of that name, such as `block/furnace`, without what it takes from its parent.
 pub fn model(jar: zip.Archive, name: str) -> Model fails { Error } {
-    let path = "assets/minecraft/models/${bare(name)}.json"
+    let path = path_of("models", name, "json")
     let json = bytes(jar, path)?
     parse_model(json) catch { _ => fail Error.Damaged { path: path.clone() } }
 }
 
-/// The texture of that name, such as `block/furnace_front`.
+/// The model with all that it takes from its parents. What is nearer to it counts.
+pub fn whole(jar: zip.Archive, name: str) -> Model fails { Error } {
+    let out = model(jar, name)?
+    let next = out.parent.clone()
+    for _ in 0..MAX_PARENTS {
+        let .Some(above) = next.clone() else { return out }
+        let m = model(jar, above)?
+        for slot in m.textures {
+            if out.slot(slot.0) is .None { out.textures.push(slot.clone()) }
+        }
+        if out.elements is .None { out.elements = m.elements.clone() }
+        next = m.parent.clone()
+    }
+    fail Error.Damaged { path: path_of("models", name, "json") }
+}
+
+priv fn Model.slot(m: Model, name: str) -> Option<str> {
+    for slot in m.textures {
+        if slot.0 == name { return .Some(slot.1.clone()) }
+    }
+    .None
+}
+
+/// The texture that a face means with `#side`, through as many slots as it takes. None if it ends nowhere.
+pub fn Model.texture(m: Model, name: str) -> Option<str> {
+    let at = name.clone()
+    for _ in 0u64..16 {
+        // Some models leave the # away.
+        let slot = if at.starts_with("#") { at[1..].clone() } else { at.clone() }
+        match m.slot(slot) {
+            .Some(next) => { at = next.clone() }
+            .None => { return if at.starts_with("#") { .None } else { .Some(at.clone()) } }
+        }
+    }
+    .None
+}
+
+/// The height of one picture of an animated texture; none if it isn't one.
+priv fn frame(json: [u8], w: u64) -> Option<u64> fails { std.json.Bad } {
+    if std.json.Cursor.new(json).opt_field("animation")? is .Some(a) { return .Some(a.u64_or("height", w)?) }
+    .None
+}
+
+/// The texture of that name, such as `block/furnace_front`. Of an animated one the first picture.
 pub fn texture(jar: zip.Archive, name: str) -> render.raster.Texture fails { Error } {
-    let path = "assets/minecraft/textures/${bare(name)}.png"
+    let path = path_of("textures", name, "png")
     let png = bytes(jar, path)?
     let picture = image.decode(png, image.Caps {}) catch { _ => fail Error.Damaged { path: path.clone() } }
-    texture_of(picture)
+    let out = texture_of(picture)
+    let meta = "$path.mcmeta"
+    if jar.find(meta) is .Some(_) {
+        let json = bytes(jar, meta)?
+        let height = frame(json, out.w) catch { _ => fail Error.Damaged { path: meta.clone() } }
+        if height is .Some(h) {
+            if h > 0 && h < out.h {
+                out.texels.truncate(out.w * h)
+                out.h = h
+            }
+        }
+    }
+    out
 }
 
 pub fn texture_of(picture: image.Image) -> render.raster.Texture {
