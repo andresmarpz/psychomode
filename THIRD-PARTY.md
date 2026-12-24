@@ -16,6 +16,7 @@ The script engine and the program for agents in `natives/` contain these Rust li
 - dragonbox_ecma 0.1.12: Apache-2.0 WITH LLVM-exception OR BSL-1.0, https://github.com/magic-akari/dragonbox
 - either 1.19.0: MIT OR Apache-2.0, https://github.com/rayon-rs/either
 - equivalent 1.0.3: Apache-2.0 OR MIT, https://github.com/indexmap-rs/equivalent
+- errno 0.3.15: MIT OR Apache-2.0, https://github.com/lambda-fairy/rust-errno
 - foldhash 0.2.0: Zlib, https://github.com/orlp/foldhash
 - form_urlencoded 1.2.3: MIT OR Apache-2.0, https://github.com/servo/rust-url
 - hashbrown 0.17.2: MIT OR Apache-2.0, https://github.com/rust-lang/hashbrown
@@ -35,6 +36,8 @@ The script engine and the program for agents in `natives/` contain these Rust li
 - indexmap 2.15.0: Apache-2.0 OR MIT, https://github.com/indexmap-rs/indexmap
 - itertools 0.15.0: MIT OR Apache-2.0, https://github.com/rust-itertools/itertools
 - itoa 1.0.19: MIT OR Apache-2.0, https://github.com/dtolnay/itoa
+- libc 0.2.192: MIT OR Apache-2.0, https://github.com/rust-lang/libc
+- linux-raw-sys 0.12.1: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT, https://github.com/sunfishcode/linux-raw-sys
 - litemap 0.8.3: Unicode-3.0, https://github.com/unicode-org/icu4x
 - memchr 2.8.4: Unlicense OR MIT, https://github.com/BurntSushi/memchr
 - nonmax 0.5.5: MIT OR Apache-2.0, https://github.com/LPGhatguy/nonmax
@@ -68,6 +71,7 @@ The script engine and the program for agents in `natives/` contain these Rust li
 - regex-syntax 0.8.12: MIT OR Apache-2.0, https://github.com/rust-lang/regex
 - regress 0.12.0: MIT OR Apache-2.0, https://github.com/ridiculousfish/regress
 - rustc-hash 2.1.5: Apache-2.0 OR MIT, https://github.com/rust-lang/rustc-hash
+- rustix 1.1.7: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT, https://github.com/bytecodealliance/rustix
 - self_cell 1.3.0: Apache-2.0 OR GPL-2.0-only, https://github.com/Voultapher/self_cell
 - serde 1.0.230: MIT OR Apache-2.0, https://github.com/serde-rs/serde
 - serde_core 1.0.230: MIT OR Apache-2.0, https://github.com/serde-rs/serde
@@ -2824,6 +2828,122 @@ DEALINGS IN THE SOFTWARE.
 ```
 Copyright (c) 2018-2026 The RustCrypto Project Developers
 
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+## errno
+
+```
+Copyright (c) 2014 Chris Wong
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+## libc
+
+```
+Copyright (c) The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+## linux-raw-sys
+
+```
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+## rustix
+
+```
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
 documentation files (the "Software"), to deal in the
