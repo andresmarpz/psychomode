@@ -81,6 +81,9 @@ Each needs the one before it. What is not proven here is not begun by many at on
   middle of a step. In Java a sprint-jump over a one-wide gap turns the view right round (seen in the game).
 - `marrow/packages/pm_sim` is a player's body for tests, held to 15 courses recorded in the game. Whole walks are tested
   in it, so a fault in walking is first made to show there.
+- `marrow/probe` is our live check of Marrow: asked through a config, it logs what the host tells a client mod, to hold
+  against what the server says through `marrow cmd`. `marrow/clock` only times frames, to compare with a game in which
+  nothing reads the world. `marrow mod probe` builds one, and `marrow up probe` puts only that one in the game.
 - `node dev/game.mjs marrow up dry` prints how the game with Marrow would start; without `dry` it starts it, and refuses
   until the host jar hides SDL windows (step 2). It starts `dev/marrow-watchdog.ps1` first and does not start without it:
   that ends the game of this folder, and no other, as soon as it shows a window, takes the focus or holds the mouse, and

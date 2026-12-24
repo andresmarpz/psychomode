@@ -265,13 +265,15 @@ async function marrowBuild() {
 
 /** Tests our mod for Marrow and builds it, in a turn of its own; `up` only builds it. */
 async function marrowMod(words, { test = true } = {}) {
-  if (words.length) throw new Error(`marrow mod takes no ${words.join(' ')}`)
+  const [check, ...more] = words
+  if (more.length || (check && !marrow.CHECKS.includes(check))) throw new Error(`marrow mod takes ${marrow.CHECKS.join(' or ')} or nothing, not ${words.join(' ')}`)
   await marrowBuild()
   await take('build')
   try {
     setPriority(constants.priority.PRIORITY_LOW)
-    await marrow.makeMod(marrow.plan(root), join(root, 'run', 'build.log'), { test })
-    console.log(`${join(root, 'run', 'marrow', 'out', marrow.MOD)} ${test ? 'tested and built' : 'built'}`)
+    await marrow.makeMod(marrow.plan(root), join(root, 'run', 'build.log'), { test, check })
+    const made = check ? `${check}.bmod.dll` : marrow.MOD
+    console.log(`${join(root, 'run', 'marrow', 'out', made)} ${test && !check ? 'tested and built' : 'built'}`)
   } finally {
     if (windows) setPriority(constants.priority.PRIORITY_BELOW_NORMAL)
     give('build')
@@ -335,11 +337,12 @@ async function marrowTest(names) {
 
 /** Starts the game with Marrow and waits until it is in the test world; with `dry` it only says how. */
 async function marrowUp(words) {
-  const unknown = words.filter((w) => w !== 'dry' && w !== 'now')
+  const check = words.find((w) => marrow.CHECKS.includes(w))
+  const unknown = words.filter((w) => w !== 'dry' && w !== 'now' && w !== check)
   if (unknown.length) throw new Error(`marrow up knows dry and now, not ${unknown.join(' ')}`)
   if (!windows) throw new Error('marrow up is only for Windows so far')
   // A dry run says how the game would start; it builds Marrow for that and not the mod.
-  await (words.includes('dry') ? marrowBuild() : marrowMod([], { test: false }))
+  await (words.includes('dry') ? marrowBuild() : marrowMod(check ? [check] : [], { test: false }))
   const p = marrow.plan(root), dir = marrowGame, host = join(dir, 'host'), list = join(dir, 'java.args'), said = join(dir, 'client.log')
   const { java, args } = marrow.launch(p, dir, host)
   // By these the game is found again, and not taken for the Fabric one.
@@ -365,10 +368,15 @@ async function marrowUp(words) {
     const still = marrow.unhidden(join(host, jar))
     if (still) throw new Error(`not started: ${still}`)
     mkdirSync(join(dir, 'mods'), { recursive: true })
-    copyFileSync(join(p.out, marrow.MOD), join(dir, marrow.MOD))
-    // As it was installed before; both would run.
-    rmSync(join(dir, 'mods', 'psychomode.bmod.dll'), { force: true })
-    marrowScripts(dir)
+    // Only what was asked for: ours reads the world, which a run without a reader must not. `psychomode.bmod.dll` is
+    // how it was installed before.
+    rmSync(join(dir, marrow.MOD), { force: true })
+    for (const other of ['psychomode', ...marrow.CHECKS]) rmSync(join(dir, 'mods', `${other}.bmod.dll`), { force: true })
+    if (check) copyFileSync(join(p.out, `${check}.bmod.dll`), join(dir, 'mods', `${check}.bmod.dll`))
+    else {
+      copyFileSync(join(p.out, marrow.MOD), join(dir, marrow.MOD))
+      marrowScripts(dir)
+    }
     if (!existsSync(world)) cpSync(from, world, { recursive: true, filter: (f) => !f.endsWith('session.lock') })
     silence(join(dir, 'options.txt'))
     for (const n of ['java', 'jna', 'lwjgl', 'netty']) mkdirSync(join(dir, 'natives', n), { recursive: true })

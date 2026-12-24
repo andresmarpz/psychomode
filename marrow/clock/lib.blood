@@ -1,0 +1,46 @@
+// The longest frame, in a game where no mod reads the world, to hold the probe's against. `clock.ask` = any new value.
+namespace clock
+
+pub struct Clock {
+    seen: str
+    last_frame: u64 = 0u64
+    worst_ns: u64 = 0u64
+    slow: u32 = 0u32
+    frames: u32 = 0u32
+}
+
+fn claim() -> Option<marrow.StateLease<Clock>> needs { marrow.Core } {
+    marrow.state_claim<Clock>(|| -> Clock { Clock { seen: marrow.Core.cfg_get_str("clock.ask", "") } })
+}
+
+pub fn on_init() needs { marrow.Core } {
+    if claim() is .Some(lease) {
+        marrow.state_release<Clock>(move lease)
+    }
+}
+
+pub fn on_frame_begin() needs { marrow.Core } {
+    let .Some(lease) = claim() else { return }
+    let now = marrow.Core.monotonic_ns()
+    if lease.value.last_frame != 0u64 {
+        let since = now - lease.value.last_frame
+        lease.value.frames += 1u32
+        if since > lease.value.worst_ns { lease.value.worst_ns = since }
+        if since > 50000000u64 { lease.value.slow += 1u32 }
+    }
+    lease.value.last_frame = now
+    marrow.state_release<Clock>(move lease)
+}
+
+pub fn on_config_reload() needs { marrow.Core } {
+    let .Some(lease) = claim() else { return }
+    let text: str = marrow.Core.cfg_get_str("clock.ask", "")
+    if text != lease.value.seen {
+        lease.value.seen = text.clone()
+        marrow.Core.log(.Info, "clock ${text}: worst_ms=${lease.value.worst_ns / 1000000u64} slow=${lease.value.slow} frames=${lease.value.frames}")
+        lease.value.worst_ns = 0u64
+        lease.value.slow = 0u32
+        lease.value.frames = 0u32
+    }
+    marrow.state_release<Clock>(move lease)
+}

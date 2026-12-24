@@ -1,0 +1,10 @@
+Package {
+    name: "probe"
+    version: "0.1.0"
+    caps: []
+    unloaded: ["probe/marrow.blood"]
+    deps: [
+        Dep { name: "marrow", caps: [] },
+        Dep { name: "ai", caps: [] },
+    ]
+}

@@ -1,0 +1,11 @@
+Mod {
+    id: "clock"
+    name: "Psychomode clock"
+    version: "0.1.0"
+    side: .Client
+    sdk: "^0.3.1"
+    mc: ["26.4.1"]
+    caps: [.Hud, .Render]
+    hooks: [.Init, .FrameBegin, .ConfigReload]
+    deps: []
+}
