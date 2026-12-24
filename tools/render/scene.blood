@@ -1,0 +1,230 @@
+/// A whole schematic as quads. Coordinates count from the lowest north-west corner of all its regions together.
+namespace render.scene
+
+/// The shape of what lies outside of every region, and of air.
+const NOTHING: u32 = 0
+
+/// A region at its place, with the number of a shape in each cell.
+struct Part {
+    at: [i64; 3]
+    size: [u64; 3]
+    cells: Vec<u32>
+}
+
+pub struct Scene {
+    pub shapes: Vec<render.bake.Shape>
+    /// How many blocks there are of each shape.
+    pub counts: Vec<u64>
+    priv parts: Vec<Part>
+    /// How far the regions reach together.
+    pub size: [u64; 3]
+    /// Where the file itself says that the lowest corner is.
+    pub origin: [i64; 3]
+    /// Blocks above this height are left out.
+    pub cut: i64
+}
+
+/// The quads of a scene, and the box around all that is drawn, in blocks: `low` up to and without `high`.
+pub struct Drawing {
+    pub quads: Vec<render.raster.Quad>
+    pub low: [i64; 3]
+    pub high: [i64; 3]
+}
+
+/// Puts the regions at their places and reads how each of their blocks looks.
+pub fn build(mut l: render.bake.Library, move regions: Vec<render.litematic.Region>, cut: i64) -> Scene fails { render.assets.Error } {
+    let low = regions[0].at
+    let high = low
+    for r in regions {
+        for i in 0u64..3 {
+            low[i] = std.num.min(low[i], r.at[i])
+            high[i] = std.num.max(high[i], r.at[i] + r.size[i].to_i64())
+        }
+    }
+    let shapes: Vec<render.bake.Shape> = []
+    let counts: Vec<u64> = []
+    shapes.push(render.bake.shape(mut l, "air")?)
+    counts.push(0)
+    let known: Map<str, u32> = Map.new()
+    let parts: Vec<Part> = []
+    for r in regions {
+        let numbers: Vec<u32> = []
+        for name in r.palette {
+            let n = match known.lookup(name) {
+                .Some(have) => have
+                .None => {
+                    let s = render.bake.shape(mut l, name)?
+                    let next = NOTHING
+                    if s.known != .Air {
+                        next = shapes.len().to_u32()
+                        shapes.push(move s)
+                        counts.push(0)
+                    }
+                    known.insert(name.clone(), next)
+                    next
+                }
+            }
+            numbers.push(n)
+        }
+        let cells: Vec<u32> = Vec.with_capacity(r.cells.len())
+        for c in r.cells {
+            let n = numbers[c.to_u64()]
+            counts[n.to_u64()] += 1
+            cells.push(n)
+        }
+        parts.push(Part { at: [r.at[0] - low[0], r.at[1] - low[1], r.at[2] - low[2]], size: r.size, cells: move cells })
+    }
+    let size: [u64; 3] = [(high[0] - low[0]).to_u64(), (high[1] - low[1]).to_u64(), (high[2] - low[2]).to_u64()]
+    Scene { shapes: move shapes, counts: move counts, parts: move parts, size, origin: low, cut }
+}
+
+@inline
+priv fn cell(p: Part, x: i64, y: i64, z: i64) -> u32 {
+    let i = x - p.at[0]
+    let j = y - p.at[1]
+    let k = z - p.at[2]
+    if i < 0 || j < 0 || k < 0 { return NOTHING }
+    let a = i.to_u64()
+    let b = j.to_u64()
+    let c = k.to_u64()
+    if a >= p.size[0] || b >= p.size[1] || c >= p.size[2] { return NOTHING }
+    p.cells[(b * p.size[2] + c) * p.size[0] + a]
+}
+
+/// The number of the shape at a place. Where regions overlap, the last that has something there counts.
+pub fn Scene.at(s: Scene, x: i64, y: i64, z: i64) -> u32 {
+    if y > s.cut { return NOTHING }
+    let i = s.parts.len()
+    while i > 0 {
+        i -= 1
+        let n = cell(s.parts[i], x, y, z)
+        if n != NOTHING { return n }
+    }
+    NOTHING
+}
+
+/// Spreads the bits of a place, so that neighbours look unrelated. The same on every run.
+@overflow(wrap)
+priv fn scatter(x: i64, y: i64, z: i64) -> u64 {
+    let a = x.to_u64() * 0x9e3779b97f4a7c15 ^ y.to_u64() * 0xbf58476d1ce4e5b9 ^ z.to_u64() * 0x94d049bb133111eb
+    let b = (a ^ (a >> 30)) * 0xbf58476d1ce4e5b9
+    b ^ (b >> 31)
+}
+
+/// The way that a part of a block looks at its place.
+priv fn pick(ways: Vec<render.bake.Way>, roll: u64) -> u64 {
+    let sum: u64 = 0
+    for w in ways { sum += w.weight }
+    let left = roll % sum
+    for i in 0..ways.len() {
+        if left < ways[i].weight { return i }
+        left -= ways[i].weight
+    }
+    0
+}
+
+priv fn put(mut out: Vec<render.raster.Quad>, f: render.bake.Face, at: math.Vec3) {
+    let k = f.corners
+    for i in 0u64..4 { k[i].at = k[i].at.add(at) }
+    out.push(render.raster.Quad { corners: k, texture: f.texture, light: f.light })
+}
+
+priv fn step(side: u64) -> (i64, i64, i64) {
+    match side {
+        0 => (0, -1, 0)
+        1 => (0, 1, 0)
+        2 => (0, 0, -1)
+        3 => (0, 0, 1)
+        4 => (-1, 0, 0)
+        _ => (1, 0, 0)
+    }
+}
+
+priv fn same_fluid(a: render.bake.Fluid, b: render.bake.Fluid) -> bool {
+    a is .Water && b is .Water || a is .Lava && b is .Lava
+}
+
+/// Water and lava, flat at the height of their cell: the game slopes them towards lower neighbours.
+priv fn pour(s: Scene, me: render.bake.Shape, x: i64, y: i64, z: i64, texture: u64, mut out: Vec<render.raster.Quad>) {
+    let at = math.Vec3.new(x.to_f32(), y.to_f32(), z.to_f32())
+    let deep = same_fluid(me.fluid, s.shapes[s.at(x, y + 1, z).to_u64()].fluid)
+    let top: f32 = if deep { 1.0 } else { me.height }
+    for side in 0u64..6 {
+        let d = step(side)
+        let next = s.shapes[s.at(x + d.0, y + d.1, z + d.2).to_u64()]
+        let from: f32 = 0.0
+        if same_fluid(me.fluid, next.fluid) {
+            if side < 2 { continue }
+            from = if same_fluid(me.fluid, s.shapes[s.at(x + d.0, y + 1, z + d.2).to_u64()].fluid) { 1.0 } else { next.height }
+            if from >= top { continue }
+        } else if side != 1 && next.covers[side ^ 1] {
+            continue
+        }
+        // Where the block itself fills the side, only that is seen.
+        if me.covers[side] { continue }
+        // A little inside, so that it never fights with the side of a block in the same cell. Only inwards: a face that
+        // is smaller than its cell leaves a seam to the next one.
+        let f = render.bake.cuboid(math.Vec3.new(0.0, from, 0.0), math.Vec3.new(1.0, top, 1.0), side, texture)
+        let inwards = math.Vec3.new((0 - d.0).to_f32(), (0 - d.1).to_f32(), (0 - d.2).to_f32()).scale(0.001)
+        put(mut out, f, at.add(inwards))
+    }
+}
+
+/// Every face that can be seen from somewhere.
+pub fn Scene.draw(s: Scene, mut l: render.bake.Library) -> Drawing fails { render.assets.Error } {
+    let out: Vec<render.raster.Quad> = []
+    let low: [i64; 3] = [std.i64.MAX, std.i64.MAX, std.i64.MAX]
+    let high: [i64; 3] = [0, 0, 0]
+    let water: Option<u64> = .None
+    let lava: Option<u64> = .None
+    for p in 0..s.parts.len() {
+        let size = s.parts[p].size
+        let from = s.parts[p].at
+        for j in 0..size[1] {
+            let y = from[1] + j.to_i64()
+            if y > s.cut { break }
+            for k in 0..size[2] {
+                let z = from[2] + k.to_i64()
+                for i in 0..size[0] {
+                    let n = s.parts[p].cells[(j * size[2] + k) * size[0] + i]
+                    if n == NOTHING { continue }
+                    let x = from[0] + i.to_i64()
+                    // Another region may lie over this one.
+                    if p + 1 < s.parts.len() && s.at(x, y, z) != n { continue }
+                    let me = s.shapes[n.to_u64()]
+                    if me.known == .Invisible { continue }
+                    low = [std.num.min(low[0], x), std.num.min(low[1], y), std.num.min(low[2], z)]
+                    high = [std.num.max(high[0], x + 1), std.num.max(high[1], y + 1), std.num.max(high[2], z + 1)]
+                    if me.fluid is .Water {
+                        if water is .None { water = .Some(render.bake.fluid_texture(mut l, false)?) }
+                        pour(s, me, x, y, z, water ?? 0, mut out)
+                    }
+                    if me.fluid is .Lava {
+                        if lava is .None { lava = .Some(render.bake.fluid_texture(mut l, true)?) }
+                        pour(s, me, x, y, z, lava ?? 0, mut out)
+                    }
+                    if me.parts.len() == 0 { continue }
+                    // The faces that a neighbour hides: one that covers them, or more of the same glass.
+                    let hidden: [bool; 7] = [false, false, false, false, false, false, false]
+                    let all = true
+                    let leaves = me.id.ends_with("leaves")
+                    for side in 0u64..6 {
+                        let d = step(side)
+                        let next = s.shapes[s.at(x + d.0, y + d.1, z + d.2).to_u64()]
+                        hidden[side] = next.covers[side ^ 1] || next.fills[side ^ 1] && !leaves && next.id == me.id
+                        all = all && hidden[side] && me.covers[side]
+                    }
+                    if all { continue }
+                    let at = math.Vec3.new(x.to_f32(), y.to_f32(), z.to_f32())
+                    for ways in me.parts {
+                        let w = if ways.len() == 1 { 0 } else { pick(ways, scatter(x, y, z)) }
+                        for f in ways[w].faces {
+                            if !hidden[f.edge] { put(mut out, f, at) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Drawing { quads: move out, low, high }
+}

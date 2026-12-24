@@ -1,0 +1,471 @@
+/// Turns a block state into faces, the way the game does: its models, their elements, and every turn of them.
+namespace render.bake
+
+/// No side: a face that lies inside its block, where no neighbour can hide it.
+pub const INSIDE: u64 = 6
+
+/// The game's fixed shade by the side that a face looks to, of 256: down, up, north, south, west, east.
+pub const SHADE: [u32; 6] = [128, 256, 204, 204, 153, 153]
+
+/// How high still water and lava stand in their block.
+const FULL_FLUID: f32 = 0.888_888_9
+
+/// Colours that the game gives to grey textures, as in plains, 0xBBGGRR. What is not here stays as it is.
+const GRASS: u32 = 0x59bd91
+const FOLIAGE: u32 = 0x2fab77
+const DRY: u32 = 0x4675a3
+const WATER: u32 = 0xe4763f
+const WHITE: u32 = 0xffffff
+
+pub struct Face {
+    pub corners: [render.raster.Corner; 4]
+    pub texture: u64
+    pub light: u32
+    /// The side of the block that it lies on, or `INSIDE`.
+    pub edge: u64
+}
+
+/// One way that a part of a block may look. The game chooses by the place of the block.
+pub struct Way {
+    pub weight: u64
+    pub faces: Vec<Face>
+}
+
+@derive(Copy)
+pub enum Fluid {
+    None
+    Water
+    Lava
+}
+
+/// Why a block is drawn as it is.
+@derive(Copy, Eq)
+pub enum Known {
+    /// As the game draws it.
+    Model
+    /// Air: there is nothing to see.
+    Air
+    /// In the game nobody sees it either: barriers, light, structure voids.
+    Invisible
+    /// The game draws it with code, so the jar has no shape for it: a plain box.
+    NoModel
+    /// The jar doesn't have this block, or not this state of it: a plain box.
+    Unknown
+}
+
+pub struct Shape {
+    pub id: str
+    pub known: Known
+    pub parts: Vec<Vec<Way>>
+    /// The sides that it fills with a texture without holes, so that nothing behind them can be seen.
+    pub covers: [bool; 6]
+    /// The sides that it fills, with holes or without.
+    pub fills: [bool; 6]
+    pub fluid: Fluid
+    pub height: f32
+    pub assumed: Vec<str>
+}
+
+/// The jar, and all that was read from it so far.
+pub struct Library {
+    priv jar: zip.Archive
+    pub textures: Vec<render.raster.Texture>
+    priv solid: Vec<bool>
+    priv by_name: Map<str, u64>
+    priv models: Map<str, render.assets.Model>
+    /// Models and textures that others name but that the jar doesn't have.
+    pub missing: Vec<str>
+}
+
+pub fn Library.new(move jar: zip.Archive) -> Library {
+    Library { jar: move jar, textures: [], solid: [], by_name: Map.new(), models: Map.new(), missing: [] }
+}
+
+priv fn channel(texel: u32, tint: u32, shift: u32) -> u32 {
+    (((texel >> shift) & 255) * ((tint >> shift) & 255) / 255) << shift
+}
+
+priv fn keep(mut l: Library, move key: str, move t: render.raster.Texture) -> u64 {
+    let whole = true
+    for p in t.texels {
+        if p < 0xff000000 { whole = false }
+    }
+    let n = l.textures.len()
+    l.textures.push(move t)
+    l.solid.push(whole)
+    l.by_name.insert(move key, n)
+    n
+}
+
+/// Magenta and black, as the game shows a texture that isn't there.
+priv fn absent() -> render.raster.Texture {
+    render.raster.Texture { w: 2, h: 2, texels: [0xffff00ff, 0xff000000, 0xff000000, 0xffff00ff] }
+}
+
+/// The number of a texture in the library, read and coloured the first time it is asked for.
+pub fn texture(mut l: Library, name: str, tint: u32) -> u64 fails { render.assets.Error } {
+    let key = "$name#$tint"
+    if l.by_name.lookup(key) is .Some(n) { return n }
+    let t = render.assets.texture(l.jar, name) catch {
+        render.assets.Error.Missing { path } => {
+            if !l.missing.contains(path) { l.missing.push(path.clone()) }
+            absent()
+        }
+        _ => ?
+    }
+    if tint != WHITE {
+        for p in mut t.texels { p = (p & 0xff000000) | channel(p, tint, 0) | channel(p, tint, 8) | channel(p, tint, 16) }
+    }
+    keep(mut l, move key, move t)
+}
+
+/// The texture of the boxes that stand for blocks without a model: one colour with a dark rim and a cross, so that nobody
+/// takes it for the block itself.
+priv fn crate(mut l: Library, colour: u32) -> u64 {
+    let key = "box#$colour"
+    if l.by_name.lookup(key) is .Some(n) { return n }
+    let dark = 0xff000000 | (colour >> 1 & 0x7f7f7f)
+    let texels: Vec<u32> = []
+    for y in 0u64..16 {
+        for x in 0u64..16 {
+            let line = x == 0 || y == 0 || x == 15 || y == 15 || x == y || x + y == 15
+            texels.push(if line { dark } else { 0xff000000 | colour })
+        }
+    }
+    keep(mut l, move key, render.raster.Texture { w: 16, h: 16, texels: move texels })
+}
+
+priv fn mean(t: render.raster.Texture) -> u32 {
+    let sum: [u64; 3] = [0, 0, 0]
+    let n: u64 = 0
+    for p in t.texels {
+        if p >= 0x80000000 {
+            sum[0] += (p & 255).to_u64()
+            sum[1] += ((p >> 8) & 255).to_u64()
+            sum[2] += ((p >> 16) & 255).to_u64()
+            n += 1
+        }
+    }
+    if n == 0 { return 0xff00ff }
+    (sum[0] / n).to_u32() | (sum[1] / n).to_u32() << 8 | (sum[2] / n).to_u32() << 16
+}
+
+/// The colour of a face with a tint. In the game this is code too (`BlockColors`), not data.
+priv fn tint_of(s: render.state.State, index: u64) -> u32 {
+    let id = s.id
+    if id == "pink_petals" || id == "wildflowers" { return if index == 0 { WHITE } else { GRASS } }
+    for g in ["grass_block", "short_grass", "tall_grass", "fern", "large_fern", "potted_fern", "bush", "sugar_cane"] {
+        if id == g { return GRASS }
+    }
+    for f in ["oak_leaves", "jungle_leaves", "acacia_leaves", "dark_oak_leaves", "mangrove_leaves", "vine"] {
+        if id == f { return FOLIAGE }
+    }
+    if id == "spruce_leaves" { return 0x619961 }
+    if id == "birch_leaves" { return 0x55a780 }
+    if id == "leaf_litter" { return DRY }
+    if id == "water_cauldron" { return WATER }
+    if id == "lily_pad" { return 0x308020 }
+    if id == "attached_melon_stem" || id == "attached_pumpkin_stem" { return 0x1cc7e0 }
+    if id == "melon_stem" || id == "pumpkin_stem" {
+        let age = std.num.min(std.num.parse_u32(s.value("age") ?? "0") ?? 0, 7)
+        return age * 32 | (255 - age * 8) << 8 | (age * 4) << 16
+    }
+    if id == "redstone_wire" {
+        let power = std.num.min(std.num.parse_u32(s.value("power") ?? "0") ?? 0, 15).to_f32() / 15.0
+        let r = power * 0.6 + (if power > 0.0 { 0.4 } else { 0.3 })
+        let g = std.f32.clamp(power * power * 0.7 - 0.5, 0.0, 1.0)
+        let b = std.f32.clamp(power * power * 0.6 - 0.7, 0.0, 1.0)
+        return (r * 255.0).to_u32() | (g * 255.0).to_u32() << 8 | (b * 255.0).to_u32() << 16
+    }
+    WHITE
+}
+
+/// The four corners of a side of a box: top left, bottom left, bottom right, top right, as seen from outside.
+priv fn corners(side: u64, a: math.Vec3, b: math.Vec3) -> [math.Vec3; 4] {
+    match side {
+        0 => [math.Vec3.new(a.x, a.y, b.z), math.Vec3.new(a.x, a.y, a.z), math.Vec3.new(b.x, a.y, a.z), math.Vec3.new(b.x, a.y, b.z)]
+        1 => [math.Vec3.new(a.x, b.y, a.z), math.Vec3.new(a.x, b.y, b.z), math.Vec3.new(b.x, b.y, b.z), math.Vec3.new(b.x, b.y, a.z)]
+        2 => [math.Vec3.new(b.x, b.y, a.z), math.Vec3.new(b.x, a.y, a.z), math.Vec3.new(a.x, a.y, a.z), math.Vec3.new(a.x, b.y, a.z)]
+        3 => [math.Vec3.new(a.x, b.y, b.z), math.Vec3.new(a.x, a.y, b.z), math.Vec3.new(b.x, a.y, b.z), math.Vec3.new(b.x, b.y, b.z)]
+        4 => [math.Vec3.new(a.x, b.y, a.z), math.Vec3.new(a.x, a.y, a.z), math.Vec3.new(a.x, a.y, b.z), math.Vec3.new(a.x, b.y, b.z)]
+        _ => [math.Vec3.new(b.x, b.y, b.z), math.Vec3.new(b.x, a.y, b.z), math.Vec3.new(b.x, a.y, a.z), math.Vec3.new(b.x, b.y, a.z)]
+    }
+}
+
+/// Where a point of a side lies in the texture, if the texture is laid over the whole block. In sixteenths, as all here.
+priv fn uv_at(side: u64, p: math.Vec3) -> (f32, f32) {
+    match side {
+        0 => (p.x, 16.0 - p.z)
+        1 => (p.x, p.z)
+        2 => (16.0 - p.x, 16.0 - p.y)
+        3 => (p.x, 16.0 - p.y)
+        4 => (p.z, 16.0 - p.y)
+        _ => (16.0 - p.z, 16.0 - p.y)
+    }
+}
+
+/// The other way round: a point of the side by its place in the texture.
+priv fn at_uv(side: u64, u: f32, v: f32) -> math.Vec3 {
+    match side {
+        0 => math.Vec3.new(u, 0.0, 16.0 - v)
+        1 => math.Vec3.new(u, 16.0, v)
+        2 => math.Vec3.new(16.0 - u, 16.0 - v, 0.0)
+        3 => math.Vec3.new(u, 16.0 - v, 16.0)
+        4 => math.Vec3.new(0.0, 16.0 - v, u)
+        _ => math.Vec3.new(16.0, 16.0 - v, 16.0 - u)
+    }
+}
+
+/// A point after quarter turns about the middle of the block. Blockstates turn clockwise, seen from the end of the axis.
+priv fn quarter(p: math.Vec3, c: render.state.Choice) -> math.Vec3 {
+    let q = p
+    for _ in 0..c.x { q = math.Vec3.new(q.x, q.z, 16.0 - q.y) }
+    for _ in 0..c.y { q = math.Vec3.new(16.0 - q.z, q.y, q.x) }
+    for _ in 0..c.z { q = math.Vec3.new(q.y, 16.0 - q.x, q.z) }
+    q
+}
+
+/// How much longer an axis of the element has to be for the turned box to reach as far as before.
+priv fn stretch(axis: math.Vec3) -> f32 {
+    let a = axis.abs()
+    1.0 / std.f32.max(a.x, std.f32.max(a.y, a.z))
+}
+
+/// The matrix of a turn. Blockbench and the game turn about x first, then y, then z.
+priv fn matrix(t: render.assets.Turn) -> math.Mat3 {
+    let rad: f32 = 0.017_453_292
+    let m = math.Mat3.from_rotation_z(t.degrees.z * rad)
+        .mul(math.Mat3.from_rotation_y(t.degrees.y * rad))
+        .mul(math.Mat3.from_rotation_x(t.degrees.x * rad))
+    if !t.rescale { return m }
+    math.Mat3.from_cols(m.x_axis.scale(stretch(m.x_axis)), m.y_axis.scale(stretch(m.y_axis)), m.z_axis.scale(stretch(m.z_axis)))
+}
+
+/// The side that a face looks to most. The first of equals counts, as in the game.
+priv fn facing(p: [math.Vec3; 4]) -> u64 {
+    let n = p[1].sub(p[0]).cross(p[2].sub(p[0])).normalize_or_zero()
+    let along: [f32; 6] = [-n.y, n.y, -n.z, n.z, -n.x, n.x]
+    let best: u64 = 1
+    let most: f32 = 0.0
+    for i in 0u64..6 {
+        if along[i] > most + 0.0001 {
+            best = i
+            most = along[i]
+        }
+    }
+    best
+}
+
+/// Whether all four corners lie on that side of the block.
+priv fn on_side(p: [math.Vec3; 4], side: u64) -> bool {
+    for i in 0u64..4 {
+        let q = p[i]
+        let off = match side {
+            0 => q.y
+            1 => q.y - 16.0
+            2 => q.z
+            3 => q.z - 16.0
+            4 => q.x
+            _ => q.x - 16.0
+        }
+        if off.abs() > 0.01 { return false }
+    }
+    true
+}
+
+/// Whether a face on a side of the block reaches over all of it.
+priv fn fills(f: Face) -> bool {
+    let low = f.corners[0].at
+    let high = low
+    for i in 1u64..4 {
+        low = low.min(f.corners[i].at)
+        high = high.max(f.corners[i].at)
+    }
+    let d = high.sub(low)
+    let flat = if f.edge < 2 { d.y } else if f.edge < 4 { d.z } else { d.x }
+    d.x + d.y + d.z - flat > 1.999
+}
+
+/// One face of an element, turned with the element and then with the block.
+priv fn face(e: render.assets.Element, f: render.assets.Face, c: render.state.Choice, texture: u64) -> Face {
+    let p = corners(f.side, e.from, e.to)
+    let uv = match f.uv {
+        .Some(q) => q
+        .None => {
+            let first = uv_at(f.side, p[0])
+            let last = uv_at(f.side, p[2])
+            [first.0, first.1, last.0, last.1]
+        }
+    }
+    if e.turn is .Some(t) {
+        let m = matrix(t)
+        for i in 0u64..4 { p[i] = m.mul_vec3(p[i].sub(t.origin)).add(t.origin) }
+    }
+    for i in 0u64..4 { p[i] = quarter(p[i], c) }
+    let to = facing(p)
+    let around: [(f32, f32); 4] = [(uv[0], uv[1]), (uv[0], uv[3]), (uv[2], uv[3]), (uv[2], uv[1])]
+    // With uvlock the texture stays as it lies in the world while the block turns below it.
+    let locked = turned_side(f.side, c)
+    let out: [render.raster.Corner; 4] = [
+        render.raster.Corner { at: p[0], u: 0.0, v: 0.0 }
+        render.raster.Corner { at: p[1], u: 0.0, v: 0.0 }
+        render.raster.Corner { at: p[2], u: 0.0, v: 0.0 }
+        render.raster.Corner { at: p[3], u: 0.0, v: 0.0 }
+    ]
+    for i in 0u64..4 {
+        let at = around[(i + f.turn) % 4]
+        if c.uvlock { at = uv_at(locked, quarter(at_uv(f.side, at.0, at.1), c)) }
+        out[i] = render.raster.Corner { at: p[i].scale(0.0625), u: at.0 / 16.0, v: at.1 / 16.0 }
+    }
+    Face { corners: out, texture, light: SHADE[e.shade ?? to], edge: if on_side(p, to) { to } else { INSIDE } }
+}
+
+/// Where a side of a block ends when the block is turned.
+priv fn turned_side(side: u64, c: render.state.Choice) -> u64 {
+    let p = quarter(at_uv(side, 8.0, 8.0), c)
+    if p.y < 1.0 { 0 } else if p.y > 15.0 { 1 } else if p.z < 1.0 { 2 } else if p.z > 15.0 { 3 } else if p.x < 1.0 { 4 } else { 5 }
+}
+
+/// A box in a block, from corner to corner in blocks, with the texture as it lies over the whole block.
+pub fn cuboid(a: math.Vec3, b: math.Vec3, side: u64, texture: u64) -> Face {
+    let p = corners(side, a.scale(16.0), b.scale(16.0))
+    let out: [render.raster.Corner; 4] = [corner(side, p[0]), corner(side, p[1]), corner(side, p[2]), corner(side, p[3])]
+    Face { corners: out, texture, light: SHADE[side], edge: INSIDE }
+}
+
+priv fn corner(side: u64, p: math.Vec3) -> render.raster.Corner {
+    let at = uv_at(side, p)
+    render.raster.Corner { at: p.scale(0.0625), u: at.0 / 16.0, v: at.1 / 16.0 }
+}
+
+/// A box for a block that has no model, a little smaller than a block so that it never hides a neighbour.
+priv fn boxed(texture: u64) -> Vec<Vec<Way>> {
+    let faces: Vec<Face> = []
+    for side in 0u64..6 { faces.push(cuboid(math.Vec3.splat(0.0625), math.Vec3.splat(0.9375), side, texture)) }
+    let ways: Vec<Way> = []
+    ways.push(Way { weight: 1, faces: move faces })
+    let parts: Vec<Vec<Way>> = []
+    parts.push(move ways)
+    parts
+}
+
+priv fn model(mut l: Library, name: str) -> Option<render.assets.Model> fails { render.assets.Error } {
+    if l.models.lookup(name) is .Some(m) { return .Some(move m) }
+    let m = render.assets.whole(l.jar, name) catch {
+        render.assets.Error.Missing { path } => {
+            if !l.missing.contains(path) { l.missing.push(path.clone()) }
+            return .None
+        }
+        _ => ?
+    }
+    l.models.insert(name.clone(), m.clone())
+    .Some(move m)
+}
+
+/// Water fills these always, without saying so in their state.
+priv fn always_wet(id: str) -> bool {
+    id == "bubble_column" || id == "seagrass" || id == "tall_seagrass" || id == "kelp" || id == "kelp_plant"
+}
+
+priv fn empty(move id: str, move known: Known) -> Shape {
+    let none: [bool; 6] = [false, false, false, false, false, false]
+    Shape { id: move id, known, parts: [], covers: none, fills: none, fluid: .None, height: 0.0, assumed: [] }
+}
+
+/// How a block state looks, whatever stands around it.
+pub fn shape(mut l: Library, text: str) -> Shape fails { render.assets.Error } {
+    let s = render.state.parse(text)
+    let out = empty(s.id.clone(), .Model)
+    if s.id == "air" || s.id == "cave_air" || s.id == "void_air" {
+        out.known = .Air
+        return out
+    }
+    if s.id == "barrier" || s.id == "light" || s.id == "structure_void" {
+        out.known = .Invisible
+        return out
+    }
+    if s.id == "water" || s.id == "lava" || always_wet(s.id) || s.has("waterlogged", "true") {
+        out.fluid = if s.id == "lava" { .Lava } else { .Water }
+        let level = std.num.parse_u64(s.value("level") ?? "0") ?? 0
+        // Only of water and lava themselves it is the height; 8 and more is falling, and full.
+        let flows = (s.id == "water" || s.id == "lava") && level > 0 && level < 8
+        out.height = if flows { (8 - level).to_f32() / 9.0 } else { FULL_FLUID }
+    }
+    if s.id == "water" || s.id == "lava" || s.id == "bubble_column" { return out }
+    let path = render.assets.path_of("blockstates", s.id, "json")
+    let json = render.assets.bytes(l.jar, path) catch {
+        render.assets.Error.Missing { .. } => {
+            out.known = .Unknown
+            out.parts = boxed(crate(mut l, 0xff00ff))
+            return out
+        }
+        _ => ?
+    }
+    let chosen = render.state.choose(json, s) catch { _ => fail render.assets.Error.Damaged { path: path.clone() } }
+    out.assumed = chosen.assumed.clone()
+    let particle: Option<str> = .None
+    let any = false
+    for part in chosen.parts {
+        let ways: Vec<Way> = []
+        for c in part {
+            let faces: Vec<Face> = []
+            if model(mut l, c.model)? is .Some(m) {
+                if particle is .None { particle = m.texture("#particle") }
+                if m.elements is .Some(elements) {
+                    for e in elements {
+                        for f in e.faces {
+                            let tint = match f.tint {
+                                .Some(i) => tint_of(s, i)
+                                .None => WHITE
+                            }
+                            let name = m.texture(f.texture) ?? "missingno"
+                            faces.push(face(e, f, c, texture(mut l, name, tint)?))
+                            any = true
+                        }
+                    }
+                }
+            }
+            ways.push(Way { weight: c.weight, faces: move faces })
+        }
+        out.parts.push(move ways)
+    }
+    if !any {
+        out.known = if chosen.parts.len() == 0 { .Unknown } else { .NoModel }
+        let colour: u32 = 0xff00ff
+        if particle is .Some(name) {
+            let n = texture(mut l, name, WHITE)?
+            colour = mean(l.textures[n])
+        }
+        out.parts = boxed(crate(mut l, colour))
+        return out
+    }
+    for part in out.parts {
+        // A side counts only if every way that the game may choose fills it.
+        let covers: [bool; 6] = [true, true, true, true, true, true]
+        let filled: [bool; 6] = [true, true, true, true, true, true]
+        for w in part {
+            let c: [bool; 6] = [false, false, false, false, false, false]
+            let g: [bool; 6] = [false, false, false, false, false, false]
+            for f in w.faces {
+                if f.edge != INSIDE && fills(f) {
+                    g[f.edge] = true
+                    if l.solid[f.texture] { c[f.edge] = true }
+                }
+            }
+            for i in 0u64..6 {
+                covers[i] = covers[i] && c[i]
+                filled[i] = filled[i] && g[i]
+            }
+        }
+        for i in 0u64..6 {
+            out.covers[i] = out.covers[i] || covers[i]
+            out.fills[i] = out.fills[i] || filled[i]
+        }
+    }
+    out
+}
+
+/// The texture of water or lava.
+pub fn fluid_texture(mut l: Library, lava: bool) -> u64 fails { render.assets.Error } {
+    if lava { texture(mut l, "block/lava_still", WHITE)? } else { texture(mut l, "block/water_still", WATER)? }
+}

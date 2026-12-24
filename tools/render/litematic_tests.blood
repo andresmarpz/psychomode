@@ -52,6 +52,11 @@ priv fn small_nbt() -> std.bytes.Bytes {
     put_int(mut b, "y", 3)
     put_int(mut b, "z", 3)
     b.push_byte(0)
+    put_name(mut b, 10, "Position")
+    put_int(mut b, "x", 10)
+    put_int(mut b, "y", 4294967294)
+    put_int(mut b, "z", 7)
+    b.push_byte(0)
     put_name(mut b, 9, "BlockStatePalette")
     b.push_byte(10)
     b.push_u32_be(5)
@@ -82,6 +87,8 @@ test "a small schematic comes back as it was written" {
     let r = regions[0]
     assert r.name == "hut"
     assert r.size[0] == 5 && r.size[1] == 3 && r.size[2] == 3
+    // Dragged from 10 to the west: 10, 9, 8, 7 and 6.
+    assert r.at[0] == 6 && r.at[1] == -2 && r.at[2] == 7
     assert r.palette.len() == 5
     assert r.palette[1] == "minecraft:stone"
     assert r.palette[4] == "minecraft:chest[facing=north,type=single]"
