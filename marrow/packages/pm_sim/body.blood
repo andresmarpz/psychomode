@@ -331,9 +331,11 @@ pub fn Body.tick(mut b: Body, w: World, keys: pm_walk.Keys) {
             if clear(w, free) && !wet(w, free) { b.vy = 0.30000001192092896 }
         }
     } else {
-        let friction: f32 = if b.on_ground { 0.6f32 } else { 1.0f32 }
+        // Of the block under the feet, which is also how hard the legs get hold of it.
+        let under: f32 = if w.at(cell(b.x), cell(b.y - 0.5000001), cell(b.z)) == Thing.Ice { 0.98f32 } else { 0.6f32 }
+        let friction: f32 = if b.on_ground { under } else { 1.0f32 }
         let air: f32 = if b.sprinting { 0.025999999f32 } else { 0.02f32 }
-        let influenced: f32 = if !b.on_ground { air } else { speed }
+        let influenced: f32 = if !b.on_ground { air } else { speed * (0.21600002f32 / (under * under * under)) }
         push(mut b, influenced, sideways, forward)
         if climbable(w, b) {
             b.vx = std.f64.min(std.f64.max(b.vx, -0.15000000596046448), 0.15000000596046448)

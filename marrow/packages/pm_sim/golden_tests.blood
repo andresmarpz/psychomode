@@ -21,6 +21,7 @@ fn course(name: str) -> World {
         w.fill(200i32, 101i32, 202i32, 200i32, 105i32, 202i32, .Ladder(.South))
     }
     if name == "gap" { w.fill(198i32, 100i32, 204i32, 202i32, 100i32, 204i32, .Air) }
+    if name == "ice" { w.fill(198i32, 100i32, 198i32, 202i32, 100i32, 216i32, .Ice) }
     w
 }
 
@@ -37,7 +38,8 @@ fn keys_of(text: str) -> pm_walk.Keys {
     k
 }
 
-struct At { x: f64, y: f64, z: f64 }
+/// Where the feet were, and the speed that was left for the next tick.
+struct At { x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64 }
 
 /// The worst the body is off a recording, when the keys go down `late` ticks after the recording began.
 fn replay(line: str, late: u64) -> (f64, u64) fails { std.Malformed, std.Overflow } {
@@ -49,7 +51,10 @@ fn replay(line: str, late: u64) -> (f64, u64) fails { std.Malformed, std.Overflo
     let seen: Vec<At> = []
     for group in part[4u64].split(";") {
         let v: Vec<str> = group.split(" ").map { s => s.clone() }
-        seen.push(At { x: std.num.parse_f64(v[0u64])?, y: std.num.parse_f64(v[1u64])?, z: std.num.parse_f64(v[2u64])? })
+        seen.push(At {
+            x: std.num.parse_f64(v[0u64])?, y: std.num.parse_f64(v[1u64])?, z: std.num.parse_f64(v[2u64])?,
+            vx: std.num.parse_f64(v[4u64])?, vy: std.num.parse_f64(v[5u64])?, vz: std.num.parse_f64(v[6u64])?,
+        })
     }
     let b = Body.new(seen[0u64].x, seen[0u64].y, seen[0u64].z)
     b.yaw = yaw
@@ -59,7 +64,9 @@ fn replay(line: str, late: u64) -> (f64, u64) fails { std.Malformed, std.Overflo
         let down = i > late && i <= late + held
         b.tick(w, if down { keys } else { pm_walk.Keys.none() })
         let s = seen[i]
-        let off = std.f64.max(std.f64.abs(b.x - s.x), std.f64.max(std.f64.abs(b.y - s.y), std.f64.abs(b.z - s.z)))
+        // The speed too: it is what the walker is given, here as in the game.
+        let slow = std.f64.max(std.f64.abs(b.vx - s.vx), std.f64.max(std.f64.abs(b.vy - s.vy), std.f64.abs(b.vz - s.vz)))
+        let off = std.f64.max(slow, std.f64.max(std.f64.abs(b.x - s.x), std.f64.max(std.f64.abs(b.y - s.y), std.f64.abs(b.z - s.z))))
         if off > 0.000002 && first == 0u64 { first = i }
         worst = std.f64.max(worst, off)
     }
@@ -90,7 +97,7 @@ test "the body moves as the game's player does, on every course" {
             std.sys.Stdio.eprintln("${name[0u64]}: off by ${best} with the keys ${at} ticks late, first at tick ${from}")
             if best > 0.000002 { wrong = wrong + 1 }
         }
-        assert courses == 15
+        assert courses == 16
         assert wrong == 0
     }
 }

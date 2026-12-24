@@ -9,6 +9,8 @@ pub enum Side { North, South, West, East }
 pub enum Thing {
     Air,
     Stone,
+    /// Slippery: the body slides on it.
+    Ice,
     /// The lower half of a block.
     Slab,
     /// A stair that is climbed going this way.
@@ -71,7 +73,7 @@ fn swung(side: Side) -> Side {
 pub fn boxes(t: Thing) -> Vec<pm_walk.Box> {
     let out: Vec<pm_walk.Box> = []
     match t {
-        .Stone => out.push(pm_walk.Box.new(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)),
+        .Stone | .Ice => out.push(pm_walk.Box.new(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)),
         .Slab => out.push(pm_walk.Box.new(0.0, 0.0, 0.0, 1.0, 0.5, 1.0)),
         .Stairs(up) => {
             out.push(pm_walk.Box.new(0.0, 0.0, 0.0, 1.0, 0.5, 1.0))
@@ -112,7 +114,7 @@ pub fn facts(t: Thing) -> pm_walk.Block {
             b.is_open = is_open
             b.stays = true
         }
-        .Stone | .Slab | .Stairs(_) | .Fence | .Carpet => {}
+        .Stone | .Ice | .Slab | .Stairs(_) | .Fence | .Carpet => {}
     }
     let shape = boxes(t)
     b.shaped(shape)

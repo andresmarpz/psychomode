@@ -254,3 +254,22 @@ test "goTo an entity that is not there is Gone" {
     assert given(state) == "Gone: that entity is gone"
     close(move state, move w)
 }
+
+test "the walker is given the speed that the game shows, not how far the body came" {
+    let state = script_state()
+    let w = walk_world()
+    go(state, mut w, 1u64, walk_to(0.0, 65.0, 20.0), no_option())
+    assert sets_off(state, mut w) != 0u32
+    // Half a block on in one tick, of which friction left 0.25 along the ground: a sprint as the game has it.
+    let _ = marrow.sim_add_player(w.sim, marrow.LOCAL_PLAYER_ID, 0i32, marrow.Vec3d { x: 0.5, y: 65.0, z: 1.0 })
+    let v = marrow.player_vitals_empty()
+    v.health = 20.0f32
+    v.air = 300i32
+    v.flags = marrow.PLAYER_FLAG_ON_GROUND
+    v.vy = -0.0784
+    v.vz = 0.25
+    marrow.sim_set_player_vitals(w.sim, marrow.LOCAL_PLAYER_ID, .Some(v))
+    let _ = tick(state, mut w)
+    assert w.host.calls.legs.speed == (0.0, -0.0784, 0.25)
+    close(move state, move w)
+}

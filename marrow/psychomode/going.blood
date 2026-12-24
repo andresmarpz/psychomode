@@ -15,7 +15,6 @@ const SEARCH_NS: u64 = 3000000u64
 /// goal beyond the loaded land is searched for to the last cell, and nobody stands for ten seconds before they walk.
 const SET_OFF_TICKS: i32 = 5i32
 const SET_OFF_GAIN: f64 = 24.0
-
 /// As Java's Walk: how many cells a search may look at.
 const MOST: i32 = 250000i32
 /// A pause in the frames after which the view has no speed left.
@@ -123,11 +122,8 @@ pub struct Legs {
     ran_at: u64 = 0u64
     /// Ticks since this walk began.
     ticks: i32 = 0i32
-    /// Where the feet were at the last tick, for the speed.
-    seen: bool = false
-    last_x: f64 = 0.0
-    last_y: f64 = 0.0
-    last_z: f64 = 0.0
+    /// The speed the walker was last given.
+    speed: (f64, f64, f64)
     dim: i32 = 0i32
     last_frame: u64 = 0u64
     trace: bool = false
@@ -139,6 +135,7 @@ pub fn Legs.new() -> Legs {
         trips: Vec.new<Trip>(),
         near: pm_walk.LevelTerrain.new(Cache.new()),
         search: .None,
+        speed: (0.0, 0.0, 0.0),
     }
 }
 
@@ -167,6 +164,10 @@ fn sense() -> Option<pm_walk.Sense> needs { marrow.Input, marrow.WorldRead } {
         x: pos.x,
         y: pos.y,
         z: pos.z,
+        // What friction has left of the last move, as Java's Walk reads it: not how far the body came.
+        vx: v.vx,
+        vy: v.vy,
+        vz: v.vz,
         yaw: yaw.to_f64(),
         pitch: pitch.to_f64(),
         eye: if flagged(v.flags, marrow.PLAYER_FLAG_SNEAKING) { 1.27 } else { 1.62 },
@@ -207,16 +208,6 @@ pub fn let_go() needs { marrow.InputWrite } {
 /// One tick of the walker: looks at the blocks next to the body, and asks for the keys it answers with.
 fn drive_walker(mut c: Calls, felt: pm_walk.Sense) -> u32 needs { marrow.WorldRead } {
     let s = felt
-    // What the game moved it in the last tick. The velocity that Marrow shows is what friction left for the next one.
-    if c.legs.seen {
-        s.vx = s.x - c.legs.last_x
-        s.vy = s.y - c.legs.last_y
-        s.vz = s.z - c.legs.last_z
-    }
-    c.legs.seen = true
-    c.legs.last_x = s.x
-    c.legs.last_y = s.y
-    c.legs.last_z = s.z
     let at = pm_walk.feet_cell(s)
     if c.legs.ticks % STALE == 0i32 { c.legs.near.blocks.clear(s.dim) }
     c.legs.near.blocks.need(at.x - 2i32, at.y - 4i32, at.z - 2i32, at.x + 2i32, at.y + 3i32, at.z + 2i32, true)
@@ -232,6 +223,7 @@ fn drive_walker(mut c: Calls, felt: pm_walk.Sense) -> u32 needs { marrow.WorldRe
     if pm_walk.Blocks.block(mut c.legs.near.blocks, fx, (s.y + s.eye).floor().to_i64().to_i32(), fz) is .Some(b) {
         s.under_water = b.fluid == .Water
     }
+    c.legs.speed = (s.vx, s.vy, s.vz)
     let keys: u32 = bits(c.legs.walker.tick(mut c.legs.near, s))
     c.legs.ticks += 1i32
     // A click is a press that is let go of in the next tick.
@@ -306,7 +298,6 @@ fn set_off(mut c: Calls, i: u64, dim: i32) needs { marrow.Core } {
     c.legs.search = .None
     c.legs.near.blocks.clear(dim)
     c.legs.dim = dim
-    c.legs.seen = false
     c.legs.ticks = 0i32
     c.legs.trace = marrow.Core.cfg_get_str(TRACE_KEY, "") == "1"
 }

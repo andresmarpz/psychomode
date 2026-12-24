@@ -59,8 +59,10 @@ for (const [n, c] of courses.entries()) {
     const worst = Math.max(...off)
     if (!best || worst < best.worst) best = { late, worst, first: off.findIndex((o) => o > 0.000002) }
   }
+  // The speed, which is what a walk is given, at the same shift.
+  const speed = Math.max(...theirs.map((r, i) => Math.max(...[4, 5, 6].map((k) => Math.abs(at(ours, i + best.late)[k] - r[k])))))
   const end = (rows) => rows.at(-1).slice(0, 3).map((v) => v.toFixed(3)).join(' ')
-  table.push(`${c.name.padEnd(11)} rows ${ours.length}/${theirs.length}  shift ${best.late}  off ${best.worst.toFixed(6)}  first ${best.first}  end Fabric ${end(theirs)}  Marrow ${end(ours)}`)
+  table.push(`${c.name.padEnd(11)} rows ${ours.length}/${theirs.length}  shift ${best.late}  off ${best.worst.toFixed(6)}  first ${best.first}  speed off ${speed.toFixed(6)}  end Fabric ${end(theirs)}  Marrow ${end(ours)}`)
   console.log(table.at(-1))
 }
 if (process.argv[2]) writeFileSync(process.argv[2], `${kept.join('\n')}\n`)

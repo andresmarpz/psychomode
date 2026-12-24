@@ -58,11 +58,9 @@ fn hold(keys: u32, down: bool) needs { marrow.InputWrite } {
 
 fn see(r: Run) needs { marrow.Core, marrow.WorldRead } {
     let pos = marrow.WorldRead.player_pos(marrow.LOCAL_PLAYER_ID)
-    let ground: i32 = match marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) {
-        .Some(v) => if (v.flags & marrow.PLAYER_FLAG_ON_GROUND) != 0u32 { 1i32 } else { 0i32 },
-        .None => -1i32,
-    }
-    marrow.Core.log(.Info, "course ${r.number} ${r.at} ${pos.x} ${pos.y} ${pos.z} ${ground}")
+    let .Some(v) = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) else { return }
+    let ground: i32 = if (v.flags & marrow.PLAYER_FLAG_ON_GROUND) != 0u32 { 1i32 } else { 0i32 }
+    marrow.Core.log(.Info, "course ${r.number} ${r.at} ${pos.x} ${pos.y} ${pos.z} ${ground} ${v.vx} ${v.vy} ${v.vz}")
 }
 
 fn step(mut r: Run) needs { marrow.Core, marrow.InputWrite, marrow.WorldRead } {
