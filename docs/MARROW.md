@@ -74,3 +74,30 @@ Each needs the one before it. What is not proven here is not begun by many at on
   `node dev/game.mjs room <program> <args>`, which waits for the one place for builds on this computer.
 - Give every `blood` call its own `--db` folder for the worktree, or they wait for each other's lock.
 - Logic that is ported keeps the numbers and the order of the Java original. A difference is a bug until it is explained.
+
+## What we give to Marrow
+
+What Psychomode learned belongs in Marrow where any mod can use it: each piece they take is one we don't carry. Their
+`AGENTS.md`, `CONTRIBUTING.md` and `plan.md` are the standard. In short: fail loudly, one way for each thing, client and
+server apart, reading and acting under separate capabilities, a test with `SimHost`, no allocation on hot paths.
+
+- **Extend what they have, don't put a second one beside it.** They already have `ai.AStar3D`, `packages/agent/bot` (jobs,
+  steering, stuck detection) and `packages/game/schematic`.
+- Offer small general calls. Our jobs, scripts and the script engine stay ours.
+- One proposal at a time, with the mods it serves, the game's own calls behind it, and what happens when it goes wrong.
+- Say in the issue that we are writing it, so that both sides don't.
+
+Missing in `services_v2.blood` at `f51f024d`, in the order to offer it. `docs/MARROW-GAPS.md` will correct the order.
+
+| Piece | Today | What we know about it |
+|---|---|---|
+| Villager offers | menus are merged (#139), offers were left for later | `api/` container trades; they asked for it |
+| The player's own state: health, food, air, effects, on the ground | position, view, XP and selected slot | when to eat, flee, surface |
+| Entities: type, place, motion, health | `entity_query_box` gives ids and nothing reads one | fights, and never hitting pets or villagers |
+| Blocks: name and properties of a state, collision shape, time to break | `get_block` gives a number | what the planner's terrain asks for |
+| Chat and system messages a client receives | `send_chat` only | |
+| Selecting a hotbar slot | nine actions, none of them this | |
+| Recipes a client knows | `recipe_count` only | `CraftPlan` |
+| Better paths: digging, bridging, doors, water | `ai.AStar3D`, not compared yet | `pm_nav`, equal to Java on 460 worlds |
+| A view that moves like a hand | `turn_view` takes a step, bots turn at a fixed rate | `Wrist` |
+| Who holds the controls when two mods want them | holds of all mods are joined | `Turns` |
