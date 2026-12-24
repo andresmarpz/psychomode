@@ -125,7 +125,15 @@ public final class UiApi {
 			return true;
 		});
 		now("scripts.send", a -> {
-			Events.send(a.text(0), a.get(1));
+			String to = a.text(0), type = a.text(1);
+			if (to.equals("*")) {
+				if (type.equals("retarget")) throw new ScriptError("TypeError", "scripts.send: retarget goes to one script, by its name, as each has options of its own");
+				Events.send(type, a.get(2));
+				return null;
+			}
+			Run r = Psychomode.scripts().byName(to);
+			if (r == null) throw new ScriptError("NoScript", "no script " + to + " has run");
+			Psychomode.scripts().send(r, type, a.get(2));
 			return null;
 		});
 

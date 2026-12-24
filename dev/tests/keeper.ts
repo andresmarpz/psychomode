@@ -77,11 +77,11 @@ await check('takes new wishes while it runs, and stays with them when the next m
   scripts.run('keeper', { wishes: WISHES, go: 'yes', look: 0.5 })
   await tick(3)
   await until(rests, 1200)
-  scripts.send('retarget', { wishes: `${WISHES}; 16 sticks: 604 101 600` })
+  scripts.send('keeper', 'retarget', { wishes: `${WISHES}; 16 sticks: 604 101 600` })
   await until(() => !rests(), 200)
   await until(rests, 2400)
   const got = ((await chest(604, 600)).stick ?? 0) >= 16
-  scripts.send('retarget', { wishes: 'sticks: 604 101 600' })
+  scripts.send('keeper', 'retarget', { wishes: 'sticks: 604 101 600' })
   await tick(60)
   const on = goes(), wishes = memory.get('job keeper')?.args?.wishes
   scripts.stop('keeper')

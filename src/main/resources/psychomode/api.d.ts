@@ -467,8 +467,11 @@ declare const scripts: {
   call(name: string, args?: Record<string, any>): Promise<any>
   /** Stops a script, or this one. */
   stop(name?: string): boolean
-  /** Sends an event to all scripts, which they get with on(type, fn). */
-  send(type: string, value?: unknown): void
+  /**
+   * Sends an event to a script that runs, which gets it with on(type, fn); it fails when that one doesn't listen for it.
+   * With "*" it goes to all that listen. "retarget" gives a script new values for its options, checked as at its start.
+   */
+  send(script: string, type: string, value?: unknown): void
 }
 
 /**

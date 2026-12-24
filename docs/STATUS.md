@@ -152,8 +152,6 @@ The jar built from `6d67817` has no classes of the test game in it.
   or ran for 2 minutes or more in between. Else an agent that only tries again would start others without end.
 - "Stuck" is no change for 5 minutes in how far a script says it is, so one that never says it is never stuck.
 - After an update OpenCode may show an agent the tools of the version before for one session: it keeps their list.
-- `scripts.send` with `retarget` reaches every script that listens, and its options are not checked; the tool `send` does
-  both better.
 - New orders wait while a script asks the player something (`ui.ask`, such as `gather` about what looks built): they take
   effect once the player answers, and the answer then counts for nothing.
 - A hard stop of the test game loses the world since its last autosave.

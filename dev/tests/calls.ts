@@ -15,13 +15,21 @@ on('pong', () => { pongs++ })
 await check('stops when the one that called it does', async () => {
   scripts.run('test/caller', { what: 'wait' })
   await tick(4)
-  scripts.send('ping')
+  scripts.send('test/child', 'ping')
   await tick(3)
   scripts.stop('test/caller')
-  scripts.send('ping')
+  const late = await error(async () => scripts.send('test/child', 'ping'))
+  scripts.send('*', 'ping')
   await tick(4)
   const { state } = scripts.list().find((s) => s.name === 'test/child')!
-  return pongs === 1 && state === 'stopped' || [pongs, state]
+  return pongs === 1 && state === 'stopped' && late.includes('not running') || [pongs, state, late]
+})
+await check('an event for nobody is an error', async () => {
+  scripts.run('test/caller', { what: 'wait' })
+  await tick(4)
+  const got = [await error(async () => scripts.send('test/child', 'pin')), await error(async () => scripts.send('nothing', 'ping')), await error(async () => scripts.send('*', 'retarget', { a: 1 })), await error(async () => scripts.send('test/child', 'retarget', { nothing: 1 }))]
+  scripts.stop('test/caller')
+  return got[0].includes('does not listen') && got[1].startsWith('NoScript') && got[2].startsWith('TypeError') && got[3].includes('nothing') || got
 })
 await check('stopping it is an error here', async () => {
   const e = error(() => child({ what: 'wait' }))
