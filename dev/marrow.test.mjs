@@ -9,7 +9,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { deflateRawSync } from 'node:zlib'
 import { names } from './marrow-names.mjs'
-import { HIDES, ask, checkScripts, logLine, pieces, stageMod, toolDir, unhidden, watchdog, watched } from './marrow.mjs'
+import { HIDES, ask, checkScripts, clashes, logLine, pieces, stageMod, toolDir, unhidden, watchdog, watched } from './marrow.mjs'
 
 /** A jar with these files, deflated as `jar` does; checksums are left out, as nothing reads them. */
 function jar(files) {
@@ -266,4 +266,15 @@ test('a pack is refused that has no script under the name the mod asks for', () 
   assert.throws(() => checkScripts(root, pack(other)), /no list of scripts/)
   assert.throws(() => checkScripts(root, pack({ ...whole, [`${at}index.txt`]: 'a.ts\nc.ts\n' })), /lacks.*c\.ts/)
   assert.throws(() => checkScripts(root, pack({ ...whole, [`${at}dev.txt`]: 'test/d.ts\n' })), /lacks.*test\/d\.ts/)
+})
+
+test('a name that two files of the mod declare is found, but not in a file that the testkit replaces', () => {
+  const mod = join(dir, 'clash-mod'), kit = join(dir, 'clash-kit')
+  mkdirSync(mod)
+  mkdirSync(kit)
+  writeFileSync(join(mod, 'a.blood'), 'const MOST: u32 = 1u32\npub fn A.new() {}\nfn one() {\n    fn_like()\n}\n')
+  writeFileSync(join(mod, 'b.blood'), 'pub const MOST: u32 = 2u32\npub fn B.new() {}\n')
+  writeFileSync(join(kit, 'b.blood'), 'priv fn one() {}\n')
+  assert.deepEqual(clashes(mod), ['MOST is in a.blood and in b.blood'])
+  assert.deepEqual(clashes(mod, kit), ['one is in a.blood and in b.blood'])
 })

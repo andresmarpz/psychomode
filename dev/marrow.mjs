@@ -235,6 +235,21 @@ export function stageMod(root, src, ws, check, { testkit = false } = {}) {
 /** The pack for test games, with the stand-ins of `marrow/testkit`. It is never released, hence its own name. */
 export const TEST_MOD = 'pack-test.clot'
 
+/**
+ * Names that two files of a mod declare, a line each. The compiler refuses them too, but only after the wait for a
+ * build. A file in a later folder takes the place of one with its name, as `stageMod` copies them.
+ */
+export function clashes(...folders) {
+  const files = new Map(), seen = new Map(), out = []
+  for (const dir of folders) for (const f of readdirSync(dir)) if (f.endsWith('.blood')) files.set(f, join(dir, f))
+  for (const [file, path] of files) {
+    for (const [, name] of readFileSync(path, 'utf8').matchAll(/^(?:(?:pub|priv) )?(?:fn|const|struct|enum|bundle) ([\w.]+)/gm)) {
+      if (seen.has(name)) out.push(`${name} is in ${seen.get(name)} and in ${file}`)
+      else seen.set(name, file)
+    }
+  }
+  return out
+}
 /** The assets of a finished pack by name, read from its table (Marrow's packages/core/pack). */
 export function packAssets(pack) {
   if (pack.toString('latin1', 0, 8) !== 'CLOTIMG1') throw new Error('that is no pack of Marrow')

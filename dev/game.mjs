@@ -267,6 +267,10 @@ async function marrowBuild() {
 async function marrowMod(words, { test = true, testkit = false } = {}) {
   const [check, ...more] = words
   if (more.length || (check && !marrow.CHECKS.includes(check))) throw new Error(`marrow mod takes ${marrow.CHECKS.join(' or ')} or nothing, not ${words.join(' ')}`)
+  if (!check) {
+    const mod = join(root, 'marrow', 'psychomode'), twice = [...new Set([...marrow.clashes(mod), ...marrow.clashes(mod, join(root, 'marrow', 'testkit', 'psychomode'))])]
+    if (twice.length) throw new Error(`a name can only be used once in the mod:\n${twice.join('\n')}`)
+  }
   await marrowBuild()
   await take('build')
   try {
