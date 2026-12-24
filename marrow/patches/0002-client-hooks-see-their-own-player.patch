@@ -1,0 +1,607 @@
+diff --git a/host/src/mc264/java/com/marrow/mc264/Mc264Adapter.java b/host/src/mc264/java/com/marrow/mc264/Mc264Adapter.java
+index 46fb0268..0a3f8470 100644
+--- a/host/src/mc264/java/com/marrow/mc264/Mc264Adapter.java
++++ b/host/src/mc264/java/com/marrow/mc264/Mc264Adapter.java
+@@ -194,6 +194,7 @@ public final class Mc264Adapter implements HostCoreRuntime.ServerCommandListener
+     private static final int MEM1_FLAG_HAS_PLAYER_VITALS = 1 << 6;
+     private static final int MEM1_FLAG_HAS_PLAYER_EFFECTS = 1 << 7;
+     private static final int MEM1_FLAG_HAS_PLAYER_MINING = 1 << 8;
++    private static final int MEM1_FLAG_OWN_PLAYER = 1 << 9;
+     private static final int MEM1_PLAYER_VITALS_HEADER_BYTES = 4;
+     private static final int MEM1_PLAYER_EFFECTS_HEADER_BYTES = 4;
+     private static final int MEM1_PLAYER_MINING_HEADER_BYTES = 4;
+@@ -1135,8 +1136,8 @@ public final class Mc264Adapter implements HostCoreRuntime.ServerCommandListener
+         int tick = ++mirrorTick;
+         CrosshairSnapshot crosshair = runtime.isDedicatedServer() ? CrosshairSnapshot.NONE : this.localCrosshair;
+         try {
+-            publishEntityMirror(players, mirrorEntities, mirrorBatchBuf, tick, null, null);
+-            publishPlayerVitals(players, mirrorBatchBuf, tick, null, null, false, crosshair);
++            publishEntityMirror(players, mirrorEntities, mirrorBatchBuf, tick, null, null, 0);
++            publishPlayerVitals(players, mirrorBatchBuf, tick, null, null, false, crosshair, 0);
+             publishPlayerEffects(players, mirrorBatchBuf, tick);
+             if (serverMiningScratch == null) {
+                 serverMiningScratch = new Mc264BlockFacts.MiningScratch();
+@@ -1170,14 +1171,12 @@ public final class Mc264Adapter implements HostCoreRuntime.ServerCommandListener
+             }
+         }
+         GameType fallbackMode = mc.gameMode != null ? mc.gameMode.getPlayerMode() : null;
+-        boolean localJump = mc.player.input != null
+-            && mc.player.input.keyPresses != null
+-            && mc.player.input.keyPresses.jump();
++        boolean localJump = jumpHeld(mc);
+         CrosshairSnapshot crosshair = this.localCrosshair;
+         int tick = ++clientMirrorTick;
+         try {
+-            publishEntityMirror(clientMirrorPlayers, clientMirrorEntities, clientMirrorBatchBuf, tick, local, fallbackMode);
+-            publishPlayerVitals(clientMirrorPlayers, clientMirrorBatchBuf, tick, local, fallbackMode, localJump, crosshair);
++            publishEntityMirror(clientMirrorPlayers, clientMirrorEntities, clientMirrorBatchBuf, tick, local, fallbackMode, 0);
++            publishPlayerVitals(clientMirrorPlayers, clientMirrorBatchBuf, tick, local, fallbackMode, localJump, crosshair, 0);
+             publishPlayerEffects(clientMirrorPlayers, clientMirrorBatchBuf, tick);
+             if (clientMiningScratch == null) {
+                 clientMiningScratch = new Mc264BlockFacts.MiningScratch();
+@@ -1189,13 +1188,41 @@ public final class Mc264Adapter implements HostCoreRuntime.ServerCommandListener
+         }
+     }
+ 
++    private static boolean jumpHeld(Minecraft mc) {
++        return mc.player.input != null
++            && mc.player.input.keyPresses != null
++            && mc.player.input.keyPresses.jump();
++    }
++
++    /**
++     * Client hooks have to see the client's own player: the integrated server's copy lags behind and moves
++     * in jumps. Sent on a remote server too, after its snapshot, so that nothing of an earlier world stays.
++     */
++    private void streamOwnPlayer(Minecraft mc) {
++        clientMirrorPlayers.clear();
++        clientMirrorEntities.clear();
++        Player local = mc.player;
++        clientMirrorPlayers.add(local);
++        GameType fallbackMode = mc.gameMode != null ? mc.gameMode.getPlayerMode() : null;
++        int tick = ++clientMirrorTick;
++        try {
++            publishEntityMirror(clientMirrorPlayers, clientMirrorEntities, clientMirrorBatchBuf, tick, local,
++                fallbackMode, MEM1_FLAG_OWN_PLAYER);
++            publishPlayerVitals(clientMirrorPlayers, clientMirrorBatchBuf, tick, local, fallbackMode,
++                jumpHeld(mc), this.localCrosshair, MEM1_FLAG_OWN_PLAYER);
++        } finally {
++            clientMirrorPlayers.clear();
++        }
++    }
++
+     private void publishEntityMirror(
+         List<? extends Player> players,
+         ArrayList<Entity> entities,
+         byte[] buf,
+         int tick,
+         Player localPlayer,
+-        GameType localFallbackMode
++        GameType localFallbackMode,
++        int sourceFlags
+     ) {
+         int pCount = Math.min(players.size(), MEM1_MAX_PLAYERS);
+         int totalEntities = entities.size();
+@@ -1209,7 +1236,9 @@ public final class Mc264Adapter implements HostCoreRuntime.ServerCommandListener
+                 Math.max(0, (MEM1_TARGET_BATCH_BYTES - MEM1_HEADER_BYTES - playerBytes) / MEM1_ENTITY_BYTES)
+             );
+             int ec = Math.min(maxE, totalEntities - cursor);
+-            int batchFlags = first ? (MEM1_FLAG_BEGIN_TICK_CLEAR | MEM1_FLAG_COMMIT_PLAYERS) : 0;
++            // A batch of the own player replaces no snapshot.
++            int batchFlags = sourceFlags != 0 ? sourceFlags
++                : first ? (MEM1_FLAG_BEGIN_TICK_CLEAR | MEM1_FLAG_COMMIT_PLAYERS) : 0;
+             if (pc > 0) {
+                 batchFlags |= MEM1_FLAG_HAS_PLAYER_XP | MEM1_FLAG_HAS_PLAYER_NAMES;
+             }
+@@ -1379,7 +1408,8 @@ public final class Mc264Adapter implements HostCoreRuntime.ServerCommandListener
+         Player localPlayer,
+         GameType localFallbackMode,
+         boolean localJumpInput,
+-        CrosshairSnapshot crosshair
++        CrosshairSnapshot crosshair,
++        int sourceFlags
+     ) {
+         int pCount = Math.min(players.size(), MEM1_MAX_PLAYERS);
+         if (pCount <= 0) {
+@@ -1472,7 +1502,7 @@ public final class Mc264Adapter implements HostCoreRuntime.ServerCommandListener
+             }
+             if (writtenCount > 0) {
+                 putLe32(buf, 0, MEM1_MAGIC);
+-                putLe16(buf, 4, MEM1_FLAG_HAS_PLAYER_VITALS);
++                putLe16(buf, 4, MEM1_FLAG_HAS_PLAYER_VITALS | sourceFlags);
+                 putLe16(buf, 6, 0);
+                 putLe32(buf, 8, 0);
+                 putLe32(buf, 12, tick);
+@@ -3675,6 +3705,10 @@ public final class Mc264Adapter implements HostCoreRuntime.ServerCommandListener
+                 ad.streamClientEntityMirror(mc);
+             }
+         }
++        if (ad.runtime.isInitialized() && mc.level != null && mc.player != null
++            && ad.runtime.isEntityMirrorActive()) {
++            ad.streamOwnPlayer(mc);
++        }
+         ad.syncLogicalInput(mc);
+         if (ad.isClientChunkOwner()) {
+             if (mc.level != null) {
+diff --git a/packages/engine/world_mirror/entities.blood b/packages/engine/world_mirror/entities.blood
+index cc0aa7c3..c2b47021 100644
+--- a/packages/engine/world_mirror/entities.blood
++++ b/packages/engine/world_mirror/entities.blood
+@@ -1118,6 +1118,9 @@ pub const MEM1_FLAG_HAS_PLAYER_EFFECTS: u16 = 1u16 << 7u16
+ 
+ /// `MEM1` header flag bit 8: trailing per-player mining attribute section follows effects.
+ pub const MEM1_FLAG_HAS_PLAYER_MINING: u16 = 1u16 << 8u16
++/// The batch holds the local player as the client has it (one player record, or one vitals record), sent
++/// by a host that runs the server too. It goes to `OwnPlayer` and changes nothing that is mirrored.
++pub const MEM1_FLAG_OWN_PLAYER: u16 = 1u16 << 9u16
+ 
+ /// Byte size of the `MEM1` player-mining section header (`player_count: u16`, `pad: u16`).
+ pub const MEM1_PLAYER_MINING_HEADER_BYTES: u64 = 4u64
+@@ -1504,6 +1507,36 @@ pub fn encode_entity_mirror_player_mining_entry(
+     need
+ }
+ 
++/// Reads the vitals record that begins at `at` with the player's entity id; the caller checked its length.
++priv fn decode_vitals_record(raw: [u8], at: u64) -> MirroredPlayerVitals {
++    let p: u64 = at + 8u64
++    MirroredPlayerVitals {
++        health: wire.get_f32_le(raw, p + 0u64),
++        max_health: wire.get_f32_le(raw, p + 4u64),
++        absorption: wire.get_f32_le(raw, p + 8u64),
++        food: wire.get_u32_le(raw, p + 12u64),
++        saturation: wire.get_f32_le(raw, p + 16u64),
++        air: wire.get_i32_le(raw, p + 20u64),
++        max_air: wire.get_i32_le(raw, p + 24u64),
++        armor: wire.get_u32_le(raw, p + 28u64),
++        vx: wire.get_f64_le(raw, p + 32u64),
++        vy: wire.get_f64_le(raw, p + 40u64),
++        vz: wire.get_f64_le(raw, p + 48u64),
++        flags: wire.get_u32_le(raw, p + 56u64),
++        game_mode: raw[p + 60u64],
++        vehicle: wire.get_u64_le(raw, p + 64u64),
++        target_kind: raw[p + 61u64],
++        target_x: wire.get_f64_le(raw, p + 72u64),
++        target_y: wire.get_f64_le(raw, p + 80u64),
++        target_z: wire.get_f64_le(raw, p + 88u64),
++        target_bx: wire.get_i32_le(raw, p + 96u64),
++        target_by: wire.get_i32_le(raw, p + 100u64),
++        target_bz: wire.get_i32_le(raw, p + 104u64),
++        target_face: raw[p + 62u64],
++        target_entity: wire.get_u64_le(raw, p + 112u64),
++    }
++}
++
+ /// Validates and decodes one `MEM1` batch frame into `em` and `pm`.
+ ///
+ /// Rejects malformed magic, truncated/trailing bytes, or counts exceeding `MAX_PLAYERS` /
+@@ -1583,6 +1616,7 @@ pub fn decode_entity_mirror_batch(
+         }
+     }
+     let vitals_count: u64 = 0u64
++    let vitals_at: u64 = 0u64
+     if has_vitals {
+         if expected > raw.len() || raw.len() - expected < MEM1_PLAYER_VITALS_HEADER_BYTES {
+             return .None
+@@ -1595,6 +1629,7 @@ pub fn decode_entity_mirror_batch(
+         if raw.len() - expected < v_bytes {
+             return .None
+         }
++        vitals_at = expected + MEM1_PLAYER_VITALS_HEADER_BYTES
+         expected += v_bytes
+     }
+     let eff_player_count: u64 = 0u64
+@@ -1654,6 +1689,28 @@ pub fn decode_entity_mirror_batch(
+     if raw.len() != expected {
+         return .None
+     }
++    if (flags & MEM1_FLAG_OWN_PLAYER) != 0u16 {
++        if pc == 1u64 {
++            let at: u64 = MEM1_HEADER_BYTES
++            let _own_ok: bool = set_own_player_pose(
++                mut pm,
++                wire.get_u64_le(raw, at + 0u64),
++                wire.get_f64_le(raw, at + 24u64),
++                wire.get_f64_le(raw, at + 32u64),
++                wire.get_f64_le(raw, at + 40u64),
++                wire.get_f32_le(raw, at + 48u64),
++                wire.get_f32_le(raw, at + 52u64),
++            )
++        }
++        if vitals_count == 1u64 {
++            let _own_v: bool = set_own_player_vitals(
++                mut pm,
++                wire.get_u64_le(raw, vitals_at),
++                decode_vitals_record(raw, vitals_at),
++            )
++        }
++        return .Some(EntityMirrorBatchHeader { flags, player_count, entity_count, tick })
++    }
+     if (flags & MEM1_FLAG_BEGIN_TICK_CLEAR) != 0u16 {
+         clear_entities_all(mut em)
+     }
+@@ -1796,33 +1853,7 @@ pub fn decode_entity_mirror_batch(
+         while vi < vitals_count {
+             let eid: u64 = wire.get_u64_le(raw, cur + 0u64)
+             if eid != 0u64 {
+-                let p: u64 = cur + 8u64
+-                let v: MirroredPlayerVitals = MirroredPlayerVitals {
+-                    health: wire.get_f32_le(raw, p + 0u64),
+-                    max_health: wire.get_f32_le(raw, p + 4u64),
+-                    absorption: wire.get_f32_le(raw, p + 8u64),
+-                    food: wire.get_u32_le(raw, p + 12u64),
+-                    saturation: wire.get_f32_le(raw, p + 16u64),
+-                    air: wire.get_i32_le(raw, p + 20u64),
+-                    max_air: wire.get_i32_le(raw, p + 24u64),
+-                    armor: wire.get_u32_le(raw, p + 28u64),
+-                    vx: wire.get_f64_le(raw, p + 32u64),
+-                    vy: wire.get_f64_le(raw, p + 40u64),
+-                    vz: wire.get_f64_le(raw, p + 48u64),
+-                    flags: wire.get_u32_le(raw, p + 56u64),
+-                    game_mode: raw[p + 60u64],
+-                    vehicle: wire.get_u64_le(raw, p + 64u64),
+-                    target_kind: raw[p + 61u64],
+-                    target_x: wire.get_f64_le(raw, p + 72u64),
+-                    target_y: wire.get_f64_le(raw, p + 80u64),
+-                    target_z: wire.get_f64_le(raw, p + 88u64),
+-                    target_bx: wire.get_i32_le(raw, p + 96u64),
+-                    target_by: wire.get_i32_le(raw, p + 100u64),
+-                    target_bz: wire.get_i32_le(raw, p + 104u64),
+-                    target_face: raw[p + 62u64],
+-                    target_entity: wire.get_u64_le(raw, p + 112u64),
+-                }
+-                let _v_ok: bool = set_player_vitals(mut pm, eid, v)
++                let _v_ok: bool = set_player_vitals(mut pm, eid, decode_vitals_record(raw, cur))
+             }
+             cur += MEM1_PLAYER_VITALS_RECORD_BYTES
+             vi += 1u64
+diff --git a/packages/engine/world_mirror/players.blood b/packages/engine/world_mirror/players.blood
+index 3064701e..7ed6cab5 100644
+--- a/packages/engine/world_mirror/players.blood
++++ b/packages/engine/world_mirror/players.blood
+@@ -182,6 +182,36 @@ pub fn mirrored_player_vitals_empty() -> MirroredPlayerVitals {
+     }
+ }
+ 
++/// The local player as the client itself has it at the end of its tick, kept apart from the mirrored
++/// players, which in single player and on a LAN host are the integrated server's copies. Client hooks
++/// read this one; server hooks never do. `entity_id == 0` means there is none.
++@derive(Copy, Eq)
++pub struct OwnPlayer {
++    pub entity_id: u64
++    pub x: f64
++    pub y: f64
++    pub z: f64
++    pub yaw: f32
++    pub pitch: f32
++    pub has_vitals: bool
++    pub vitals: MirroredPlayerVitals
++}
++
++/// Returns the absent `OwnPlayer`.
++@budget(max_heap_allocs: 0)
++pub fn own_player_empty() -> OwnPlayer {
++    OwnPlayer {
++        entity_id: 0u64,
++        x: 0.0f64,
++        y: 0.0f64,
++        z: 0.0f64,
++        yaw: 0.0f32,
++        pitch: 0.0f32,
++        has_vitals: false,
++        vitals: mirrored_player_vitals_empty(),
++    }
++}
++
+ /// One mirrored active status effect on a player.
+ @derive(Copy, Eq)
+ pub struct MirroredActiveEffect {
+@@ -649,6 +679,8 @@ pub const RIDER_INPUT_MASK: u8 = 0x7Fu8
+ pub struct PlayerMirror {
+     /// Pre-allocated dense storage of length `MAX_PLAYERS` (`256`); live entries are `0..count`.
+     priv players: Vec<MirroredPlayer>
++    /// The local player's own view of itself; snapshots of the players above never touch it.
++    priv own: OwnPlayer
+     /// Parallel packed `RIDER_INPUT_*` bitmasks sampled from `ServerPlayer.getLastClientInput()`.
+     priv input_bits: Vec<u8>
+     /// Parallel presence flags (`0` absent, `1` present) for `vitals`.
+@@ -676,6 +708,7 @@ pub fn PlayerMirror.new() -> PlayerMirror {
+     PlayerMirror {
+         players: Vec.filled<MirroredPlayer>(MAX_PLAYERS, mirrored_player_empty()),
+         input_bits: Vec.filled<u8>(MAX_PLAYERS, 0u8),
++        own: own_player_empty(),
+         has_vitals: Vec.filled<u8>(MAX_PLAYERS, 0u8),
+         vitals: Vec.filled<MirroredPlayerVitals>(MAX_PLAYERS, mirrored_player_vitals_empty()),
+         effect_counts: Vec.filled<u8>(MAX_PLAYERS, 0u8),
+@@ -863,6 +896,7 @@ pub fn clear_players_dim(mut pm: PlayerMirror, dim: i32) -> u32 {
+ /// Clears all mirrored players across all dimensions while retaining pre-allocated storage.
+ @budget(max_heap_allocs: 0)
+ pub fn clear_players_all(mut pm: PlayerMirror) {
++    pm.own = own_player_empty()
+     let i: u64 = 0u64
+     while i < PM_TABLE_CAP {
+         pm.table[i] = empty_player_id_slot()
+@@ -1244,6 +1278,12 @@ pub fn set_player_vitals(mut pm: PlayerMirror, entity_id: u64, v: MirroredPlayer
+     if du >= pm.count {
+         return false
+     }
++    pm.vitals[du] = player_vitals_normalized(v)
++    pm.has_vitals[du] = 1u8
++    true
++}
++
++priv fn player_vitals_normalized(v: MirroredPlayerVitals) -> MirroredPlayerVitals {
+     let norm: MirroredPlayerVitals = v
+     if norm.game_mode > GAME_MODE_SPECTATOR {
+         norm.game_mode = GAME_MODE_UNKNOWN
+@@ -1254,11 +1294,68 @@ pub fn set_player_vitals(mut pm: PlayerMirror, entity_id: u64, v: MirroredPlayer
+     if norm.target_face >= prim.FACE_COUNT {
+         norm.target_face = prim.FACE_NONE
+     }
+-    pm.vitals[du] = norm
+-    pm.has_vitals[du] = 1u8
++    norm
++}
++
++/// Stores the local player's own position and look. A new `entity_id` drops the vitals of the old one.
++@budget(max_heap_allocs: 0)
++pub fn set_own_player_pose(
++    mut pm: PlayerMirror,
++    entity_id: u64,
++    x: f64,
++    y: f64,
++    z: f64,
++    yaw: f32,
++    pitch: f32,
++) -> bool {
++    if entity_id == 0u64
++        || !std.f64.is_finite(x)
++        || !std.f64.is_finite(y)
++        || !std.f64.is_finite(z)
++        || !std.f32.is_finite(yaw)
++        || !std.f32.is_finite(pitch)
++    {
++        return false
++    }
++    let own: OwnPlayer = if pm.own.entity_id == entity_id { pm.own } else { own_player_empty() }
++    own.entity_id = entity_id
++    own.x = x
++    own.y = y
++    own.z = z
++    own.yaw = yaw
++    own.pitch = pitch
++    pm.own = own
+     true
+ }
+ 
++/// Stores the local player's own vitals; refused before its pose.
++@budget(max_heap_allocs: 0)
++pub fn set_own_player_vitals(mut pm: PlayerMirror, entity_id: u64, v: MirroredPlayerVitals) -> bool {
++    if entity_id == 0u64 || pm.own.entity_id != entity_id || !player_vitals_finite(v) {
++        return false
++    }
++    let own: OwnPlayer = pm.own
++    own.vitals = player_vitals_normalized(v)
++    own.has_vitals = true
++    pm.own = own
++    true
++}
++
++/// Returns the local player's own view if it is the one of `entity_id`.
++@budget(max_heap_allocs: 0)
++pub fn get_own_player(pm: PlayerMirror, entity_id: u64) -> Option<OwnPlayer> {
++    if entity_id == 0u64 || pm.own.entity_id != entity_id {
++        return .None
++    }
++    .Some(pm.own)
++}
++
++/// Forgets the local player's own view, until the client publishes it again.
++@budget(max_heap_allocs: 0)
++pub fn clear_own_player(mut pm: PlayerMirror) {
++    pm.own = own_player_empty()
++}
++
+ /// Returns the mirrored vitals for `entity_id`, or `.None` when the player is absent or has
+ /// not yet received a vitals snapshot.
+ @budget(max_heap_allocs: 0)
+diff --git a/packages/runtime/own_player_tests.blood b/packages/runtime/own_player_tests.blood
+new file mode 100644
+index 00000000..4e77b78d
+--- /dev/null
++++ b/packages/runtime/own_player_tests.blood
+@@ -0,0 +1,124 @@
++namespace runtime
++
++// In single player and on a LAN host the players are mirrored from the integrated server, whose copy of
++// the local player lags. Client hooks read the client's own, server hooks the server's.
++
++priv fn opt_vitals(vx: f64, flags: u32) -> world_mirror.MirroredPlayerVitals {
++    let v: world_mirror.MirroredPlayerVitals = world_mirror.mirrored_player_vitals_empty()
++    v.health = 20.0f32
++    v.max_health = 20.0f32
++    v.vx = vx
++    v.flags = flags
++    v
++}
++
++/// Pushes what the server (`own == false`) or the client says about one player: a pose and a vitals batch.
++priv fn opt_push(ring: u64, eid: u64, x: f64, vx: f64, own: bool) -> bool needs { sys.SysC } {
++    let extra: u16 = if own { world_mirror.MEM1_FLAG_OWN_PLAYER } else { 0u16 }
++    let replace: u16 = if own { 0u16 } else { world_mirror.MEM1_FLAG_BEGIN_TICK_CLEAR | world_mirror.MEM1_FLAG_COMMIT_PLAYERS }
++    let pose: [u8; 80] = [0u8; 80]
++    let ok: bool = world_mirror.encode_entity_mirror_header(mut pose, 0u64, extra | replace, 1u16, 0u32, 1u32)
++        && world_mirror.encode_entity_mirror_player(
++            mut pose, 16u64, eid, 0x11u64, 0x22u64,
++            x, 64.0f64, 8.5f64, (x * 2.0f64).to_f32(), 5.0f32, 0i32, 0u8, world_mirror.GAME_MODE_SURVIVAL,
++        )
++    let vit: [u8; 148] = [0u8; 148]
++    ok && dual_ring_push(ring, pose)
++        && world_mirror.encode_entity_mirror_header(
++            mut vit, 0u64, extra | world_mirror.MEM1_FLAG_HAS_PLAYER_VITALS, 0u16, 0u32, 1u32,
++        )
++        && world_mirror.encode_entity_mirror_player_vitals_header(mut vit, 16u64, 1u16)
++        && world_mirror.encode_entity_mirror_player_vitals(mut vit, 20u64, eid, opt_vitals(vx, 1u32))
++        && dual_ring_push(ring, vit)
++}
++
++test "client_hooks_see_the_clients_own_player_and_server_hooks_the_servers" {
++    provide { sys.SysC, RtC } {
++        let f_addr: u64 = RtC.mrt_alloc_zero(wire.HOST_FRAME_BYTES)
++        let em_cap: u64 = 16384u64
++        let em_total: u64 = dual_ring_total_bytes(em_cap)
++        let em_addr: u64 = RtC.mrt_alloc_zero(em_total)
++        defer RtC.mrt_free(f_addr)
++        defer RtC.mrt_free(em_addr)
++        let sc_addr: u64 = lt_alloc_ring(4096u64)
++        let cc_addr: u64 = lt_alloc_ring(4096u64)
++        defer RtC.mrt_free(sc_addr)
++        defer RtC.mrt_free(cc_addr)
++        assert dual_ring_init(em_addr, em_cap)
++        raw_write_u64(f_addr + wire.HF_SERVER_CMD_RING_ADDR, sc_addr)
++        raw_write_u64(f_addr + wire.HF_CLIENT_CMD_RING_ADDR, cc_addr)
++        let local: u64 = (1u64 << 32u64) | 17u64
++        raw_write_u64(f_addr + wire.HF_LOCAL_PLAYER_ENTITY, local)
++
++        // The server is behind: it has the player at 10 and at rest, the client at 11.5 and walking.
++        assert opt_push(em_addr, local, 10.0f64, 0.0f64, false)
++        assert opt_push(em_addr, local, 11.5f64, 0.25f64, true)
++
++        let core: RuntimeCore = RuntimeCore.new()
++        let b: HostBridge = HostBridge.new()
++        b.config.insert(CFG_ENTITY_MIRROR_RING.clone(), "${em_addr}:${em_total}")
++        let _inv: bool = rt_sync_live_world_from_frame(mut core, mut b, f_addr)
++        let bh: u64 = rt_slot_new<HostBridge>(move b)
++
++        provide { RuntimeWorld(bh), RuntimeWorldRead(bh) } {
++            assert marrow.WorldRead.player_pos(marrow.LOCAL_PLAYER_ID).x == 11.5f64
++            assert marrow.WorldRead.player_pos(17u32).x == 11.5f64
++            let .Some((pos, yaw, pitch)) = marrow.WorldRead.player_pose(marrow.LOCAL_PLAYER_ID) else {
++                assert false
++                return
++            }
++            assert pos.x == 11.5f64 && yaw == 23.0f32 && pitch == 5.0f32
++            let .Some(v) = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) else {
++                assert false
++                return
++            }
++            assert v.vx == 0.25f64
++        }
++
++        // A later snapshot of the server's replaces its players, not the client's own view.
++        assert opt_push(em_addr, local, 10.2f64, 0.0f64, false)
++        provide { RuntimeWorldRead(bh) } {
++            assert marrow.WorldRead.player_pos(marrow.LOCAL_PLAYER_ID).x == 11.5f64
++        }
++
++        let server: HostBridge = rt_slot_take<HostBridge>(bh)
++        server.is_server_hook = true
++        rt_slot_put<HostBridge>(bh, move server)
++        provide { RuntimeWorld(bh), RuntimeWorldRead(bh) } {
++            assert marrow.WorldRead.player_pos(marrow.LOCAL_PLAYER_ID).x == 10.2f64
++            assert marrow.WorldRead.player_pos(17u32).x == 10.2f64
++            let .Some((pos, yaw, _pitch)) = marrow.WorldRead.player_pose(marrow.LOCAL_PLAYER_ID) else {
++                assert false
++                return
++            }
++            assert pos.x == 10.2f64 && yaw == 20.4f32
++            let .Some(v) = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) else {
++                assert false
++                return
++            }
++            assert v.vx == 0.0f64
++        }
++
++        // On a remote server the host sends a snapshot and then the client's own batch. With the id that the
++        // player had in an earlier world, what was stored then must not stay.
++        let remote: HostBridge = rt_slot_take<HostBridge>(bh)
++        remote.is_server_hook = false
++        rt_slot_put<HostBridge>(bh, move remote)
++        assert opt_push(em_addr, local, 50.0f64, 0.125f64, false)
++        assert opt_push(em_addr, local, 50.0f64, 0.125f64, true)
++        provide { RuntimeWorldRead(bh) } {
++            assert marrow.WorldRead.player_pos(marrow.LOCAL_PLAYER_ID).x == 50.0f64
++            let .Some(v) = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) else {
++                assert false
++                return
++            }
++            assert v.vx == 0.125f64
++        }
++
++        let done: HostBridge = rt_slot_take<HostBridge>(bh)
++        world_mirror.clear_players_all(mut done.world_mirror.players)
++        assert world_mirror.get_own_player(done.world_mirror.players, local) is .None
++        rt_commit_live_world_to_core(mut core, mut done)
++        let _drop: HostBridge = move done
++    }
++}
+diff --git a/packages/runtime/world.blood b/packages/runtime/world.blood
+index 6611ce61..2197ae1f 100644
+--- a/packages/runtime/world.blood
++++ b/packages/runtime/world.blood
+@@ -2695,6 +2695,9 @@ priv layer RuntimeWorld(h: u64): RtWorld needs { sys.SysC } {
+         if rt_bridge_uses_live_world(b_sl20[0u64]) {
+             let _synced_em: u32 = rt_sync_entity_mirror_from_bridge(mut b_sl20[0u64])
+             let eid: u64 = rt_resolve_player_entity_id(b_sl20[0u64], player_id)
++            if rt_own_player(b_sl20[0u64], eid) is .Some(own) {
++                return .Some((marrow.Vec3d { x: own.x, y: own.y, z: own.z }, own.yaw, own.pitch))
++            }
+             let .Some(p) = world_mirror.get_player(b_sl20[0u64].world_mirror.players, eid) else {
+                 return .None
+             }
+@@ -2952,6 +2955,9 @@ priv layer RuntimeWorld(h: u64): RtWorld needs { sys.SysC } {
+         }
+         if live {
+             let eid: u64 = rt_resolve_player_entity_id(b_sl28[0u64], player_id)
++            if eid == b_sl28[0u64].local_player_entity_id {
++                world_mirror.clear_own_player(mut b_sl28[0u64].world_mirror.players)
++            }
+             if world_mirror.get_player(b_sl28[0u64].world_mirror.players, eid) is .Some(p) {
+                 if p.has_pose {
+                     let updated: world_mirror.MirroredPlayer = p
+@@ -3341,9 +3347,21 @@ priv fn rtw_port_view_from_mirror(v: world_mirror.PortEndpointView) -> marrow.Po
+     }
+ }
+ 
++/// The local player as the client has it, for a client hook that asks about that player. Server hooks keep
++/// the server's copy, which in single player and on a LAN host lags and moves in jumps.
++priv fn rt_own_player(b: HostBridge, entity_id: u64) -> Option<world_mirror.OwnPlayer> {
++    if b.is_server_hook || entity_id != b.local_player_entity_id {
++        return .None
++    }
++    world_mirror.get_own_player(b.world_mirror.players, entity_id)
++}
++
+ /// Returns the local player's world-space position from `HostBridge` (live `WorldMirror` player when mirrored with an authoritative pose, else `cam_x/y/z`).
+ pub fn rtw_player_pos(b: HostBridge) -> marrow.Vec3d {
+     if rt_bridge_uses_live_world(b) && b.local_player_entity_id != 0u64 {
++        if rt_own_player(b, b.local_player_entity_id) is .Some(own) {
++            return marrow.Vec3d { x: own.x, y: own.y, z: own.z }
++        }
+         if world_mirror.get_player(b.world_mirror.players, b.local_player_entity_id) is .Some(p) {
+             if p.has_pose {
+                 return marrow.Vec3d { x: p.x, y: p.y, z: p.z }
+@@ -4032,6 +4050,9 @@ pub layer RuntimeWorldRead(h: u64): marrow.WorldRead needs { sys.SysC } {
+         }
+         if rt_bridge_uses_live_world(b_sl53[0u64]) {
+             let eid: u64 = rt_resolve_player_entity_id(b_sl53[0u64], player_id)
++            if rt_own_player(b_sl53[0u64], eid) is .Some(own) {
++                return marrow.Vec3d { x: own.x, y: own.y, z: own.z }
++            }
+             if world_mirror.get_player(b_sl53[0u64].world_mirror.players, eid) is .Some(p) && p.has_pose {
+                 return marrow.Vec3d { x: p.x, y: p.y, z: p.z }
+             }
+@@ -4269,8 +4290,12 @@ priv fn rtw_player_vitals(mut b: HostBridge, player_id: u32) -> Option<marrow.Pl
+     if rt_bridge_uses_live_world(b) {
+         let _synced_em: u32 = rt_sync_entity_mirror_from_bridge(mut b)
+         let eid: u64 = rt_resolve_player_entity_id(b, player_id)
+-        let .Some(v) = world_mirror.get_player_vitals(b.world_mirror.players, eid) else {
+-            return .None
++        let v: world_mirror.MirroredPlayerVitals = match rt_own_player(b, eid) {
++            .Some(own) if own.has_vitals => own.vitals,
++            _ => match world_mirror.get_player_vitals(b.world_mirror.players, eid) {
++                .Some(mirrored) => mirrored,
++                .None => return .None,
++            },
+         }
+         return .Some(marrow.PlayerVitals {
+             health: v.health
