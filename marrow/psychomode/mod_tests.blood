@@ -163,8 +163,8 @@ test "goTo refuses what it does not know and what is not there yet" {
     let w = walk_world()
     go(state, mut w, 1u64, walk_to(0.0, 65.0, 20.0), walk_option("speed", num(2.0)))
     assert given(state) == "TypeError: player.goTo: there is no option \"speed\", only within, touch, build, exact, sprint, dig, place, avoid, seconds"
-    go(state, mut w, 2u64, walk_to(0.0, 65.0, 20.0), walk_option("place", flag(true)))
-    assert given(state) == "NotThere: player.goTo: place is not in the Marrow version of Psychomode yet"
+    go(state, mut w, 2u64, walk_to(0.0, 65.0, 20.0), walk_option("build", flag(true)))
+    assert given(state) == "NotThere: player.goTo: build is not in the Marrow version of Psychomode yet"
     go(state, mut w, 3u64, walk_to(0.0, 65.0, 20.0), walk_option("within", text("near")))
     assert given(state) == "TypeError: player.goTo: within must be a number"
     go(state, mut w, 4u64, text("home"), no_option())
@@ -490,5 +490,60 @@ test "goTo with touch gets on with the cells when each look takes the whole tick
     while ticks < 60i32 && tick(state, mut w) == 0u32 { ticks += 1i32 }
     // Five looks make a cell, one a tick: the first cell of the near side is found among the first tried.
     assert ticks < 30i32 && given(state) == "nothing"
+    close(move state, move w)
+}
+
+priv fn with_cobblestone() -> Walk {
+    let w = walk_world()
+    provide { marrow.SimHost(w.sim) } { give(w.sim, 0u64, stack("cobblestone", 64i64, 0u64)) }
+    w
+}
+
+/// Somebody else puts at once what the walk asks for, and the body is then on top of it.
+priv fn built_for_it(state: std.sync.Mutex<pm_host.Script>, mut w: Walk) {
+    for _ in 0i32..400i32 {
+        let _ = tick(state, mut w)
+        if given(state) != "nothing" { break }
+        if w.host.calls.legs.trips[0u64].wanted.len() > 0u64 {
+            let p = w.host.calls.legs.trips[0u64].wanted[0u64]
+            put_blocks(w, (p.x, p.y, p.z), (p.x, p.y, p.z), 1u32)
+            moved(w, marrow.Vec3d { x: p.x.to_f64() + 0.5, y: p.y.to_f64() + 1.0, z: p.z.to_f64() + 0.5 })
+        }
+    }
+}
+
+test "goTo with place puts blocks under its feet to get up, and says where" {
+    let state = script_state()
+    let w = with_cobblestone()
+    go(state, mut w, 1u64, walk_to(0.0, 67.0, 0.0), walk_option("place", pm_host.Value.Text("cobblestone".clone())))
+    built_for_it(state, mut w)
+    assert std.text.contains(given(state), "placed:[{x:0,y:65,z:0},{x:0,y:66,z:0}],mined:0")
+    assert w.host.calls.legs.scaffold.len() == 2u64
+    close(move state, move w)
+}
+
+test "goTo with place bridges a gap that is too wide to leap" {
+    let state = script_state()
+    let w = with_cobblestone()
+    put_blocks(w, (-8i32, 64i32, 3i32), (8i32, 64i32, 7i32), 0u32)
+    go(state, mut w, 1u64, walk_to(0.0, 65.0, 7.0), walk_option("place", flag(true)))
+    for _ in 0i32..60i32 {
+        let _ = tick(state, mut w)
+        if w.host.calls.legs.trips[0u64].wanted.len() > 0u64 { break }
+        if given(state) != "nothing" { break }
+        // The body stands still here: to the rim, where the first of them is asked for.
+        moved(w, marrow.Vec3d { x: 0.5, y: 65.0, z: 2.5 })
+    }
+    built_for_it(state, mut w)
+    assert std.text.contains(given(state), "placed:[{x:0,y:64,z:3},{x:0,y:64,z:4},{x:0,y:64,z:5},{x:0,y:64,z:6},{x:0,y:64,z:7}]")
+    close(move state, move w)
+}
+
+test "goTo with place and nothing to place says that there is no way" {
+    let state = script_state()
+    let w = walk_world()
+    go(state, mut w, 1u64, walk_to(0.0, 67.0, 0.0), walk_option("place", flag(true)))
+    for _ in 0i32..30i32 { let _ = tick(state, mut w) }
+    assert starts(given(state), "NoPath: there is no way there")
     close(move state, move w)
 }

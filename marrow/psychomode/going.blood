@@ -54,6 +54,16 @@ pub struct Trip {
     /// The block in the way that is being broken, and how many have been.
     mining: Option<Reach> = .None
     mined: u64 = 0u64
+    /// The items that may be put down on the way, by name, or nothing for none.
+    pub fill: pm_host.Value = .Undefined
+    /// Rather puts no blocks of its own in these.
+    pub avoid: Vec<u64> = []
+    /// The floor that is being put there, and where.
+    laying: Option<Laying> = .None
+    laying_at: pm_nav.Pos = pm_nav.Pos { x: 0i32, y: 0i32, z: 0i32 }
+    /// What the walk asked to have put, until the world shows it, and what it has put.
+    wanted: Vec<pm_nav.Pos> = []
+    placed: Vec<pm_nav.Pos> = []
     /// Cells the walk came to rest in and could not get at anything from after all.
     bad: Vec<pm_nav.Pos> = []
     /// No cell there is from which one of the blocks can be got at.
@@ -67,6 +77,39 @@ pub struct Trip {
 }
 
 fn digs(t: Trip) -> bool { !(t.dig is .Undefined) }
+
+fn places(t: Trip) -> bool { !(t.fill is .Undefined) }
+
+/// The items of `place`. The names were read when the call was made; should they not be now, there are none.
+fn filler_of(c: Calls, fill: pm_host.Value) -> Option<Wanted> needs { marrow.Data } {
+    if fill is .Undefined { return .None }
+    try { .Some(wanted(c, fill.clone())?) } catch { Wrong { .. } => .None, }
+}
+
+/// Whether the stack in a slot may be put down: a named, enchanted or filled one is somebody's.
+fn is_filler(c: Calls, w: Wanted, slot: u64) -> bool needs { marrow.Data, marrow.WorldRead } {
+    matches(c, w, held(slot).hash) && own_about(slot).plain
+}
+
+/// The slot to build from, the hand's before the others.
+fn filler_slot(c: Calls, w: Wanted) -> Option<u64> needs { marrow.Data, marrow.WorldRead } {
+    let selected: u64 = marrow.WorldRead.player_selected_slot(0u64).to_u64()
+    if is_filler(c, w, selected) { return .Some(selected) }
+    for slot in 0u64..CARRIED_SLOTS {
+        if is_filler(c, w, slot) { return .Some(slot) }
+    }
+    .None
+}
+
+/// How many blocks a way may be built with.
+fn fillers_left(c: Calls, i: u64) -> i32 needs { marrow.Data, marrow.WorldRead } {
+    let .Some(w) = filler_of(c, c.legs.trips[i].fill) else { return 0i32 }
+    let n: u64 = 0u64
+    for slot in 0u64..CARRIED_SLOTS {
+        if is_filler(c, w, slot) { n += held(slot).count.to_u64() }
+    }
+    std.num.min(n, 100000u64).to_i64().to_i32()
+}
 
 /// What the trip may break, or `.None` when it may break nothing.
 fn digging_of(t: Trip) -> Option<Digging> needs { marrow.Data, marrow.WorldRead } {
@@ -133,7 +176,7 @@ impl pm_nav.Goal<pm_walk.LevelTerrain<Cache>> for Target {
 /// The goal of a trip over these blocks. As in Java, a walk that was not told how near ends in one of the blocks, or
 /// beside them when nobody can stand in any.
 fn goal_of(t: Trip, mut world: pm_walk.LevelTerrain<Cache>) -> Target needs { marrow.Data, marrow.WorldRead } {
-    let slope: pm_walk.Slope = if digs(t) { pm_walk.Slope.work() } else { pm_walk.Slope.walk() }
+    let slope: pm_walk.Slope = if digs(t) || places(t) { pm_walk.Slope.work() } else { pm_walk.Slope.walk() }
     let targets: Vec<pm_nav.Pos> = Vec.new<pm_nav.Pos>()
     let reach: f64 = std.f64.max(0.0, t.within)
     let spots = Map.new<u64, bool>()
@@ -161,7 +204,9 @@ fn goal_of(t: Trip, mut world: pm_walk.LevelTerrain<Cache>) -> Target needs { ma
             let cell = pm_nav.Terrain.cell(mut world, b.x, b.y, b.z)
             // Or it can dig its way in.
             if pm_nav.Terrain.stand(mut world, b.x, b.y, b.z) || cell.kind == pm_nav.Kind.Unknown
-                || cell.dig >= 0.0f32 && !pm_nav.Terrain.cell(mut world, b.x, b.y - 1i32, b.z).open() {
+                || cell.dig >= 0.0f32 && !pm_nav.Terrain.cell(mut world, b.x, b.y - 1i32, b.z).open()
+                // Or put up the floor for it.
+                || places(t) && cell.open() && pm_nav.Terrain.cell(mut world, b.x, b.y + 1i32, b.z).open() {
                 targets.push(b)
             }
         }
@@ -210,6 +255,11 @@ pub struct Legs {
     speed: (f64, f64, f64)
     /// What the walker's last tick asked to have broken.
     blocked: Option<pm_nav.Pos> = .None
+    /// And to have put: a floor to lean out for, or a block under the feet.
+    bridge: Option<pm_nav.Pos> = .None
+    pillar: Option<pm_nav.Pos> = .None
+    /// What walks have put, by the run of the script: `player.scaffolding`.
+    scaffold: Vec<(u64, pm_nav.Pos)> = []
     dim: i32 = 0i32
     last_frame: u64 = 0u64
     trace: bool = false
@@ -312,6 +362,8 @@ fn drive_walker(mut c: Calls, felt: pm_walk.Sense) -> u32 needs { marrow.Data, m
     c.legs.speed = (s.vx, s.vy, s.vz)
     let asked = c.legs.walker.tick(mut c.legs.near, s)
     c.legs.blocked = asked.mine
+    c.legs.bridge = asked.bridge
+    c.legs.pillar = asked.pillar
     let keys: u32 = bits(asked)
     c.legs.ticks += 1i32
     // A click is a press that is let go of in the next tick.
@@ -352,7 +404,14 @@ fn think(mut c: Calls, i: u64, age: u64, s: pm_walk.Sense) needs { marrow.Core, 
         blocks.need_around(ask.from.x, ask.from.y, ask.from.z)
         let world = pm_walk.LevelTerrain.new(move blocks)
         let goal = goal_of(c.legs.trips[i], mut world)
-        let planner = pm_nav.Planner.new(move world, digs(c.legs.trips[i]), 0i32, if digs(c.legs.trips[i]) { MOST_DIGGING } else { MOST })
+        let carried: i32 = fillers_left(c, i)
+        let works: bool = digs(c.legs.trips[i]) || carried > 0i32
+        let planner = pm_nav.Planner.new(move world, digs(c.legs.trips[i]), carried, if works { MOST_DIGGING } else { MOST })
+        if c.legs.trips[i].avoid.len() > 0u64 {
+            let clear = Set.new<u64>()
+            for k in 0u64..c.legs.trips[i].avoid.len() { clear.insert(c.legs.trips[i].avoid[k]) }
+            planner.avoid(move clear)
+        }
         planner.deepest(ask.deepest)
         planner.begin(ask.from.x, ask.from.y, ask.from.z, mut goal)
         c.legs.search = .Some(Search { planner, goal, ask })
@@ -410,6 +469,8 @@ fn set_off(mut c: Calls, i: u64, dim: i32) needs { marrow.Core } {
     c.legs.trips[i].spots = .None
     c.legs.trips[i].nowhere = false
     c.legs.trips[i].mining = .None
+    c.legs.trips[i].laying = .None
+    c.legs.trips[i].wanted.clear()
     view_done(mut c, c.legs.trips[i].call)
     c.legs.near.blocks.clear(dim)
     c.legs.dim = dim
@@ -422,12 +483,14 @@ fn walk_error(name: str, message: str) -> Option<pm_host.Value> {
 }
 
 /// What `goTo` gives when it is there.
-fn arrived(s: pm_walk.Sense, aim: Option<pm_nav.Pos>, mined: u64) -> Option<pm_host.Value> {
+fn arrived(s: pm_walk.Sense, aim: Option<pm_nav.Pos>, mined: u64, placed: [pm_nav.Pos]) -> Option<pm_host.Value> {
+    let put_there = Vec.new<pm_host.Value>()
+    for p in placed { put_there.push(cell_value(p)) }
     let out = object()
     put(mut out, "x", num(s.x))
     put(mut out, "y", num(s.y))
     put(mut out, "z", num(s.z))
-    put(mut out, "placed", pm_host.Value.List(Vec.new<pm_host.Value>()))
+    put(mut out, "placed", pm_host.Value.List(move put_there))
     put(mut out, "mined", num(mined.to_f64()))
     put(mut out, "built", num(0.0))
     if aim is .Some(p) {
@@ -442,6 +505,93 @@ fn arrived(s: pm_walk.Sense, aim: Option<pm_nav.Pos>, mined: u64) -> Option<pm_h
 
 fn block_under(x: f64, y: f64, z: f64) -> pm_nav.Pos {
     pm_nav.Pos { x: x.floor().to_i64().to_i32(), y: y.floor().to_i64().to_i32(), z: z.floor().to_i64().to_i32() }
+}
+
+fn cell_value(p: pm_nav.Pos) -> pm_host.Value {
+    let at = object()
+    put(mut at, "x", num(p.x.to_f64()))
+    put(mut at, "y", num(p.y.to_f64()))
+    put(mut at, "z", num(p.z.to_f64()))
+    record(move at)
+}
+
+fn want(mut c: Calls, i: u64, p: pm_nav.Pos) {
+    for k in 0u64..c.legs.trips[i].wanted.len() {
+        let q = c.legs.trips[i].wanted[k]
+        if q.x == p.x && q.y == p.y && q.z == p.z { return }
+    }
+    c.legs.trips[i].wanted.push(p)
+}
+
+/// What was asked to be put and is there now counts as placed.
+fn take_note(mut c: Calls, i: u64, dim: i32, script: u64) needs { marrow.WorldRead } {
+    let k: u64 = 0u64
+    while k < c.legs.trips[i].wanted.len() {
+        let p = c.legs.trips[i].wanted[k]
+        let state: u32 = marrow.WorldRead.get_block(dim, p.x, p.y, p.z)
+        if state == marrow.BLOCK_UNLOADED || (facts_of(state).flags & marrow.BLOCK_REPLACEABLE) != 0u32 {
+            k += 1u64
+            continue
+        }
+        let _ = c.legs.trips[i].wanted.try_remove(k)
+        c.legs.trips[i].placed.push(p)
+        c.legs.scaffold.push((script, p))
+        c.legs.near.blocks.clear(dim)
+    }
+}
+
+/// `player.scaffolding`: what the walks of this run have put.
+pub fn scaffolding(c: Calls) -> pm_host.Value {
+    let out = Vec.new<pm_host.Value>()
+    for k in 0u64..c.legs.scaffold.len() {
+        let (script, p): (u64, pm_nav.Pos) = c.legs.scaffold[k]
+        if script == c.script { out.push(cell_value(p)) }
+    }
+    pm_host.Value.List(move out)
+}
+
+/// Leaning out over an edge: one tick of the floor that the walk asks for. An error when it can't be put.
+fn lay_floor(mut c: Calls, i: u64, call: u64, p: pm_nav.Pos) -> Option<pm_host.Value> needs { Game } {
+    want(mut c, i, p)
+    let same: bool = c.legs.trips[i].laying_at.x == p.x && c.legs.trips[i].laying_at.y == p.y && c.legs.trips[i].laying_at.z == p.z
+    let going_on: Option<Laying> = c.legs.trips[i].laying.take()
+    let l: Laying = if going_on is .Some(l) && same {
+        l
+    } else {
+        c.legs.walker.camera.stop()
+        c.legs.trips[i].laying_at = p
+        try { placing(mut c, call, p.x, p.y, p.z, c.legs.trips[i].fill.clone())? } catch {
+            Wrong { name, message } => return .Some(pm_host.Value.Error { name: name, message: message }),
+        }
+    }
+    match place_for(mut c, mut l) {
+        .None => {
+            c.legs.trips[i].laying = .Some(move l)
+            .None
+        }
+        .Some(out) => {
+            view_done(mut c, call)
+            if out is .Error { .. } { .Some(out.clone()) } else { .None }
+        }
+    }
+}
+
+/// A pillar's block: the filler goes into the hand, and on a chest it sneaks, as the click would open it. The keys
+/// that the walk asked for, without the click while the hand holds something else.
+fn hold_filler(mut c: Calls, i: u64, dim: i32, under: pm_nav.Pos, keys: u32) -> u32 needs { Game } fails { Wrong } {
+    want(mut c, i, under)
+    let slot: Option<u64> = if filler_of(c, c.legs.trips[i].fill) is .Some(w) { filler_slot(c, w) } else { .None }
+    let .Some(at) = slot else { fail Wrong { name: "NoItem".clone(), message: "no blocks left to place on the way".clone() } }
+    let out: u32 = keys
+    if at != marrow.WorldRead.player_selected_slot(0u64).to_u64() {
+        take_up(mut c, pm_host.Value.Number(at.to_f64()))?
+        out = out & ~(1u32 << marrow.ACTION_USE)
+    }
+    let below: u32 = marrow.WorldRead.get_block(dim, under.x, under.y - 1i32, under.z)
+    if below != marrow.BLOCK_UNLOADED && (pm_act.opens(kind_of(below)) || (facts_of(below).flags & marrow.BLOCK_ENTITY) != 0u32) {
+        out = out | (1u32 << marrow.ACTION_SNEAK)
+    }
+    out
 }
 
 /// With `touch`, the block of an entity is what is to be got at.
@@ -472,6 +622,8 @@ pub fn walk_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
     c.legs.ran_at = c.tick
     // No key is held into a screen, nor while the hands are at the inventory.
     if screen_in_the_way(mut c) || hands_busy(c) {
+        // Out over an edge it stays crouched while the hand gets the next block.
+        if c.legs.trips[i].laying is .Some(_) { press_keys(mut c, 1u32 << marrow.ACTION_SNEAK) }
         // Nothing else would tell why a walk stands.
         c.legs.trips[i].waited += 1u64
         if c.legs.trips[i].waited == 200u64 {
@@ -505,7 +657,7 @@ pub fn walk_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
             let dz = a.z.to_f64() + 0.5 - s.z
             if c.legs.active == j.call && dx * dx + dy * dy + dz * dz < 2.5 * 2.5 {
                 c.legs.walker.finish(.Arrived)
-                return arrived(s, .None, c.legs.trips[i].mined)
+                return arrived(s, .None, c.legs.trips[i].mined, c.legs.trips[i].placed.view_of())
             }
             return walk_error("Gone", "that entity is gone")
         }
@@ -528,8 +680,24 @@ pub fn walk_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
         }
     }
     let begun: u64 = if c.legs.trace { marrow.Core.monotonic_ns() } else { 0u64 }
+    take_note(mut c, i, s.dim, j.script)
     let keys: u32 = drive_walker(mut c, s)
+    if c.legs.walker.walking && c.legs.pillar is .Some(under) {
+        try { keys = hold_filler(mut c, i, s.dim, under, keys)? } catch {
+            Wrong { name, message } => return .Some(pm_host.Value.Error { name: name, message: message }),
+        }
+    }
     press_keys(mut c, keys)
+    if c.legs.walker.walking && c.legs.bridge is .Some(p) {
+        if lay_floor(mut c, i, j.call, p) is .Some(out) {
+            // Without blocks no other way helps. After anything else: from where it is once more.
+            if out is .Error { name, .. } && name == "NoItem" { return .Some(out.clone()) }
+            c.legs.walker.failed(mut c.legs.near, s)
+            if !c.legs.walker.walking { return .Some(out.clone()) }
+        }
+    } else if c.legs.trips[i].laying.take() is .Some(_) {
+        view_done(mut c, j.call)
+    }
     if c.legs.walker.walking && c.legs.blocked is .Some(p) {
         c.legs.trips[i].mining = .Some(breaking(j.call, p.x, p.y, p.z))
         c.legs.walker.camera.stop()
@@ -545,10 +713,12 @@ pub fn walk_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
     match c.legs.walker.end {
         .Arrived => {
             let mined: u64 = c.legs.trips[i].mined
-            if !c.legs.trips[i].touch { return arrived(s, .None, mined) }
-            if at_hand(s, c.legs.trips[i].targets.view_of()) is .Some(p) { return arrived(s, .Some(p), mined) }
+            take_note(mut c, i, s.dim, j.script)
+            let placed: Vec<pm_nav.Pos> = c.legs.trips[i].placed.clone()
+            if !c.legs.trips[i].touch { return arrived(s, .None, mined, placed.view_of()) }
+            if at_hand(s, c.legs.trips[i].targets.view_of()) is .Some(p) { return arrived(s, .Some(p), mined, placed.view_of()) }
             // Beside a buried block that it may dig there is nothing to see yet: whoever mines it digs on.
-            if digs(c.legs.trips[i]) && c.legs.trips[i].exact { return arrived(s, .None, mined) }
+            if digs(c.legs.trips[i]) && c.legs.trips[i].exact { return arrived(s, .None, mined, placed.view_of()) }
             // It came to rest off the middle, or a block has only now loaded: once more, to the middle of a cell.
             c.legs.trips[i].moves += 1i32
             if c.legs.trips[i].moves > MOST_MOVES { return walk_error("NoPath", NOWHERE) }
@@ -558,7 +728,7 @@ pub fn walk_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
             c.legs.active = 0u64
             .None
         },
-        .NoPath => walk_error("NoPath", if c.legs.trips[i].nowhere { NOWHERE } else if digs(c.legs.trips[i]) { "there is no way there" } else { "there is no way there without digging or placing blocks; a script may allow digging with { dig: true }, and placing is not in the Marrow version yet" }),
+        .NoPath => walk_error("NoPath", if c.legs.trips[i].nowhere { NOWHERE } else if digs(c.legs.trips[i]) || places(c.legs.trips[i]) { "there is no way there" } else { "there is no way there without digging or placing blocks; a script may allow that with { dig: true, place: true }" }),
         // Something else moved the character: from there again.
         .Moved | .Screen => {
             c.legs.trips[i].moves += 1i32

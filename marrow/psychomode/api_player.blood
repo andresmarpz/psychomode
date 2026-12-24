@@ -16,8 +16,7 @@ pub fn player_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_
         "player.command" => .Some(say(mut c, arg(args, 0u64), "/")),
         "player.press" => .Some(press(mut c, arg(args, 0u64), arg(args, 1u64))),
         "player.goTo" => .Some(go_to(mut c, arg(args, 0u64), arg(args, 1u64))),
-        // Nothing is placed to stand on yet.
-        "player.scaffolding" => .Some(done(pm_host.Value.List(Vec.new<pm_host.Value>()))),
+        "player.scaffolding" => .Some(done(scaffolding(c))),
         "player.look" => .Some(look_call(mut c, arg(args, 0u64))),
         "player.interact" => .Some(interact_call(mut c, arg(args, 0u64), arg(args, 1u64))),
         "player.mine" => .Some(mine_call(mut c, arg(args, 0u64), arg(args, 1u64))),
@@ -293,6 +292,8 @@ fn press(mut c: Calls, keys: pm_host.Value, ticks: pm_host.Value) -> pm_host.Ans
 
 /// The options of `goTo` in `api.d.ts`.
 const GO_OPTIONS: str = "within, touch, build, exact, sprint, dig, place, avoid, seconds"
+/// What `place: true` builds with.
+const FILLERS: str = "dirt cobblestone cobbled_deepslate netherrack andesite diorite granite tuff blackstone deepslate stone"
 
 /// A position in the world's bounds, as a block.
 fn block_given(v: pm_host.Value) -> Option<pm_nav.Pos> {
@@ -346,9 +347,24 @@ fn go_to(mut c: Calls, to: pm_host.Value, options: pm_host.Value) -> pm_host.Ans
                     return fails_with("TypeError", "player.goTo: there is no option \"${f.key}\", only ${GO_OPTIONS}")
                 }
             }
-            for name in ["build", "place"] {
-                if switched_on(get(options, name)) {
-                    return fails_with("NotThere", "player.goTo: ${name} is not in the Marrow version of Psychomode yet")
+            if switched_on(get(options, "build")) { return fails_with("NotThere", "player.goTo: build is not in the Marrow version of Psychomode yet") }
+            let place: pm_host.Value = get(options, "place")
+            if switched_on(place) {
+                let fill: pm_host.Value = if place is .Bool(true) {
+                    let names = Vec.new<pm_host.Value>()
+                    for name in std.text.split(FILLERS, " ") { names.push(pm_host.Value.Text(name.clone())) }
+                    pm_host.Value.List(move names)
+                } else {
+                    place.clone()
+                }
+                load_catalog(mut c)
+                // Read now, so that a name that is no item is refused at once.
+                let _items: Wanted = try { wanted(c, fill.clone())? } catch { w => return as_failure(w), }
+                trip.fill = fill
+            }
+            if get(options, "avoid") is .List(cells) {
+                for cell in cells {
+                    if block_given(cell) is .Some(b) { trip.avoid.push(pm_nav.block_key(b.x, b.y, b.z)) }
                 }
             }
             for name in ["within", "seconds"] {
@@ -405,8 +421,8 @@ fn go_to(mut c: Calls, to: pm_host.Value, options: pm_host.Value) -> pm_host.Ans
         return bad_place(shown(to, 0u64))
     }
     if marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) is .None { return fails_with("NoWorld", "not in a world") }
-    // Who may dig needs the hands on the way.
-    let uses: u32 = if trip.dig is .Undefined { USES_LEGS } else { USES_LEGS | USES_HANDS }
+    // Who may dig or build needs the hands on the way.
+    let uses: u32 = if trip.dig is .Undefined && trip.fill is .Undefined { USES_LEGS } else { USES_LEGS | USES_HANDS }
     c.legs.trips.push(move trip)
     act(mut c, uses, pm_host.Value.Null, 0u64)
 }
