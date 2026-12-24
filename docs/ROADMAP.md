@@ -8,9 +8,6 @@ As of 24 December 2026. Whoever lands a branch changes its row.
 
 | What | Branch | State | Lands |
 |---|---|---|---|
-| The full live suite on what the alpha will be | `main` | running | before the alpha |
-| These docs | `docs` | ready | before the alpha, if in time |
-| The builder ends a hut 3 blocks short | `hut` | the cause is being looked for | before the alpha, if in time |
 | Reading an area: `world.survey` and its text map | `survey` | ready | after the alpha |
 | Saving an area as `.litematic`: `schematic.save` | `save-area`, on `survey` | ready | after `survey` |
 | Pictures of `.litematic` files | `renderer` | draws; how agents get it is open | after the alpha |
@@ -18,19 +15,9 @@ As of 24 December 2026. Whoever lands a branch changes its row.
 | A second player in the live tests | `second-player` | the player works, its test isn't on `main` | after the alpha |
 | Trading hall | `autopilot` | parked, see [AUTOPILOT.md](AUTOPILOT.md#the-trading-hall) | not planned |
 
-## Before the alpha
-
-`0.1.0-alpha.1`. Its text is in `.github/release-notes.md`; `.github/workflows/release.yml` makes a draft of it, and has
-never run.
-
-1. The full live suite on the commit that is released. What fails is repaired or written in [STATUS.md](STATUS.md). Look
-   at `edges` after `ways` in the same game.
-2. The jar for all systems, built and tried from that commit, with macOS; then the draft release.
-3. The release, and the repository public. Until then the links to the documentation work only for those who can see it.
-
-The hut and these docs go in if they are ready by then. Modrinth comes later.
-
 ## After the alpha
+
+`0.1.0-alpha.1` is out on GitHub; Modrinth comes later. `.github/workflows/release.yml` makes the draft of a release.
 
 1. **A newcomer** writes ten scripts with only the README, the first steps and `api.d.ts`, and makes about 75 mistakes
    on purpose. `docs/handoff/base.md` has what earlier ones showed.

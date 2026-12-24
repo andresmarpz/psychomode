@@ -22,11 +22,12 @@ Fabric mods are not allowed on every server, and automation on fewer. Ask before
 
 Tested in the game, on Windows in single-player: the panel, taking over, walking, digging, chests and other menus, and
 agents that write and run scripts. Crafting, enchanting, fishing, boats and gliding work too, but fail now and then.
+Mining under water often fails, and the character can drown.
 
 Experimental, so stay near and look at what it does:
 
-- **Schematic builder**: finishes small builds such as a hut most times, and now and then ends a few blocks short. Of
-  the two bigger ones it was tried on, one of 149 blocks was left short, and one of 1085 had scaffolding left on it.
+- **Schematic builder**: finishes small builds such as a hut. Of the two harder ones it was tried on, one of 149 blocks
+  was left short, and one of 1085 had scaffolding left on it. Its log says what is missing.
 - **Materials**, **Organise chests** and **Keeper** move your things between chests, and use every chest in the areas
   you mark. They passed their tests on small test bases, and have never run on a real one.
 - **Wake Agents**: tried with a stand-in for the model. No real model has yet answered an event.

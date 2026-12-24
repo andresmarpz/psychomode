@@ -7,8 +7,9 @@ a branch lands.
 ## What works
 
 "Live" are the tests that `node dev/game.mjs test` runs in the hidden single-player test game. The full suite last ran
-on `e27007c`: all passed but `making`, repaired since. What landed later passed the tests named here, not the whole
-suite.
+on `2cd5e0d`, on 24 December 2026: 25 of 26 passed, and `gather` failed at the stone under water, see the known
+failures. `disturbed` passed when it ran again; the first time the server stood still. After it only a door in the walk
+and the builder's last words changed: `ways`, `edges`, `builder` and `storing` passed on `a85d99e`.
 
 | Part | Shown by |
 |---|---|
@@ -22,7 +23,7 @@ suite.
 | Internals, plugins, `scripts.call` | Live `internals`, `plugin`, `calls` |
 | Materials, organise chests, areas, find, jobs | Live `autopilot`, `storing`, `sorting`; hundreds of invented bases in the node tests |
 | Keeper | Live `keeper`: wishes, a field, furnaces, a stop on the way, new wishes, on a small test base |
-| Schematic builder, an example and not finished | Live `builder`: a hut of 174 blocks, whole most times, see the known failures. A house of 1085 blocks got every block twice at 4x, but left 35 and 63 of its scaffolding; since that was repaired only its end was built again, from a checkpoint, with nothing left over. Towers come down whole, also from below. An iron farm with water and lava got to 147 of 149 at best |
+| Schematic builder, an example and not finished | Live `builder`: a hut of 174 blocks. A house of 1085 blocks got every block twice at 4x, but left 35 and 63 of its scaffolding; since that was repaired only its end was built again, from a checkpoint, with nothing left over. Towers come down whole, also from below. An iron farm with water and lava got to 147 of 149 at best |
 | `agent.ask`, `agent.tell`, `answer`, `send` | Live `asks`; `dev/agent.mjs` plays the agent. A real model with only the tools answered a question, gave a running `gather` another block, and once did both in one job and built a wall of 24 blocks, in 111 s |
 | An agent's calls are answered within some hundredths of a second | `dev/bench/agent.mjs`; [the numbers](BENCHMARKS.md#how-fast-an-agent-controls-the-game) |
 | Events that wake an agent | `dev/wake.mjs` with OpenCode 2.6.7 and a stand-in for the model: a question, a death, a failed, a stuck and a finished script each started one session |
@@ -64,8 +65,8 @@ while walking. A long search for a way costs about 3 ms a second, as it has a th
 
 **In play**
 
-- **Builder**: the hut ended 3 blocks short with 2 dirt left in 2 of 4 runs on one commit and 1 of 3 on another, at the
-  same place. Branch `hut` looks for the cause.
+- **Builder**: when blocks are missing at the end, its log says which and why. In the hut one log costs it two `NoPath`,
+  7 to 15 s, before it is placed.
 - Builder: `NoPath` within 2 ticks near running water, then it goes on. 70 to 100 s for each trip for water, and every
   climb builds a new pillar of 25 to 30 blocks. It closes a roof over its own scaffolding, then breaks in to fetch it.
 - **`player.mine` gives success for a block that the server then puts back**: it goes by what the client shows. Wait for
@@ -96,7 +97,6 @@ while walking. A long search for a way costs about 3 ms a second, as it has a th
 
 | Test | What | Known |
 |---|---|---|
-| `builder` | 171 of 174 blocks | see above |
 | `gather` | the stone under water | see above |
 | `edges` | "does not lean out through a closed door" | 2 of 2 right after `ways` in the same game, never otherwise |
 | `edges` | the first leaps, `NoPath` | once, right after a farm had stood in the same world |
