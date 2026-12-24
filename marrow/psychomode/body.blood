@@ -189,6 +189,7 @@ pub fn apply_keys(mut c: Calls) needs { marrow.InputWrite } {
         }
     }
     c.held = c.keys
+    keys_applied(mut c)
 }
 
 // ---------- the hands ----------
@@ -257,7 +258,7 @@ pub fn body_care(mut c: Calls) needs { Game } {
     for r in c.runs {
         if r.id == c.recent && r.state == RunState.Alive { alive = true }
     }
-    if !alive || marrow.Ui.gui_screen_open() || player_moves() { return }
+    if !alive || marrow.Ui.gui_screen_open() || player_moves(c) { return }
     let .Some(felt) = sense() else { return }
     let s = felt
     if s.dead { return }
@@ -279,10 +280,10 @@ pub fn body_care(mut c: Calls) needs { Game } {
 // ---------- the player ----------
 
 /// Whether the player is at a key that means the character is theirs.
-pub fn player_wants_it() -> bool needs { marrow.Input } {
-    if marrow.Input.key_just_pressed(HAND_KEY) { return true }
+pub fn player_wants_it(c: Calls) -> bool needs { marrow.Input } {
+    if player_pressed_hand(c) { return true }
     for action in 0u32..PLAYER_KEYS {
-        if marrow.Input.action_raw_down(action) { return true }
+        if player_down(c, action) { return true }
     }
     false
 }
@@ -291,13 +292,13 @@ pub fn player_wants_it() -> bool needs { marrow.Input } {
 pub fn body_player(mut c: Calls) needs { Game, pm_host.Engine } {
     // In a menu that a script works in, the keys still take over.
     if marrow.Ui.gui_screen_open() && !inventory_is_open(c) && c.moving.is_none() && c.trading.is_none() { return }
-    if marrow.Input.key_just_pressed(HAND_KEY) {
+    if player_pressed_hand(c) {
         if c.paused { resume(mut c) } else { take_over(mut c) }
         return
     }
     if c.paused || c.turns.holder() is .None { return }
     for action in 0u32..PLAYER_KEYS {
-        if marrow.Input.action_raw_down(action) {
+        if player_down(c, action) {
             take_over(mut c)
             return
         }

@@ -260,7 +260,7 @@ pub fn host_tick(mut h: Host) needs { Game, pm_host.Engine } {
         apply_keys(mut h.calls)
         // What a script left the hands at is finished, so that no screen stays open.
         // Also then the player's keys end it.
-        if hands_busy(h.calls) && player_wants_it() { hands_abort(mut h.calls) }
+        if hands_busy(h.calls) && player_wants_it(h.calls) { hands_abort(mut h.calls) }
         container_tick(mut h.calls)
         hands_tick(mut h.calls)
         hands_release(mut h.calls)

@@ -8,21 +8,78 @@ pub const TALK_LIMITED: bool = false
 
 pub fn dev_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } {
     match name {
-        "psychomodeDev.command" => .Some(operator(arg(args, 0u64))),
+        "psychomodeDev.command" => .Some(operator(mut c, arg(args, 0u64))),
         _ => .None,
     }
 }
 
 /// A command as the player types it, without the limit of `player.command`. The test world has cheats on, so the player
 /// may run what the tests need; Marrow lets no client hook run a command as the server itself.
-fn operator(what: pm_host.Value) -> pm_host.Answer needs { marrow.Core, marrow.Ui } {
+fn operator(mut c: Calls, what: pm_host.Value) -> pm_host.Answer needs { marrow.Core, marrow.Ui } {
     let .Text(given) = what else { return fails_with("TypeError", "psychomodeDev.command takes a text") }
     let line: str = given.clone()
-    // Those are of the Fabric mod's test tools: keys pressed as a player does, saved worlds, a server that stalls.
+    if std.text.starts_with(line, "dev key ") { return hold(mut c, line) }
+    // Those are of the Fabric mod's test tools: saved worlds, a server that stalls.
     if std.text.starts_with(line, "dev ") {
         marrow.Core.log(.Warn, "psychomode: this game has no test command '${line}'")
         return done(pm_host.Value.Null)
     }
     if !marrow.Ui.send_chat("/${line}") { return fails_with("Refused", "the game takes no such command now: ${line}") }
     done(pm_host.Value.Null)
+}
+
+// STAND-IN for a physical key: a mod can't press one, and `action_raw_down` leaves out what mods hold. `dev key` makes
+// the mod believe that the player holds it, and holds it so that the character moves. No real key is pressed.
+
+/// `dev key <name> <ticks>`, the names those of the Fabric mod's tool; `h` is pressed once.
+fn hold(mut c: Calls, line: str) -> pm_host.Answer {
+    let words: Vec<str> = std.text.split(line, " ")
+    if words.len() != 4u64 { return fails_with("TypeError", "dev key <name> <ticks>") }
+    let ticks: f64 = try { std.text.parse_u64(words[3u64])?.to_f64() } catch {
+        std.Malformed { .. } => return fails_with("TypeError", "dev key <name> <ticks>"),
+        std.Overflow { .. } => return fails_with("TypeError", "dev key <name> <ticks>"),
+    }
+    if words[2u64] == "h" {
+        remember(mut c, "dev.hand", num(c.tick.to_f64()))
+        return done(pm_host.Value.Null)
+    }
+    let action: u32 = match words[2u64].clone() {
+        "w" => marrow.ACTION_FORWARD,
+        "s" => marrow.ACTION_BACK,
+        "a" => marrow.ACTION_LEFT,
+        "d" => marrow.ACTION_RIGHT,
+        "space" => marrow.ACTION_JUMP,
+        "left.shift" => marrow.ACTION_SNEAK,
+        "left.control" => marrow.ACTION_SPRINT,
+        _ => return fails_with("TypeError", "dev key knows no key ${words[2u64]}"),
+    }
+    remember(mut c, "dev.key.${action}", num(c.tick.to_f64() + ticks))
+    done(pm_host.Value.Null)
+}
+
+pub fn player_down(c: Calls, action: u32) -> bool needs { marrow.Input } {
+    marrow.Input.action_raw_down(action)
+        || recall(c, "dev.key.${action}") is .Number(until) && c.tick.to_f64() <= until
+}
+
+pub fn player_pressed_hand(c: Calls) -> bool needs { marrow.Input } {
+    marrow.Input.key_just_pressed(HAND_KEY)
+        || recall(c, "dev.hand") is .Number(at) && c.tick.to_f64() == at + 1.0
+}
+
+/// Holds what a test holds again, as the mod may just have let go of the same key, and lets go when its ticks are over.
+pub fn keys_applied(mut c: Calls) needs { marrow.InputWrite } {
+    for action in 0u32..marrow.ACTION_COUNT {
+        let until: f64 = match recall(c, "dev.key.${action}") {
+            .Number(n) => n,
+            _ => continue,
+        }
+        if until <= 0.0 { continue }
+        if c.tick.to_f64() <= until {
+            marrow.InputWrite.action_set_held(action, true)
+        } else {
+            marrow.InputWrite.action_set_held(action, (c.held & (1u32 << action)) != 0u32)
+            remember(mut c, "dev.key.${action}", num(0.0))
+        }
+    }
 }

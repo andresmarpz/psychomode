@@ -16,3 +16,4 @@ Not patches, but kept here to be seen with them. They are in `../testkit`, which
 | `pm_unix_seconds`, in the engine's C file and not in `testkit`: the date | a clock of the calendar, which Marrow gives no mod; asked for as `Core.unix_time_ms` | the pin has it, at the latest when the native engine goes |
 
 `psychomodeDev.command` is no stand-in: it is a tool of the tests, as `src/dev` is for Fabric.
+| `dev key` in `testkit/psychomode/dev_calls.blood`: a key held in the player's place; the live test `takeover` presses no real key | a way for a test to press a key as the player does, which Marrow gives no mod (`action_raw_down` leaves out what mods hold) | Marrow or the test harness can press keys |

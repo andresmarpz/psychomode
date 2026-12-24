@@ -1,4 +1,4 @@
-// What only test games have. The released mod has this file as it is, which answers nothing; the build for a test game
+// What only test games have. The released mod has this file as it is, which adds nothing; the build for a test game
 // puts `marrow/testkit/psychomode/dev_calls.blood` in its place (`dev/marrow.mjs`), as `src/dev` is for Fabric.
 namespace psychomode
 
@@ -8,5 +8,14 @@ pub const DEV_NAMES: str = ""
 /// Whether chat and commands are held to the limit. The Fabric mod lifts it in a world of one's own, which a mod for
 /// Marrow can't tell, so here it always holds.
 pub const TALK_LIMITED: bool = true
+
+/// Whether the player holds the key of this action.
+pub fn player_down(c: Calls, action: u32) -> bool needs { marrow.Input } { marrow.Input.action_raw_down(action) }
+
+/// Whether the player has just pressed the key that takes the controls and gives them back.
+pub fn player_pressed_hand(c: Calls) -> bool needs { marrow.Input } { marrow.Input.key_just_pressed(HAND_KEY) }
+
+/// The mod has set the keys that it holds.
+pub fn keys_applied(mut c: Calls) needs { marrow.InputWrite } {}
 
 pub fn dev_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } { .None }

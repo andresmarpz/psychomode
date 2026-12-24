@@ -24,6 +24,7 @@ with the reason, not left out silently.
 
 - `internals`: tests the `java` object, which Marrow does not get.
 - `chests`, `disturbed`, `late`, `menus` and `panel` use `java` in places. They count, and need another way to do that.
+- `takeover` holds its keys with `dev key`, a stand-in of the testkit (a mod can't press a key): no real key is pressed there.
 
 ## What Marrow lacks
 
@@ -96,7 +97,7 @@ Each needs the one before it. What is not proven here is not begun by many at on
   crashed or was killed loses it.
 - There is no `run`, `script`, `status` or `test` until Psychomode itself runs there (step 3), and `test` also needs what
   `src/dev` gives the Fabric game. `up` copies `run/saves/psychotest`, which only a Fabric `up` makes.
-- The folders of Blood and LLVM may also stand in `run/marrow/tools.json`, as `{ "BLOOD_HOME": "…", "LLVM_HOME": "…" }`; a
+- The folders of Blood and LLVM may also stand in `run/marrow/tools.json`, as `{ "BLOOD_HOME": "â€¦", "LLVM_HOME": "â€¦" }`; a
   worktree without one reads the file of its checkout.
 - Blood and Clang are in no PATH. Every `blood` or `clang` call that compiles, checks or tests goes through
   `node dev/game.mjs room <program> <args>`, which waits for the one place for builds on this computer.

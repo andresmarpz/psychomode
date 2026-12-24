@@ -180,9 +180,9 @@ pub fn Legs.new() -> Legs {
 fn flagged(flags: u32, flag: u32) -> bool { (flags & flag) != 0u32 }
 
 /// Whether the player holds a movement key.
-fn player_moves() -> bool needs { marrow.Input } {
+fn player_moves(c: Calls) -> bool needs { marrow.Input } {
     for action in 0u32..PLAYER_KEYS {
-        if marrow.Input.action_raw_down(action) { return true }
+        if player_down(c, action) { return true }
     }
     false
 }
@@ -502,7 +502,7 @@ pub fn walk_coast(mut c: Calls) needs { Game } {
     // A walk had this tick, or another action holds keys of its own.
     if c.legs.ran_at == c.tick || c.legs.walker.walking || c.keys != 0u32 { return }
     let .Some(s) = sense() else { return }
-    if player_moves() || marrow.Ui.gui_screen_open() {
+    if player_moves(c) || marrow.Ui.gui_screen_open() {
         c.legs.walker.coasting = 0i32
         return
     }
@@ -523,7 +523,7 @@ pub fn walk_frame(mut c: Calls) needs { Game } {
     let walks: bool = c.legs.walker.walking && c.legs.ran_at + 1u64 >= c.tick
     if resting || (!walks && c.legs.walker.coasting == 0i32) { return }
     // The player's mouse and keys come first, without waiting for the tick.
-    if marrow.Ui.gui_screen_open() || hands_busy(c) || reaching_view(c) || player_moves() { return }
+    if marrow.Ui.gui_screen_open() || hands_busy(c) || reaching_view(c) || player_moves(c) { return }
     let .Some(s) = sense() else { return }
     let (dyaw, dpitch): (f64, f64) = c.legs.walker.turn(s, since.to_f64() / 1000000000.0)
     if dyaw != 0.0 || dpitch != 0.0 {

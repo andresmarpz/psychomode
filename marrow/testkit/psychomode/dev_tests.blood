@@ -15,8 +15,26 @@ priv fn kit_line(line: str) -> Vec<pm_host.Value> {
     args
 }
 
-priv fn kit_health(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, health: f64) {
-    let vitals = marrow.player_vitals_empty()
-    vitals.max_health = health.to_f32()
-    marrow.sim_set_player_vitals(sim, marrow.LOCAL_PLAYER_ID, .Some(vitals))
+test "a held test key is the player's for its ticks, moves the character and is let go of" {
+    let sim = marrow.sim_new()
+    let h = Host.new("")
+    let forward: u32 = 1u32 << marrow.ACTION_FORWARD
+    h.calls.tick = 10u64
+    let _ = kit_answer(sim, mut h, "psychomodeDev.command", kit_line("dev key w 2"))
+    let _ = kit_answer(sim, mut h, "psychomodeDev.command", kit_line("dev key h 1"))
+    provide { marrow.SimHost(sim) } {
+        for tick in 11u64..13u64 {
+            h.calls.tick = tick
+            assert player_down(h.calls, marrow.ACTION_FORWARD) && !player_down(h.calls, marrow.ACTION_BACK)
+            assert player_pressed_hand(h.calls) == (tick == 11u64)
+            // The mod may have let go of the same key.
+            marrow.InputWrite.action_set_held(marrow.ACTION_FORWARD, false)
+            keys_applied(mut h.calls)
+            assert marrow.sim_mod_held_actions(sim) == forward
+        }
+        h.calls.tick = 13u64
+        keys_applied(mut h.calls)
+        assert !player_down(h.calls, marrow.ACTION_FORWARD) && marrow.sim_mod_held_actions(sim) == 0u32
+    }
+    marrow.sim_close(move sim)
 }
