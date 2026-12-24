@@ -92,10 +92,13 @@ server apart, reading and acting under separate capabilities, a test with `SimHo
 - One proposal at a time, with the mods it serves, the game's own calls behind it, and what happens when it goes wrong.
 - Say in the issue that we are writing it, so that both sides don't.
 
-Missing in `services_v2.blood` at `f51f024d`, in the order to offer it. `docs/MARROW-GAPS.md` will correct the order.
+Missing in `services_v2.blood` at `f51f024d`, in the order to offer it; `docs/MARROW-GAPS.md` has every call. Their `plan.md` names some of
+these already (`entity_get`, `block_state_name`, `on_ground`): use its names.
 
 | Piece | Today | What we know about it |
 |---|---|---|
+| Blocks reach no mod | `ChunkIngestBridge` has no caller on 26.4.1, so every read of `WorldRead` is empty | 24 of 25 tests need it |
+| Chat a mod sends | `Ui.send_chat` says true and the client drops it | a plain fault, small |
 | Villager offers | menus are merged (#139), offers were left for later | `api/` container trades; they asked for it |
 | The player's own state: health, food, air, effects, on the ground | position, view, XP and selected slot | when to eat, flee, surface |
 | Entities: type, place, motion, health | `entity_query_box` gives ids and nothing reads one | fights, and never hitting pets or villagers |
