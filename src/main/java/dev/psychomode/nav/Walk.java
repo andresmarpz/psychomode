@@ -199,7 +199,7 @@ public final class Walk extends Action {
 		if (next == null) {
 			if (extending && at < path.size()) return;
 			if (order.entity != null && found) return;
-			throw new ScriptError("NoPath", "there is no way there" + (order.dig != null || order.blocks != null ? "" : " without digging or placing blocks; allow that with { dig: true, place: true }"));
+			throw new ScriptError("NoPath", "there is no way there" + (order.dig != null || order.blocks != null ? "" : " without digging or placing blocks; a script may allow that with { dig: true, place: true }"));
 		}
 		if (extending) {
 			List<Planner.Step> longer = new ArrayList<>(path.subList(Math.min(at, path.size()), path.size()));
