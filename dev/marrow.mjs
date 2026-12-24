@@ -1,7 +1,7 @@
 // What `node dev/game.mjs marrow …` needs: Marrow's clone and build, and what a game with it is started from.
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
+import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { inflateRawSync } from 'node:zlib'
@@ -126,13 +126,8 @@ export function plan(root) {
 /** Whether what is in run/marrow/out was built from these sources. */
 export const built = ({ at, out, key }) => existsSync(join(at, 'build.key')) && readFileSync(join(at, 'build.key'), 'utf8') === key && OUTPUTS.every((f) => existsSync(join(out, f)))
 
-/** Clones, patches and builds; all it says goes to the log, and how long each step took also to the console. */
-export async function make(p, log) {
-  const { at, src, out, blood, clang, mc } = p
-  for (const dir of [at, out]) mkdirSync(dir, { recursive: true })
-  rmSync(join(at, 'build.key'), { force: true })
-  const file = openSync(log, 'w'), begun = Date.now()
-  const say = (line) => { console.log(line); writeSync(file, `${line}\n`) }
+/** What Blood and Marrow's command line see. */
+function environment({ at, blood, clang }) {
   const std = join(blood.dir, 'share', 'blood', 'std-store')
   const env = {
     ...process.env,
@@ -141,17 +136,17 @@ export async function make(p, log) {
     MARROW_BLOOD: blood.exe,
     ...existsSync(std) ? { BLOOD_STD_STORE: std } : {},
     MARROW_JDK25_HOME: process.env.JAVA_HOME,
-    MARROW_MC264_CP: [mc.client, ...ADAPTER.map((n) => {
-      const found = mc.libraries.find((l) => l.name === n)
-      if (!found) throw new Error(`the game has no library ${n}`)
-      return found.path
-    })].join(';'),
     // Its tests would read the player's PrismLauncher.
     MARROW_PRISM_DIR: join(at, 'no-prism'),
     GIT_TERMINAL_PROMPT: '0',
   }
   delete env.PATH
-  const run = async (program, args, cwd = src) => {
+  return env
+}
+
+/** Runs one program after another, all into the log; the end of it is shown when one fails. */
+function runner(file, log, env) {
+  return async (program, args, cwd) => {
     const child = spawn(program, args, { cwd, env, windowsHide: true, stdio: ['ignore', file, file] })
     const code = await new Promise((done, fail) => child.on('error', fail).on('exit', done))
     if (code) {
@@ -159,6 +154,53 @@ export async function make(p, log) {
       throw new Error(`${program} ${args.join(' ')} ended with ${code}; the whole log is ${log}`)
     }
   }
+}
+
+/** The file of our mod: Marrow loads every `*.bmod.dll` in the game's `mods` folder. */
+export const MOD = 'psychomode.bmod.dll'
+
+/**
+ * A workspace for the mod in `ws`: Marrow's packages from `src` with ours beside them. Its build finds a package only
+ * in the tree of its SDK, and ours does not lie in that one.
+ */
+export function stageMod(root, src, ws) {
+  rmSync(ws, { recursive: true, force: true })
+  cpSync(join(src, 'packages'), join(ws, 'packages'), { recursive: true })
+  cpSync(join(root, 'marrow', 'packages'), join(ws, 'packages'), { recursive: true })
+  cpSync(join(root, 'marrow', 'psychomode'), join(ws, 'psychomode'), { recursive: true })
+  const theirs = readFileSync(join(src, 'workspace.blood'), 'utf8').match(/"packages\/[^"]+"/g)
+  const ours = readdirSync(join(root, 'marrow', 'packages')).map((n) => `"packages/${n}"`)
+  const members = [...theirs, ...ours, '"psychomode"'].map((w) => `        ${w},`)
+  writeFileSync(join(ws, 'workspace.blood'), `Workspace {\n    members: [\n${members.join('\n')}\n    ]\n}\n`)
+}
+
+/** Tests the mod against Marrow's simulated host, unless not asked to, and builds it into run/marrow/out. */
+export async function makeMod(p, log, { test = true } = {}) {
+  const { root, at, src, out, blood } = p, ws = join(at, 'modws'), db = join(at, 'blooddb-mod')
+  stageMod(root, src, ws)
+  const file = openSync(log, 'w'), run = runner(file, log, environment(p))
+  try {
+    if (test) await run(blood.exe, ['--no-color', '--db', db, 'test', 'psychomode'], ws)
+    await run(join(out, 'marrow.exe'), ['build', 'psychomode', '--sdk', ws, '--db', `${db}-build`, '-o', join(out, MOD)], ws)
+  } finally {
+    closeSync(file)
+  }
+}
+
+/** Clones, patches and builds; all it says goes to the log, and how long each step took also to the console. */
+export async function make(p, log) {
+  const { at, src, out, blood, clang, mc } = p
+  for (const dir of [at, out]) mkdirSync(dir, { recursive: true })
+  rmSync(join(at, 'build.key'), { force: true })
+  const file = openSync(log, 'w'), begun = Date.now()
+  const say = (line) => { console.log(line); writeSync(file, `${line}\n`) }
+  const env = environment(p)
+  env.MARROW_MC264_CP = [mc.client, ...ADAPTER.map((n) => {
+    const found = mc.libraries.find((l) => l.name === n)
+    if (!found) throw new Error(`the game has no library ${n}`)
+    return found.path
+  })].join(';')
+  const start = runner(file, log, env), run = (program, args, cwd = src) => start(program, args, cwd)
   const step = async (name, work) => {
     const since = Date.now()
     say(`--- ${name}`)

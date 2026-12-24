@@ -1,12 +1,12 @@
 // The lock of `marrow up`, without any game: node --test dev/marrow.test.mjs
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { deflateRawSync } from 'node:zlib'
-import { HIDES, unhidden } from './marrow.mjs'
+import { HIDES, stageMod, unhidden } from './marrow.mjs'
 
 /** A jar with these files, deflated as `jar` does; checksums are left out, as nothing reads them. */
 function jar(files) {
@@ -68,4 +68,24 @@ test('a host without the adapter for the game does not start', () => {
 const built = join(dirname(fileURLToPath(import.meta.url)), '..', 'run', 'marrow', 'out', 'marrow-agent-core.jar')
 test('the host jar as built here hides its window', { skip: !existsSync(built) && 'nothing is built' }, () => {
   assert.equal(unhidden(built), null)
+})
+
+test('the mod is built in a workspace with their packages and ours, and nothing stale', () => {
+  const root = join(dir, 'repo'), src = join(dir, 'src'), ws = join(dir, 'ws')
+  const put = (file, text) => {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, text)
+  }
+  put(join(src, 'workspace.blood'), 'Workspace { members: [ "packages/sdk", "examples/vitals", "packages/core/math" ] }')
+  put(join(src, 'packages', 'sdk', 'package.blood'), 'theirs')
+  put(join(root, 'marrow', 'packages', 'pm_act', 'package.blood'), 'ours')
+  put(join(root, 'marrow', 'psychomode', 'marrow.blood'), 'mod')
+  put(join(ws, 'psychomode', 'gone.blood'), 'stale')
+  stageMod(root, src, ws)
+  assert.equal(readFileSync(join(ws, 'packages', 'sdk', 'package.blood'), 'utf8'), 'theirs')
+  assert.equal(readFileSync(join(ws, 'packages', 'pm_act', 'package.blood'), 'utf8'), 'ours')
+  assert.equal(readFileSync(join(ws, 'psychomode', 'marrow.blood'), 'utf8'), 'mod')
+  assert.ok(!existsSync(join(ws, 'psychomode', 'gone.blood')))
+  const members = readFileSync(join(ws, 'workspace.blood'), 'utf8').match(/"[^"]+"/g)
+  assert.deepEqual(members, ['"packages/sdk"', '"packages/core/math"', '"packages/pm_act"', '"psychomode"'])
 })

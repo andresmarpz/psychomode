@@ -1,0 +1,10 @@
+Package {
+    name: "psychomode"
+    version: "0.1.0"
+    caps: []
+    unloaded: ["psychomode/marrow.blood"]
+    deps: [
+        Dep { name: "marrow", caps: [] },
+        Dep { name: "pm_act", caps: [] },
+    ]
+}

@@ -68,6 +68,11 @@ Each needs the one before it. What is not proven here is not begun by many at on
 
 - `node dev/game.mjs marrow build` builds the fork's runtime, command line and host jars into `run/marrow/out`. It takes
   the folders of Blood and LLVM from `BLOOD_HOME` and `LLVM_HOME`, and does nothing while the sources are the same.
+- `node dev/game.mjs marrow mod` tests `marrow/psychomode` against Marrow's simulated host and builds
+  `run/marrow/out/psychomode.bmod.dll`. Marrow loads it from the `mods` folder of the game; `marrow up` puts it there.
+- The mod only walks in a straight line so far. In a game started with `marrow up`, `POST /config` of Marrow's agent
+  with `{"key": "psychomode.goto", "value": "x z"}` starts a walk and `"stop"` ends it. A movement key, a menu, death
+  and leaving the world end it too. It reads the camera for the position, so it needs first person.
 - `node dev/game.mjs marrow up dry` prints how the game with Marrow would start; without `dry` it starts it, and refuses
   until the host jar hides SDL windows (step 2).
 - Blood and Clang are in no PATH. Every `blood` or `clang` call that compiles, checks or tests goes through

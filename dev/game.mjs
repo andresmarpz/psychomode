@@ -17,6 +17,8 @@
 //                                                 a new player, in run/clean, which it empties
 //   node dev/game.mjs marrow build                builds Marrow as in marrow/UPSTREAM with marrow/patches, unless that is done;
 //                                                 BLOOD_HOME and LLVM_HOME are the folders of Blood and LLVM
+//   node dev/game.mjs marrow mod                  tests marrow/psychomode against Marrow's simulated host and builds it;
+//                                                 `up` puts it into the game's mods folder
 //   node dev/game.mjs marrow up [dry] [now]       builds Marrow and starts the game with it, hidden, in run/marrow/game; with
 //                                                 dry only says how. It refuses while Marrow can't hide its window
 //   node dev/game.mjs down                        stops it, and no other game
@@ -253,6 +255,21 @@ async function marrowBuild() {
   }
 }
 
+/** Tests our mod for Marrow and builds it, in a turn of its own; `up` only builds it. */
+async function marrowMod(words, { test = true } = {}) {
+  if (words.length) throw new Error(`marrow mod takes no ${words.join(' ')}`)
+  await marrowBuild()
+  await take('build')
+  try {
+    setPriority(constants.priority.PRIORITY_LOW)
+    await marrow.makeMod(marrow.plan(root), join(root, 'run', 'build.log'), { test })
+    console.log(`${join(root, 'run', 'marrow', 'out', marrow.MOD)} ${test ? 'tested and built' : 'built'}`)
+  } finally {
+    if (windows) setPriority(constants.priority.PRIORITY_BELOW_NORMAL)
+    give('build')
+  }
+}
+
 /** Silence, and none of the player's own variables for Java: the last of them could show the window. */
 const MARROW_SETTINGS = ['ALSOFT_DRIVERS=null', '_JAVA_OPTIONS=', 'JAVA_TOOL_OPTIONS=', 'JDK_JAVA_OPTIONS=']
 
@@ -261,7 +278,8 @@ async function marrowUp(words) {
   const unknown = words.filter((w) => w !== 'dry' && w !== 'now')
   if (unknown.length) throw new Error(`marrow up knows dry and now, not ${unknown.join(' ')}`)
   if (!windows) throw new Error('marrow up is only for Windows so far')
-  await marrowBuild()
+  // A dry run says how the game would start; it builds Marrow for that and not the mod.
+  await (words.includes('dry') ? marrowBuild() : marrowMod([], { test: false }))
   const p = marrow.plan(root), dir = marrowGame, host = join(dir, 'host'), list = join(dir, 'java.args'), said = join(dir, 'client.log')
   const { java, args } = marrow.launch(p, dir, host)
   // By these the game is found again, and not taken for the Fabric one.
@@ -285,6 +303,8 @@ async function marrowUp(words) {
     for (const file of marrow.OUTPUTS) copyFileSync(join(p.out, file), join(host, file))
     const still = marrow.unhidden(join(host, jar))
     if (still) throw new Error(`not started: ${still}`)
+    mkdirSync(join(dir, 'mods'), { recursive: true })
+    copyFileSync(join(p.out, marrow.MOD), join(dir, 'mods', marrow.MOD))
     if (!existsSync(world)) cpSync(from, world, { recursive: true, filter: (f) => !f.endsWith('session.lock') })
     silence(join(dir, 'options.txt'))
     for (const n of ['java', 'jna', 'lwjgl', 'netty']) mkdirSync(join(dir, 'natives', n), { recursive: true })
@@ -829,7 +849,7 @@ async function test(words) {
 // The player's own game comes first.
 setPriority(constants.priority.PRIORITY_BELOW_NORMAL)
 const [what, ...rest] = process.argv.slice(2)
-const marrowCommands = { build: marrowBuild, up: marrowUp }
+const marrowCommands = { build: marrowBuild, mod: marrowMod, up: marrowUp }
 const commands = {
   build: () => build(rest),
   marrow: () => {
