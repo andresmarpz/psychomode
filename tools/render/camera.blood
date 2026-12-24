@@ -1,0 +1,116 @@
+/// Where a picture is taken from, and what the axes of the world do in it.
+namespace render.camera
+
+/// Views by name, with the direction from the build to the eye: x is east, z is south.
+const VIEWS: [(str, f32, f32); 8] = [
+    ("north", 0.0, -1.0)
+    ("south", 0.0, 1.0)
+    ("west", -1.0, 0.0)
+    ("east", 1.0, 0.0)
+    ("north-west", -1.0, -1.0)
+    ("north-east", 1.0, -1.0)
+    ("south-west", -1.0, 1.0)
+    ("south-east", 1.0, 1.0)
+]
+
+/// The part of the picture that a build fills when the view is made to fit it.
+const FILL: f32 = 0.95
+
+pub struct Camera {
+    pub matrix: math.Mat4
+    pub eye: math.Vec3
+    /// Which way right, up and forward of the picture go in the world.
+    pub right: math.Vec3
+    pub up: math.Vec3
+    pub ahead: math.Vec3
+    pub flat: bool
+}
+
+priv fn radians(degrees: f32) -> f32 { degrees * 0.017_453_292 }
+
+/// Right and up of a picture that looks along `ahead`. Straight up or down, north is at the top.
+priv fn basis(ahead: math.Vec3) -> (math.Vec3, math.Vec3) {
+    let steep = ahead.x * ahead.x + ahead.z * ahead.z < 0.000_001
+    let hint = if steep { math.Vec3.NEG_Z } else { math.Vec3.Y }
+    let right = ahead.cross(hint).normalize_or_zero()
+    (right, right.cross(ahead))
+}
+
+/// A view with perspective from `eye` along `ahead`. `fov` is the angle from the top to the bottom of the picture.
+pub fn look(eye: math.Vec3, ahead: math.Vec3, fov: f32, aspect: f32) -> Camera {
+    let (right, up) = basis(ahead)
+    let matrix = math.Mat4.perspective_rh_zo(radians(fov), aspect, 0.05, 10_000.0).mul(math.Mat4.look_to_rh(eye, ahead, up))
+    Camera { matrix, eye, right, up, ahead, flat: false }
+}
+
+/// The direction to look in for a named view, `pitch` degrees down.
+pub fn direction(name: str, pitch: f32) -> Option<math.Vec3> {
+    for v in VIEWS {
+        if v.0 == name {
+            let side = math.Vec3.new(v.1, 0.0, v.2).normalize_or_zero().scale(radians(pitch).cos())
+            return .Some(math.Vec3.new(-side.x, -radians(pitch).sin(), -side.z))
+        }
+    }
+    .None
+}
+
+/// How steeply a named view looks down if nobody says it: corners more than sides.
+pub fn pitch_of(name: str) -> f32 {
+    if name.contains("-") { 35.0 } else { 20.0 }
+}
+
+/// Looks along `ahead` from just as far away that the box fits the picture.
+pub fn fit(low: math.Vec3, high: math.Vec3, ahead: math.Vec3, fov: f32, aspect: f32) -> Camera {
+    let (right, up) = basis(ahead)
+    let middle = low.add(high).scale(0.5)
+    let tall = (radians(fov) * 0.5).tan() * FILL
+    let wide = tall * aspect
+    // For each edge of the picture the corner that asks for the most distance.
+    let most: [f32; 4] = [-1.0e9, -1.0e9, -1.0e9, -1.0e9]
+    for i in 0u64..8 {
+        let corner = math.Vec3.new(
+            if i & 1 == 0 { low.x } else { high.x },
+            if i & 2 == 0 { low.y } else { high.y },
+            if i & 4 == 0 { low.z } else { high.z },
+        ).sub(middle)
+        let deep = corner.dot(ahead)
+        let r = corner.dot(right) / wide
+        let u = corner.dot(up) / tall
+        most[0] = std.f32.max(most[0], r - deep)
+        most[1] = std.f32.max(most[1], -r - deep)
+        most[2] = std.f32.max(most[2], u - deep)
+        most[3] = std.f32.max(most[3], -u - deep)
+    }
+    let back = std.f32.max((most[0] + most[1]) * 0.5, (most[2] + most[3]) * 0.5)
+    let eye = middle.sub(ahead.scale(back))
+        .add(right.scale((most[0] - most[1]) * 0.5 * wide))
+        .add(up.scale((most[2] - most[3]) * 0.5 * tall))
+    look(eye, ahead, fov, aspect)
+}
+
+/// Straight from above without perspective, as a map: north at the top.
+pub fn above(low: math.Vec3, high: math.Vec3, aspect: f32) -> Camera {
+    let (right, up) = basis(math.Vec3.NEG_Y)
+    let d = high.sub(low)
+    let half = std.f32.max(d.z, d.x / aspect) * 0.5 / FILL
+    let middle = low.add(high).scale(0.5)
+    let eye = math.Vec3.new(middle.x, high.y + 1.0, middle.z)
+    let lens = math.Mat4.orthographic_rh_zo(-half * aspect, half * aspect, -half, half, 0.0, d.y + 2.0)
+    Camera { matrix: lens.mul(math.Mat4.look_to_rh(eye, math.Vec3.NEG_Y, up)), eye, right, up, ahead: math.Vec3.NEG_Y, flat: true }
+}
+
+/// Which way a direction of the world runs in the picture, in words.
+pub fn Camera.runs(c: Camera, way: math.Vec3) -> str {
+    let r = way.dot(c.right)
+    let u = way.dot(c.up)
+    let a = way.dot(c.ahead)
+    let words: Vec<str> = []
+    if r > 0.2 { words.push("right") }
+    if r < -0.2 { words.push("left") }
+    if u > 0.2 { words.push("up") }
+    if u < -0.2 { words.push("down") }
+    // What runs up in a view from above comes nearer too, but nobody reads the picture so.
+    if u.abs() < 0.6 && a > 0.5 { words.push("away from you") }
+    if u.abs() < 0.6 && a < -0.5 { words.push("towards you") }
+    std.text.join(words, ", ")
+}

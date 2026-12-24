@@ -1,13 +1,26 @@
 # render
 
-A command-line program, beside the mod and not in its jar, that will turn a .litematic into pictures, so that an agent
-sees what it designs. It draws on the processor: no GPU, browser or window. It is written in
-[Blood](https://github.com/anomalyco/blood) and so far a spike: it reads schematics, reads models and textures from the
-player's own Minecraft jar, and draws textured quads. It doesn't draw a schematic yet.
+A command-line program, beside the mod and not in its jar, that turns a .litematic into pictures, so that an agent sees
+what it designs. It draws on the processor: no GPU, browser or window. It is written in
+[Blood](https://github.com/anomalyco/blood) and takes blockstates, models and textures from the player's own Minecraft jar.
 
-    render info FILE.litematic          size, palette and number of blocks of each kind
-    render asset GAME.jar MODEL [OUT]   a block model, such as block/furnace, and its textures; OUT.png gets a cube
-    render bench OUT.png [SCALE]        draws 25,000 invented quads at 1600 x 900 and says how long it took
+    render draw GAME.jar FILE.litematic OUT.png                       from above the south-east corner, all of it
+    render draw GAME.jar FILE.litematic OUT.png --view top --cut 3    as a map, without what is above layer 3
+    render draw GAME.jar FILE.litematic OUT.png --from 2.5,2.6,9.5 --to 8,2,3    from a point to a point
+
+`render help` has the rest: sides and corners, the angle, the size, and commands to look into files.
+
+What it draws and what not:
+
+- Block models as the game has them, with its fixed shade by the direction of a face. No lamps, sun or shadows yet.
+- Blocks that the game draws with code have no model in its jar: chests, banners, shulker boxes, heads, decorated pots
+  and a few more. They become a box with a cross on each side, and the output names them. Blocks that the jar doesn't
+  know become a magenta one.
+- Properties that a file leaves out are taken as the game most likely has them, and the output names those too.
+- Grass, leaves and water have the colours of plains, whatever the biome will be.
+- Water and lava are flat in their block; the game slopes them where they flow.
+- Glass and water are drawn on a part of the pixels and mixed when the picture is shrunk. Behind one of them a second one
+  of the same strength doesn't show.
 
 ## Build
 
@@ -23,12 +36,20 @@ Then, in this folder:
 The first build fetches Blood's packages `color`, `image`, `math` and `zip` from GitHub, at the commits in
 `package.lock`.
 
+After a change to models or cameras, look at the result: `render sample OUT.litematic` writes a schematic with stairs,
+fences, doors, rails and the like in a known order (`sample.blood` lists it). In its north-west corner five red blocks run
+east, two blue ones south and two green ones up, so a mirrored picture shows at once.
+
 ## Files
 
 | | |
 |---|---|
 | `nbt.blood`, `litematic.blood` | NBT, and the regions, palettes and packed block states of a .litematic |
+| `state.blood` | Block states, and which models a blockstate file chooses for them |
 | `assets.blood` | Models and textures from a Minecraft jar. Never commit or ship one of them: they are Mojang's |
+| `bake.blood` | A block state as faces: elements, turns, `uvlock`, tints, and the sides that it covers |
+| `scene.blood` | All regions at their places, without the faces that nobody can see; water; the cut |
+| `camera.blood`, `draw.blood` | Views, and the `draw` command with its options and what it says |
 | `raster.blood` | Clipping, depth buffer, perspective-correct textures, shrinking for smooth edges |
-| `bench.blood` | The invented landscape that the drawing is measured with |
-| `*_tests.blood` | Tests, on a schematic and a jar that they make themselves |
+| `sample.blood`, `bench.blood` | The schematic to look at, and the invented landscape that the drawing is measured with |
+| `*_tests.blood` | Tests, on schematics and a jar that they make themselves |

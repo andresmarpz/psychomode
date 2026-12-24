@@ -1,0 +1,152 @@
+/// A schematic with one of every shape in a known order, to look at after a change. It has no symmetry, so that a mirrored
+/// picture shows at once.
+namespace render.sample
+
+/// Rows from north to south, blocks from west to east, one cell between them. `~` is a gap.
+const ROWS: [[str; 8]; 12] = [
+    // Stairs: the high side is where they face. Lower half, then upper half.
+    ["S[facing=north,half=bottom,shape=straight]", "S[facing=east,half=bottom,shape=straight]", "S[facing=south,half=bottom,shape=straight]", "S[facing=west,half=bottom,shape=straight]", "S[facing=north,half=top,shape=straight]", "S[facing=east,half=top,shape=straight]", "S[facing=south,half=top,shape=straight]", "S[facing=west,half=top,shape=straight]"]
+    // Corner stairs, all towards north.
+    ["S[facing=north,half=bottom,shape=inner_left]", "S[facing=north,half=bottom,shape=inner_right]", "S[facing=north,half=bottom,shape=outer_left]", "S[facing=north,half=bottom,shape=outer_right]", "S[facing=north,half=top,shape=inner_left]", "S[facing=north,half=top,shape=inner_right]", "S[facing=north,half=top,shape=outer_left]", "S[facing=north,half=top,shape=outer_right]"]
+    ["oak_slab[type=bottom]", "oak_slab[type=top]", "oak_slab[type=double]", "oak_log[axis=x]", "oak_log[axis=y]", "oak_log[axis=z]", "red_carpet", "lantern[hanging=false]"]
+    // Fences with arms to nowhere, north, east, south, west, and all.
+    ["F[north=false,east=false,south=false,west=false]", "F[north=true,east=false,south=false,west=false]", "F[north=false,east=true,south=false,west=false]", "F[north=false,east=false,south=true,west=false]", "F[north=false,east=false,south=false,west=true]", "F[north=true,east=true,south=true,west=true]", "lantern[hanging=true]", "iron_chain[axis=y]"]
+    ["W[up=true,north=none,east=none,south=none,west=none]", "W[up=true,north=low,east=none,south=none,west=none]", "W[up=true,north=none,east=low,south=none,west=none]", "W[up=true,north=none,east=none,south=tall,west=none]", "W[up=false,north=none,east=low,south=none,west=low]", "W[up=true,north=low,east=tall,south=low,west=tall]", "oak_fence_gate[facing=south,in_wall=false,open=false]", "oak_fence_gate[facing=south,in_wall=false,open=true]"]
+    ["furnace[facing=north,lit=true]", "furnace[facing=east,lit=true]", "furnace[facing=south,lit=true]", "furnace[facing=west,lit=true]", "carved_pumpkin[facing=south]", "crafting_table", "lectern[facing=south,has_book=true]", "anvil[facing=east]"]
+    ["D[facing=north,half=lower,hinge=left,open=false]", "D[facing=east,half=lower,hinge=left,open=false]", "D[facing=south,half=lower,hinge=left,open=false]", "D[facing=west,half=lower,hinge=left,open=false]", "D[facing=south,half=lower,hinge=left,open=true]", "D[facing=south,half=lower,hinge=right,open=false]", "D[facing=south,half=lower,hinge=right,open=true]", "~"]
+    ["T[facing=north,half=bottom,open=false]", "T[facing=north,half=top,open=false]", "T[facing=north,half=bottom,open=true]", "T[facing=east,half=bottom,open=true]", "T[facing=south,half=bottom,open=true]", "T[facing=west,half=bottom,open=true]", "ladder[facing=south]", "wall_torch[facing=south]"]
+    ["rail[shape=north_south]", "rail[shape=east_west]", "rail[shape=ascending_east]", "rail[shape=ascending_north]", "rail[shape=south_east]", "rail[shape=south_west]", "rail[shape=north_west]", "rail[shape=north_east]"]
+    ["grass_block[snowy=false]", "oak_leaves", "spruce_leaves", "short_grass", "poppy", "water[level=0]", "glass", "light_blue_stained_glass"]
+    // The last three have no model, or are not in any jar.
+    ["oak_sign[rotation=0]", "oak_sign[rotation=4]", "red_bed[facing=south,part=foot]", "oak_slab[type=bottom,waterlogged=true]", "torch", "chest[facing=south,type=single]", "white_banner[rotation=0]", "psychomode:not_there"]
+    // Some properties left out, as other programs do.
+    ["oak_log", "oak_stairs[facing=west]", "candle[lit=true]", "campfire", "mossy_cobblestone_wall", "lever", "~", "~"]
+]
+
+const WIDTH: u64 = 19
+const DEPTH: u64 = 28
+const HEIGHT: u64 = 3
+
+priv fn full(name: str) -> str {
+    let long = if name.starts_with("S[") {
+        "oak_stairs${name[1..]}"
+    } else if name.starts_with("F[") {
+        "oak_fence${name[1..]}"
+    } else if name.starts_with("W[") {
+        "cobblestone_wall${name[1..]}"
+    } else if name.starts_with("D[") {
+        "oak_door${name[1..]}"
+    } else if name.starts_with("T[") {
+        "oak_trapdoor${name[1..]}"
+    } else {
+        name.clone()
+    }
+    if long.contains(":") { long } else { "minecraft:$long" }
+}
+
+priv fn head(mut b: std.bytes.Bytes, kind: u8, name: str) {
+    b.push_byte(kind)
+    b.push_u16_be(name.len().to_u16())
+    b.push_str(name)
+}
+
+priv fn text(mut b: std.bytes.Bytes, name: str, value: str) {
+    head(mut b, 8, name)
+    b.push_u16_be(value.len().to_u16())
+    b.push_str(value)
+}
+
+priv fn three(mut b: std.bytes.Bytes, name: str, v: [i64; 3]) {
+    head(mut b, 10, name)
+    for i in 0u64..3 {
+        head(mut b, 3, ["x", "y", "z"][i])
+        b.push_u32_be(v[i].to_u32())
+    }
+    b.push_byte(0)
+}
+
+/// Writes a region: its size may be negative, its cells are given from the lowest corner, along x, then z, then y.
+pub fn put_region(mut b: std.bytes.Bytes, name: str, at: [i64; 3], size: [i64; 3], cells: Vec<str>) {
+    let palette: Vec<str> = ["minecraft:air"]
+    let known: Map<str, u64> = Map.new()
+    known.insert("minecraft:air", 0)
+    let numbers: Vec<u64> = []
+    for c in cells {
+        let n = known.lookup(c) ?? palette.len()
+        if n == palette.len() {
+            palette.push(c.clone())
+            known.insert(c.clone(), n)
+        }
+        numbers.push(n)
+    }
+    let bits = render.litematic.bits_for(palette.len())
+    let longs: Vec<u64> = Vec.filled((cells.len() * bits + 63) / 64, 0)
+    for i in 0..numbers.len() {
+        let bit = i * bits
+        longs[bit / 64] |= numbers[i] << (bit % 64)
+        if bit % 64 + bits > 64 { longs[bit / 64 + 1] |= numbers[i] >> (64 - bit % 64) }
+    }
+    head(mut b, 10, name)
+    three(mut b, "Position", at)
+    three(mut b, "Size", size)
+    head(mut b, 9, "BlockStatePalette")
+    b.push_byte(10)
+    b.push_u32_be(palette.len().to_u32())
+    for p in palette {
+        let s = render.state.parse(p)
+        text(mut b, "Name", if s.id.contains(":") { s.id } else { "minecraft:${s.id}" })
+        if s.props.len() > 0 {
+            head(mut b, 10, "Properties")
+            for q in s.props { text(mut b, q.0, q.1) }
+            b.push_byte(0)
+        }
+        b.push_byte(0)
+    }
+    head(mut b, 12, "BlockStates")
+    b.push_u32_be(longs.len().to_u32())
+    for v in longs { b.push_u64_be(v) }
+    b.push_byte(0)
+}
+
+/// Opens the file for its regions; `close` ends it.
+pub fn begin() -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    head(mut b, 10, "")
+    head(mut b, 3, "Version")
+    b.push_u32_be(7)
+    head(mut b, 10, "Regions")
+    b
+}
+
+pub fn close(mut b: std.bytes.Bytes) -> Vec<u8> {
+    b.push_byte(0)
+    b.push_byte(0)
+    std.compress.gzip.compress(b)
+}
+
+/// The rows on a floor, and in their north-west corner a mark in a region of its own, with negative sizes: five red
+/// blocks to the east, two blue ones to the south, two green ones upwards.
+pub fn file() -> Vec<u8> {
+    let cells: Vec<str> = Vec.filled(WIDTH * HEIGHT * DEPTH, "minecraft:air")
+    for i in 0..WIDTH * DEPTH { cells[i] = "minecraft:smooth_stone" }
+    for r in 0..ROWS.len() {
+        for c in 0u64..8 {
+            let name = ROWS[r][c]
+            if name == "~" { continue }
+            let at = WIDTH * DEPTH + (4 + r * 2) * WIDTH + 2 + c * 2
+            let state = full(name)
+            if state.contains("half=lower") { cells[at + WIDTH * DEPTH] = state.replace("half=lower", "half=upper") }
+            cells[at] = move state
+        }
+    }
+    let marks: Vec<str> = Vec.filled(45, "minecraft:air")
+    for i in 0u64..5 { marks[i] = "minecraft:red_concrete" }
+    marks[5] = "minecraft:blue_concrete"
+    marks[10] = "minecraft:blue_concrete"
+    marks[15] = "minecraft:lime_concrete"
+    marks[30] = "minecraft:lime_concrete"
+    let b = begin()
+    put_region(mut b, "rows", [-3, 60, 8], [WIDTH.to_i64(), HEIGHT.to_i64(), DEPTH.to_i64()], cells)
+    put_region(mut b, "mark", [1, 63, 10], [-5, -3, -3], marks)
+    close(mut b)
+}

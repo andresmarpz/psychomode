@@ -1,51 +1,52 @@
-# renderer: a renderer in Blood, the spike
+# renderer: pictures of schematics, in Blood
 
-The question was whether Blood 0.0.21 carries a renderer on Windows. It does: all six steps work, nothing had to be
-worked round in another language. The program is `tools/render`; its README says how to build it.
+`tools/render` draws a .litematic with the models and textures of the player's own jar: from a corner or side that fits the
+whole build, from a point to a point, or from above, with a cut to see inside. Its README says how to build and use it. Light
+is not written yet.
 
 ## Verified
 
 On Windows 11, a Core i5-9600K, below normal priority on a computer that others used at the same time, so times vary by
 half.
 
-| Step | Result |
+| | |
 |---|---|
-| Hello | Built, tested and run |
-| .litematic | `info` prints the same, byte for byte, as a separate reader in Node on four real files (palettes of 180 to 295) |
-| Jar | `block/furnace` from a 26.4.1 jar of 35,199 files; sizes and mean colours of its textures match .NET's decoder |
-| PNG | 1600 x 900, looked at: faces, depth, textures and clipping are right |
-| Tests | 18 in Blood: reader, jar and rasteriser |
-
-| Measured | |
-|---|---|
-| Cold build, all caches empty but the packages fetched | 63 s |
-| Build with nothing changed, one line changed | 6.5 s, 8 to 9 s |
-| `render.exe` | 1.6 MB |
-| 25,000 textured quads, 1600 x 900, one core, near ones first | best 38 ms, median 54 to 61 ms |
-| The same, far ones first (the worst order) | best 42 ms, median 51 to 65 ms |
-| The same at 3200 x 1800, for smooth edges | best 102 ms (near first), medians 122 to 250 ms; shrinking 38 to 54 ms more |
-| Writing the PNG | 71 to 394 ms |
-| Reading and opening the jar | 60 and 50 ms |
-
-So drawing on the processor is fast enough: a picture with smooth edges is well under a second, on one core and without
-SIMD.
+| Tests | 40 in Blood, on a jar and schematics that they make: choice of models, turns, `uvlock`, hidden faces, regions with negative sizes, the cut, views that fit, options. With a mirror planted in the picture two of them fail |
+| Shapes | `render sample`, looked at from two corners, from above and from close by, with a 26.4.1 jar: stairs in all turns, halves and corners, slabs, logs, fences and walls with arms, gates, furnaces, doors, trapdoors, rails, ladder, torches, lanterns, carpet, leaves, plants, glass, water |
+| A real build | 48 x 24 x 40 with 295 states, drawn from the eye points of an earlier renderer in three.js: every edge in the same place |
+| One picture | 1600 x 900 of that build, from the start of the program to the PNG on the disk: 0.37 to 0.70 s in seven runs by its own clock |
+| Drawing alone | 25,000 quads at 3200 x 1800: best 106 ms, median 161 ms |
+| `info` | The same, byte for byte, as a separate reader in Node on four real files |
+| `render.exe` | 1.9 MB; cold build 63 s, one line changed 8 to 9 s |
 
 ## Not verified
 
 - Other computers: Linux, macOS, processors without AVX2 (Blood's Windows target asks for it).
-- Light, shadows, half-transparent blocks and models with a shape: not written. Shadows add a second drawing pass.
-- Files from other programs than the four at hand; files with several regions, for which only the reading is written.
-- Regions with a negative size: tested only on a file that the tests make, not on one that Litematica wrote.
+- Other versions of the game than 26.4.1, resource packs, blocks of other mods (they become magenta boxes).
+- A region with a negative size that Litematica itself wrote; the rule is the one that the mod's own reader has.
+- Very large builds: every face takes about 100 bytes, and nothing limits their number.
+- Properties that a file leaves out: the usual values are a list in `state.blood`, not read from the game.
+
+## What looks different from the game
+
+- No light of lamps, no soft corners, no sun: insides are as bright as outsides. The next slice.
+- In 26.4.1 these have no model and are boxes: banners, chests of all kinds, shulker boxes, heads and skulls, decorated pots,
+  conduits, copper golem statues, end portals and gateways, moving pistons. Signs and beds do have models now.
+- A box is nearly as large as a block, so a banner on a wall hides more than it does in the game.
+- Plants stand in the middle of their block; the game moves some of them a little aside.
+- Of several looks of a block (grass, stone turned about) one is chosen by its place, but not the same as the game's.
+- Far textures are not smoothed beyond the four pixels that are mixed, so a very large build has some grain.
+- Water of one block and of ten look the same, and it has no surface from below.
 
 ## Blood, as it was
 
-- **Held:** `std.compress` (gzip), `zip`, `image` (PNG both ways), `math`, `color`. None gave a wrong result here.
+- **Held:** `std.compress` (gzip), `std.json`, `zip`, `image` (PNG both ways), `math`, `color`. None gave a wrong result here.
 - **`zip` refuses the game's jar by default**: it allows 16,384 files. `Options { max_entries }` settles it. It also
   copies every packed file when it opens the archive.
 - **The program needs `VCRUNTIME140.dll`**, which Windows doesn't bring by itself. See "How agents get it".
-- **Awkward:** `region` is a reserved word; `catch` can't bind an error by its type (`e: Error`) nor pass on one named
-  error, only `_ => ?`; `.to_owned()` works on a view but not on a slice of a `str`. The messages named the line and
-  mostly the fix.
+- **Awkward:** `region` is a reserved word; `catch` can't bind an error by its type (`e: Error`); what a slice of a text
+  gives has to be copied with `.clone()` wherever it is kept; `[a, b].contains(x)` works on a `Vec` only, for which
+  `x is "a" | "b"` is the way out. The messages named the line and mostly the fix.
 - `blood lint` also prints advice about the fetched packages, which hides its advice about this one.
 - Blood can't install a second version by itself on Windows yet; its installer can, with a folder of its own.
 
@@ -53,16 +54,15 @@ SIMD.
 
 What the reader showed, for whoever writes these files from the mod:
 
-- **Position and sign of the size.** A region has a `Position` and may have negative sizes. The reader takes the size
-  without its sign and doesn't use the position yet. The contract has to say which corner `Position` is then, and that
-  cells always start at the lowest corner; check it against a file that Litematica wrote. Simplest: write positive
-  sizes.
+- **Position and sign of the size.** A region has a `Position` and may have negative sizes: it then reaches back from its
+  position, which it includes, so its lowest corner is `Position + Size + 1`. Cells always start at the lowest corner.
+  Simplest: write positive sizes.
 - **Not known is not air.** A cell is an index into the palette and nothing else, so "not known" needs a palette entry
   of its own or a list beside the regions. The renderer can draw such cells as a hatched block or leave them out, if it
   can tell.
-- **Origin in the world.** The reader ignores `Metadata`. For a grid with real coordinates it needs the origin as three
-  numbers in a fixed place, not in a text.
-- **Properties:** state by name, never by their order: files differ in it.
+- **Origin in the world.** The reader ignores `Metadata`; `draw` counts from the lowest corner of the build. For a grid with
+  real coordinates it needs the origin as three numbers in a fixed place, not in a text.
+- **Properties:** state by name, never by their order: files differ in it. Write all of them: what is missing is guessed.
 - **Width of a state:** at least 2 bits, else as few as the palette needs, packed without gaps across the longs.
 - **Limits of the reader:** 256 MB unzipped, 67,108,864 blocks in a region, 512 levels of nesting.
 - **Names:** NBT writes text in Java's modified UTF-8. The reader takes it as plain UTF-8, which differs only for
@@ -70,20 +70,13 @@ What the reader showed, for whoever writes these files from the mod:
 
 ## Next slices, in this order
 
-1. **Blocks to quads.** Blockstate files (variants, multipart), models with their parents, elements, turns and `uvlock`;
-   hide faces between full blocks. Regions at their positions. Done when a schematic with stairs, fences and a furnace
-   is recognisable, and a list says which blocks have no model. Models newer than expected are reported, never guessed.
-2. **Cameras.** `render draw FILE OUT.png` with a view from a corner that fits the whole build by itself, from a side,
-   from a point to a point, straight from above, and a cut at a height that leaves out all above it. Draw at twice the
-   size and shrink. This is already of use to an agent, so it comes before light.
-3. **Light.** The game's shade by direction, soft corners (ambient occlusion), light from lamps spread through the
-   blocks; then the sun's shadow with a depth picture from the sun. Colours of grass, leaves and water.
-4. **Grid and labels.** Coordinates along the edges of the views from above, and names at places that the caller gives.
+1. **Light.** Soft corners (ambient occlusion), light from lamps spread through the blocks; then the sun's shadow with a
+   depth picture from the sun. `Shape.covers` in `bake.blood` already says which sides are closed.
+2. **Grid and labels.** Coordinates along the edges of the views from above, and names at places that the caller gives.
    Needs a font: the player's jar has the game's own as PNG.
-5. **What is no block model.** Water, then block entities that the game draws in code: chests, signs, beds, banners with
-   their patterns. Then villagers and other entities, whose shapes are not in the jar as data and have to be written
-   here.
-6. **Half-transparent blocks** (glass, ice, water): after all others, far ones first.
+3. **What is no block model.** Block entities that the game draws in code: chests, banners with their patterns, shulker
+   boxes, heads. Then villagers and other entities, whose shapes are not in the jar as data and have to be written here.
+4. **Water and glass** drawn after all others, far ones first, so that several behind each other count.
 
 ## How agents get it
 
