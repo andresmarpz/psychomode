@@ -55,7 +55,7 @@ const withBody = async (fn, options = {}) => {
   try { return await fn() } finally { body.free() }
 }
 
-/** The blocks of a box, copied at once: `at(x, y, z)` is a block's state text, such as "minecraft:oak_log[axis=y]". */
+/** The blocks of a box, copied at once: `state(x, y, z)` is "oak_log[axis=y]" where `block(x, y, z)` is "oak_log". */
 const region = (from, to) => {
   const r = world.__region(from.x, from.y, from.z, to.x, to.y, to.z)
   const { min, size, palette, data } = r
@@ -65,8 +65,8 @@ const region = (from, to) => {
   }
   return {
     min, size, palette, data,
-    at: (x, y, z) => { const i = index(x, y, z); return i < 0 ? null : palette[data[i]] },
-    id: (x, y, z) => { const i = index(x, y, z); return i < 0 ? null : palette[data[i]].split("[")[0] },
+    state: (x, y, z) => { const i = index(x, y, z); return i < 0 ? null : palette[data[i]] },
+    block: (x, y, z) => { const i = index(x, y, z); return i < 0 ? null : palette[data[i]].split("[")[0] },
   }
 }
 

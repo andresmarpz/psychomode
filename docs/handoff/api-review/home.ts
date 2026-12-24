@@ -4,4 +4,4 @@
 const to = places.get(args.place)
 if (!to) throw new Error(`there is no place ${args.place}`)
 if (to.dimension !== player.state().dimension) throw new Error('that is in another dimension')
-await player.goTo(to, { reach: 2 })
+await player.goTo(to, { within: 2 })

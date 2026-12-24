@@ -23,7 +23,7 @@ if (args.file || !args.items) {
   if (args.file) {
     const files = schematic.files(), file = files.find((f) => f === args.file) ?? files.find((f) => f.toLowerCase().includes(args.file.toLowerCase()))
     if (!file) throw new Error(`there is no schematic "${args.file}"; there are ${files.join(', ') || 'none'}`)
-    everything = await schematic.open({ file, at: at ?? player.state().block, rotation: +args.rotation as 0 })
+    everything = await schematic.open({ file, at: at ?? player.state().at, rotation: +args.rotation as 0 })
     if (at) built = everything
   } else {
     const placed = schematic.placements().filter((p) => p.enabled && p.file)
@@ -53,7 +53,7 @@ function needs() {
 const job = new Job('materials')
 if (built && schematic.todo(built, { limit: 1 }).unloaded) {
   job.show('going to see what is built')
-  await player.goTo({ x: Math.round((built.from.x + built.to.x) / 2), z: Math.round((built.from.z + built.to.z) / 2) }, { reach: 24 }).catch(() => {})
+  await player.goTo({ x: Math.round((built.from.x + built.to.x) / 2), z: Math.round((built.from.z + built.to.z) / 2) }, { within: 24 }).catch(() => {})
 }
 const getter = new Getter(job, needs, { craft: args.craft, smelt: args.smelt, furnaces: args.furnaces, gather: args.gather, into: args.into })
 const plan = await getter.look(args.look)

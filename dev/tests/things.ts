@@ -62,7 +62,7 @@ await check('writes a book and reads it', async () => {
   const b = inventory.read(item('written_book')!.slot)
   return b?.title === 'Tales' && b.pages.join() === 'one,two' || b
 })
-await check('a line of sight', () => { const r = world.ray({ x: 202.5, y: 103, z: 200.5 }, { x: 202.5, y: 99, z: 200.5 }); return /anvil/.test(r?.block ?? '') && r!.face === 'up' && world.ray({ x: 200, y: 110, z: 200 }, { x: 201, y: 110, z: 200 }) === null || r })
+await check('a line of sight', () => { const r = world.ray({ x: 202.5, y: 103, z: 200.5 }, { x: 202.5, y: 99, z: 200.5 }); return r?.block === 'anvil' && r.state === 'anvil[facing=north]' && r.face === 'up' && world.ray({ x: 200, y: 110, z: 200 }, { x: 201, y: 110, z: 200 }) === null || r })
 await check('heights and the world', () => world.height(210, 210) === 101 && world.info().server === null && world.info().minY === -64 || [world.height(210, 210), world.info()])
 await check('what the server shows', async () => {
   command('bossbar add test "Big One"', 'bossbar set test players @s', 'bossbar set test value 50', 'scoreboard objectives add t dummy "Points"', 'scoreboard objectives setdisplay sidebar t', 'scoreboard players set Bob t 7', 'title @s title "Hey"')
@@ -78,10 +78,14 @@ await check('what the server shows', async () => {
 await check('hears of a block that changes', async () => {
   const seen: any[] = []
   const stop = on('block', (e) => { seen.push(e) })
+  command('setblock 205 101 205 oak_log[axis=x]')
+  await tick(6)
   command('setblock 205 101 205 gold_block')
   await tick(6)
   stop()
-  return seen.some((e) => e.x === 205 && e.block === 'gold_block' && e.before === 'air') || seen
+  const is = (o: any, block: string, state = block) => o.block === block && o.state === state
+  const [log, gold] = seen.filter((e) => e.x === 205 && e.z === 205)
+  return is(log, 'oak_log', 'oak_log[axis=x]') && is(log.before, 'air') && is(gold, 'gold_block') && is(gold.before, 'oak_log', 'oak_log[axis=x]') || seen
 })
 
 await arena({ diamond_sword: 1, netherite_ingot: 1, netherite_upgrade_smithing_template: 1, nether_wart: 1, blaze_powder: 1 })
@@ -114,7 +118,7 @@ await arena({ elytra: 1, firework_rocket: 20 })
 await check('flies there and lands unharmed', async () => {
   const there = await fly({ x: 200, z: 330 })
   const s = player.state()
-  return there && s.health === 20 || [there, s.block, s.health, s.dead]
+  return there && s.health === 20 || [there, s.at, s.health, s.dead]
 })
 
 await arena({ oak_boat: 1 })
@@ -126,7 +130,7 @@ await check('rides a boat and gets off', async () => {
   await tick(15)
   await player.interact(world.entities({ type: 'oak_boat' })[0])
   if (!(await until(() => player.state().riding, 20))) return 'not in the boat'
-  const there = await ride({ x: 209, z: 209 }, { reach: 3 })
+  const there = await ride({ x: 209, z: 209 }, { within: 3 })
   const { x, z } = player.pos()
   await player.press('sneak', 3)
   await tick(3)

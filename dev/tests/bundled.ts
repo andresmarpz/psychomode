@@ -21,14 +21,14 @@ await player.look({ x: 200.5, y: 100.5, z: 204 })
 await check('a floor over a hole', async () => {
   const from = player.target() as Pos
   const n = await scripts.call('wall', { shape: 'floor', length: 5, height: 6 })
-  return from.z === 203 && n === 25 && player.pos().y >= 100 && player.state().health === 20 || [n, from, player.state().block]
+  return from.z === 203 && n === 25 && player.pos().y >= 100 && player.state().health === 20 || [n, from, player.state().at]
 })
 await arena({ cobblestone: 64, dirt: 20, iron_pickaxe: 1, iron_shovel: 1 })
 await player.look({ x: 201.5, y: 101, z: 203.5 })
 await check('a high wall, with scaffolding that goes away', async () => {
   const n = await scripts.call('wall', { length: 5, height: 11 })
   const more = await world.find(['dirt', 'cobblestone'], { range: 14, limit: 99, near: at(200, 106, 203) })
-  return n === 55 && more.length === 55 && player.state().health === 20 || [n, more.length, player.state().block, player.state().health]
+  return n === 55 && more.length === 55 && player.state().health === 20 || [n, more.length, player.state().at, player.state().health]
 })
 
 await arena({ iron_axe: 1 })

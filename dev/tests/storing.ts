@@ -42,7 +42,7 @@ await check('takes down a tower with an arm', async () => {
   const tower = () => world.find('cobblestone', { range: 9, limit: 99, near: { x: 204, y: 104, z: 203 } })
   const all = await tower()
   const left = await clear(all)
-  return all.length === 12 && left === 0 && !(await tower()).length || [all.length, left, player.state().block, await tower()]
+  return all.length === 12 && left === 0 && !(await tower()).length || [all.length, left, player.state().at, await tower()]
 })
 await arena()
 done()

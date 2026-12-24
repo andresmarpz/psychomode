@@ -59,9 +59,8 @@ public final class Events {
 	public static void block(BlockPos pos, BlockState before, BlockState now) {
 		if (before == now) return;
 		emit("block", () -> {
-			Map<String, Object> out = Args.at(pos);
-			out.put("block", Blocks.text(now));
-			out.put("before", Blocks.text(before));
+			Map<String, Object> out = Blocks.put(Args.at(pos), now);
+			out.put("before", Blocks.put(map(), before));
 			return out;
 		});
 	}

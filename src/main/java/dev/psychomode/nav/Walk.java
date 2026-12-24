@@ -45,10 +45,10 @@ public final class Walk extends Action {
 
 	/**
 	 * What the script asked for: {@code targets} or an {@code entity}, or {@code wants} to stand where one of them can
-	 * be placed. {@code reach} is below 0 when it did not say.
+	 * be placed. {@code within} is below 0 when it did not say.
 	 */
-	public record Order(List<BlockPos> targets, List<Placing.Want> wants, boolean anyHeight, Integer entity, double reach, boolean see, boolean exact,
-		boolean sprint, Predicate<BlockState> dig, LongSet digAt, Predicate<ItemStack> blocks, LongSet avoid, double minutes) {}
+	public record Order(List<BlockPos> targets, List<Placing.Want> wants, boolean anyHeight, Integer entity, double within, boolean touch, boolean exact,
+		boolean sprint, Predicate<BlockState> dig, LongSet digAt, Predicate<ItemStack> blocks, LongSet avoid, double seconds) {}
 
 	private final Order order;
 	private List<Planner.Step> path = List.of();
@@ -132,18 +132,18 @@ public final class Walk extends Action {
 	private Planner.Goal goal(LocalPlayer p, Terrain t) {
 		Goals.Slope slope = order.blocks != null || order.dig != null ? Goals.Slope.WORK : Goals.Slope.WALK;
 		List<BlockPos> targets = order.targets;
-		double reach = order.reach;
+		double within = order.within;
 		if (order.entity != null) {
 			Entity e = p.level().getEntity(order.entity);
 			if (e == null) throw new ScriptError("Gone", "that entity is gone");
 			aimedFor = e.blockPosition();
 			targets = List.of(BlockPos.containing(e.getX(), e.getY() + 0.5, e.getZ()));
-			if (reach < 0) reach = 1.5;
+			if (within < 0) within = 1.5;
 		}
 		if (order.wants != null) return new Goals.Spot(p, t, order.wants, slope);
-		if (order.see) return Goals.touching(p, t, targets, order.dig != null, slope);
-		if (order.anyHeight) return Goals.column(targets.getFirst().getX(), targets.getFirst().getZ(), Math.max(0, reach));
-		if (reach < 0) {
+		if (order.touch) return Goals.touching(p, t, targets, order.dig != null, slope);
+		if (order.anyHeight) return Goals.column(targets.getFirst().getX(), targets.getFirst().getZ(), Math.max(0, within));
+		if (within < 0) {
 			List<BlockPos> free = targets.stream().filter(b -> t.stand(b.getX(), b.getY(), b.getZ()) || t.cell(b.getX(), b.getY(), b.getZ()).kind() == Terrain.Kind.UNKNOWN
 				// It can dig its way in.
 				|| t.cell(b.getX(), b.getY(), b.getZ()).dig() >= 0 && !t.cell(b.getX(), b.getY() - 1, b.getZ()).open()
@@ -151,7 +151,7 @@ public final class Walk extends Action {
 				|| order.blocks != null && t.cell(b.getX(), b.getY(), b.getZ()).open() && t.cell(b.getX(), b.getY() + 1, b.getZ()).open()).toList();
 			return free.isEmpty() ? Goals.near(targets, 1.5, slope) : Goals.near(free, 0, slope);
 		}
-		return Goals.near(targets, reach, slope);
+		return Goals.near(targets, within, slope);
 	}
 
 	private void plan(LocalPlayer p, BlockPos from, boolean extend) {
@@ -239,7 +239,7 @@ public final class Walk extends Action {
 
 	@Override
 	protected boolean tick(LocalPlayer p) {
-		if (age > order.minutes * 1200) throw new ScriptError("Timeout", "still not there after " + order.minutes + " minutes");
+		if (age > order.seconds * 20) throw new ScriptError("Timeout", "still not there after " + Math.round(order.seconds) + " seconds");
 		near = new LevelTerrain(p, null, null);
 		if (child != null) return work(p);
 		boolean settled = p.onGround() || p.isInWater() || p.onClimbable() || p.getAbilities().flying;
@@ -269,7 +269,7 @@ public final class Walk extends Action {
 			if (order.exact && order.targets != null && !order.targets.isEmpty() && !centre(p)) return false;
 			if (lean != null && !lean(p)) return false;
 			if (lean == null && goal instanceof Goals.Spot s && ++leaning < 20 && !s.sure().is(p.level().getBlockState(s.sure().pos())) && !Placing.possible(p, p.getEyePosition(), s.sure()) && !centre(p)) return false;
-			if (order.see && ++leaning < 20 && order.targets.stream().noneMatch(b -> Sight.onBlock(p, p.getEyePosition(), b, null, null) != null) && !centre(p)) return false;
+			if (order.touch && ++leaning < 20 && order.targets.stream().noneMatch(b -> Sight.onBlock(p, p.getEyePosition(), b, null, null) != null) && !centre(p)) return false;
 			return arrived(p);
 		}
 		BlockPos c = cell(p);
@@ -307,7 +307,7 @@ public final class Walk extends Action {
 		out.put("built", built);
 		if (goal instanceof Goals.Spot s && s.sure() != null) out.put("aim", Args.at(s.sure().pos()));
 		// It may be only an edge of it that the hand can get at, which `world.sees` misses.
-		if (order.see && order.targets != null) order.targets.stream().filter(b -> Sight.onBlock(p, p.getEyePosition(), b, null, null) != null).findFirst().ifPresent(b -> out.put("aim", Args.at(b)));
+		if (order.touch && order.targets != null) order.targets.stream().filter(b -> Sight.onBlock(p, p.getEyePosition(), b, null, null) != null).findFirst().ifPresent(b -> out.put("aim", Args.at(b)));
 		value = out;
 		return true;
 	}

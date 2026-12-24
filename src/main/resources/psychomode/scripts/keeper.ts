@@ -169,7 +169,7 @@ async function chore(): Promise<boolean> {
     }
     if (f.unseen.length && ticks() - wentToSee > args.look * 1200) {
       wentToSee = ticks()
-      for (const a of areas('farm').filter((a) => f.unseen.includes(a.name))) { job.show(`going to see ${a.name}`); await player.goTo({ x: Math.round((a.from.x + a.to.x) / 2), z: Math.round((a.from.z + a.to.z) / 2) }, { reach: 12 }) }
+      for (const a of areas('farm').filter((a) => f.unseen.includes(a.name))) { job.show(`going to see ${a.name}`); await player.goTo({ x: Math.round((a.from.x + a.to.x) / 2), z: Math.round((a.from.z + a.to.z) / 2) }, { within: 12 }) }
       return true
     }
   }

@@ -52,10 +52,10 @@ fn what_comes_with_the_mod_has_no_errors() {
 #[test]
 fn errors_say_where_and_what() {
     let dir = folder("errors");
-    let found = errors(&dir, "const [cow] = world.entities()\nawait player.goTo(cow, { raech: 2 })\non('hurt', (e) => ui.status(e.helth))", "");
+    let found = errors(&dir, "const [cow] = world.entities()\nawait player.goTo(cow, { withn: 2 })\non('hurt', (e) => ui.status(e.helth))", "");
     let lines: Vec<&str> = found.lines().collect();
     assert_eq!(lines.len(), 2, "{found}");
-    assert!(lines[0].starts_with("2:26 ") && lines[0].ends_with("Did you mean to write 'reach'?"), "{found}");
+    assert!(lines[0].starts_with("2:26 ") && lines[0].ends_with("Did you mean to write 'within'?"), "{found}");
     assert!(lines[1].starts_with("3:31 ") && lines[1].ends_with("Did you mean 'health'?"), "{found}");
     assert!(errors(&dir, "const a = (1", "").starts_with("1:13 "));
 }

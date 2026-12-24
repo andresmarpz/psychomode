@@ -75,7 +75,7 @@ let deaths = 0
 const record: string[] = []
 const near = (n: number) => n.toFixed(2)
 function look() {
-  const s = player.state(), b = s.block
+  const s = player.state(), b = s.at
   const around = [-1, 0, 1, 2].map((y) => world.state({ ...b, y: b.y + y }).replace('minecraft:', ''))
   record.push(`${ticks()} ${near(s.x)} ${near(s.y)} ${near(s.z)} v ${near(s.motion.x)} ${near(s.motion.y)} ${near(s.motion.z)}${s.onGround ? ' ground' : ''}${s.inWater ? ` water, air ${s.air}` : ''}${s.sneaking ? ' sneaks' : ''} hp ${s.health} | ${around.join(' ')} | ${job()?.status ?? ''}`)
   if (record.length > 300) record.shift()
@@ -143,10 +143,10 @@ let right = 0, held = 0
 const now = region({ x: M - R, y: FLOOR + 1, z: M - R }, { x: M + R - 1, y: FLOOR + 64, z: M + R - 1 })
 const own = new Set([...chests].map((p) => `${p.x} ${p.y} ${p.z}`))
 for (let y = FLOOR + 1; y < FLOOR + 65; y++) for (let z = M - R; z < M + R; z++) for (let x = M - R; x < M + R; x++) {
-  const p = { x, y, z }, k = `${x} ${y} ${z}`, is = now.at(x, y, z)!
+  const p = { x, y, z }, k = `${x} ${y} ${z}`, is = now.state(x, y, z)!
   const within = (['x', 'y', 'z'] as const).every((a) => p[a] >= plan.from[a] && p[a] <= plan.to[a])
   if (own.has(k) || !within && is === 'air') continue
-  const should = within && schematic.block(plan, p) || 'air'
+  const should = within && schematic.state(plan, p) || 'air'
   // Water that ran there by itself in the schematic may run a little otherwise here.
   if (/^(water|lava)/.test(should) && !sources.has(k)) { if (!world.is(p, FLUID)) flows.push(`${k}: ${is}, not ${should}`); continue }
   if (should === 'air') {

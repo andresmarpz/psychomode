@@ -10,7 +10,7 @@ async function room() {
 }
 /** The player looks at the barrel and opens it with the mouse. */
 async function opens() {
-  await player.goTo(B, { see: true })
+  await player.goTo(B, { touch: true })
   await player.look(B)
   command('dev use 3')
   return await until(() => container.state()?.title === 'Barrel', 100) === true
@@ -45,7 +45,7 @@ await check('stays open when a script had one open three seconds before', async 
 // Here nobody can be sure whose it is, so this only tells what happens.
 for (const held of [3, 0]) for (const wait of [2, 20]) {
   await room()
-  await player.goTo(A, { see: true })
+  await player.goTo(A, { touch: true })
   await player.look(B)
   await player.interact(A, { menu: true })
   container.close()

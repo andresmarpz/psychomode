@@ -40,6 +40,13 @@ final class Blocks {
 		return shorten(BlockStateParser.serialize(s));
 	}
 
+	/** Adds what a block is, by the names it has everywhere: {@code block} is its id, {@code state} that with its properties. */
+	static Map<String, Object> put(Map<String, Object> to, BlockState s) {
+		to.put("block", id(s));
+		to.put("state", text(s));
+		return to;
+	}
+
 	static BlockStateParser.BlockResult parse(String text) {
 		try {
 			return BlockStateParser.parseForBlock(BuiltInRegistries.BLOCK, text, false);

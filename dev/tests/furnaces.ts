@@ -21,7 +21,7 @@ command('setblock 203 101 200 furnace', 'item replace block 203 101 200 containe
 await until(() => world.is({ x: 203, y: 101, z: 205 }, 'furnace'), 40)
 await check('smelts in no furnace it should keep out of', async () => {
   const n = await smelt('sand', 4), at = { x: 203, y: 101, z: 200 }
-  await player.goTo(at, { see: true })
+  await player.goTo(at, { touch: true })
   await player.interact(at, { menu: true })
   const left = container.state()!.items.map((i) => `${i.slot} ${i.count} ${i.id}`).join()
   container.close()

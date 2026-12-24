@@ -9,7 +9,7 @@ await check('walks while this script has the character', async () => {
   const at = await withBody(() => child({ what: 'walk', a: 205, b: 203 }), { priority: 5 })
   return at.x === 205 && at.z === 203 || at
 })
-await check('and this script has it afterwards', async () => { await player.goTo({ x: 200, z: 200 }); return player.state().block.x === 200 })
+await check('and this script has it afterwards', async () => { await player.goTo({ x: 200, z: 200 }); return player.state().at.x === 200 })
 let pongs = 0
 on('pong', () => { pongs++ })
 await check('stops when the one that called it does', async () => {
@@ -38,7 +38,7 @@ await check('stopping it is an error here', async () => {
   return (await e).startsWith('Stopped') || await e
 })
 await check('a copy with the same title is not taken for it', async () => {
-  const { x, y, z } = player.state().block, state = () => scripts.list().find((s) => s.name === 'test/waits')?.state
+  const { x, y, z } = player.state().at, state = () => scripts.list().find((s) => s.name === 'test/waits')?.state
   scripts.run('test/twin')
   await tick(4)
   const ran = scripts.run('test/waits', { x, y, z })
