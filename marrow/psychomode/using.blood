@@ -162,3 +162,43 @@ pub fn eat_call(mut c: Calls, what: pm_host.Value) -> pm_host.Answer needs { Gam
         Wrong { name, message } => fails_with(name, message),
     }
 }
+
+// ---------- attack ----------
+
+/// Looks at an entity and clicks attack once the crosshair is on it and the weapon is charged.
+priv fn attack_step(mut c: Calls, mut r: Reach) -> Option<pm_host.Value> needs { Game } fails { Wrong } {
+    let .Some(me) = body_now() else { fail Wrong { name: "NoWorld".clone(), message: "there is no world".clone() } }
+    let .Some(id) = r.entity else { fail Wrong { name: "NoWorld".clone(), message: "no entity".clone() } }
+    let .Some(e) = marrow.WorldRead.entity_get(ai.EntityId { bits: id }) else { return .Some(pm_host.Value.Bool(false)) }
+    if (e.flags & marrow.ENTITY_FLAG_DEAD) != 0u32 { return .Some(pm_host.Value.Bool(false)) }
+    if screen_in_the_way(mut c) || hands_busy(c) { return .None }
+    if r.age == 0u64 { r.began = c.tick }
+    r.age += 1u64
+    if aim_at_entity(mut c, r, me, id)? {
+        let slot: u64 = marrow.WorldRead.player_selected_slot(0u64).to_u64()
+        let item: str = if c.catalog.items.get_view(held(slot).hash) is .Some(known) { known.id.clone() } else { "".clone() }
+        // Another item in the hand starts charging when it gets there.
+        let since: u64 = if c.arms.swung_slot == slot { c.arms.swung } else { r.began }
+        if !r.charge || c.tick >= since + pm_act.swing_ticks(item) {
+            marrow.InputWrite.action_click(marrow.ACTION_ATTACK)
+            c.arms.swung = c.tick
+            c.arms.swung_slot = slot
+            return .Some(pm_host.Value.Bool(true))
+        }
+    }
+    if r.age > AIM_TICKS * 2u64 { fail Wrong { name: "Unreachable".clone(), message: "could not hit it from here".clone() } }
+    .None
+}
+
+pub fn attack_call(mut c: Calls, at: pm_host.Value, options: pm_host.Value) -> pm_host.Answer needs { Game, pm_host.Engine } {
+    let id: pm_host.Value = if at is .Number(_) { at.clone() } else { get(at, "id") }
+    let .Number(n) = id else { return fails_with("TypeError", "player.attack takes an entity") }
+    if n < 0.0 || n != std.f64.floor(n) { return fails_with("TypeError", "player.attack: that is no entity") }
+    load_catalog(mut c)
+    let r: Reach = Reach.new(c.call)
+    r.script = c.script
+    r.entity = .Some(n.to_i64().to_u64())
+    if get(options, "charge") is .Bool(b) { r.charge = b }
+    c.arms.reaches.push(move r)
+    act(mut c, USES_HANDS, pm_host.Value.Null, 0u64)
+}

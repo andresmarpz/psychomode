@@ -693,3 +693,51 @@ test "nothing is eaten without hunger, or when the food has a name" {
     assert named == "false" && not == 0u64
 }
 
+/// Attacks a pig three blocks ahead. Gives the answer, the clicks of attack and the tick of the first.
+priv fn hitting(weapon: str, charge: bool, there: bool) -> (str, u64, u64) {
+    let game = carrying()
+    let said: str = "".clone()
+    let clicks: u64 = 0u64
+    let first: u64 = 0u64
+    provide { marrow.SimHost(game) } {
+        let w = terrain()
+        standing(game, mut w)
+        if weapon != "" { give(game, 0u64, stack(weapon, 1i64, 0u64)) }
+        tell(game)
+        let pig: u64 = spawn(game, 7u32, "pig", 1.5)
+        let e = marrow.WorldRead.entity_get(ai.EntityId { bits: pig })
+        if e is .Some(found) { w.foe = .Some((pig, box_of(found))) }
+        see(game, w)
+        let h = Host.new("")
+        h.calls.tick = 10u64
+        let options = object()
+        put(mut options, "charge", flag(charge))
+        let id: u64 = if there { pig } else { pig + 1000u64 }
+        let state = calling("player.attack", 5u64, these(num(id.to_f64()), record(move options)))
+        drive_scripted(state, mut h)
+        let progress: u32 = 0u32
+        for i in 0u64..300u64 {
+            if h.calls.jobs.len() == 0u64 { break }
+            pass(game, mut w, state, mut h, mut progress)
+            if (marrow.sim_action_clicks(game) & (1u32 << marrow.ACTION_ATTACK)) != 0u32 {
+                if clicks == 0u64 { first = i }
+                clicks += 1u64
+                std.sync.Shared.with_mutex<marrow.SimState, ()>(game, |mut st: marrow.SimState| { st.action_clicks = 0u32 })
+            }
+        }
+        assert h.calls.jobs.len() == 0u64
+        let after = std.sync.Mutex.into_inner(move state)
+        said = shown(after.given[after.given.len() - 1u64], 0u64)
+    }
+    marrow.sim_close(move game)
+    (said, clicks, first)
+}
+
+test "a hit is one click, after the weapon had its time" {
+    let (said, clicks, sword) = hitting("iron_sword", true, true)
+    assert said == "true" && clicks == 1u64 && sword >= 12u64
+    let (quick, once, soon) = hitting("iron_sword", false, true)
+    assert quick == "true" && once == 1u64 && soon < sword
+    let (gone, none, _) = hitting("iron_sword", true, false)
+    assert gone == "false" && none == 0u64
+}

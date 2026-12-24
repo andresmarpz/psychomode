@@ -56,6 +56,9 @@ pub struct Reach {
     /// Of `use`: the ticks to hold the button, -1 until the item is used up, and what was in the hand when it went down.
     ticks: i64 = 0i64
     mark: [u64; 5] = [0u64; 5]
+    /// Of `attack`: whether to wait for the weapon, and since when.
+    charge: bool = true
+    began: u64 = 0u64
 }
 
 pub fn Reach.new(call: u64) -> Reach {
@@ -71,6 +74,9 @@ pub struct Arms {
     owner: u64 = 0u64
     rank: u32 = 0u32
     last_frame: u64 = 0u64
+    /// The tick of the last hit, and the slot it was with.
+    swung: u64 = 0u64
+    swung_slot: u64 = 99u64
 }
 
 pub fn Arms.new() -> Arms { Arms { reaches: Vec.new<Reach>(), layings: Vec.new<Laying>(), camera: pm_act.Camera.new() } }
@@ -674,6 +680,7 @@ pub fn reach_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
             "player.mine" => mine_step(mut c, mut r)?,
             "player.interact" => interact_step(mut c, mut r)?,
             "player.use" | "player.eat" => use_step(mut c, mut r)?,
+            "player.attack" => attack_step(mut c, mut r)?,
             _ => look_step(mut c, mut r)?,
         }
     } catch {

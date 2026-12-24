@@ -1,0 +1,27 @@
+// How long a weapon takes to be charged again after a hit: the game does not tell a mod, so it is reckoned from the
+// attack speeds of the items.
+namespace pm_act
+
+/// Ticks from one full hit to the next with this item in the hand.
+pub fn swing_ticks(item: str) -> u64 {
+    if std.text.ends_with(item, "_sword") { return 13u64 }
+    if std.text.ends_with(item, "_axe") && !std.text.ends_with(item, "_pickaxe") {
+        if std.text.starts_with(item, "wooden_") || std.text.starts_with(item, "stone_") || std.text.starts_with(item, "copper_") { return 25u64 }
+        if std.text.starts_with(item, "iron_") { return 23u64 }
+        return 20u64
+    }
+    if std.text.ends_with(item, "_pickaxe") { return 17u64 }
+    if std.text.ends_with(item, "_shovel") { return 20u64 }
+    if std.text.ends_with(item, "_hoe") {
+        if std.text.starts_with(item, "stone_") || std.text.starts_with(item, "copper_") { return 10u64 }
+        if std.text.starts_with(item, "iron_") { return 7u64 }
+        if std.text.starts_with(item, "diamond_") || std.text.starts_with(item, "netherite_") { return 5u64 }
+        return 20u64
+    }
+    if item == "mace" { return 34u64 }
+    if item == "trident" { return 19u64 }
+    // A spear: the slowest of them.
+    if std.text.ends_with(item, "_spear") { return 40u64 }
+    // The hand and all that is no weapon. A target that was just hit takes nothing for half a second.
+    10u64
+}

@@ -1,0 +1,8 @@
+namespace pm_act
+
+test "a sword is charged sooner than an axe, and no hit follows within half a second" {
+    assert swing_ticks("diamond_sword") == 13u64
+    assert swing_ticks("iron_axe") == 23u64 && swing_ticks("diamond_axe") == 20u64 && swing_ticks("stone_axe") == 25u64
+    assert swing_ticks("iron_pickaxe") == 17u64
+    assert swing_ticks("") == 10u64 && swing_ticks("bread") == 10u64
+}
