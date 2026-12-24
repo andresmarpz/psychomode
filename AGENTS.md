@@ -34,7 +34,9 @@ The user plays Minecraft on this computer while you work, on a Realm with friend
 - Say which shared files (`act/`, `nav/`, `lib.ts`, `base.ts`, `guard.ts`) you change, so nobody else edits them meanwhile.
 - `git add` files by name. Commit what works at once. Say a push is out only after it is.
 - A thread tells the coordinating one when a slice is ready: branch, commit, suites passed on that commit, what is not
-  verified, shared files changed. Then it goes on with the next slice.
+  verified, shared files changed. Then it ends.
+- **Threads are disposable.** The next task goes to a new thread with a brief that holds all it needs. One that got a new
+  goal every hour carried the old ones along; what it knows belongs in commits, tests and docs, not in its memory.
 - When you stop, write `docs/handoff/<branch>.md`: what is verified and how, what is not, what is broken, what is next.
   No paths of this computer in it. When the branch lands, move what still holds into `docs/STATUS.md` and delete it.
 
