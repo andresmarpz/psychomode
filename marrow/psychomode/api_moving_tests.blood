@@ -367,7 +367,7 @@ test "an action closes a menu that a script left open, and waits for one that th
         let h = Host.new("")
         h.calls.tick = 100u64
         provide { marrow.SimHost(sim) } {
-            if ours { menu_asked_by(mut h.calls, 1u64) }
+            if ours { menu_asked_by(mut h.calls, 1u64, false) }
             container_tick(mut h.calls)
             assert screen_in_the_way(mut h.calls)
             assert open_menu().is_none() == ours
@@ -381,8 +381,8 @@ test "a menu that opens long after a script's click is the player's" {
     let h = Host.new("")
     h.calls.tick = 100u64
     provide { marrow.SimHost(sim) } {
-        menu_asked_by(mut h.calls, 1u64)
-        h.calls.tick = 161u64
+        menu_asked_by(mut h.calls, 1u64, false)
+        h.calls.tick = 301u64
         container_tick(mut h.calls)
         close_menu_of(mut h.calls, 1u64)
         assert open_menu().is_some()
@@ -395,12 +395,55 @@ test "a script that fails closes its own menu and not that of another" {
     let h = Host.new("")
     h.calls.tick = 100u64
     provide { marrow.SimHost(sim) } {
-        menu_asked_by(mut h.calls, 1u64)
+        menu_asked_by(mut h.calls, 1u64, false)
         container_tick(mut h.calls)
         close_menu_of(mut h.calls, 2u64)
         assert open_menu().is_some()
         close_menu_of(mut h.calls, 1u64)
         assert open_menu().is_none()
+    }
+    marrow.sim_close(move sim)
+}
+
+test "the menu of a second click that comes late is closed again, and holds up nobody" {
+    let sim = at_chest(stacks(), stacks())
+    let h = Host.new("")
+    h.calls.tick = 100u64
+    provide { marrow.SimHost(sim) } {
+        // The first click got no answer in time, so there was a second.
+        menu_asked_by(mut h.calls, 1u64, true)
+        menu_asked_by(mut h.calls, 1u64, true)
+        let waits = Reach.new(5u64)
+        waits.menu = true
+        waits.clicked = true
+        h.calls.arms.reaches.push(move waits)
+        container_tick(mut h.calls)
+        assert open_menu().is_some()
+        // The script has what it wants from the first, and closes it.
+        h.calls.arms.reaches.clear()
+        let _ = marrow.Ui.close_local_screen()
+        h.calls.tick += 20u64
+        container_tick(mut h.calls)
+        assert open_menu().is_none()
+    }
+    show_menu(sim, "generic_9x3", 36u32, empty_slots(27u64), Vec.new<i32>())
+    provide { marrow.SimHost(sim) } {
+        h.calls.tick += 1u64
+        container_tick(mut h.calls)
+        assert open_menu().is_none()
+    }
+    provide { marrow.SimHost(sim) } {
+        h.calls.tick += 1u64
+        container_tick(mut h.calls)
+    }
+    // The next one that opens is the player's.
+    show_menu(sim, "generic_9x3", 36u32, empty_slots(27u64), Vec.new<i32>())
+    provide { marrow.SimHost(sim) } {
+        h.calls.tick += 1u64
+        container_tick(mut h.calls)
+        h.calls.tick += 1u64
+        container_tick(mut h.calls)
+        assert open_menu().is_some()
     }
     marrow.sim_close(move sim)
 }

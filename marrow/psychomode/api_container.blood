@@ -29,18 +29,31 @@ pub fn open_menu() -> Option<marrow.MenuInfo> needs { marrow.Ui } {
     .Some(info)
 }
 
-/// Ticks after a script's click in which a menu that opens counts as its own.
-const OPENS_WITHIN: f64 = 60.0
+/// Ticks that the answer to a script's click may take: a menu that opens until then is the script's.
+const OPENS_WITHIN: f64 = 200.0
 
-/// A script has just clicked at something that may open a menu.
-pub fn menu_asked_by(mut c: Calls, script: u64) {
+/// A script has just clicked at something that may open a menu; `wanted` when it waits for one. With a slow server menus
+/// come late, and two when a click was repeated, so the clicks without an answer are counted.
+pub fn menu_asked_by(mut c: Calls, script: u64, wanted: bool) {
+    let before: f64 = clicks_open(c)
     remember(mut c, "container.asker", num(script.to_f64()))
     remember(mut c, "container.asked", num(c.tick.to_f64()))
+    remember(mut c, "container.wanted", flag(wanted))
+    // One that needs no menu most often gets none.
+    remember(mut c, "container.clicks", num(if wanted { before + 1.0 } else { 1.0 }))
+}
+
+/// How many clicks of scripts may still get a menu.
+fn clicks_open(c: Calls) -> f64 {
+    if recall(c, "container.clicks") is .Number(n) && recall(c, "container.asked") is .Number(at) && c.tick.to_f64() - at <= OPENS_WITHIN { return n }
+    0.0
 }
 
 /// Tells the menus that scripts opened from the player's: `container.state().script` says so, and only those are closed
 /// when the hands are needed.
-fn watch_menu(mut c: Calls) needs { marrow.Ui } {
+fn watch_menu(mut c: Calls) needs { Game } {
+    // What opens after the player has clicked is theirs.
+    if clicks_open(c) > 0.0 && (c.paused || player_down(c, marrow.ACTION_USE)) { remember(mut c, "container.clicks", num(0.0)) }
     let .Some(info) = open_menu() else {
         if recall(c, "container.seen") is .Number(_) {
             remember(mut c, "container.seen", pm_host.Value.Undefined)
@@ -51,9 +64,12 @@ fn watch_menu(mut c: Calls) needs { marrow.Ui } {
     let id: f64 = info.container_id.to_f64()
     if recall(c, "container.seen") is .Number(n) && n == id { return }
     remember(mut c, "container.seen", num(id))
-    let ours: bool = recall(c, "container.asked") is .Number(at) && c.tick.to_f64() - at <= OPENS_WITHIN && !c.paused
-    remember(mut c, "container.script", if ours { num(id) } else { pm_host.Value.Undefined })
-    remember(mut c, "container.asked", pm_host.Value.Undefined)
+    let open: f64 = clicks_open(c)
+    remember(mut c, "container.script", if open > 0.0 { num(id) } else { pm_host.Value.Undefined })
+    if open <= 0.0 { return }
+    remember(mut c, "container.clicks", num(open - 1.0))
+    // Nobody waits for it any more: it would hold up the hands of every script.
+    if recall(c, "container.wanted") is .Bool(true) && !awaits_menu(c) { close_safely(mut c) }
 }
 
 fn menu_is_ours(c: Calls) -> bool needs { marrow.Ui } {

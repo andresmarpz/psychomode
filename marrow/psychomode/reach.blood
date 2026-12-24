@@ -551,7 +551,7 @@ priv fn interact_step(mut c: Calls, mut r: Reach) -> Option<pm_host.Value> needs
         marrow.InputWrite.action_click(marrow.ACTION_USE)
         r.clicked = true
         r.clicked_at = r.age
-        menu_asked_by(mut c, r.script)
+        menu_asked_by(mut c, r.script, r.menu)
     } else if r.age > AIM_TICKS * (r.tries + 1u64) {
         let what: str = if r.entity is .Some(_) {
             "that entity".clone()
@@ -648,6 +648,14 @@ pub fn interact_call(mut c: Calls, at: pm_host.Value, options: pm_host.Value) ->
     }
     c.arms.reaches.push(move r)
     act(mut c, USES_HANDS, pm_host.Value.Null, 0u64)
+}
+
+/// Whether an `interact` has clicked and waits for its menu.
+pub fn awaits_menu(c: Calls) -> bool {
+    for r in c.arms.reaches {
+        if r.menu && r.clicked { return true }
+    }
+    false
 }
 
 /// One tick of `look`, `mine` or `interact`.
