@@ -1,7 +1,7 @@
 # Marrow
 
-24 December 2026, branch `marrow` at `bf1d3e4`, Marrow `21a9efbe`. Live tests that pass whole: 8 of 27 (`calls`,
-`furnaces`, `smelting`, `plugin`, `menus`, `sorting`, `takeover`, `storing`). Runs on a stand-in for the script engine
+24 December 2026, branch `marrow` at `e701e77`, Marrow `d3f39e78`. Live tests that pass whole: 9 of 27 (`calls`,
+`furnaces`, `smelting`, `plugin`, `menus`, `sorting`, `takeover`, `storing`, `autopilot`). Runs on a stand-in for the script engine
 that needs a patched Marrow, so nothing can be released yet; the official Psychoscript has to be able to pause a run.
 
 | What | State | Shown by, or what is missing |
@@ -9,16 +9,16 @@ that needs a patched Marrow, so nothing can be released yet; the official Psycho
 | Walking, with bridges and pillars | partly | `ways` 20 of 21, `edges` 20 of 22 |
 | Placing and building | partly | `storing` whole; the wall of `bundled` places nothing; no placing in passing |
 | Chests and storing | works | `storing`, `sorting`; `chests` 11 of 14: what the player opens by hand is not noted |
-| Crafting | partly | written and tried at a real table; not merged, not in the live tests |
+| Crafting | works | `autopilot` crafts, smelts and digs for its materials (`e701e77`) |
 | Smelting | works | `smelting`, `furnaces` |
 | Eating, using, attacking | partly | written, only simulated tests |
 | Fights (guard) | partly | wins its fight in `bundled`; how it looks is not measured |
 | Taking over the controls | works | `takeover` 28 of 28, three times; only simulated keys |
 | Things: anvil, signs, books, brewing, fishing, boats | partly | `things` 6 of 19 |
 | Schematics | partly | reading files is done; no builder yet, no saving |
-| Whole jobs: keeper, autopilot, bundled | missing | stopped at crafting |
+| Whole jobs: keeper, autopilot, bundled | partly | `autopilot` whole; `keeper` ran out of time on a busy computer; the high wall of `bundled` |
 | Agents: tools, events, questions | partly | scripts can be run and read; no `agent.ask`, no `agent.tell`, no events |
-| Time per tick | not checked | ticks of up to 7.7 s inside the engine beside builds; cause not proven |
+| Time per tick | not checked | ticks of several seconds came while other programs held the processor and the server was 20 s behind too; needs a quiet computer |
 | On a server | not checked | |
 | How it looks | not checked | no motion measurements yet |
 
