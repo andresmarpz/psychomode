@@ -69,6 +69,10 @@ pub struct Laying {
     refused: Vec<str>
     plan: Option<Plan> = .None
     next_click: u64 = 0u64
+    /// What its ticks have cost, in nanoseconds.
+    ran: u64 = 0u64
+    spent: u64 = 0u64
+    longest: u64 = 0u64
     /// Where the eyes pointed a tick ago: the server still has the head there.
     was_yaw: f64 = 0.0
     was_pitch: f64 = 0.0
@@ -474,6 +478,14 @@ priv fn finish(l: Laying, me: Stance) -> Option<pm_host.Value> needs { marrow.Wo
     .Some(record(move out))
 }
 
+/// Whether the planned point is still seen. The block of the click before is in the world only a tick later, so a plan
+/// may have been made without it.
+priv fn holds(me: Stance, plan: Plan) -> bool needs { marrow.WorldRead } {
+    let state: u32 = marrow.WorldRead.get_block(me.dim, plan.on.0, plan.on.1, plan.on.2)
+    if state == marrow.BLOCK_UNLOADED || state == 0u32 { return false }
+    pm_act.still_seen(block_scene(me.dim, me.eye, plan.on.0, plan.on.1, plan.on.2, state), me.eye, plan.at, plan.face)
+}
+
 /// Where on `on` the eyes point now, when they point at its face.
 priv fn pointed(me: Stance, on: (i32, i32, i32), face: u8, yaw: f64, pitch: f64) -> Option<pm_act.Touch>
     needs { marrow.WorldRead }
@@ -553,6 +565,9 @@ priv fn lay_step(mut c: Calls, mut l: Laying) -> Option<pm_host.Value> needs { G
         }
         l.plan = .None
     }
+    if l.plan is .Some(plan) && !holds(me, plan) { l.plan = .None }
+    // Whatever is chosen over and over, a time without a block ends it.
+    if l.patience < 200u64 && l.age - l.progress > l.patience + 50u64 { return finish(l, me)? }
     if l.plan is .None { l.plan = choose_click(c, mut l, me) }
     // Leaning over an edge.
     let uses: bool = l.plan is .Some(p) && p.uses
@@ -668,7 +683,15 @@ pub fn lay_job(mut c: Calls, j: Job) -> Option<Option<pm_host.Value>> needs { Ga
     let i: u64 = 0u64
     while i < c.arms.layings.len() && c.arms.layings[i].call != j.call { i += 1u64 }
     let .Some(l) = c.arms.layings.try_remove(i) else { return .None }
+    let begun: u64 = marrow.Core.monotonic_ns()
     let out: Option<pm_host.Value> = place_for(mut c, mut l)
+    let took: u64 = marrow.Core.monotonic_ns() - begun
+    l.ran += 1u64
+    l.spent += took
+    l.longest = std.num.max(l.longest, took)
+    if out is .Some(_) && l.total > 1u64 {
+        marrow.Core.log(.Info, "psychomode: built ${l.placed} of ${l.total} blocks in ${l.ran} ticks, ${l.spent / l.ran / 1000u64} us a tick on average, at most ${l.longest / 1000u64} us")
+    }
     c.arms.layings.push(move l)
     .Some(out)
 }

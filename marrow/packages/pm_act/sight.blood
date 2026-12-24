@@ -190,6 +190,12 @@ pub fn angle_to(eye: Point, yaw: f64, pitch: f64, at: Point) -> f64 {
     std.f64.hypot(wrap(to_yaw - yaw), to_pitch - pitch)
 }
 
+/// Whether a point that was chosen is still seen: something may have been put before it since.
+pub fn still_seen(scene: Scene, eye: Point, at: Point, face: u8) -> bool {
+    let (ax, ay, az): (f64, f64, f64) = unit(at.x - eye.x, at.y - eye.y, at.z - eye.z)
+    lands(scene, eye, Point { x: at.x + ax * 0.02, y: at.y + ay * 0.02, z: at.z + az * 0.02 }, face)
+}
+
 /// The points of the target that can be seen and reached, the one that needs the smallest turn first. `face` asks for
 /// one side. A point behind an entity comes only after all others.
 pub fn points_on(scene: Scene, eye: Point, yaw: f64, pitch: f64, reach: f64, face: u8) -> Vec<Aimed> {

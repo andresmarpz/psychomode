@@ -114,3 +114,13 @@ test "a line goes through its cells one by one, the nearest first" {
     assert seen.len() == 4u64
     assert seen[0u64].0 == 0i32 && seen[3u64].0 == 2i32 && seen[3u64].1 == 1i32
 }
+test "a point that something was put before is not seen any more" {
+    let scene = Scene.new()
+    scene.target.push(block(3.0, 0.0, 0.0))
+    let eye = Point { x: 0.5, y: 0.5, z: 0.5 }
+    let at = Point { x: 3.0, y: 0.5, z: 0.5 }
+    assert still_seen(scene, eye, at, WEST)
+    assert !still_seen(scene, eye, at, EAST)
+    scene.others.push(block(2.0, 0.0, 0.0))
+    assert !still_seen(scene, eye, at, WEST)
+}
