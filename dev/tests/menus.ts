@@ -28,10 +28,10 @@ await check('leaves one alone that the player opened, right after its own', asyn
   await player.look({ x: 200.5, y: 101.5, z: 203.5 })
   await press()
   if (!(await until(() => container.state(), 40))) return 'the player could not open it'
-  const mining = player.mine(at(198, 101, 201)), said = await within(mining, 100), open = container.state()?.title
+  const mining = player.mine(at(198, 101, 201)), said = await within(mining, 100), open = container.state()?.type
   container.close()
   await mining.catch(() => {})
-  return said === 'waits' && open === 'Chest' || [said, open]
+  return said === 'waits' && open === 'generic_9x3' || [said, open]
 })
 await arena()
 done()

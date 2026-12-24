@@ -81,7 +81,7 @@ The issue texts named above are in `%TEMP%\opencode\marrow\issues`.
 | `player.place` | 9 | `action_click` (use), `get_block` | what a state is; holding the item | B K |
 | `player.build` | 4 | `action_click` (use), `get_block` | what a state is; holding the item | B K |
 | `player.interact` | 17 | `action_click`, `get_block`, `Ui.gui_screen_open` | what a state is; entities; holding | B E K |
-| `player.write` | 1 | - | no typing into the sign screen | A |
+| `player.write` | 1 | - | no typing into the sign screen; asked for in Marrow's #344 | A |
 | `player.attack` | 4 | `action_click` (attack) | entity reads (#227); weapon charge | E |
 | `player.use` | 5 | `action_set_held/action_click` (use) | holding the item | K |
 | `player.eat` | 6 | `action_set_held` (use), inventory reads, `player_vitals` (food) | holding the food (#221) | K |
@@ -105,12 +105,12 @@ The issue texts named above are in `%TEMP%\opencode\marrow\issues`.
 | `inventory.plan` | 6 | inventory reads; `pm_act` has the planning | the recipes | R |
 | `inventory.about` | 8 | `Data.tag_has` (not for vanilla tags on a remote server), `Assets.localize` (vanilla not verified) | stack size, durability, food, fuel, block, worn slot; tags | M B R |
 | `inventory.read` | 1 | - | no book text (an item component) | M |
-| `inventory.write` | 1 | - | no typing into the book screen | A |
+| `inventory.write` | 1 | - | no typing into the book screen; asked for in Marrow's #344 | A |
 | `inventory.create` | 0 | - | no creative slot action | A |
 | `container.state` | 18 | `menu_info`, `menu_slots`, `menu_carried`, `menu_data`, `menu_offers`: type, ids, counts, damage, numbers, trades | title, names, enchantments | M |
 | `container.take` | 9 | `MenuWrite.menu_click` | engine | N |
 | `container.put` | 9 | `MenuWrite.menu_click` | engine | N |
-| `container.rename` | 1 | - | no anvil text | M |
+| `container.rename` | 1 | - | no anvil text; asked for in Marrow's #344 | M |
 | `container.trade` | 1 | `menu_offers`, `menu_select_trade`, `menu_click` | engine | N |
 | `container.click` | 1 | `menu_click` | engine | N |
 | `container.button` | 1 | `menu_button` | engine | N |
