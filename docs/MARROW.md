@@ -68,6 +68,16 @@ Each needs the one before it. What is not proven here is not begun by many at on
 6. All of that again on the official Psychoscript in Blood, without the Rust engine and its patch. Only that can be
    released.
 
+## On par with Fabric, or better
+
+What works there has to work here at least as well: the same outcome, as fast, as smooth to look at, as safe for the
+player's items. Where Marrow stands in the way, that is written in MARROW-GAPS.md and asked for upstream. Fabric is worked
+on at the same time, so what one version learns goes to the other: a fault found here is looked for there too.
+
+What both are for: a character that moves like a real player, and agents that need few tokens and little time. Scripts
+react to the world within a tick; an agent sleeps until an event needs a decision, then answers it or rewrites the
+script while it runs.
+
 ## Moving the pin
 
 Marrow changes by the hour, and often has what we miss before we ask. So the pin moves often: before each round of live
