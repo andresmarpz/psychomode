@@ -26,7 +26,12 @@ pub enum Thing {
     Lava,
 }
 
-pub struct World { floor: i32, put: Map<u64, Thing> }
+pub struct World {
+    floor: i32,
+    put: Map<u64, Thing>,
+    /// Whether stone may be dug, at so many ticks a block.
+    soft: bool = false,
+}
 
 /// Stone up to and including `floor`, air above.
 pub fn World.new(floor: i32) -> World { World { floor, put: Map.new<u64, Thing>() } }
@@ -123,6 +128,8 @@ pub fn facts(t: Thing) -> pm_walk.Block {
 
 impl pm_walk.Blocks for World {
     fn block(mut w: World, x: i32, y: i32, z: i32) -> Option<pm_walk.Block> { .Some(facts(w.at(x, y, z))) }
+
+    fn dig(mut w: World, x: i32, y: i32, z: i32) -> f32 { if w.soft && w.at(x, y, z) == .Stone { 15.0f32 } else { -1.0f32 } }
 }
 
 /// Every collision box, in the world's coordinates, of the cells that reach into a around.
@@ -145,7 +152,7 @@ pub fn World.colliders(w: World, around: pm_walk.Box) -> Vec<pm_walk.Box> {
 /// The cell a coordinate lies in.
 pub fn cell(v: f64) -> i32 { v.floor().to_i64().to_i32() }
 
-pub fn World.duplicate(w: World) -> World { World { floor: w.floor, put: w.put.clone() } }
+pub fn World.duplicate(w: World) -> World { World { floor: w.floor, put: w.put.clone(), soft: w.soft } }
 
 /// Uses a block, as a click of the use button does: a door opens or shuts, both halves.
 pub fn World.use_block(mut w: World, x: i32, y: i32, z: i32) {

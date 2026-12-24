@@ -14,6 +14,8 @@ pub struct Keys {
     sprint: bool = false,
     /// Clicked once, to use what the crosshair is on.
     use_click: bool = false,
+    /// A block that is in the way and is to be broken before the body goes on. No key that walks is held with it.
+    mine: Option<pm_nav.Pos> = .None,
 }
 
 pub fn Keys.none() -> Keys { Keys {} }

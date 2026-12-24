@@ -46,7 +46,15 @@ pub struct Ask {
 }
 
 @derive(Copy)
-struct Leg { x: i32, y: i32, z: i32, how: pm_nav.Move }
+struct Leg {
+    x: i32,
+    y: i32,
+    z: i32,
+    how: pm_nav.Move,
+    /// What is to be broken first, the top one first: the planner asks for three at most.
+    dig: [pm_nav.Pos; 3],
+    digs: u64 = 0u64,
+}
 
 /// A door being opened or shut.
 @derive(Copy)
@@ -192,7 +200,13 @@ pub fn Walker.planned(mut w: Walker, s: Sense, found: Option<pm_nav.Path>) {
         for i in std.num.min(w.at, w.path.len())..w.path.len() { legs.push(w.path[i]) }
     }
     for i in 0u64..path.steps.len() {
-        legs.push(Leg { x: path.steps[i].x, y: path.steps[i].y, z: path.steps[i].z, how: path.steps[i].how })
+        let dig: [pm_nav.Pos; 3] = [pm_nav.Pos { x: 0i32, y: 0i32, z: 0i32 }; 3]
+        let digs: u64 = 0u64
+        for k in 0u64..std.num.min(3u64, path.steps[i].dig.len()) {
+            dig[k] = path.steps[i].dig[k]
+            digs += 1u64
+        }
+        legs.push(Leg { x: path.steps[i].x, y: path.steps[i].y, z: path.steps[i].z, how: path.steps[i].how, dig, digs })
     }
     w.path = legs
     w.at = 0u64
@@ -313,7 +327,7 @@ fn passed_over<B: Blocks>(mut w: Walker, mut near: LevelTerrain<B>, s: Sense) ->
     let l = w.path[w.at]
     let next = w.path[w.at + 1u64]
     if next.how != pm_nav.Move.Walk && next.how != pm_nav.Move.Swim || next.y != l.y { return false }
-    if l.how == pm_nav.Move.Climb || l.how == pm_nav.Move.Door || l.how == pm_nav.Move.Jump { return false }
+    if l.how == pm_nav.Move.Climb || l.how == pm_nav.Move.Door || l.how == pm_nav.Move.Jump || l.digs > 0u64 { return false }
     let dx = (l.x - from.x).to_f64()
     let dz = (l.z - from.z).to_f64()
     let on_x = (next.x - l.x).to_f64()
@@ -406,6 +420,7 @@ fn step<B: Blocks>(mut w: Walker, mut near: LevelTerrain<B>, s: Sense, mut keys:
     let dx = to_x - s.x
     let dz = to_z - s.z
     let far = std.f64.hypot(dx, dz)
+    if l.digs > 0u64 && dig_first(mut w, mut near, s, mut keys, l) { return }
     if l.how == pm_nav.Move.Climb {
         if l.y.to_f64() > s.y - 0.05 { keys.jump = true }
         if far > 0.15 { steer(mut w, mut near, s, mut keys, dx, dz, far, false) }
@@ -433,6 +448,32 @@ fn step<B: Blocks>(mut w: Walker, mut near: LevelTerrain<B>, s: Sense, mut keys:
         }
     }
     steer(mut w, mut near, s, mut keys, dx, dz, far, l.how != pm_nav.Move.Fall && l.how != pm_nav.Move.Leap && rise < 0.6)
+}
+
+/// Asks for the blocks in the way to be broken, one after the other. False when they are gone.
+fn dig_first<B: Blocks>(mut w: Walker, mut near: LevelTerrain<B>, s: Sense, mut keys: Keys, l: Leg) -> bool {
+    // Straight down only from the middle of the block, so that the body lands on the next one.
+    if l.digs == 1u64 && l.dig[0u64].y < feet_cell(s).y && s.on_ground {
+        let x = l.x.to_f64() + 0.5 - s.x
+        let z = l.z.to_f64() + 0.5 - s.z
+        let off = std.f64.hypot(x, z)
+        if off < 1.2 && off > 0.2 {
+            keys.sneak = true
+            towards(mut keys, s.yaw, x, z)
+            return true
+        }
+    }
+    for i in 0u64..l.digs {
+        let d = l.dig[i]
+        if pm_nav.Terrain.cell(mut near, d.x, d.y, d.z).open() { continue }
+        keys.mine = .Some(d)
+        // The view rests while the hand has it, and nobody is stuck for standing while they dig.
+        w.camera.free()
+        w.spent = 0i32
+        w.last_move = w.age
+        return true
+    }
+    false
 }
 
 /// How far the body still flies, without a key held, until it is down at a height.

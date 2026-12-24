@@ -19,6 +19,9 @@ struct Sim {
     push_x: f64 = 0.0,
     push_z: f64 = 0.0,
     pushed_at: i32 = -9i32,
+    /// Blocks broken, and how long the one at hand has been worked at.
+    mined: i32 = 0i32,
+    at_it: i32 = 0i32,
 }
 
 /// A body at the middle of a cell, looking south, and where it is to go.
@@ -40,9 +43,23 @@ fn tick(mut r: Sim) {
     let keys = r.walker.tick(mut r.near, s)
     if r.walker.wants() is .Some(ask) {
         let goal = pm_walk.Near.new<pm_walk.LevelTerrain<World>>([r.goal], 0.0, pm_walk.Slope.walk())
-        let found = pm_walk.plan(pm_walk.LevelTerrain.new(r.near.blocks.duplicate()), ask, mut goal)
+        let found = if r.near.blocks.soft {
+            let planner = pm_nav.Planner.new(pm_walk.LevelTerrain.new(r.near.blocks.duplicate()), true, 0i32, 150000i32)
+            planner.deepest(ask.deepest)
+            planner.find(ask.from.x, ask.from.y, ask.from.z, mut goal)
+        } else {
+            pm_walk.plan(pm_walk.LevelTerrain.new(r.near.blocks.duplicate()), ask, mut goal)
+        }
         r.plans += 1i32
         r.walker.planned(s, found)
+    }
+    if keys.mine is .Some(p) {
+        r.at_it += 1i32
+        if r.at_it >= 15i32 {
+            r.near.blocks.set(p.x, p.y, p.z, .Air)
+            r.mined += 1i32
+            r.at_it = 0i32
+        }
     }
     if keys.use_click {
         r.clicks += 1i32
@@ -141,6 +158,29 @@ test "climbs stairs and slabs without a jump" {
         let r = sim(move w, 0i32, 101i32, 0i32, 0i32, 102i32, 10i32)
         run(mut r, 300i32)
         assert well(r, "stairs")
+    }
+}
+
+test "digs through a wall that goes all the way across, and walks on" {
+    provide { std.sys.Host } {
+        let w = flat()
+        w.soft = true
+        w.fill(-60i32, 101i32, 5i32, 60i32, 106i32, 7i32, .Stone)
+        let r = sim(move w, 0i32, 101i32, 0i32, 0i32, 101i32, 12i32)
+        run(mut r, 600i32)
+        told(r, "tunnel")
+        assert there(r) && r.mined == 6i32 && r.flickers == 0i32 && r.ticks < 200i32
+    }
+}
+
+test "digs down to a goal under the floor" {
+    provide { std.sys.Host } {
+        let w = flat()
+        w.soft = true
+        let r = sim(move w, 0i32, 101i32, 0i32, 0i32, 98i32, 4i32)
+        run(mut r, 600i32)
+        told(r, "down")
+        assert there(r) && r.mined >= 3i32 && r.ticks < 250i32
     }
 }
 

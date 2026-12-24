@@ -110,9 +110,12 @@ fn rest(boxes: [Box], most: f64) -> f64 {
 pub trait Blocks {
     /// What is there, or nothing where no chunk is loaded or the world ends.
     fn block(mut w: Self, x: i32, y: i32, z: i32) -> Option<Block>
+
+    /// Ticks to break what is there, or -1 where it must stay: also where nothing may be dug.
+    fn dig(mut w: Self, x: i32, y: i32, z: i32) -> f32 { -1.0f32 }
 }
 
-/// The world as the planner and the walk see it. Digging is not there yet: every block has to stay.
+/// The world as the planner and the walk see it.
 pub struct LevelTerrain<B> { blocks: B }
 
 pub fn LevelTerrain.new<B: Blocks>(move blocks: B) -> LevelTerrain<B> { LevelTerrain<B> { blocks } }
@@ -139,9 +142,10 @@ impl<B: Blocks> pm_nav.Terrain for LevelTerrain<B> {
             if b.fluid == .Water {
                 return cell_of(if b.source || holds(mut t.blocks, x, y - 1i32, z) { .Water } else { .Danger }, 0.0f32, false)
             }
-            return cell_of(if b.replaceable && b.top == 0.0f32 { .Air } else { .Open }, b.top, false)
+            return pm_nav.Cell { kind: if b.replaceable && b.top == 0.0f32 { .Air } else { .Open }, top: b.top, dig: t.blocks.dig(x, y, z), falls: false }
         }
-        cell_of(if b.top > 1.0f32 || b.upright { .Wall } else { .Solid }, b.top, b.falls)
+        let dig: f32 = if b.stays { -1.0f32 } else { t.blocks.dig(x, y, z) }
+        pm_nav.Cell { kind: if b.top > 1.0f32 || b.upright { .Wall } else { .Solid }, top: b.top, dig, falls: b.falls }
     }
 
     fn edge(mut t: LevelTerrain<B>, x: i32, y: i32, z: i32, dx: i32, dz: i32) -> bool {
