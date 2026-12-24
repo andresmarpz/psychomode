@@ -111,6 +111,8 @@ public final class Psychomode implements ClientModInitializer {
 		}));
 		ClientTickEvents.START_CLIENT_TICK.register(Psychomode::beforeTick);
 		ClientTickEvents.END_CLIENT_TICK.register(Psychomode::afterTick);
+		// Also in a menu or without a world: scripts end there too, and some news only becomes due with time.
+		ClientTickEvents.END_CLIENT_TICK.register(client -> Safely.run("answering agents", Bridge::look));
 	}
 
 	private static boolean still(Minecraft mc) {
@@ -195,7 +197,10 @@ public final class Psychomode implements ClientModInitializer {
 		lastFrame = now;
 		LocalPlayer p = mc.player;
 		if (still(mc)) return;
-		if (!scripts.alive().isEmpty()) drive("running scripts", () -> Engine.pump(true, FRAME_BUDGET));
+		if (!scripts.alive().isEmpty()) {
+			drive("running scripts", () -> Engine.pump(true, FRAME_BUDGET));
+			Safely.run("answering agents", Bridge::look);
+		}
 		if (mc.player != p || p == null) return;
 		drive("turning the view", () -> body.frame(p, mc.getDeltaTracker().getGameTimeDeltaPartialTick(true), dt));
 		Safely.run("drawing marks", () -> UiApi.draw(p));

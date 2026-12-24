@@ -33,6 +33,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.BooleanSupplier;
 
 /** The tools agents have. They are few on purpose: everything in the game is done by scripts. */
 final class Tools {
@@ -123,13 +124,21 @@ final class Tools {
 				out.completeExceptionally(t);
 			}
 		});
+		return got(out);
+	}
+
+	private static <T> T got(CompletableFuture<T> out) throws Exception {
 		try {
 			return out.get(20, TimeUnit.SECONDS);
 		} catch (ExecutionException e) {
-			throw e.getCause() instanceof Exception x ? x : e;
+			throw cause(e);
 		} catch (TimeoutException e) {
 			throw new ScriptError("the game does not answer");
 		}
+	}
+
+	private static Exception cause(ExecutionException e) {
+		return e.getCause() instanceof Exception x ? x : e;
 	}
 
 	// ---------- docs ----------
@@ -214,16 +223,33 @@ final class Tools {
 			|| AgentApi.questions().open().stream().anyMatch(q -> run.waitsFor(q.run()) && !told.questions.contains(q.id()));
 	}
 
-	/** Waits until something is so, asked on the client thread, or the time is up. */
-	private static void await(double seconds, Callable<Boolean> test) throws Exception {
-		long until = System.nanoTime() + (long) (Math.clamp(seconds, 0, 300) * 1e9);
-		while (System.nanoTime() < until && !game(test)) Thread.sleep(50);
+	/** For the client thread only, as is what they ask and tell. */
+	private static final Waits<JsonObject> WAITS = new Waits<>();
+
+	/** After whatever scripts may have done. */
+	static void look() {
+		WAITS.look();
+	}
+
+	/** Waits until something is so, or the time is up, and gives what is told then. */
+	private static JsonObject await(double seconds, BooleanSupplier over, Callable<JsonObject> tell) throws Exception {
+		Waits.Wait<JsonObject> wait = game(() -> WAITS.begin(seconds <= 0, over, tell));
+		try {
+			return wait.told.get((long) (Math.clamp(seconds, 0, 300) * 1e9), TimeUnit.NANOSECONDS);
+		} catch (TimeoutException e) {
+			game(() -> {
+				WAITS.giveUp(wait);
+				return true;
+			});
+			return got(wait.told);
+		} catch (ExecutionException e) {
+			throw cause(e);
+		}
 	}
 
 	/** Waits until a script ends or there is news of it, and tells what is new about it. One that failed is no error of the call. */
 	private static JsonObject waitFor(Run run, double seconds, Told told) throws Exception {
-		await(seconds, () -> !run.alive() || news(run, told));
-		return game(() -> {
+		return await(seconds, () -> !run.alive() || news(run, told), () -> {
 			JsonObject r = report(run, told);
 			return both(Report.text(r), r);
 		});
@@ -295,9 +321,9 @@ final class Tools {
 		Run one = args.has("script") ? game(() -> Psychomode.scripts().byName(args.get("script").getAsString())) : null;
 		if (one == null && args.has("script")) return text("No script " + args.get("script").getAsString() + " has run.", true);
 		double wait = args.has("wait") ? args.get("wait").getAsDouble() : 0;
-		if (one != null) await(wait, () -> !one.alive() || news(one, told));
-		else if (wait > 0) await(wait, () -> Psychomode.scripts().alive().isEmpty() || Psychomode.scripts().all().stream().anyMatch(r -> r.parent == null && news(r, told)));
-		return game(() -> {
+		BooleanSupplier over = () -> one != null ? !one.alive() || news(one, told)
+			: Psychomode.scripts().alive().isEmpty() || Psychomode.scripts().all().stream().anyMatch(r -> r.parent == null && news(r, told));
+		return await(wait, over, () -> {
 			JsonObject data = new JsonObject();
 			StringBuilder out = new StringBuilder();
 			LocalPlayer p = Minecraft.getInstance().player;
