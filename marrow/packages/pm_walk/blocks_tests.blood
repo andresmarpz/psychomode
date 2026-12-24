@@ -1,0 +1,97 @@
+namespace pm_walk
+
+/// A column of blocks at x 0, z 0: the block at height y, and nothing loaded elsewhere.
+struct Tower { blocks: Vec<Block> }
+
+impl Blocks for Tower {
+    fn block(mut w: Tower, x: i32, y: i32, z: i32) -> Option<Block> {
+        if x != 0i32 || z != 0i32 || y < 0i32 || y.to_u64() >= w.blocks.len() { return .None }
+        .Some(w.blocks[y.to_u64()])
+    }
+}
+
+fn shaped(b: Block, boxes: [Box]) -> Block {
+    let out = b
+    out.shaped(boxes)
+    out
+}
+
+fn cube() -> Block { shaped(Block { bounds: Box.none() }, [Box.new(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)]) }
+
+fn air() -> Block { Block { replaceable: true, bounds: Box.none() } }
+
+fn low(height: f64) -> Block { shaped(Block { bounds: Box.none() }, [Box.new(0.0, 0.0, 0.0, 1.0, height, 1.0)]) }
+
+/// The cell of a block that stands on another.
+fn sorted(below: Block, b: Block) -> pm_nav.Cell {
+    let t = LevelTerrain.new(Tower { blocks: [below, b] })
+    pm_nav.Terrain.cell(mut t, 0i32, 1i32, 0i32)
+}
+
+fn kind_of(b: Block) -> pm_nav.Kind { sorted(cube(), b).kind }
+
+test "each block is sorted into the kind the planner knows" {
+    assert kind_of(air()) == pm_nav.Kind.Air
+    assert kind_of(cube()) == pm_nav.Kind.Solid
+    // A torch has no shape and takes no block in its place.
+    assert kind_of(Block { bounds: Box.none() }) == pm_nav.Kind.Open
+    assert kind_of(Block { fluid: .Lava, source: true, bounds: Box.none() }) == pm_nav.Kind.Lava
+    assert kind_of(Block { hurts: true, bounds: Box.none() }) == pm_nav.Kind.Danger
+    assert kind_of(Block { climbs: true, bounds: Box.none() }) == pm_nav.Kind.Climb
+    assert kind_of(Block { by_hand: true, swings: true, bounds: Box.none() }) == pm_nav.Kind.Door
+    assert kind_of(low(1.5)) == pm_nav.Kind.Wall
+    let trapdoor = shaped(Block { upright: true, swings: true, is_open: true, bounds: Box.none() }, [Box.new(0.0, 0.0, 0.8125, 1.0, 1.0, 1.0)])
+    assert kind_of(trapdoor) == pm_nav.Kind.Wall
+}
+
+test "a thin floor stays an open cell and a slab is a floor at its height" {
+    let carpet = sorted(cube(), low(0.0625))
+    assert carpet.kind == pm_nav.Kind.Open
+    assert carpet.top == 0.0625f32
+    let slab = sorted(cube(), low(0.5))
+    assert slab.kind == pm_nav.Kind.Solid
+    assert slab.top == 0.5f32
+}
+
+test "water that runs down over nothing is a danger, and held or still water is water" {
+    let running = Block { fluid: .Water, replaceable: true, bounds: Box.none() }
+    let still = Block { fluid: .Water, source: true, replaceable: true, bounds: Box.none() }
+    assert sorted(cube(), running).kind == pm_nav.Kind.Water
+    assert sorted(still, running).kind == pm_nav.Kind.Water
+    assert sorted(air(), running).kind == pm_nav.Kind.Danger
+    assert sorted(air(), still).kind == pm_nav.Kind.Water
+}
+
+test "where nothing is loaded the cell is unknown" {
+    let t = LevelTerrain.new(Tower { blocks: [] })
+    assert pm_nav.Terrain.cell(mut t, 5i32, 0i32, 5i32).kind == pm_nav.Kind.Unknown
+}
+
+test "a body stands inside the rim of a hollow block, and on the high part of a stair" {
+    let rim = shaped(Block { bounds: Box.none() }, [
+        Box.new(0.0, 0.0, 0.0, 1.0, 0.25, 1.0),
+        Box.new(0.0, 0.0, 0.0, 0.125, 1.0, 1.0),
+        Box.new(0.875, 0.0, 0.0, 1.0, 1.0, 1.0),
+    ])
+    assert rim.top == 0.25f32
+    let stair = shaped(Block { bounds: Box.none() }, [Box.new(0.0, 0.0, 0.0, 1.0, 0.5, 1.0), Box.new(0.0, 0.5, 0.0, 0.5, 1.0, 1.0)])
+    assert stair.top == 1.0f32
+    // High at the west, north and south, low at the east.
+    assert stair.edges == 13u8
+}
+
+test "from the low side of a stair no body leans out where the next block would go" {
+    let stair = shaped(Block { bounds: Box.none() }, [Box.new(0.0, 0.0, 0.0, 1.0, 0.5, 1.0), Box.new(0.0, 0.5, 0.0, 0.5, 1.0, 1.0)])
+    let t = LevelTerrain.new(Tower { blocks: [stair, air()] })
+    assert pm_nav.Terrain.edge(mut t, 0i32, 1i32, 0i32, -1i32, 0i32)
+    assert !pm_nav.Terrain.edge(mut t, 0i32, 1i32, 0i32, 1i32, 0i32)
+}
+
+test "a body stands on a full block and on a slab below it" {
+    let t = LevelTerrain.new(Tower { blocks: [cube(), air(), air()] })
+    assert pm_nav.Terrain.stand(mut t, 0i32, 1i32, 0i32)
+    assert pm_nav.Terrain.floor(mut t, 0i32, 1i32, 0i32) == 0.0
+    let half = LevelTerrain.new(Tower { blocks: [low(0.5), air(), air()] })
+    assert pm_nav.Terrain.stand(mut half, 0i32, 1i32, 0i32)
+    assert pm_nav.Terrain.floor(mut half, 0i32, 1i32, 0i32) == -0.5
+}

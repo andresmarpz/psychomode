@@ -1,0 +1,70 @@
+// The goals against the Java original: marrow/golden/GoalsGolden.java asked nav/Goals.java on seeded inputs.
+namespace pm_walk
+
+fn number(text: str) -> f64 fails { std.Malformed } { std.num.parse_f64(text)? }
+
+fn whole(text: str) -> i32 fails { std.Malformed, std.Overflow } { std.num.parse_i64(text)?.to_i32() }
+
+fn place(text: str) -> pm_nav.Pos fails { std.Malformed, std.Overflow } {
+    let parts: Vec<str> = text.split(",").map { s => s.clone() }
+    pm_nav.Pos { x: whole(parts[0u64])?, y: whole(parts[1u64])?, z: whole(parts[2u64])? }
+}
+
+/// What a goal says of a place, as the planner asks it.
+fn asked<T, G: pm_nav.Goal<T>>(mut g: G, mut world: T, x: i32, y: i32, z: i32) -> (bool, f64) {
+    let reached = g.reached(mut world, x, y, z)
+    (reached, g.distance(x, y, z))
+}
+
+/// The answers of the port for one line, written as the Java program wrote them.
+fn replay(line: str) -> str fails { std.Malformed, std.Overflow } {
+    let w: Vec<str> = line.split(" ").map { s => s.clone() }
+    let targets: Vec<pm_nav.Pos> = []
+    let first = place(w[4u64].split(";").map { s => s.clone() }[0u64])?
+    for t in w[4u64].split(";") { targets.push(place(t)?) }
+    let reach = number(w[1u64])?
+    let x = whole(w[5u64])?
+    let y = whole(w[6u64])?
+    let z = whole(w[7u64])?
+    let reached = false
+    let distance = 0.0
+    let nowhere = 0i32
+    if whole(w[0u64])? == 1i32 {
+        let g = Column.new<i32>(first.x, first.z, reach)
+        let (r, d): (bool, f64) = asked(mut g, mut nowhere, x, y, z)
+        reached = r
+        distance = d
+    } else {
+        let g = Near.new<i32>(move targets, reach, Slope { up: number(w[2u64])?, down: number(w[3u64])? })
+        let (r, d): (bool, f64) = asked(mut g, mut nowhere, x, y, z)
+        reached = r
+        distance = d
+    }
+    let out = ""
+    for i in 0u64..8u64 {
+        out.push(w[i])
+        out.push(" ")
+    }
+    out.push(if reached { "1 " } else { "0 " })
+    std.text.push_i64(mut out, distance.to_bits().to_i64())
+    out
+}
+
+test "goals answer as the Java original does, to the bit" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("golden/goals.txt") ?? std.sys.Fs.read_text("../../golden/goals.txt")?
+        let cases = 0u64
+        let wrong = 0u64
+        for line in text.lines() {
+            if line.is_empty() { continue }
+            cases = cases + 1
+            let got = replay(line)?
+            if got != line {
+                wrong = wrong + 1
+                if wrong <= 3 { std.sys.Stdio.eprintln("case ${cases}\nwant ${line}\ngot  ${got}") }
+            }
+        }
+        assert cases == 400
+        assert wrong == 0
+    }
+}

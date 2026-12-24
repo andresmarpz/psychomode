@@ -1,0 +1,11 @@
+Package {
+    name: "pm_walk"
+    version: "0.1.0"
+    caps: []
+    // Only the tests read files: the golden answers of the Java original.
+    test_caps: [.Fs, .Stdio]
+    deps: [
+        Dep { name: "pm_act", caps: [] },
+        Dep { name: "pm_nav", caps: [] },
+    ]
+}

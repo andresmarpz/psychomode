@@ -1,0 +1,66 @@
+// The places a walk can end: Java's nav/Goals.java without the ones that need the hands (`Spot`, `touching`).
+namespace pm_walk
+
+/// What a block up and a block down cost at least.
+@derive(Copy)
+pub struct Slope { up: f64, down: f64 }
+
+/// On foot.
+pub fn Slope.walk() -> Slope { Slope { up: 0.6, down: 0.3 } }
+
+/// For one who pillars up and digs down.
+pub fn Slope.work() -> Slope { Slope { up: 3.2, down: 1.2 } }
+
+fn between(x: i32, y: i32, z: i32, to: pm_nav.Pos, s: Slope) -> f64 {
+    let dx = (x - to.x).abs()
+    let dz = (z - to.z).abs()
+    let dy = to.y - y
+    std.num.max(dx, dz).to_f64() + 0.42 * std.num.min(dx, dz).to_f64()
+        + (if dy > 0i32 { s.up * dy.to_f64() } else { -s.down * dy.to_f64() })
+}
+
+/// Within `reach` blocks of one of the targets; 0 is in it. `W` is the world the planner searches: Blood cannot yet
+/// infer a type that only the trait names, so the goal carries it, in a list that stays empty.
+pub struct Near<W> { targets: Vec<pm_nav.Pos>, reach: f64, slope: Slope, of: Vec<W> }
+
+pub fn Near.new<W>(move targets: Vec<pm_nav.Pos>, reach: f64, slope: Slope) -> Near<W> {
+    Near<W> { targets, reach, slope, of: [] }
+}
+
+impl<W> pm_nav.Goal<W> for Near<W> {
+    fn reached(mut g: Near<W>, mut world: W, x: i32, y: i32, z: i32) -> bool {
+        for i in 0u64..g.targets.len() {
+            let p = g.targets[i]
+            let dx = (x - p.x).to_f64()
+            let dy = (y - p.y).to_f64()
+            let dz = (z - p.z).to_f64()
+            if dx * dx + dy * dy + dz * dz <= g.reach * g.reach + 1e-6 { return true }
+        }
+        false
+    }
+
+    fn distance(mut g: Near<W>, x: i32, y: i32, z: i32) -> f64 {
+        let least = std.f64.MAX
+        for i in 0u64..g.targets.len() {
+            least = std.f64.min(least, between(x, y, z, g.targets[i], g.slope))
+        }
+        std.f64.max(0.0, least - g.reach * 1.42)
+    }
+}
+
+/// In a column, at any height.
+pub struct Column<W> { x: i32, z: i32, reach: f64, of: Vec<W> }
+
+pub fn Column.new<W>(x: i32, z: i32, reach: f64) -> Column<W> { Column<W> { x, z, reach, of: [] } }
+
+impl<W> pm_nav.Goal<W> for Column<W> {
+    fn reached(mut g: Column<W>, mut world: W, x: i32, y: i32, z: i32) -> bool {
+        std.f64.hypot((x - g.x).to_f64(), (z - g.z).to_f64()) <= g.reach + 1e-6
+    }
+
+    fn distance(mut g: Column<W>, x: i32, y: i32, z: i32) -> f64 {
+        let dx = (x - g.x).abs()
+        let dz = (z - g.z).abs()
+        std.f64.max(0.0, std.num.max(dx, dz).to_f64() + 0.42 * std.num.min(dx, dz).to_f64() - g.reach * 1.42)
+    }
+}

@@ -1,0 +1,160 @@
+// What a block is, as far as walking needs to know it, and the loaded world as the planner sees it: Java's
+// nav/LevelTerrain.java. Whoever reads the game implements `Blocks`; nothing here knows of the game.
+namespace pm_walk
+
+@derive(Copy, Eq)
+pub enum Fluid { None, Water, Lava }
+
+/// A box of a collision shape, in blocks from the corner of its cell. A fence reaches 1.5 high.
+@derive(Copy)
+pub struct Box {
+    min_x: f64,
+    min_y: f64,
+    min_z: f64,
+    max_x: f64,
+    max_y: f64,
+    max_z: f64,
+}
+
+pub fn Box.new(min_x: f64, min_y: f64, min_z: f64, max_x: f64, max_y: f64, max_z: f64) -> Box {
+    Box { min_x, min_y, min_z, max_x, max_y, max_z }
+}
+
+pub fn Box.none() -> Box { Box.new(0.0, 0.0, 0.0, 0.0, 0.0, 0.0) }
+
+/// The facts of one block state. Everything about its shape is filled by `Block.shaped`, so that it can be worked out
+/// once for each state and kept.
+@derive(Copy)
+pub struct Block {
+    fluid: Fluid = .None,
+    /// A source: still water, which holds a body and catches a fall.
+    source: bool = false,
+    /// Fire, magma, cactus, berry bush, powder snow, cobweb, wither rose, dripstone, a portal, a campfire.
+    hurts: bool = false,
+    /// A ladder or a vine. Not scaffolding.
+    climbs: bool = false,
+    /// A wooden door or a fence gate: it opens by hand.
+    by_hand: bool = false,
+    /// It has an open and a shut state.
+    swings: bool = false,
+    is_open: bool = false,
+    /// Never to be dug: a door, ice, or a block with something inside.
+    stays: bool = false,
+    /// An open trapdoor, which stands like a wall.
+    upright: bool = false,
+    replaceable: bool = false,
+    falls: bool = false,
+    farmland: bool = false,
+    /// The collision shape is the whole cube.
+    full: bool = false,
+    /// Where feet rest on it; 0 without a shape.
+    top: f32 = 0.0f32,
+    /// The sides where it is as high as a block: bit 0 west, 1 east, 2 north, 3 south.
+    edges: u8 = 15u8,
+    /// The box around the whole shape.
+    bounds: Box,
+}
+
+/// A block without a shape, as air is.
+pub fn Block.empty() -> Block { Block { bounds: Box.none() } }
+
+/// Fills what follows from the collision shape.
+pub fn Block.shaped(mut b: Block, boxes: [Box]) {
+    b.full = false
+    b.top = 0.0f32
+    b.edges = 15u8
+    b.bounds = Box.none()
+    if boxes.len() == 0u64 { return }
+    let around = boxes[0u64]
+    for i in 1u64..boxes.len() {
+        let o = boxes[i]
+        around.min_x = std.f64.min(around.min_x, o.min_x)
+        around.min_y = std.f64.min(around.min_y, o.min_y)
+        around.min_z = std.f64.min(around.min_z, o.min_z)
+        around.max_x = std.f64.max(around.max_x, o.max_x)
+        around.max_y = std.f64.max(around.max_y, o.max_y)
+        around.max_z = std.f64.max(around.max_z, o.max_z)
+    }
+    b.bounds = around
+    b.full = boxes.len() == 1u64 && around.min_x <= 0.0 && around.min_y <= 0.0 && around.min_z <= 0.0 && around.max_x >= 1.0
+        && around.max_y == 1.0 && around.max_z >= 1.0
+    b.top = rest(boxes, around.max_y).to_f32()
+    if b.full { return }
+    b.edges = 0u8
+    for o in boxes {
+        if o.max_y > 0.8 {
+            if o.min_x < 0.1 { b.edges = b.edges | 1u8 }
+            if o.max_x > 0.9 { b.edges = b.edges | 2u8 }
+            if o.min_z < 0.1 { b.edges = b.edges | 4u8 }
+            if o.max_z > 0.9 { b.edges = b.edges | 8u8 }
+        }
+    }
+}
+
+/// How high a body in the middle of the block stands: in a hopper or a cauldron it is down inside the rim.
+fn rest(boxes: [Box], most: f64) -> f64 {
+    let top = 0.0
+    for i in 0i32..3i32 {
+        for k in 0i32..3i32 {
+            let x = 0.2 + 0.3 * i.to_f64()
+            let z = 0.2 + 0.3 * k.to_f64()
+            for o in boxes {
+                if x >= o.min_x && x < o.max_x && z >= o.min_z && z < o.max_z { top = std.f64.max(top, o.max_y) }
+            }
+        }
+    }
+    if top > 0.0 { std.f64.min(top, most) } else { most }
+}
+
+/// The loaded world.
+pub trait Blocks {
+    /// What is there, or nothing where no chunk is loaded or the world ends.
+    fn block(mut w: Self, x: i32, y: i32, z: i32) -> Option<Block>
+}
+
+/// The world as the planner and the walk see it. Digging is not there yet: every block has to stay.
+pub struct LevelTerrain<B> { blocks: B }
+
+pub fn LevelTerrain.new<B: Blocks>(move blocks: B) -> LevelTerrain<B> { LevelTerrain<B> { blocks } }
+
+fn cell_of(kind: pm_nav.Kind, top: f32, falls: bool) -> pm_nav.Cell { pm_nav.Cell { kind, top, dig: -1.0f32, falls } }
+
+/// Whether water above it stays where it is.
+fn holds<B: Blocks>(mut w: B, x: i32, y: i32, z: i32) -> bool {
+    match w.block(x, y, z) {
+        .Some(b) => b.source || b.top > 0.0f32,
+        .None => false,
+    }
+}
+
+impl<B: Blocks> pm_nav.Terrain for LevelTerrain<B> {
+    fn cell(mut t: LevelTerrain<B>, x: i32, y: i32, z: i32) -> pm_nav.Cell {
+        let .Some(b) = t.blocks.block(x, y, z) else { return pm_nav.Cell.nothing() }
+        if b.fluid == .Lava { return cell_of(.Lava, 0.0f32, false) }
+        if b.hurts { return cell_of(.Danger, 0.0f32, false) }
+        if b.climbs { return cell_of(.Climb, 0.0f32, false) }
+        if b.by_hand { return cell_of(.Door, 0.0f32, false) }
+        if b.top <= 0.2f32 {
+            // Water that runs down over nothing holds nobody up, carries one off and drowns who stays in it.
+            if b.fluid == .Water {
+                return cell_of(if b.source || holds(mut t.blocks, x, y - 1i32, z) { .Water } else { .Danger }, 0.0f32, false)
+            }
+            return cell_of(if b.replaceable && b.top == 0.0f32 { .Air } else { .Open }, b.top, false)
+        }
+        cell_of(if b.top > 1.0f32 || b.upright { .Wall } else { .Solid }, b.top, b.falls)
+    }
+
+    fn edge(mut t: LevelTerrain<B>, x: i32, y: i32, z: i32, dx: i32, dz: i32) -> bool {
+        let .Some(b) = t.blocks.block(x, y - 1i32, z) else { return true }
+        if b.full || b.top == 0.0f32 { return true }
+        let side: u8 = if dx > 0i32 { 2u8 } else if dx < 0i32 { 1u8 } else if dz > 0i32 { 8u8 } else { 4u8 }
+        (b.edges & side) != 0u8
+    }
+
+    fn tender(mut t: LevelTerrain<B>, x: i32, y: i32, z: i32) -> bool {
+        match t.blocks.block(x, y - 1i32, z) {
+            .Some(b) => b.farmland,
+            .None => false,
+        }
+    }
+}
