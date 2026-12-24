@@ -22,7 +22,7 @@ await check('a current does not take it along', () => player.pos().y > 115.9 || 
 for (const [x, z] of [[198, 206], [206, 206], [206, 201], [202, 206]]) {
   await check(`walks through it to ${x} ${z} and stays`, async () => { await player.goTo(at(x, 116, z)); await tick(30); return player.pos().y > 115.9 || here() })
 }
-await check('builds in it', async () => { const r = await player.build([at(202, 116, 205), at(203, 116, 206)].map((b) => ({ ...b, block: 'cobblestone' })), { patience: 6 }); await tick(20); return r.left === 0 && player.pos().y > 115.9 || [r, here()] })
+await check('builds in it', async () => { const r = await player.build([at(202, 116, 205), at(203, 116, 206)].map((b) => ({ ...b, state: 'cobblestone' })), { patience: 6 }); await tick(20); return r.left === 0 && player.pos().y > 115.9 || [r, here()] })
 command('fill 198 116 200 206 116 206 air')
 
 // One column of water that falls 24 blocks, and nothing to stand on beside it.
@@ -30,7 +30,7 @@ await arena({ dirt: 32 })
 const inFall = async () => { command('effect give @s instant_health 1 10', 'tp @s 200.5 115 200.5'); await tick(10); return player.pos().y > 105 && player.state().inWater }
 command('fill 199 125 199 201 125 201 stone', 'setblock 200 125 200 water')
 await until(() => world.is(at(200, 101, 200), 'water'), 400)
-await check('gets out of a waterfall', async () => { const was = await inFall(); await player.goTo(at(206, 101, 206), { place: 'dirt', minutes: 0.6 }); return was && hp() === 20 && player.pos().y === 101 || [was, here()] })
+await check('gets out of a waterfall', async () => { const was = await inFall(); await player.goTo(at(206, 101, 206), { place: 'dirt', seconds: 36 }); return was && hp() === 20 && player.pos().y === 101 || [was, here()] })
 await check('and also while it only waits', async () => { const was = await inFall(); await tick(400); return was && hp() === 20 && player.pos().y < 103 || [was, here()] })
 command('fill 199 125 199 201 125 201 air')
 await tick(100)
@@ -40,9 +40,9 @@ command('fill 200 101 200 200 109 200 stone', 'tp @s 200.5 110 200.5')
 await settled()
 await tick(5)
 await check('comes down from leaning over the edge', async () => {
-  await player.goTo([{ ...at(200, 109, 201), block: 'dirt' }], { build: true })
+  await player.goTo([{ ...at(200, 109, 201), state: 'dirt' }], { build: true })
   await player.goTo(at(200, 101, 200), { dig: [...Array(9)].map((_, i) => at(200, 101 + i, 200)) })
-  return player.state().block.y === 101 && hp() === 20 || here()
+  return player.state().at.y === 101 && hp() === 20 || here()
 })
 
 // A doorway with the door shut, and a gap in the floor under the wall beside it, which can be reached from outside only.
@@ -52,7 +52,7 @@ await settled()
 await until(() => world.is(at(200, 103, 200), 'oak_door') && world.is(at(202, 101, 200), 'air'), 60)
 await tick(5)
 await check('does not lean out through a closed door', async () => {
-  const gap = [{ ...at(202, 101, 200), block: 'cobblestone' }]
+  const gap = [{ ...at(202, 101, 200), state: 'cobblestone' }]
   await player.goTo(gap, { build: true })
   const r = await player.build(gap, { patience: 6 })
   return world.is(gap[0], 'cobblestone') || [r, here()]
@@ -68,8 +68,8 @@ for (const [name, block, from, to] of [
   await tick(5)
   await check(name, async () => {
     const was = player.pos()
-    await player.goTo(to, { place: 'dirt', minutes: 0.6 })
-    const b = player.state().block
+    await player.goTo(to, { place: 'dirt', seconds: 36 })
+    const b = player.state().at
     return was.y === Number(from.split(' ')[1]) && `${b.x} ${b.y} ${b.z}` === `${to.x} ${to.y} ${to.z}` && hp() === 20 || [was, here()]
   })
 }
@@ -80,7 +80,7 @@ await check('goes on to a floor it has to put up', async () => {
   await settled()
   await tick(5)
   await player.goTo(at(201, 105, 201), { place: 'stone' })
-  const { x, y, z } = player.state().block
+  const { x, y, z } = player.state().at
   return `${x} ${y} ${z}` === '201 105 201' || here()
 })
 
@@ -92,11 +92,11 @@ await arena({ stone: 16 })
 command('fill 199 101 199 201 101 201 hopper', 'tp @s 200.5 102 200.5')
 await settled()
 await tick(5)
-await check('climbs out of hoppers with blocks', async () => { await player.goTo(at(200, 108, 200), { place: 'stone', minutes: 1 }); return player.state().block.y === 108 && hp() === 20 || here() })
+await check('climbs out of hoppers with blocks', async () => { await player.goTo(at(200, 108, 200), { place: 'stone', seconds: 60 }); return player.state().at.y === 108 && hp() === 20 || here() })
 
 await arena({ cobblestone: 2, stone: 3 })
 await check('runs out of blocks while building', async () => {
-  const r = await player.build([...Array(5)].map((_, i) => ({ ...at(198 + i, 101, 202), block: 'cobblestone' })), { patience: 6 })
+  const r = await player.build([...Array(5)].map((_, i) => ({ ...at(198 + i, 101, 202), state: 'cobblestone' })), { patience: 6 })
   return r.placed === 2 && r.missing.join() === 'cobblestone' || r
 })
 

@@ -5,7 +5,7 @@ if (!foe) throw new Error('no monster near')
 player.hold('*_sword')
 let hits = 0
 while (world.entity(foe)) {
-  await player.goTo(foe, { reach: 2.5 })
+  await player.goTo(foe, { within: 2.5 })
   if (await player.attack(foe)) hits++
 }
 hits

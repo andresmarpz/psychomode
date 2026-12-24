@@ -132,7 +132,7 @@ async function part${i}(at: Pos, most: number) {
     found.push({ at: p, block: world.block(p) })
   }
   const nearest = found.sort((a, b) => Math.abs(a.at.x - at.x) - Math.abs(b.at.x - at.x))[0]
-  if (nearest) await player.goTo(nearest.at, { reach: 3 })
+  if (nearest) await player.goTo(nearest.at, { within: 3 })
   return { done: false, have, found }
 }
 `

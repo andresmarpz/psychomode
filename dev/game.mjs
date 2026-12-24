@@ -563,7 +563,7 @@ await tick(10)`
     const wrong = Object.keys(a).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]))
     for (const k of wrong) console.log(`${k}: ${JSON.stringify(a[k]).slice(0, 600)}\n  now ${JSON.stringify(b[k]).slice(0, 600)}`)
     const chest = await ask(`import { arena } from './test/check.ts'
-await player.goTo({ x: 202, y: 101, z: 202 }, { see: true })
+await player.goTo({ x: 202, y: 101, z: 202 }, { touch: true })
 await player.interact({ x: 202, y: 101, z: 202 }, { menu: true })
 const n = container.state()!.items.filter((i) => i.id === 'diamond').reduce((sum, i) => sum + i.count, 0)
 container.close()

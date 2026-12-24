@@ -23,7 +23,7 @@ if (!stations.length) throw new Error('No villager without a job, and no librari
 const WORKPLACES = ['barrel', 'blast_furnace', 'brewing_stand', 'cartography_table', '*cauldron', 'composter', 'fletching_table', 'grindstone', 'loom', 'smithing_table', 'smoker', 'stonecutter']
 const job = (s: Station) => world.entity(s.villager)?.profession
 const wanted = (t: Trade) => (t.result.enchantments?.[args.book] ?? 0) >= args.level && t.cost.count <= args.price
-const spot = player.state().block
+const spot = player.state().at
 let rolls = 0, lately = ticks()
 
 async function takeLectern(s: Station) {
@@ -91,7 +91,7 @@ while (!found && stations.length && rolls < args.rolls) {
   }
   // A villager without a bed or a way to the lectern, or one that got away, never takes the job.
   if (ticks() - lately > 2400) {
-    const others = (await world.find(WORKPLACES, { range: 48, limit: 3 })).map((b) => `${b.block.split('[')[0]} at ${b.x} ${b.y} ${b.z}`)
+    const others = (await world.find(WORKPLACES, { range: 48, limit: 3 })).map((b) => `${b.block} at ${b.x} ${b.y} ${b.z}`)
     throw new Error(`For two minutes no villager has become a librarian${others.length ? `. They may want another workplace: ${others.join(', ')}` : ''}`)
   }
   await tick()

@@ -79,7 +79,7 @@ its log; it runs all the same.
 const ripe = await world.find('potatoes[age=7]', { range: args.range, limit: 200 })
 let done = 0
 for (const at of ripe) {
-  await player.goTo(at, { reach: 1 })
+  await player.goTo(at, { within: 1 })
   await player.mine(at)
   await until(() => inventory.count('potato') > 0, 40)   // picked up, within 2 seconds
   await player.place(at, 'potatoes')

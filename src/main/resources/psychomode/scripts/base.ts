@@ -65,7 +65,7 @@ export async function walk(to: any, options: Parameters<typeof player.goTo>[1] =
   try {
     return await player.goTo(to, options)
   } catch (error) {
-    const { block: me } = player.state()
+    const { at: me } = player.state()
     if (error.name !== 'NoPath' || !allowed(me, 'gather')) throw error
     const steps: Pos[] = []
     for (let x = me.x - 5; x <= me.x + 5; x++) for (let z = me.z - 5; z <= me.z + 5; z++) for (let y = me.y; y <= me.y + 8; y++) if (allowed({ x, y, z }, 'gather') && !world.is({ x, y, z }, ['air', 'cave_air'])) steps.push({ x, y, z })
@@ -120,7 +120,7 @@ export async function visit<T extends Pos>(places: T[], act: (at: T) => unknown)
   const left = new Set(places), failed: T[] = [], tries = new Map<T, number>()
   while (left.size) {
     try {
-      await walk([...left], { see: true, minutes: 3 })
+      await walk([...left], { touch: true, seconds: 180 })
     } catch (error) {
       if (!LOST.includes(error.name)) throw error
       failed.push(...left)
@@ -167,10 +167,10 @@ async function unreached(places: Pos[]) {
   const rest = reachable()
   try {
     if (!rest.length) throw fail('NoPath', '')
-    await walk(rest, { see: true, minutes: 3 })
+    await walk(rest, { touch: true, seconds: 180 })
   } catch (error) {
     if (error.name !== 'NoPath') throw error
-    const { x, y, z } = player.state().block
+    const { x, y, z } = player.state().at
     throw fail('NoWay', `there is no way to the storage areas from ${x} ${y} ${z}; bring me there and start again`)
   }
 }
@@ -304,13 +304,13 @@ async function surveyGround() {
     const name = `ground ${a.dimension} ${a.name}`
     if (!loaded(a)) {
       const before = memory.get(name)
-      if (!before) await player.goTo({ x: Math.round((a.from.x + a.to.x) / 2), z: Math.round((a.from.z + a.to.z) / 2) }, { reach: 12 }).catch(() => {})
+      if (!before) await player.goTo({ x: Math.round((a.from.x + a.to.x) / 2), z: Math.round((a.from.z + a.to.z) / 2) }, { within: 12 }).catch(() => {})
       if (!loaded(a)) { ground = plus(ground, before ?? {}); continue }
     }
     const blocks: Count = {}
     await scan(a, (state) => add(blocks, state.split('[')[0], 1), (s) => !isOre(s.split('[')[0]) && !/^(cave_|void_)?air$/.test(s))
     const at = { x: Math.round((a.from.x + a.to.x) / 2), y: Math.round((a.from.y + a.to.y) / 2), z: Math.round((a.from.z + a.to.z) / 2) }
-    for (const o of await world.find(['*_ore', 'ancient_debris'], { near: at, range: Math.ceil(distance(a.from, a.to) / 2), limit: 200 })) if (inside(a, o)) add(blocks, o.block.split('[')[0], 1)
+    for (const o of await world.find(['*_ore', 'ancient_debris'], { near: at, range: Math.ceil(distance(a.from, a.to) / 2), limit: 200 })) if (inside(a, o)) add(blocks, o.block, 1)
     memory.set(name, blocks)
     ground = plus(ground, blocks)
   }
@@ -318,7 +318,7 @@ async function surveyGround() {
 
 /** Blocks to break for an item near the player: ones with a free side, so that they can be got at. */
 function exposed(blocks: string[], skip: Set<string>) {
-  const me = player.state().block, out: (Pos & { cost: number })[] = [], never = keepOut()
+  const me = player.state().at, out: (Pos & { cost: number })[] = [], never = keepOut()
   const names = new Set(blocks.map((b) => b.split('[')[0])), tree = blocks.some((b) => /_(log|stem)$/.test(b))
   for (const a of areas('gather')) {
     // The part of the area around the player, or around its nearest point.
@@ -355,8 +355,8 @@ async function collect(id: string, range = 7) {
     given.add(drop.id)
     const { id: it } = drop
     await until(() => { const e = world.entities({ type: 'item', range: range + 4 }).find((e) => e.id === it); return !e || landed(e) }, 40)
-    for (const reach of [1, 0]) {
-      try { await walk(drop, { reach, minutes: 0.3 }) } catch (error) { if (!LOST.includes(error.name)) throw error; break }
+    for (const near of [1, 0]) {
+      try { await walk(drop, { within: near, seconds: 18 }) } catch (error) { if (!LOST.includes(error.name)) throw error; break }
       if (await until(() => !world.entity(drop!), 12)) break
     }
   }
@@ -377,11 +377,11 @@ async function dig(id: string, count: number, show: (got: number) => void) {
     const had = got()
     if (layers) { const top = Math.max(...near.map((b) => b.y)); near = near.filter((b) => b.y >= top - 1) }
     try {
-      await player.goTo(near, { see: true, minutes: 2 }).catch((error) => {
+      await player.goTo(near, { touch: true, seconds: 120 }).catch((error) => {
         if (error.name !== 'NoPath') throw error
-        return player.goTo(near, { see: true, dig: '*_leaves', minutes: 2 }).catch((again) => {
+        return player.goTo(near, { touch: true, dig: '*_leaves', seconds: 120 }).catch((again) => {
           if (again.name !== 'NoPath') throw again
-          return walk(near, { see: true, minutes: 2 })
+          return walk(near, { touch: true, seconds: 120 })
         })
       })
     } catch (error) {
@@ -391,7 +391,7 @@ async function dig(id: string, count: number, show: (got: number) => void) {
       idle++
       continue
     }
-    const eye = eyes(), { block: feet } = player.state()
+    const eye = eyes(), { at: feet } = player.state()
     const under = (b: Pos) => b.x === feet.x && b.z === feet.z && b.y < feet.y
     if (!tree && near.some((b) => b.y >= feet.y - 1 && distance(middle(b), eye) < 4.7)) near = near.filter((b) => b.y >= feet.y - 1)
     let mined = 0
@@ -525,12 +525,12 @@ async function cook(step: Step, there: Count, free: Pos[], all: number, have: Co
 
 /** Goes to a crafting table in a storage area, or puts one down there for a while. Returns how to clean up. */
 async function workbench() {
-  const [me, tables] = [player.state().block, [] as Pos[]]
+  const [me, tables] = [player.state().at, [] as Pos[]]
   for (const a of areas('storage')) if (loaded(a)) await scan(a, (_, x, y, z) => { if (allowed({ x, y, z }, 'storage')) tables.push({ x, y, z }) }, (s) => s === 'crafting_table')
   const near = tables.filter((t) => !lost.has(key(t)))
   if (near.length) {
     try {
-      await walk(near, { see: true })
+      await walk(near, { touch: true })
       return async () => {}
     } catch (error) {
       if (!LOST.includes(error.name)) throw error
@@ -551,7 +551,7 @@ const standing = (block?: string) => helpers().filter((h) => (!block || h.block 
 
 /** Free places on the floor of the storage areas where something is in nobody's way: at a wall, and away from doors and chests. */
 async function spots() {
-  const { block: me } = player.state(), out: (Pos & { cost: number })[] = []
+  const { at: me } = player.state(), out: (Pos & { cost: number })[] = []
   for (const a of areas('storage')) {
     if (!loaded(a)) continue
     const r = region({ x: a.from.x - 1, y: Math.max(a.from.y, me.y - 4) - 1, z: a.from.z - 1 }, { x: a.to.x + 1, y: Math.min(a.to.y, me.y + 4) + 2, z: a.to.z + 1 })
@@ -583,7 +583,7 @@ async function putUp(block: string, count: number) {
     if (out.some((o) => o.y === y && Math.abs(o.x - x) + Math.abs(o.z - z) === 2 && o.x !== x && o.z !== z)) continue
     const at = { x, y, z, block }
     try {
-      await player.goTo([at] as any, { build: true, minutes: 0.5 })
+      await player.goTo([{ x, y, z, state: block }], { build: true, seconds: 30 })
       keep([...helpers(), at])
       await player.place(at, block)
       out.push(at)
@@ -600,7 +600,7 @@ async function takeDown(block?: string) {
   for (const h of helpers()) {
     if (block && h.block !== block) continue
     if (world.is(h, h.block)) {
-      await player.goTo(h, { see: true })
+      await player.goTo(h, { touch: true })
       await player.mine(h, { drop: true })
       await tick(3)
       await world.settled(1200)
@@ -608,7 +608,7 @@ async function takeDown(block?: string) {
     // With what was still in it.
     const mine = (e: Entity) => e.item!.id === h.block || burns(e.item!.id) > 0
     if (world.entities({ type: 'item', range: 32 }).some((e) => mine(e) && distance(e, h) < 5)) {
-      await player.goTo(h, { reach: 2 })
+      await player.goTo(h, { within: 2 })
       await pickUp([h.block, ...Object.keys(FUELS), '*_planks'], 6)
     }
     keep(helpers().filter((o) => key(o) !== key(h)))
@@ -1045,7 +1045,7 @@ export class Job {
     await tick(20)
     try {
       if (player.state().dimension !== at.dimension) throw fail('NoPath', '')
-      await player.goTo(at, { reach: 3, minutes: 4 })
+      await player.goTo(at, { within: 3, seconds: 240 })
       // Some can't be picked up at once, and some lie where another was in the way.
       for (let i = 0; i < 3; i++) {
         await pickUp('*', 10)

@@ -48,7 +48,7 @@ memory.set('areas', marked)
 await arena({ cobblestone: 40 })
 await check('places blocks, and as many are gone as stand there', async () => {
   // Two rows: build does not walk, and from the ground nobody sees the top of the second one, to put a third on it.
-  const want = [...Array(12)].map((_, i) => ({ x: 198 + i % 6, y: 101 + Math.floor(i / 6), z: 203, block: 'cobblestone' }))
+  const want = [...Array(12)].map((_, i) => ({ x: 198 + i % 6, y: 101 + Math.floor(i / 6), z: 203, state: 'cobblestone' }))
   const r = await player.build(want, { patience: 10 })
   await settled()
   await tick(20)

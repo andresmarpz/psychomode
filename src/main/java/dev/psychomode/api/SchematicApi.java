@@ -90,7 +90,7 @@ final class SchematicApi {
 		now("schematic.placements", a -> placements());
 		later("schematic.open", SchematicApi::open);
 		now("schematic.todo", SchematicApi::todo);
-		now("schematic.block", a -> schematic(a).texts.get(a.block(1).asLong()));
+		now("schematic.state", a -> schematic(a).texts.get(a.block(1).asLong()));
 	}
 
 	static void forget(Run run) {
@@ -282,10 +282,11 @@ final class SchematicApi {
 		List<Object> out = new ArrayList<>();
 		for (Found f : found.subList(0, Math.min(limit, found.size()))) {
 			Map<String, Object> item = Args.at(f.cell.pos);
-			item.put("block", f.cell.text);
+			item.put("block", Blocks.id(f.cell.state));
+			item.put("state", f.cell.text);
 			item.put("kind", f.kind);
 			if (f.cell.want != null) item.put("item", item(f.cell));
-			if (!f.kind.equals("missing")) item.put("now", Blocks.text(f.now));
+			if (!f.kind.equals("missing")) item.put("now", Blocks.put(map(), f.now));
 			out.add(item);
 		}
 		return map("left", left, "unloaded", unloaded, "items", missing, "blocks", out);

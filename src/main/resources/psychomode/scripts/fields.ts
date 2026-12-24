@@ -91,7 +91,7 @@ export async function harvest(job: Job, show: (text: string, left: number) => vo
     // A bare place can't be seen itself, but the ground there.
     const ground = new Set(bare.map(key))
     try {
-      await walk(todo.map((c) => ground.has(key(c)) ? { x: c.x, y: c.y - 1, z: c.z } : { x: c.x, y: c.y, z: c.z }), { see: true, minutes: 2 })
+      await walk(todo.map((c) => ground.has(key(c)) ? { x: c.x, y: c.y - 1, z: c.z } : { x: c.x, y: c.y, z: c.z }), { touch: true, seconds: 120 })
     } catch (error) {
       if (!LOST.includes(error.name)) throw error
       if (error.name === 'NoPath') todo.forEach((c) => skip.add(key(c)))
@@ -119,7 +119,7 @@ export async function harvest(job: Job, show: (text: string, left: number) => vo
     // Only seeds the job has got: the player's own carrots are for eating.
     const have = { ...job.goods() }, cells = (await lookAtFields()).bare.filter((c) => { const { seed } = CROPS[c.block]; if (!near(c) || skip.has(key(c)) || !((have[seed] ?? 0) > 0)) return false; have[seed]--; return true })
     if (cells.length) {
-      const { placed } = await player.build(cells, { anyOrder: true, patience: 10 }).catch((error) => { if (!LOST.includes(error.name)) throw error; return { placed: 0 } })
+      const { placed } = await player.build(cells.map((c) => ({ x: c.x, y: c.y, z: c.z, state: c.block })), { anyOrder: true, patience: 10 }).catch((error) => { if (!LOST.includes(error.name)) throw error; return { placed: 0 } })
       planted += placed
       did += placed
       if (!placed) cells.forEach((c) => skip.add(key(c)))

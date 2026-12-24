@@ -90,8 +90,7 @@ final class WorldApi {
 			LocalPlayer p = player();
 			BlockHitResult hit = p.level().clip(new ClipContext(a.point(0), a.point(1), ClipContext.Block.OUTLINE, a.options(2, "fluids").flag("fluids", false) ? ClipContext.Fluid.ANY : ClipContext.Fluid.NONE, p));
 			if (hit.getType() == HitResult.Type.MISS) return null;
-			Map<String, Object> out = Args.at(hit.getBlockPos());
-			out.put("block", Blocks.text(p.level().getBlockState(hit.getBlockPos())));
+			Map<String, Object> out = Blocks.put(Args.at(hit.getBlockPos()), p.level().getBlockState(hit.getBlockPos()));
 			out.put("face", hit.getDirection().getName());
 			out.put("point", PlayerApi.pos(hit.getLocation()));
 			return out;
@@ -212,8 +211,7 @@ final class WorldApi {
 			for (Object each : (List<?>) found) {
 				Found f = (Found) each;
 				if ((mustSee || Blocks.ore(f.state)) && !visible(now, f.pos)) continue;
-				Map<String, Object> m = Args.at(f.pos);
-				m.put("block", Blocks.text(f.state));
+				Map<String, Object> m = Blocks.put(Args.at(f.pos), f.state);
 				m.put("distance", Math.sqrt(f.far));
 				if (open) {
 					m.put("sky", sky(level, f.pos));

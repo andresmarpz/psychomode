@@ -6,12 +6,12 @@
 // @param craft boolean true Craft what is missing
 import { areas, chests as marked, FILLERS, FREE, clear as mine, distance, eyes, fetch, fillBuckets, make, middle, pickUp } from './lib.ts'
 
-type Block = Pos & { block: string; kind: string; item?: string }
+type Block = Pos & { block: string; state: string; kind: string; item?: string }
 const LOST = ['NoPath', 'Stuck', 'Unreachable', 'Refused', 'Timeout', 'Replaced', 'Unsafe']
 const key = (p: Pos) => `${p.x} ${p.y} ${p.z}`
 
 async function source() {
-  if (args.file) return { file: args.file, at: args.at ?? player.state().block }
+  if (args.file) return { file: args.file, at: args.at ?? player.state().at }
   const placed = schematic.placements().filter((p) => p.enabled && p.file)
   if (!placed.length) throw new Error('Place a schematic with Litematica first, or choose a file')
   if (placed.length === 1) return placed[0]
@@ -76,7 +76,7 @@ const kept = new Set<string>()
 const HOLDS_THINGS = ['*chest', 'barrel', '*shulker_box', 'hopper', 'dispenser', 'dropper', '*furnace', 'smoker', 'brewing_stand', 'crafter']
 /** Has to stay, or a block of the schematic breaks or falls. */
 const supports = new Map(plan.supports.map((p) => [key(p), p]))
-const standing = () => [...helpers.values()].filter((p) => world.is(p, FILLERS) && !supports.has(key(p)) && (schematic.block(plan, p) ?? 'air') === 'air')
+const standing = () => [...helpers.values()].filter((p) => world.is(p, FILLERS) && !supports.has(key(p)) && (schematic.state(plan, p) ?? 'air') === 'air')
 /** Where the chests are looked for, and how far from there. */
 const middleOf = { x: (plan.from.x + plan.to.x) / 2, y: plan.from.y, z: (plan.from.z + plan.to.z) / 2 }
 const chestRange = args.chests + Math.max(plan.to.x - plan.from.x, plan.to.z - plan.from.z) / 2
@@ -91,7 +91,7 @@ function show(left: number, doing = '') {
 const ours = schematic.todo(plan, { limit: 100000, extra: false }).blocks.filter((b) => !FILLERS.includes(b.item!)).map(({ x, y, z }) => ({ x, y, z }))
 
 /** Goes there, where it helps through its own scaffolding or by putting up more. False when nothing helps. */
-async function reach(to: any, how: { see?: boolean; build?: boolean } = {}) {
+async function reach(to: any, how: { touch?: boolean; build?: boolean } = {}) {
   let why = ''
   const from = player.pos()
   const avoid = ours.filter((b) => distance(b, from) < 48)
@@ -100,7 +100,7 @@ async function reach(to: any, how: { see?: boolean; build?: boolean } = {}) {
     // Shut in by what it built it goes out through that, and mends it later.
     for (const dig of [standing, () => [...standing(), ...around()]]) {
       try {
-        return await player.goTo(to, { ...how, dig: dig(), place: blocks(), avoid, minutes: 2 })
+        return await player.goTo(to, { ...how, dig: dig(), place: blocks(), avoid, seconds: 120 })
       } catch (error) {
         if (!LOST.includes(error.name)) throw error
         why = `${error.name}: ${error.message}`
@@ -110,14 +110,14 @@ async function reach(to: any, how: { see?: boolean; build?: boolean } = {}) {
     }
     if (had > 23 || !(await moreBlocks())) break
   }
-  const { x, y, z } = player.state().block, [first] = [to].flat()
+  const { x, y, z } = player.state().at, [first] = [to].flat()
   console.log(`no way from ${x} ${y} ${z} to ${key(first)}: ${why}`)
   return false
 }
 
 /** Its own blocks near where it stands, but glass, which would be lost. */
 function around() {
-  const { block: at } = player.state()
+  const { at } = player.state()
   const out: Pos[] = []
   for (let x = at.x - 3; x <= at.x + 3; x++) for (let y = at.y - 2; y <= at.y + 4; y++) for (let z = at.z - 3; z <= at.z + 3; z++) {
     const b = { x, y, z }
@@ -126,7 +126,7 @@ function around() {
   return out
 }
 
-const clear = (blocks: Pos[]) => mine(blocks, (to) => reach(to, { see: true })).finally(() => remember(player.scaffolding()))
+const clear = (blocks: Pos[]) => mine(blocks, (to) => reach(to, { touch: true })).finally(() => remember(player.scaffolding()))
 
 // ---------- materials ----------
 
@@ -146,13 +146,13 @@ async function gatherUp(items: Record<string, number>, any?: string[]) {
   /** Down from the scaffolding, if there is no other way to the chests. */
   const toChests = async () => {
     const outside = (await marked(chestRange, middleOf)).filter((c) => !inside(c))
-    if (outside.length) await reach(outside, { see: true })
+    if (outside.length) await reach(outside, { touch: true })
   }
   const buckets = ['bucket', 'water_bucket']
   /** Where water froze, ice that is broken over a floor or more water is water again. */
   const thaw = async () => {
     const ice = (await world.find('ice', { range: 64, limit: 100 })).filter((b) => !inside(b) && !world.is({ ...b, y: b.y - 1 }, 'air'))
-    if (!ice.length || !(await reach(ice, { see: true }))) return false
+    if (!ice.length || !(await reach(ice, { touch: true }))) return false
     let broken = 0
     for (const b of ice.filter((b) => distance(middle(b), eyes()) < 4.5)) {
       if (broken < 4 && world.sees(b)) await player.mine(b).then(() => broken++, (error) => { if (!LOST.includes(error.name)) throw error })
@@ -166,7 +166,7 @@ async function gatherUp(items: Record<string, number>, any?: string[]) {
     if (await thaw() && await fill()) return true
     // Down from the scaffolding first.
     const pools = (await world.find('water[level=0]', { range: 64, limit: 400 })).filter((w) => !inside(w))
-    return pools.length > 0 && !!(await reach(pools, { see: true })) && await fill()
+    return pools.length > 0 && !!(await reach(pools, { touch: true })) && await fill()
   }
   if (items.water_bucket) {
     if (!inventory.count(buckets) && args.chests) {
@@ -230,7 +230,7 @@ async function hold(blocks: Block[]) {
   // Low enough to be put up from the ground.
   const filler = spare.find((f) => inventory.count(f) >= best.column.length) ?? FILLERS.find((f) => inventory.count(f) >= best.column.length)
   if (!filler) return false
-  const column = best.column.reverse().map((c) => ({ ...c, block: filler }))
+  const column = best.column.reverse().map((c) => ({ ...c, state: filler }))
   for (let i = 0; i < 6; i++) {
     const rest = column.filter((c) => world.is(c, FREE))
     if (!rest.length) return true
@@ -244,17 +244,17 @@ async function hold(blocks: Block[]) {
 /** The supports still to be put up, as blocks of whatever there is most of. */
 function propped(): Block[] {
   const [filler] = [...blocks()].sort((a, b) => inventory.count(b) - inventory.count(a))
-  return [...supports.values()].filter((p) => world.is(p, FREE)).map((p) => ({ ...p, block: filler, kind: 'missing', item: filler }))
+  return [...supports.values()].filter((p) => world.is(p, FREE)).map((p) => ({ ...p, block: filler, state: filler, kind: 'missing', item: filler }))
 }
 const SIDES = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
 const touching = (p: Pos) => SIDES.some(([x, y, z]) => !world.is({ x: p.x + x, y: p.y + y, z: p.z + z }, FREE))
 
 /** Whether the block is there and only has to be used, such as a door that stands open: that takes no item. */
-const set = (b: Block) => world.is(b, b.block.split('[')[0]) && !/type=double|(layers|candles|pickles|eggs|_amount)=/.test(b.block)
+const set = (b: Block) => world.is(b, b.block) && !/type=double|(layers|candles|pickles|eggs|_amount)=/.test(b.state)
 const has = (b: Block) => inventory.count(b.item!) > 0 || set(b)
 
 const AROUND = [[1, 0], [-1, 0], [0, 1], [0, -1]]
-const planned = (p: Pos) => !/^(air|cave_air|water|lava)\b/.test(schematic.block(plan, p) ?? 'air')
+const planned = (p: Pos) => !/^(air|cave_air|water|lava)\b/.test(schematic.state(plan, p) ?? 'air')
 /** Whether it would shut in a block that is still missing under it, such as the floor under a chest. */
 function shuts(b: Block) {
   const under = { x: b.x, y: b.y - 1, z: b.z }
@@ -266,12 +266,12 @@ function shuts(b: Block) {
 
 /** Puts scaffolding where a block that lies or points a certain way has to be clicked on, when nothing will be there. */
 async function brace(b: Block) {
-  const axis = /axis=([xyz])/.exec(b.block)?.[1], facing = /^hopper\[.*facing=(\w+)/.exec(b.block)?.[1]
+  const axis = /axis=([xyz])/.exec(b.state)?.[1], facing = /^hopper\[.*facing=(\w+)/.exec(b.state)?.[1]
   const sides = SIDES.filter(([x, y, z]) => axis ? { x, y, z }[axis] : facing && facing === (x > 0 ? 'east' : x < 0 ? 'west' : z > 0 ? 'south' : z < 0 ? 'north' : y < 0 ? 'down' : ''))
   for (const [x, y, z] of sides) {
     const at = { x: b.x + x, y: b.y + y, z: b.z + z }, filler = blocks().find((f) => inventory.count(f) > 0)
     if (!filler || planned(at) || !world.is(at, FREE) || !touching(at)) continue
-    const helper = { ...at, block: filler }
+    const helper = { ...at, state: filler }
     if (!(await reach([helper], { build: true }))) continue
     await player.build([helper], { patience: 6 }).catch((error) => { if (!LOST.includes(error.name)) throw error })
     if (!world.is(at, filler)) continue
@@ -292,7 +292,7 @@ async function build(fluid: 'water' | 'lava' | null) {
   let since = 0, rounds = 0, stocked = false
   const froze = new Map<string, number>(), braced = new Set<string>()
   while (true) {
-    const { block: near, food } = player.state()
+    const { at: near, food } = player.state()
     if (food < 15 && hungry) hungry = await player.eat().then(() => true, () => false)
     const query = { extra: false, fluid: !!fluid, near, limit: 400 }
     // Never up without enough to get down and across again.
@@ -357,7 +357,7 @@ async function build(fluid: 'water' | 'lava' | null) {
       continue
     }
     if (there) lost = 0
-    else if (++lost > 12) throw new Error(`no way from here to the rest, as to ${work[0].block} at ${key(work[0])}`)
+    else if (++lost > 12) throw new Error(`no way from here to the rest, as to ${work[0].state} at ${key(work[0])}`)
     const k = key(there && there.aim || work[0])
     const n = (failures.get(k) ?? 0) + 1
     failures.set(k, n)

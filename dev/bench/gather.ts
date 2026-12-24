@@ -14,7 +14,7 @@ import { command } from './test/check.ts'
 const spots = [[3011, 94, 2993], [-3990, 127, 2507], [2501, 70, -5005], [6005, 68, 505], [-3988, 136, 2510], [6000, 68, 497]].slice(0, args.places)
 const ends: string[] = []
 let changed: (Pos & { before: string })[] = [], record: string[] = [], recording = false, hurt = 0, falls = 0
-on('block', (b) => { if (recording) changed.push({ x: b.x, y: b.y, z: b.z, before: b.before }) })
+on('block', (b) => { if (recording) changed.push({ x: b.x, y: b.y, z: b.z, before: b.before.state }) })
 const job = () => scripts.list().find((s) => s.name === 'gather')
 on('hurt', (h) => {
   if (!recording) return
@@ -24,7 +24,7 @@ on('hurt', (h) => {
 })
 every(1, () => {
   if (!recording) return
-  const s = player.state(), b = s.block, at = (y: number) => world.block({ ...b, y: b.y + y })
+  const s = player.state(), b = s.at, at = (y: number) => world.block({ ...b, y: b.y + y })
   record.push(`${ticks()} ${s.x.toFixed(2)} ${s.y.toFixed(2)} ${s.z.toFixed(2)} vy ${s.motion.y.toFixed(2)}${s.onGround ? ' ground' : ''}${s.inWater ? ` water ${s.air}` : ''} hp ${s.health} food ${s.food} | ${at(-1)} ${at(0)} ${at(1)} ${at(2)}`)
   if (record.length > 60) record.shift()
 })
@@ -40,7 +40,7 @@ for (const [x, y, z] of spots) {
   await until(() => player.state().onGround && inventory.count('bread') === 8 && player.state().health === 20, 200)
   await tick(20)
   changed = []; record = []; hurt = 0
-  const from = player.state().block, begun = ticks()
+  const from = player.state().at, begun = ticks()
   recording = true
   scripts.run('gather', { block: args.block, item: args.item, count: args.count, dig: args.dig, builds: 'no' })
   let first = 0, all = 0

@@ -7,7 +7,7 @@ await check('the same object is itself', () => mc.player === mc.player && mc.pla
 await check('a private field', () => typeof java.get(mc, 'rightClickDelay') === 'number')
 await check('fields can be set', () => { java.set(mc, 'rightClickDelay', 1); return java.get(mc, 'rightClickDelay') === 1 })
 await check('a class, its constructor and a position', () => { const b = java.type('net.minecraft.core.BlockPos').new(1, 2, 3); return b.getY() === 2 && b.above().getY() === 3 && `${b}`.includes('y=2') })
-await check('{ x, y, z } is a BlockPos', () => `${mc.level.getBlockState(player.state().block)}`.startsWith('Block{'))
+await check('{ x, y, z } is a BlockPos', () => `${mc.level.getBlockState(player.state().at)}`.startsWith('Block{'))
 await check('text is an Identifier', () => { const items = java.type('net.minecraft.core.registries.BuiltInRegistries').ITEM; return `${items.getKey(items.getValue('minecraft:stone'))}` === 'minecraft:stone' })
 await check('for...of and [0]', () => { const items = mc.player.getInventory().getNonEquipmentItems(); let n = 0; for (const i of items) if (i.getCount() >= 0) n++; return n === 36 && java.is(items[0], 'net.minecraft.world.item.ItemStack') })
 await check('a big long keeps its value', () => { const L = java.type('java.lang.Long'); return `${L.MAX_VALUE}` === '9223372036854775807' && L.toString(L.MAX_VALUE) === '9223372036854775807' })
