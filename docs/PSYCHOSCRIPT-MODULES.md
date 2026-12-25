@@ -41,9 +41,9 @@ must refuse, with file and line: a cycle, `export let` or `var`, an import writt
 puts it on one, which shifts the lines after it), an import that is not relative, a missing file. It also has to
 replace the line break after the `exports.__esModule = true;` that the lowerer puts first, or every line is one off.
 
-**Risk:** the lowerer and `__ps_module` are not a promised interface; we pin a commit. Without the lowerer, we would
-write a token-based rewriter of `import`/`export` ourselves and strip nothing (their loader takes no TypeScript):
-so it is not a small alternative.
+**Risk:** the lowerer and `__ps_module` are not a promised interface; we pin a commit. Without the lowerer we would
+have to write our own rewriter of `import` and `export`, and strip types ourselves too, because `__ps_module` takes
+only JavaScript. That is no longer small, so it is not proposed.
 
 ## What our scripts use
 
