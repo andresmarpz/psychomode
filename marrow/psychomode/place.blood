@@ -69,6 +69,7 @@ pub struct Laying {
     refused: Vec<str>
     plan: Option<Plan> = .None
     next_click: u64 = 0u64
+    clicks: u64 = 0u64
     /// What its ticks have cost, in nanoseconds.
     ran: u64 = 0u64
     spent: u64 = 0u64
@@ -613,6 +614,7 @@ priv fn lay_step(mut c: Calls, mut l: Laying) -> Option<pm_host.Value> needs { G
     if !clicks { return .None }
     marrow.InputWrite.action_click(marrow.ACTION_USE)
     l.next_click = l.age + CLICK_GAP
+    l.clicks += 1u64
     l.plan = .None
     let state: u32 = marrow.WorldRead.get_block(me.dim, l.left[at].x, l.left[at].y, l.left[at].z)
     if state != l.left[at].last { l.left[at].tries = 0u64 }
@@ -705,6 +707,12 @@ pub fn lay_job(mut c: Calls, j: Job) -> Option<Option<pm_host.Value>> needs { Ga
     l.longest = std.num.max(l.longest, took)
     if out is .Some(_) && l.total > 1u64 {
         marrow.Core.log(.Info, "psychomode: built ${l.placed} of ${l.total} blocks in ${l.ran} ticks, ${l.spent / l.ran / 1000u64} us a tick on average, at most ${l.longest / 1000u64} us")
+        // Nothing went down: what the hand was at says why.
+        if l.placed == 0u64 && l.left.len() > 0u64 && body_now() is .Some(me) {
+            let v = me.vitals
+            let aimed: str = if l.plan is .Some(p) { "${p.on.0} ${p.on.1} ${p.on.2} face ${p.face} off by ${pm_act.angle_to(me.eye, me.yaw, me.pitch, p.at)}" } else { "nothing".clone() }
+            marrow.Core.log(.Info, "psychomode: none of them: ${l.clicks} clicks, aimed at ${aimed}, the crosshair on ${v.target_kind} ${v.target_bx} ${v.target_by} ${v.target_bz} face ${v.target_face}, eyes ${me.eye.x} ${me.eye.y} ${me.eye.z}, keys ${c.held}, flags ${me.flags}, missing ${l.missing.len()}, view of ${c.arms.owner}, call ${l.call}")
+        }
     }
     c.arms.layings.push(move l)
     .Some(out)
