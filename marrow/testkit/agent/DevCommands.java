@@ -1,5 +1,4 @@
 import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.arguments.IntegerArgumentType;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassTransform;
 import java.lang.classfile.CodeBuilder;
@@ -12,6 +11,7 @@ import java.lang.instrument.Instrumentation;
 import java.security.ProtectionDomain;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.IntegerArgument;
 import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -71,8 +71,8 @@ public final class DevCommands {
 	/** Called by the game, through the change above. */
 	public static void register(CommandDispatcher<CommandSourceStack> commands) {
 		commands.register(Commands.literal("dev")
-				.then(Commands.literal("stall").then(Commands.argument("ms", IntegerArgumentType.integer(0, 30000)).executes(c -> {
-					int ms = IntegerArgumentType.getInteger(c, "ms");
+				.then(Commands.literal("stall").then(Commands.argument("ms", IntegerArgument.integer(0, 30000)).executes(c -> {
+					int ms = IntegerArgument.getInteger(c, "ms");
 					try {
 						Thread.sleep(ms);
 					} catch (InterruptedException e) {

@@ -475,7 +475,7 @@ async function marrowUp(words, again = false) {
       const log = readFileSync(said, 'utf8'), seen = marrow.watched(dir)
       if (/KILLED|no game came/.test(seen) || !alive(dog)) throw new Error(`the watchdog ended it, or is gone:\n${seen}`)
       if (/ game \d+ ended /.test(seen)) throw new Error(`it ended again:\n${log.slice(-1500)}`)
-      if (/Game crashed|has crashed|---- Minecraft Crash|Exception in thread "main"|HostCoreAgent\.premain failed|^Error: /m.test(log)) {
+      if (/Game crashed|has crashed|---- Minecraft Crash|Exception in thread "main"|HostCoreAgent\.premain failed|Failed to load level data|^Error: /m.test(log)) {
         throw new Error(`it did not come up:\n${log.split('\n').filter((l) => /Marrow|ERROR|Exception/.test(l)).slice(0, 60).join('\n')}`)
       }
       if (/Using graphics backend (?!OpenGL)/.test(log)) throw new Error('it started without OpenGL and was stopped; try once more')
