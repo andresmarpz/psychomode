@@ -275,6 +275,17 @@ struct Search {
     longest: u64 = 0u64,
 }
 
+/// A block that a walk had asked for when it ended.
+struct Late {
+    script: u64
+    dim: i32
+    at: pm_nav.Pos
+    /// What it would be made of.
+    fill: pm_host.Value
+    /// The last tick in which it can still be that walk's.
+    until: u64
+}
+
 /// All that walking keeps from tick to tick.
 pub struct Legs {
     pub walker: pm_walk.Walker
@@ -295,8 +306,8 @@ pub struct Legs {
     pillar: Option<pm_nav.Pos> = .None
     /// What walks have put, by the run of the script: `player.scaffolding`.
     scaffold: Vec<(u64, pm_nav.Pos)> = []
-    /// What a walk that has ended had asked for and not seen yet: the script, the place, and until when to look.
-    late: Vec<(u64, pm_nav.Pos, u64)> = []
+    /// What walks that have ended had asked for and not seen yet.
+    late: Vec<Late> = []
     dim: i32 = 0i32
     last_frame: u64 = 0u64
     trace: bool = false
@@ -597,14 +608,17 @@ fn take_note(mut c: Calls, i: u64, dim: i32, script: u64) needs { marrow.WorldRe
 }
 
 /// The same for walks that have ended: a block left out here would stay standing.
-fn note_late(mut c: Calls) needs { marrow.WorldRead } {
+/// Only a block of the kind it had to put: another one there is somebody else's.
+fn note_late(mut c: Calls) needs { marrow.Data, marrow.WorldRead } {
     let k: u64 = 0u64
     while k < c.legs.late.len() {
-        let (script, p, until): (u64, pm_nav.Pos, u64) = c.legs.late[k]
-        let state: u32 = marrow.WorldRead.get_block(c.legs.dim, p.x, p.y, p.z)
+        let p = c.legs.late[k].at
+        let state: u32 = marrow.WorldRead.get_block(c.legs.late[k].dim, p.x, p.y, p.z)
         let there: bool = state != marrow.BLOCK_UNLOADED && (facts_of(state).flags & marrow.BLOCK_REPLACEABLE) == 0u32
-        if there { c.legs.scaffold.push((script, p)) }
-        if there || c.tick >= until {
+        if there && filler_of(c, c.legs.late[k].fill) is .Some(w) && matches(c, w, id_hash(kind_of(state))) {
+            c.legs.scaffold.push((c.legs.late[k].script, p))
+        }
+        if there || c.tick >= c.legs.late[k].until {
             let _ = c.legs.late.try_remove(k)
         } else {
             k += 1u64
@@ -833,7 +847,11 @@ pub fn walk_drop(mut c: Calls, call: u64) {
     while i < c.legs.trips.len() {
         if c.legs.trips[i].call == call {
             // The click for the last block may have come in this very tick.
-            for p in c.legs.trips[i].wanted.clone() { c.legs.late.push((c.legs.trips[i].script, p, c.tick + LATE)) }
+            for p in c.legs.trips[i].wanted.clone() {
+                c.legs.late.push(Late {
+                    script: c.legs.trips[i].script, dim: c.legs.dim, at: p, fill: c.legs.trips[i].fill.clone(), until: c.tick + LATE,
+                })
+            }
             let _ = c.legs.trips.try_remove(i)
         } else {
             i += 1u64

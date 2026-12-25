@@ -852,12 +852,17 @@ test "a block that comes into the world just after its walk ended still counts a
         h.calls.script = 7u64
         let soon = pm_nav.Pos { x: 3i32, y: 64i32, z: -3i32 }
         let never = pm_nav.Pos { x: 3i32, y: 65i32, z: -3i32 }
-        h.calls.legs.trips.push(Trip { call: 5u64, script: 7u64, targets: [soon], wanted: [soon, never] })
+        let other = pm_nav.Pos { x: 2i32, y: 64i32, z: -4i32 }
+        load_catalog(mut h.calls)
+        h.calls.legs.trips.push(Trip { call: 5u64, script: 7u64, targets: [soon], wanted: [soon, never, other], fill: text("stone") })
         walk_drop(mut h.calls, 5u64)
         walk_coast(mut h.calls)
         assert shown(scaffolding(h.calls), 0u64) == "[]"
         h.calls.tick = 52u64
         lay(game, mut w, 3i32, 64i32, -3i32, STONE)
+        // Somebody else's.
+        ripe(game)
+        lay(game, mut w, 2i32, 64i32, -4i32, RIPE)
         walk_coast(mut h.calls)
         // What comes much later is not of that walk.
         h.calls.tick = 80u64
