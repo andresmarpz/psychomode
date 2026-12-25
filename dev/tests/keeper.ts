@@ -54,7 +54,10 @@ await check('fills the wishes, stopped on the way', async () => {
 })
 await check('harvested the field and planted the same again, the bare places too', () => {
   const all = [field((s) => s === 'wheat[age=0]'), field((s) => s === 'carrots[age=0]'), field((s) => s === 'wheat[age=3]')]
-  return `${all}` === '36,27,9' || all
+  if (`${all}` === '36,27,9') return true
+  const left: string[] = []
+  for (let x = 616; x <= 624; x++) for (let z = 600; z <= 608; z++) { const r = region({ x, y: 101, z }, { x, y: 101, z }), s = r.palette[r.data[0]]; if (z !== 604 && !/age=[03]/.test(s)) left.push(`${x} ${z} ${s}`) }
+  return [all, left]
 })
 await check('trampled nothing', () => field((s) => s.startsWith('farmland'), 100) === 72 || field((s) => s.startsWith('farmland'), 100))
 await check('took the glass out of the furnace', () => stock().glass === 12 || stock())

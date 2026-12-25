@@ -72,10 +72,11 @@ export function plantable(f: Field, job: Job) {
 
 /**
  * Harvests what is ripe and plants the same again, until nothing is left to do or there is no room for more. Returns how
- * much it harvested and planted. What it got is still carried.
+ * much it harvested and planted, and what went wrong last. What it got is still carried.
  */
 export async function harvest(job: Job, show: (text: string, left: number) => void) {
-  let harvested = 0, planted = 0
+  let harvested = 0, planted = 0, trouble = ''
+  const wrong = (c: Cell, why: string) => { trouble = `${words(c.block)} at ${c.x} ${c.y} ${c.z}: ${why}` }
   const skip = new Set<string>()
   let f = await lookAtFields()
   // Seeds for what is bare already; the rest comes from the harvest.
@@ -94,6 +95,7 @@ export async function harvest(job: Job, show: (text: string, left: number) => vo
       await walk(todo.map((c) => ground.has(key(c)) ? { x: c.x, y: c.y - 1, z: c.z } : { x: c.x, y: c.y, z: c.z }), { touch: true, seconds: 120 })
     } catch (error) {
       if (!LOST.includes(error.name)) throw error
+      wrong(todo[0], error.message)
       if (error.name === 'NoPath') todo.forEach((c) => skip.add(key(c)))
       idle++
       continue
@@ -112,6 +114,7 @@ export async function harvest(job: Job, show: (text: string, left: number) => vo
         harvested++
       } catch (error) {
         if (!LOST.includes(error.name)) throw error
+        wrong(c, error.message)
         skip.add(key(c))
       }
     }
@@ -122,13 +125,14 @@ export async function harvest(job: Job, show: (text: string, left: number) => vo
       const { placed } = await player.build(cells.map((c) => ({ x: c.x, y: c.y, z: c.z, state: c.block })), { anyOrder: true, patience: 10 }).catch((error) => { if (!LOST.includes(error.name)) throw error; return { placed: 0 } })
       planted += placed
       did += placed
-      if (!placed) cells.forEach((c) => skip.add(key(c)))
+      if (!placed) { wrong(cells[0], 'not planted'); cells.forEach((c) => skip.add(key(c))) }
     }
+    if (!did && !here.length && !cells.length) wrong(todo[0], `not to be seen or reached from ${key(player.pos())}`)
     const rest = Object.fromEntries(Object.entries(memory.get(replant(), {}) as Record<string, string>).filter(([k]) => { const [x, y, z] = k.split(' ').map(Number); return !world.loaded({ x, y, z }) || world.is({ x, y, z }, ['air', 'cave_air']) && world.is({ x, y: y - 1, z }, ['farmland', 'soul_sand']) }))
     memory.set(replant(), Object.keys(rest).length ? rest : undefined)
     if (!did) skip.add(key(todo[0]))
     idle = did ? 0 : idle + 1
   }
   await glean((text) => show(text, 0))
-  return { harvested, planted }
+  return { harvested, planted, trouble }
 }

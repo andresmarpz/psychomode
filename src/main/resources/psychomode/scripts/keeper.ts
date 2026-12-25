@@ -163,9 +163,9 @@ async function chore(): Promise<boolean> {
     const f = await lookAtFields(), todo = f.ripe.length + plantable(f, job).length, all = f.ripe.length + f.bare.length + f.growing
     // Not for every single ear.
     if (todo && (args.once || todo >= Math.min(64, all / 4))) {
-      const { harvested, planted } = await harvest(job, (text) => job.show(text))
+      const { harvested, planted, trouble } = await harvest(job, (text) => job.show(text))
       if (harvested + planted) return true
-      job.warn('the field could not be got at')
+      job.warn(`the field could not be got at${trouble && `: ${trouble}`}`)
     }
     if (f.unseen.length && ticks() - wentToSee > args.look * 1200) {
       wentToSee = ticks()
