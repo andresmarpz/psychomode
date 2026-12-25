@@ -97,6 +97,8 @@ pub struct Found {
     priv far: f64 = 0.0
     /// The place among all that were found, which keeps equally far ones as they were.
     priv order: u64 = 0
+    /// The world's state there.
+    priv state: u32 = 0
 }
 
 pub struct Todo {
@@ -116,15 +118,48 @@ fn distance(x: i32, y: i32, z: i32, near: (i32, i32, i32)) -> f64 {
     std.f64.sqrt(dx * dx + dz * dz) + 4.0 * y.to_f64()
 }
 
-/// `world(x, y, z)` is what is there; `stays` whether a block could be placed there now and would stay.
+/// What a pair of a schematic's block and a world's state comes to.
+const DONE: u32 = 0
+const MISSING: u32 = 1
+const WRONG: u32 = 2
+const EXTRA: u32 = 3
+
+fn judge(look: Look, inner: bool, extra: bool, now: Now) -> u32 {
+    if inner && !takes_water(now.state) { return DONE }
+    if extra { return if now.air || now.liquid { DONE } else { EXTRA } }
+    if is(look, now) { return DONE }
+    if now.replaceable || can_become(look, now) { MISSING } else { WRONG }
+}
+
+/// The states of the world that have come up, each asked about once.
+priv struct Seen {
+    at: Map<u32, u32>
+    nows: Vec<Now>
+}
+
+fn Seen.index(mut s: Seen, state: u32, what: (u32) -> Now) -> u64 {
+    if s.at.lookup(state) is .Some(i) { return i.to_u64() }
+    s.nows.push(what(state))
+    s.at.insert(state, (s.nows.len() - 1).to_u32())
+    s.nows.len() - 1
+}
+
+/// `world(x, y, z)` is the number of the state there, nothing where nothing is loaded; `what(state)` what such a state
+/// is, asked once for each; `stays` whether a block could be placed there now and would stay.
 pub fn todo(
     grid: Grid,
     options: Options,
-    world: (i32, i32, i32) -> Option<Now>,
+    world: (i32, i32, i32) -> Option<u32>,
+    what: (u32) -> Now,
     stays: (i32, i32, i32, u64) -> bool,
 ) -> Todo {
     let out = Todo { items: [], blocks: [] }
     let water: Look = water_look()
+    let seen = Seen { at: Map.new<u32, u32>(), nows: [] }
+    let verdicts: Map<u64, u32> = Map.new<u64, u32>()
+    // Missing and wrong ones by their look, the water in blocks last.
+    let counts: Vec<u64> = []
+    for _ in 0..grid.looks.len() + 1 { counts.push(0u64) }
     // What has a block to place comes first, then what is only too much.
     for pass in 0..2 {
         if pass == 1 && !options.extra { break }
@@ -143,33 +178,45 @@ pub fn todo(
                     let liquid: bool = inner || grid.looks[cell.look].liquid
                     if liquid != fluid { continue }
                 }
-                let .Some(now) = world(cell.x, cell.y, cell.z) else {
+                let .Some(state) = world(cell.x, cell.y, cell.z) else {
                     out.unloaded += 1
                     continue
                 }
-                if inner && !takes_water(now.state) { continue }
-                let kind: Kind = Kind.Extra
-                if pass == 1 {
-                    if now.air || now.liquid { continue }
-                } else if inner {
-                    if is(water, now) { continue }
-                    kind = if now.replaceable || can_become(water, now) { Kind.Missing } else { Kind.Wrong }
-                    add_count(mut out.items, "water_bucket", 1)
+                let key: u64 = (state.to_u64() << 32) | (cell.look << 2) | (part << 1) | pass
+                let verdict: u32 = if verdicts.lookup(key) is .Some(v) {
+                    v
                 } else {
-                    if is(grid.looks[cell.look], now) { continue }
-                    kind = if now.replaceable || can_become(grid.looks[cell.look], now) { Kind.Missing } else { Kind.Wrong }
-                    add_count(mut out.items, grid.looks[cell.look].item, grid.looks[cell.look].amount.to_u64())
+                    let i: u64 = seen.index(state, |s| what(s))
+                    let v: u32 = if inner {
+                        judge(water, true, false, seen.nows[i])
+                    } else {
+                        judge(grid.looks[cell.look], false, pass == 1, seen.nows[i])
+                    }
+                    verdicts.insert(key, v)
+                    v
                 }
+                if verdict == DONE { continue }
                 out.left += 1
+                if pass == 0 { counts[if inner { grid.looks.len() } else { cell.look }] += 1 }
+                let kind: Kind = if verdict == MISSING { Kind.Missing } else if verdict == WRONG { Kind.Wrong } else { Kind.Extra }
                 let look: u64 = if inner { WATER } else { cell.look }
                 if options.near.is_none() && out.blocks.len() >= options.limit { continue }
-                if options.ready && kind is .Missing && !stays(cell.x, cell.y, cell.z, look) { continue }
+                // With `near` all are collected first and judged nearest first, below.
+                if options.ready && options.near.is_none() && kind is .Missing && !stays(cell.x, cell.y, cell.z, look) {
+                    continue
+                }
                 let far: f64 = if options.near is .Some(near) { distance(cell.x, cell.y, cell.z, near) } else { 0.0 }
-                let text: str = if kind is .Missing { "".clone() } else { now.state.text() }
-                out.blocks.push(Found { x: cell.x, y: cell.y, z: cell.z, look: look, kind: kind, now: text, far: far, order: out.blocks.len() })
+                out.blocks.push(Found {
+                    x: cell.x, y: cell.y, z: cell.z, look: look, kind: kind, now: "".clone(), far: far, order: out.blocks.len(),
+                    state: state,
+                })
             }
         }
     }
+    for i in 0..grid.looks.len() {
+        if counts[i] > 0 { add_count(mut out.items, grid.looks[i].item, counts[i] * grid.looks[i].amount.to_u64()) }
+    }
+    if counts[grid.looks.len()] > 0 { add_count(mut out.items, "water_bucket", counts[grid.looks.len()]) }
     if options.near.is_some() {
         out.blocks.sort_by(|a: Found, b: Found| -> Ordering {
             if a.far < b.far {
@@ -184,7 +231,26 @@ pub fn todo(
                 .Equal
             }
         })
-        out.blocks.truncate(options.limit)
+        if options.ready {
+            // The same as judging all and then sorting, as judging does not change the order. None further than`n            // `limit` is asked about.
+            let kept: u64 = 0
+            for i in 0..out.blocks.len() {
+                if kept >= options.limit { break }
+                let f = out.blocks[i]
+                if f.kind is .Missing && !stays(f.x, f.y, f.z, f.look) { continue }
+                out.blocks.swap(kept, i)
+                kept += 1
+            }
+            out.blocks.truncate(kept)
+        } else {
+            out.blocks.truncate(options.limit)
+        }
+    }
+    // What is there, told only of the ones that are answered.
+    for i in 0..out.blocks.len() {
+        if out.blocks[i].kind is .Missing { continue }
+        let at: u64 = seen.index(out.blocks[i].state, |s| what(s))
+        out.blocks[i].now = seen.nows[at].state.text()
     }
     out.items.sort_by(|a: Count, b: Count| -> Ordering { std.bytes.cmp(a.item, b.item) })
     move out

@@ -152,11 +152,14 @@ test "a walk goes up, in rows there and back, also across sections and below zer
     assert l.summary.blocks == 3600
 }
 
-priv fn row_world(x: i32) -> Option<Now> {
-    if x == 0 { return .Some(now_of("air")) }
-    if x == 1 { return .Some(now_of("dirt")) }
-    if x == 2 { return .Some(now_of("oak_planks")) }
-    .None
+priv fn row_world(x: i32) -> Option<u32> {
+    if x == 3 { return .None }
+    .Some(x.to_u32())
+}
+
+/// Air, dirt and planks, by the numbers of `row_world`.
+priv fn state_of(state: u32) -> Now {
+    now_of(if state == 0 { "air" } else if state == 1 { "dirt" } else { "oak_planks" })
 }
 
 priv fn now_of(state: str) -> Now {
@@ -174,7 +177,7 @@ test "todo tells what is missing, wrong and too much" {
         assert false
         return
     }
-    let all = todo(l.grid, Options.new(), |x, y, z| row_world(x), |x, y, z, look| true)
+    let all = todo(l.grid, Options.new(), |x, y, z| row_world(x), |s| state_of(s), |x, y, z, look| true)
     assert all.left == 2
     assert all.unloaded == 1
     assert all.blocks.len() == 2
@@ -184,7 +187,7 @@ test "todo tells what is missing, wrong and too much" {
     assert all.items.len() == 1 && all.items[0u64].item == "stone" && all.items[0u64].count == 1
     let options = Options.new()
     options.extra = false
-    assert todo(l.grid, options, |x, y, z| row_world(x), |x, y, z, look| true).left == 1
+    assert todo(l.grid, options, |x, y, z| row_world(x), |s| state_of(s), |x, y, z, look| true).left == 1
 }
 
 /// Two regions on the same two places: air and stone in the first, stone and glass in the second.
@@ -216,6 +219,38 @@ test "where regions overlap a block beats air, whichever comes first" {
     assert (l.grid.text_at(0, 0, 0) ?? "".clone()) == "glass"
     assert (l.grid.text_at(1, 0, 0) ?? "".clone()) == "stone"
     assert l.summary.blocks == 2
+}
+
+/// What `ready` must give, whatever the way: the first `limit` of all, sorted, that would stay.
+test "ready blocks come nearest first, as if all had been judged" {
+    let l = try loaded(litematic(12, 3, 12, names().view_of(), cycle(432, 4)).view_of(), Put { x: 0, y: 64, z: 0 }, 1000000)
+    let .Ok(l) = move l else {
+        assert false
+        return
+    }
+    let all = Options.new()
+    all.near = .Some((5, 64, 7))
+    all.limit = 1000
+    let every = todo(l.grid, all, |x, y, z| .Some(0u32), |s| state_of(s), |x, y, z, look| true)
+    let wanted: Vec<(i32, i32, i32)> = []
+    for f in every.blocks {
+        if f.x % 3 == 0 && wanted.len() < 7 { wanted.push((f.x, f.y, f.z)) }
+    }
+    let few = Options.new()
+    few.near = .Some((5, 64, 7))
+    few.limit = 7
+    few.ready = true
+    let asked: u64 = 0
+    let got = todo(l.grid, few, |x, y, z| .Some(0u32), |s| state_of(s), |x, y, z, look| {
+        asked += 1
+        x % 3 == 0
+    })
+    assert got.left == every.left
+    assert got.blocks.len() == 7
+    for i in 0..got.blocks.len() {
+        assert got.blocks[i].x == wanted[i].0 && got.blocks[i].y == wanted[i].1 && got.blocks[i].z == wanted[i].2
+    }
+    assert asked < every.left / 3
 }
 
 /// How long the parts of opening and looking at 1,000,000 blocks take; run with `--release -k speed --show-output`.
@@ -257,7 +292,7 @@ test "speed of a schematic of a million blocks" {
         std.sys.Stdio.eprintln("load: $steps steps of 8192, ${whole / 1000000} ms, the longest ${longest / 1000} us")
         start = std.sys.Clock.now()
         let air = now_of("air")
-        let out = todo(l.grid, Options.new(), |x, y, z| .Some(now_of("air")), |x, y, z, look| true)
+        let out = todo(l.grid, Options.new(), |x, y, z| .Some(0u32), |s| state_of(s), |x, y, z, look| true)
         std.sys.Stdio.eprintln("todo over all, all missing: ${(std.sys.Clock.now() - start) / 1000000} ms, left ${out.left}")
         assert out.left > 900000
     }
