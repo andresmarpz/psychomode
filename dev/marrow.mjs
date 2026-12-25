@@ -51,6 +51,22 @@ export function unhidden(jar) {
   }
   return null
 }
+const STALL = 'stall.jar'
+
+/** Makes the test games' own Java agent, which gives their server `dev stall`. It is never in the player's pack. */
+export function stallAgent(root, { mc }, host) {
+  const made = join(host, 'stall'), bin = (name) => join(process.env.JAVA_HOME, 'bin', `${name}.exe`)
+  const quoted = (path) => `"${path.replaceAll('\\', '/')}"`
+  rmSync(made, { recursive: true, force: true })
+  mkdirSync(join(made, 'classes'), { recursive: true })
+  const list = join(made, 'javac.args'), manifest = join(made, 'MANIFEST.MF')
+  writeFileSync(list, ['-d', quoted(join(made, 'classes')), '-cp', quoted([...mc.libraries.map((l) => l.path), mc.client].join(';')),
+    quoted(join(root, 'marrow', 'testkit', 'agent', 'Stall.java'))].join('\n'))
+  execFileSync(bin('javac'), [`@${list}`], { windowsHide: true })
+  writeFileSync(manifest, 'Premain-Class: Stall\n')
+  execFileSync(bin('jar'), ['--create', '--file', join(host, STALL), '--manifest', manifest, '-C', join(made, 'classes'), '.'], { windowsHide: true })
+}
+
 /** How the game starts with Marrow, its folder `dir` and the host's files in `host`: java, and its arguments. */
 export function launch({ mc }, dir, host) {
   const natives = (name) => join(dir, 'natives', name)
@@ -58,6 +74,7 @@ export function launch({ mc }, dir, host) {
     '-Xmx3G', '-Xss8m', '--enable-native-access=ALL-UNNAMED', '--add-exports', 'java.base/jdk.internal.misc=ALL-UNNAMED',
     ...['java.library.path=java', 'jna.tmpdir=jna', 'org.lwjgl.system.SharedLibraryExtractPath=lwjgl', 'io.netty.native.workdir=netty'].map((w) => `-D${w.split('=')[0]}=${natives(w.split('=')[1])}`),
     `-javaagent:${join(host, 'marrow-agent-core.jar')}`,
+    `-javaagent:${join(host, STALL)}`,
     `-Dmarrow.gamedir=${dir}`, `-Dmarrow.dll=${join(host, 'marrow.dll')}`, `-Dmarrow.mc=${mc.version}`, '-Dmarrow.agent=true',
     // Never off: a test game stays out of the player's way.
     '-Dmarrow.headless=true',

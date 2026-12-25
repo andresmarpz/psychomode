@@ -441,6 +441,7 @@ async function marrowUp(words, again = false) {
     for (const file of marrow.OUTPUTS) copyFileSync(join(p.out, file), join(host, file))
     const still = marrow.unhidden(join(host, jar))
     if (still) throw new Error(`not started: ${still}`)
+    marrow.stallAgent(root, p, host)
     mkdirSync(join(dir, 'mods'), { recursive: true })
     // Only what was asked for: ours reads the world, which a run without a reader must not. `psychomode.bmod.dll` is
     // how it was installed before.

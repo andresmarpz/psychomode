@@ -1,7 +1,17 @@
 // An own table or furnace is taken along, also when the server is late with what it drops.
-import { arena, check, done, settled } from './test/check.ts'
+import { arena, check, command, done, settled } from './test/check.ts'
 import { station } from './lib.ts'
 
+// Without this the rest passes where nothing makes the server late.
+await check('the server stands still when told', async () => {
+  await arena()
+  player.command('dev stall 1500')
+  await tick(2)
+  const began = ticks()
+  command('setblock 202 101 200 dirt')
+  await until(() => world.is({ x: 202, y: 101, z: 200 }, 'dirt'), 200)
+  return ticks() - began > 15 || `answered after ${ticks() - began} ticks`
+})
 for (const [block, tool] of [['crafting_table', 'stone_axe'], ['furnace', 'stone_pickaxe']]) {
   for (const [ms, rounds] of [[0, 8], [300, 3], [600, 3], [1500, 3]]) {
     let took = 0

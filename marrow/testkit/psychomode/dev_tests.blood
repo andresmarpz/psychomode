@@ -38,3 +38,21 @@ test "a held test key is the player's for its ticks, moves the character and is 
     }
     marrow.sim_close(move sim)
 }
+
+test "a test command the game does not have fails the test, and a stall goes on to the server" {
+    let sim = marrow.sim_new()
+    let h = Host.new("")
+    for name in ["psychomodeDev.command", "player.command"] {
+        h.calls.name = name.clone()
+        for line in ["dev place a", "dev esc", "dev stall"] {
+            assert std.text.starts_with(kit_answer(sim, mut h, name, kit_line(line)), "NotThere: ")
+        }
+        assert kit_answer(sim, mut h, name, kit_line("dev save failed")) == "null"
+    }
+    // Not the testkit's: `player.command` sends these as any other line.
+    for line in ["dev stall 5000", "/dev stall 5000", "give @s dirt", "psycho list"] {
+        let answer = provide { marrow.SimHost(sim) } { dev_call(mut h.calls, "player.command", kit_line(line)) }
+        assert answer is .None
+    }
+    marrow.sim_close(move sim)
+}
