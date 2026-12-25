@@ -128,7 +128,7 @@ fn whole(v: pm_host.Value, below: u64) -> Option<u64> {
 }
 
 /// Every key of an options object has to be one of these.
-fn known_options(v: pm_host.Value, names: str) fails { Wrong } {
+pub fn known_options(v: pm_host.Value, names: str) fails { Wrong } {
     if v is .Undefined || v is .Null { return }
     let .Map(fields) = v else { fail bad("the options are an object with ${names}") }
     for f in fields {

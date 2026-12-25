@@ -220,6 +220,29 @@ test "count takes a name, a pattern, a tag or a list, of what is carried and not
     marrow.sim_close(move sim)
 }
 
+/// The arguments of `inventory.count(name, { plain: true })`.
+fn plain_count(name: str) -> Vec<pm_host.Value> {
+    let fields = Vec.new<pm_host.Field>()
+    fields.push(pm_host.Field { key: "plain".clone(), value: pm_host.Value.Bool(true) })
+    let args = one(text(name))
+    args.push(pm_host.Value.Map(move fields))
+    args
+}
+
+test "count can be asked for only what put by name would take" {
+    let sim = carrying()
+    give(sim, 0u64, stack("stone", 5i64, 0u64))
+    give(sim, 1u64, stack("stone", 7i64, NAMED))
+    give(sim, 2u64, stack("iron_pickaxe", 1i64, 0u64))
+    give(sim, 3u64, stack("iron_pickaxe", 1i64, 7u64))
+    let h = Host.new("")
+    assert asks(sim, mut h, "inventory.count", one(text("stone"))) == "12"
+    assert asks(sim, mut h, "inventory.count", plain_count("stone")) == "5"
+    assert asks(sim, mut h, "inventory.count", one(text("iron_pickaxe"))) == "2"
+    assert asks(sim, mut h, "inventory.count", plain_count("iron_pickaxe")) == "1"
+    marrow.sim_close(move sim)
+}
+
 test "a name that no item has is an error that says what may have been meant" {
     let sim = carrying()
     let h = Host.new("")

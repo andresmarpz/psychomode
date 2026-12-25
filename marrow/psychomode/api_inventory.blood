@@ -42,7 +42,7 @@ pub fn inventory_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<
         match name {
             "inventory.items" => .Some(done(slots(mut c, 0u64, CARRIED_SLOTS)?)),
             "inventory.worn" => .Some(done(slots(mut c, CARRIED_SLOTS, ALL_SLOTS)?)),
-            "inventory.count" => .Some(done(num(count(mut c, arg(args, 0u64))?.to_f64()))),
+            "inventory.count" => .Some(done(num(count(mut c, arg(args, 0u64), arg(args, 1u64))?.to_f64()))),
             "inventory.free" => .Some(done(num(empty(c)?.to_f64()))),
             "inventory.swap" => .Some(swap_call(mut c, args)?),
             "inventory.wear" => .Some(wear_call(mut c, args)?),
@@ -73,14 +73,18 @@ fn slots(mut c: Calls, from: u64, to: u64) -> pm_host.Value needs { Game } fails
     pm_host.Value.List(move out)
 }
 
-fn count(mut c: Calls, what: pm_host.Value) -> u64 needs { Game } fails { Wrong } {
+/// With `plain`, only what `container.put` by name and `inventory.craft` take: stacks as their item is made.
+fn count(mut c: Calls, what: pm_host.Value, options: pm_host.Value) -> u64 needs { Game } fails { Wrong } {
     need_player()?
+    known_options(options, "plain")?
+    let asked = get(options, "plain")
+    let only_plain: bool = asked is .Bool(true)
     load_catalog(mut c)
     let which = wanted(c, what)?
     let n: u64 = 0u64
     for slot in 0u64..CARRIED_SLOTS {
         let h = expected(c, slot)
-        if matches(c, which, h.hash) { n += h.count.to_u64() }
+        if matches(c, which, h.hash) && (!only_plain || h.about.plain) { n += h.count.to_u64() }
     }
     n
 }

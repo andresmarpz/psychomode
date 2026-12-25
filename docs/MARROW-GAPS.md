@@ -67,6 +67,12 @@ which it confirms and breaks later, is not waited for.
 
 The issue texts named above are in `%TEMP%\opencode\marrow\issues`.
 
+## Named stacks in the bundled scripts
+
+`inventory.count(item, { plain: true })` counts what `put` by name takes. `smelt`, `make`, `cook` and the keeper's
+smelting plan with it. Not verified with named stacks, and counting them: `stash.ts`, `schematic.ts`, the tables in
+`lib.ts` and `guard.ts`.
+
 ## Per call
 
 
