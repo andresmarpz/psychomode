@@ -36,6 +36,16 @@ blocks left. So run it several times, and never take one good run for a repair. 
 `edges` or `ways` that fails without the repair: those showed causes within minutes that whole houses had hidden for
 hours.
 
+## How it builds
+
+`dev/bench/builder.ts` puts down a floor, a wall, ten logs of all axes and eight stairs from a chest of nothing but
+these, three rounds, on Fabric and on Marrow (`node dev/game.mjs [marrow] run dev/bench/builder.ts 600`). A line per part
+starts with `BUILDER`: ticks from the first block to the last, blocks in another state than asked, the longest time
+without a block, the view's highest speed, how often it turned back within 6 ticks, the share of ticks it rested, and
+how many ticks the server fell behind (to a few ticks: the server tells its time once a second). The view is read once a
+tick, not each frame. Clicks that placed nothing are not seen by a script: on Marrow, take each part's blocks from the
+clicks that its log line `built … with … clicks` counts. Compare runs from the same hour on a quiet computer.
+
 ## How it moves
 
 What a watcher sees, measured in each frame by `dev/bench/motion.ts`, at 1x in a game started with `up fps=0`; fewer

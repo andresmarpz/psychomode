@@ -725,7 +725,7 @@ pub fn lay_job(mut c: Calls, j: Job) -> Option<Option<pm_host.Value>> needs { Ga
     l.spent += took
     l.longest = std.num.max(l.longest, took)
     if out is .Some(_) && l.total > 1u64 {
-        marrow.Core.log(.Info, "psychomode: built ${l.placed} of ${l.total} blocks in ${l.ran} ticks, ${l.spent / l.ran / 1000u64} us a tick on average, at most ${l.longest / 1000u64} us")
+        marrow.Core.log(.Info, "psychomode: built ${l.placed} of ${l.total} blocks with ${l.clicks} clicks in ${l.ran} ticks, ${l.spent / l.ran / 1000u64} us a tick on average, at most ${l.longest / 1000u64} us")
         // Nothing went down: what the hand was at says why.
         if l.placed == 0u64 && l.left.len() > 0u64 && body_now() is .Some(me) {
             let v = me.vitals
