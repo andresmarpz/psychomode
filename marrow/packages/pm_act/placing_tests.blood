@@ -16,7 +16,9 @@ test "a door takes its hinge from what stands beside it before the half that is 
     assert door_sides(0.0).0.0 == 1i32 && door_sides(90.0).0.1 == 1i32 && door_sides(-90.0).0.1 == -1i32
     assert forced_hinge(0u32, 0u32, false, false) == 0i32 && forced_hinge(2u32, 2u32, true, true) == 0i32
     assert forced_hinge(0u32, 1u32, false, false) == 1i32 && forced_hinge(2u32, 1u32, false, false) == -1i32
-    assert forced_hinge(2u32, 0u32, true, false) == 1i32 && forced_hinge(0u32, 2u32, false, true) == -1i32
+    assert forced_hinge(0u32, 0u32, true, false) == 1i32 && forced_hinge(0u32, 0u32, false, true) == -1i32
+    // The game asks for the right hinge first: a door on the left or more full blocks on the right settle it.
+    assert forced_hinge(2u32, 0u32, true, false) == 1i32 && forced_hinge(0u32, 2u32, false, true) == 1i32
     // Clicked on the left half, looking south.
     let t = Touch { face: UP, x: 0.75, y: 1.0, z: 0.5, yaw: 0.0, pitch: 40.0 }
     let forced = Touch { face: UP, x: 0.75, y: 1.0, z: 0.5, yaw: 0.0, pitch: 40.0, hinge: 1i32 }
