@@ -11,6 +11,9 @@ const MARK_WIDE: f32 = 2.0f32
 /// The most blocks of one mark, and the most outlines in one frame.
 const MARK_BLOCKS: u64 = 4096u64
 const MARK_BOXES: u64 = 4096u64
+/// The game's line shader draws every line a hair nearer to the eye by this, so that the edges of a box do not flicker
+/// into the faces of the block: `VIEW_SHRINK` in `rendertype_lines.vsh`. The Fabric mod's boxes have it from there.
+const MARK_NEARER: f64 = 1.0 - 1.0 / 256.0
 
 pub struct Mark {
     script: u64,
@@ -21,6 +24,10 @@ pub struct Mark {
     color: u32,
     /// The tick at which it goes.
     until: u64,
+    /// The entity's box, lowest and highest corner, at the tick `seen` and the one before.
+    seen: Option<u64> = .None,
+    before: [f64; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    after: [f64; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
 }
 
 fn mark_digit(b: u8) -> Option<u32> {
@@ -102,13 +109,28 @@ pub fn marks_forget(mut c: Calls, script: u64) {
     c.marks.retain { m => m.script != script }
 }
 
+/// Where the box of a marked entity is in this frame, `part` of the way through the tick: between where it was at the
+/// last two ticks, as the game draws the entity itself. `at` is its box now.
+fn mark_between(mut m: Mark, tick: u64, at: [f64; 6], part: f64) -> [f64; 6] {
+    let last: u64 = if m.seen is .Some(t) { t } else { tick }
+    if m.seen is .None || tick != last {
+        // After a gap there is nothing to come from.
+        m.before = if m.seen is .Some(_) && tick == last + 1u64 { m.after } else { at }
+        m.after = at
+        m.seen = .Some(tick)
+    }
+    let out: [f64; 6] = m.after
+    for i in 0u64..6u64 { out[i] = m.before[i] + (m.after[i] - m.before[i]) * part }
+    out
+}
+
 /// The twelve edges of a box, seen from the camera.
 fn mark_box(mut out: Vec<marrow.BeamSegment>, cam: (f64, f64, f64), low: (f64, f64, f64), high: (f64, f64, f64),
     color: u32)
 {
-    let x: (f32, f32) = ((low.0 - cam.0).to_f32(), (high.0 - cam.0).to_f32())
-    let y: (f32, f32) = ((low.1 - cam.1).to_f32(), (high.1 - cam.1).to_f32())
-    let z: (f32, f32) = ((low.2 - cam.2).to_f32(), (high.2 - cam.2).to_f32())
+    let x: (f32, f32) = (mark_near(low.0, cam.0), mark_near(high.0, cam.0))
+    let y: (f32, f32) = (mark_near(low.1, cam.1), mark_near(high.1, cam.1))
+    let z: (f32, f32) = (mark_near(low.2, cam.2), mark_near(high.2, cam.2))
     for y1 in [y.0, y.1] {
         mark_line(mut out, [x.0, y1, z.0], [x.1, y1, z.0], color)
         mark_line(mut out, [x.1, y1, z.0], [x.1, y1, z.1], color)
@@ -121,6 +143,9 @@ fn mark_box(mut out: Vec<marrow.BeamSegment>, cam: (f64, f64, f64), low: (f64, f
         }
     }
 }
+
+/// A coordinate as the lines take it: from the camera, and a hair nearer to it.
+fn mark_near(at: f64, cam: f64) -> f32 { ((at - cam) * MARK_NEARER).to_f32() }
 
 fn mark_line(mut out: Vec<marrow.BeamSegment>, from: [f32; 3], to: [f32; 3], color: u32) {
     out.push(marrow.BeamSegment {
@@ -143,13 +168,16 @@ pub fn marks_draw(mut c: Calls) needs { marrow.Gpu, marrow.WorldRead } {
     let cam: (f64, f64, f64) = (pose.x, pose.y, pose.z)
     let lines: Vec<marrow.BeamSegment> = Vec.new<marrow.BeamSegment>()
     let boxes: u64 = 0u64
-    for m in c.marks {
-        if m.entity is .Some(id) {
-            let .Some(e) = marrow.WorldRead.entity_get(ai.EntityId { bits: id }) else { continue }
-            mark_box(mut lines, cam, (e.bb_min.x, e.bb_min.y, e.bb_min.z), (e.bb_max.x, e.bb_max.y, e.bb_max.z),
-                m.color)
-            boxes += 1u64
+    for k in 0u64..c.marks.len() {
+        if c.marks[k].entity is .Some(id) {
+            if marrow.WorldRead.entity_get(ai.EntityId { bits: id }) is .Some(e) {
+                let at: [f64; 6] = [e.bb_min.x, e.bb_min.y, e.bb_min.z, e.bb_max.x, e.bb_max.y, e.bb_max.z]
+                let b: [f64; 6] = mark_between(mut c.marks[k], now, at, pose.partial_tick.to_f64())
+                mark_box(mut lines, cam, (b[0u64], b[1u64], b[2u64]), (b[3u64], b[4u64], b[5u64]), c.marks[k].color)
+                boxes += 1u64
+            }
         }
+        let m = c.marks[k]
         for b in m.blocks {
             let dx: f64 = b.0 + 0.5 - cam.0
             let dy: f64 = b.1 + 0.5 - cam.1

@@ -559,3 +559,60 @@ test "a moving or falling character is not in its own way, and another player wh
         marrow.sim_close(move sim)
     }
 }
+
+/// A tick of the mod, with the scripts that `state` holds.
+fn ticked(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, state: std.sync.Mutex<pm_host.Script>, mut h: Host) needs { Game } {
+    marrow.sim_advance_frame(sim)
+    provide { pm_host.Engine.Scripted(state) } { host_tick(mut h) }
+}
+
+test "leaving the world stops a script that waits for an answer, and the next world asks nothing" {
+    let sim = player_world()
+    let h = Host.new("")
+    h.calls.runs.push(Run {
+        id: 1u64, script: "waits".clone(), title: "Waits".clone(), background: false, parent: 0u64,
+        state: RunState.Alive, status: "".clone(), tag: "".clone()
+    })
+    let args: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    args.push(text("Still there?"))
+    let state = calling("ui.ask", 7u64, move args)
+    // A menu of the player's is open, so the question waits.
+    provide { marrow.SimHost(sim) } { let _ = marrow.Ui.open_local_screen(1u16) }
+    provide { marrow.SimHost(sim) } {
+        drive_scripted(state, mut h)
+        ticked(sim, state, mut h)
+    }
+    assert h.calls.asks.len() == 1u64 && !h.calls.asks[0u64].opened
+    marrow.sim_set_player_vitals(sim, marrow.LOCAL_PLAYER_ID, .None)
+    provide { marrow.SimHost(sim) } { ticked(sim, state, mut h) }
+    assert h.calls.runs[0u64].state == RunState.Stopped
+    assert h.calls.asks.len() == 0u64 && h.calls.jobs.len() == 0u64
+    // The next world, with nothing open.
+    provide { marrow.SimHost(sim) } { let _ = marrow.Ui.close_local_screen() }
+    give_health(sim, 20.0f32)
+    for i in 0u32..30u32 {
+        provide { marrow.SimHost(sim) } { ticked(sim, state, mut h) }
+    }
+    let open: bool = provide { marrow.SimHost(sim) } { marrow.Ui.gui_screen_open() }
+    assert !open
+    std.sync.Mutex.with(state) { mut st => assert st.given.len() == 0u64 }
+    let _ = std.sync.Mutex.into_inner(move state)
+    marrow.sim_close(move sim)
+}
+
+test "an outlined entity's box moves between its last two ticks, and does not come from before a gap" {
+    let m: Mark = Mark {
+        script: 1u64, blocks: Vec.new<(f64, f64, f64)>(), color: 0u32, until: 100u64
+    }
+    let here: [f64; 6] = [1.0, 2.0, 3.0, 2.0, 3.0, 4.0]
+    let there: [f64; 6] = [3.0, 2.0, 3.0, 4.0, 3.0, 4.0]
+    let first: [f64; 6] = mark_between(mut m, 5u64, here, 0.5)
+    assert first[0u64] == 1.0
+    let halfway: [f64; 6] = mark_between(mut m, 6u64, there, 0.5)
+    assert halfway[0u64] == 2.0 && halfway[3u64] == 3.0
+    // A later frame of the same tick goes on from the same two places.
+    let later: [f64; 6] = mark_between(mut m, 6u64, there, 0.75)
+    assert later[0u64] == 2.5
+    let after_a_gap: [f64; 6] = mark_between(mut m, 9u64, here, 0.5)
+    assert after_a_gap[0u64] == 1.0
+}
