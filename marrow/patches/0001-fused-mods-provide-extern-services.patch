@@ -1,4 +1,4 @@
-From c0e53cfcd4376c2b0c06b6436ae11652b847086e Mon Sep 17 00:00:00 2001
+From 979cc99b2758194ee92d7dfcac8fb8957c04510e Mon Sep 17 00:00:00 2001
 From: andresmarpz <78830288+andresmarpz@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 07:35:40 -0300
 Subject: [PATCH] feat(cli, manifest): let fused mods provide their own extern
@@ -20,10 +20,10 @@ otherwise refused to mods.
  9 files changed, 411 insertions(+), 24 deletions(-)
 
 diff --git a/cli/cmd_fuse_inspect.blood b/cli/cmd_fuse_inspect.blood
-index 599545e3..8caf6937 100644
+index 1ccc1e2e..a4d2aac7 100644
 --- a/cli/cmd_fuse_inspect.blood
 +++ b/cli/cmd_fuse_inspect.blood
-@@ -4419,7 +4419,50 @@ priv fn fuse_workspace_dir(lockfile_text: str, mc_ver: str, salt: u64) -> str ne
+@@ -5092,7 +5092,50 @@ priv fn fuse_workspace_dir(lockfile_text: str, mc_ver: str, salt: u64) -> str ne
      temp_stage_dir("fuse", h)
  }
  
@@ -75,7 +75,7 @@ index 599545e3..8caf6937 100644
      let b: std.bytes.Bytes = std.bytes.Bytes.new()
      b.push_str("Package {\n")
      b.push_str("    name: \"fused_pack\"\n")
-@@ -4451,6 +4494,9 @@ priv fn gen_fused_pack_package(mod_pkg_names: Vec<str>) -> str {
+@@ -5124,6 +5167,9 @@ priv fn gen_fused_pack_package(mod_pkg_names: Vec<str>) -> str {
              seen.push(nm.clone())
              b.push_str("        Dep { name: ")
              json_push_str(mut b, nm)
@@ -85,7 +85,7 @@ index 599545e3..8caf6937 100644
              b.push_str(", caps: [] },\n")
          }
          i += 1u64
-@@ -6014,7 +6060,11 @@ priv fn emit_and_build_fused_bmod(
+@@ -6688,7 +6734,11 @@ priv fn emit_and_build_fused_bmod(
          all_members.push(FUSE_CONTENT_EXPORTER_PKG.clone())
      }
  
@@ -98,7 +98,7 @@ index 599545e3..8caf6937 100644
      let shim_src: str = match manifest.emit_fused_bmod_shim_checked("fused_pack", pack_id, mods, order, mod_namespaces) {
          .Ok { value } => move value,
          .Err { error } => return .Err(move error),
-@@ -6706,6 +6756,13 @@ priv fn compile_mods_to_bmod_with_opts(
+@@ -7400,6 +7450,13 @@ priv fn compile_mods_to_bmod_with_opts(
          .Err { error } => return .Err(move error),
      }
      let allowed_caps: u64 = if allow_host_caps { manifest.CAP_HOST_MASK } else { 0u64 }
@@ -112,8 +112,8 @@ index 599545e3..8caf6937 100644
      let mc: str = if mc_ver.len() > 0u64 {
          mc_ver.clone()
      } else {
-@@ -11499,3 +11556,22 @@ test "cli_fuse_merged_clot_seeds_compiled_slots_before_vfs" {
-         assert pack.lookup_asset(raw, "marrow/demo/atlas_manifest.json").is_some()
+@@ -13234,3 +13291,22 @@ test "cli_fuse_allow_external_deps_preserves_mcat_and_fails_closed" {
+         assert install_capture_take(err_cap).contains("pack solve failed")
      }
  }
 +
@@ -136,10 +136,10 @@ index 599545e3..8caf6937 100644
 +    }
 +}
 diff --git a/cli/cmd_registry.blood b/cli/cmd_registry.blood
-index 741b787c..59655c5d 100644
+index 0a47e088..aa7df2da 100644
 --- a/cli/cmd_registry.blood
 +++ b/cli/cmd_registry.blood
-@@ -1891,6 +1891,45 @@ priv fn pkg_skip_single_line_str(src: str, mut pos: u64) -> Option<str> {
+@@ -2619,6 +2619,45 @@ priv fn pkg_skip_single_line_str(src: str, mut pos: u64) -> Option<str> {
  /// additionally keep `test_caps`, `allow_ffi: false`, local `source: .Path` / `path:`
  /// deps, workspace/mod dep names, and SDK kit names (such as `kit_vanilla`).
  priv fn package_blood_policy_error(src: str) -> Option<str> {
@@ -185,7 +185,7 @@ index 741b787c..59655c5d 100644
      let clean: str = strip_utf8_bom(src)
      if sandbox_package_blood_policy_error(clean) is .None {
          return .None
-@@ -1934,13 +1973,18 @@ priv fn package_blood_policy_error(src: str) -> Option<str> {
+@@ -2662,13 +2701,18 @@ priv fn package_blood_policy_error(src: str) -> Option<str> {
                      return .Some(if violations.len() > 0u64 { violations[0u64].message.clone() } else { "invalid comment in package.blood" })
                  }
                  if ident == "ffi" {
@@ -206,7 +206,7 @@ index 741b787c..59655c5d 100644
                          return .Some("mods cannot declare allow_ffi: true")
                      }
                      let check: u64 = pos
-@@ -3520,4 +3564,11 @@ priv fn cmd_gc(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.
+@@ -4710,4 +4754,11 @@ priv fn cmd_gc(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.
          out_line("${removed_count} unused layer(s) (${removed_bytes} B) can be removed; kept ${kept_count} (re-run with --apply to delete)")
      }
      0u8
@@ -221,7 +221,7 @@ index 741b787c..59655c5d 100644
 +    assert package_blood_policy_error_for(remote, true) is .Some(_)
 +}
 diff --git a/cli/mod_preflight.blood b/cli/mod_preflight.blood
-index 8692cf36..a7205a95 100644
+index 8fc764a1..282b30e3 100644
 --- a/cli/mod_preflight.blood
 +++ b/cli/mod_preflight.blood
 @@ -441,6 +441,20 @@ pub fn scan_mod_hook_sigs(mod_dir: str) -> Vec<HookFnSig> needs { std.sys.Fs } {
@@ -266,7 +266,7 @@ index 8692cf36..a7205a95 100644
                              },
                          }
                          ni += 1u64
-@@ -984,3 +1003,38 @@ test "cli_mod_preflight_hook_caps_and_examples" {
+@@ -1161,3 +1180,38 @@ test "cli_mod_preflight_hook_caps_and_examples" {
          }
      }
  }
@@ -306,10 +306,10 @@ index 8692cf36..a7205a95 100644
 +    }
 +}
 diff --git a/cli/util.blood b/cli/util.blood
-index dd896d4e..ee99f48d 100644
+index a854cfb7..9f3ac9f4 100644
 --- a/cli/util.blood
 +++ b/cli/util.blood
-@@ -1343,6 +1343,16 @@ priv fn stage_collect_transitive_ws_rels(
+@@ -1426,6 +1426,16 @@ priv fn stage_collect_transitive_ws_rels(
      extra_rels
  }
  
@@ -326,7 +326,7 @@ index dd896d4e..ee99f48d 100644
  priv fn stage_sdk_and_mods_workspace_impl(
      stage_dir: str,
      sdk_root: str,
-@@ -1424,6 +1434,25 @@ priv fn stage_sdk_and_mods_workspace_impl(
+@@ -1508,6 +1518,25 @@ priv fn stage_sdk_and_mods_workspace_impl(
          }
      }
  
@@ -352,7 +352,7 @@ index dd896d4e..ee99f48d 100644
      let parsed_mods: Vec<StageModParsed> = Vec.with_capacity<StageModParsed>(mod_dirs.len())
      let pmi: u64 = 0u64
      while pmi < mod_dirs.len() {
-@@ -1432,10 +1461,11 @@ priv fn stage_sdk_and_mods_workspace_impl(
+@@ -1516,10 +1545,11 @@ priv fn stage_sdk_and_mods_workspace_impl(
          let .Some(pkg_src) = fs_read_text(pkg_path) else {
              return .Err("missing package.blood in '${mdir}'")
          }
@@ -367,10 +367,10 @@ index dd896d4e..ee99f48d 100644
              parsed.name.clone()
          } else {
 diff --git a/packages/core/manifest/codegen.blood b/packages/core/manifest/codegen.blood
-index 46dda185..2b3fbc80 100644
+index 9d7dcb74..f190dbb1 100644
 --- a/packages/core/manifest/codegen.blood
 +++ b/packages/core/manifest/codegen.blood
-@@ -1006,9 +1006,11 @@ priv fn push_bmod_shim_prelude(
+@@ -1030,9 +1030,11 @@ priv fn push_bmod_shim_prelude(
  // Emits `bmod_state_save` and `bmod_state_load` for the mods that keep state. The buffer holds one
  // `slot: u32, len: u32, bytes` record per mod, so it still fits when another mod of the pack starts
  // or stops keeping state.
@@ -382,9 +382,9 @@ index 46dda185..2b3fbc80 100644
      b.push_str("""
 -priv fn bmod_state_save(dst: u64, cap_arg: u64) -> i64 needs { BmodC } {
      let filter_slot: bool = (cap_arg & BMOD_DISPATCH_SLOT_TAG) != 0u64
-     let target_slot: u64 = (cap_arg >> BMOD_DISPATCH_SLOT_SHIFT) & 0xFFu64
+     let target_slot: u64 = (cap_arg >> BMOD_DISPATCH_SLOT_SHIFT) & BMOD_DISPATCH_SLOT_MASK
      let cap: u64 = if filter_slot { cap_arg & 0x0000_FFFF_FFFF_FFFFu64 } else { cap_arg }
-@@ -1026,7 +1028,11 @@ priv fn bmod_state_save(dst: u64, cap_arg: u64) -> i64 needs { BmodC } {
+@@ -1050,7 +1052,11 @@ priv fn bmod_state_save(dst: u64, cap_arg: u64) -> i64 needs { BmodC } {
      out.len().to_i64()
  }
  
@@ -397,7 +397,7 @@ index 46dda185..2b3fbc80 100644
      let base_ctx: marrow.VtableCallCtx = bmod_load_ctx()
      let raw: Vec<u8> = Vec.filled<u8>(len, 0u8)
      BmodC.mbmod_mem_read(src, mut raw.view_of_mut())
-@@ -1181,6 +1187,7 @@ priv fn push_bmod_ext_hook_fns(
+@@ -1222,6 +1228,7 @@ priv fn push_bmod_ext_hook_fns(
      slots: Vec<u32>,
      slot_ns: Vec<str>,
      union_ext_hooks: u64,
@@ -405,7 +405,7 @@ index 46dda185..2b3fbc80 100644
  ) {
      b.push_str("priv fn bmod_slot_ext_hooks(arg: u64) -> u64 {\n")
      b.push_str("    let word: u64 = arg >> 16u64\n")
-@@ -1204,7 +1211,9 @@ priv fn push_bmod_ext_hook_fns(
+@@ -1245,7 +1252,9 @@ priv fn push_bmod_ext_hook_fns(
      b.push_str("    }\n")
      b.push_str("}\n\n")
  
@@ -413,29 +413,29 @@ index 46dda185..2b3fbc80 100644
 +    b.push_str("priv fn bmod_dispatch_ext_hook(ext_arg: u64, payload_ptr: u64) -> i64 needs { BmodC")
 +    b.push_str(extern_needs)
 +    b.push_str(" } {\n")
-     b.push_str("    if payload_ptr == 0u64 {\n")
-     b.push_str("        return BMOD_ERR_BAD_ARG.to_i64()\n")
-     b.push_str("    }\n")
-@@ -1413,6 +1422,8 @@ priv fn bmod_run_terrain_preview(desc_ptr: u64, slot_off: u64) -> i64 needs { Bm
-     }
+     b.push_str("    let _payload_ptr: u64 = payload_ptr\n")
+     b.push_str("    let filter_slot: bool = (ext_arg & BMOD_DISPATCH_SLOT_TAG) != 0u64\n")
+     b.push_str("    let target_slot: u64 = (ext_arg >> BMOD_DISPATCH_SLOT_SHIFT) & BMOD_DISPATCH_SLOT_MASK\n")
+@@ -1797,6 +1806,8 @@ priv fn bmod_run_service_call(desc_ptr: u64, slot_off: u64) -> i64 needs { BmodC
+ """)
+     b.push_str("\n\n")
  }
- 
 +// `extern_needs` is `""` or `, pkg.Service, ...`: the entry is a root, so it alone can provide an
 +// `extern service`, and everything down to the hooks needs it.
  priv fn push_bmod_entry_fn(
      mut b: std.bytes.Bytes,
      clean_hooks: u64,
-@@ -1420,6 +1431,7 @@ priv fn push_bmod_entry_fn(
-     has_jobs: bool,
-     has_preview: bool,
+@@ -1806,6 +1817,7 @@ priv fn push_bmod_entry_fn(
      has_ext_hooks: bool,
+     has_audio_tick: bool,
+     has_services: bool,
 +    extern_needs: str,
  ) {
      b.push_str("/// Dynamic `.bmod` C-ABI entrypoint resolved by `msys_dyn_load_slot` in `dynload.c`.\n")
      b.push_str("@export(\"bmod_entry\")\n")
-@@ -1433,7 +1445,9 @@ priv fn push_bmod_entry_fn(
-         b.push_str("        0u64 => if a0 == 1u64 { (marrow.SDK_SCHEMA_HASH & 0x7FFF_FFFF_FFFF_FFFFu64).to_i64() } else if a0 == 2u64 { (marrow.SDK_SCHEMA_PREFIX_TAG | marrow.SDK_SERVICE_COUNT.to_u64()).to_i64() } else if a0 == 3u64 { if a1 <= 0xFFFF_FFFFu64 { marrow.op_count_for_service(a1.to_u32()).to_i64() } else { 0i64 } } else { BMOD_ABI_VERSION.to_i64() },\n")
+@@ -1823,7 +1835,9 @@ priv fn push_bmod_entry_fn(
      }
+     b.push_str(" else { BMOD_ABI_VERSION.to_i64() },\n")
      b.push_str("        1u64 => {\n")
 -    b.push_str("            provide { BmodC } {\n")
 +    b.push_str("            provide { BmodC")
@@ -444,7 +444,7 @@ index 46dda185..2b3fbc80 100644
      b.push_str("                bmod_store_vtable(a1)\n")
      if (clean_hooks & HOOK_INIT) != 0u64 {
          b.push_str("                let _rc: i64 = bmod_dispatch_hook(0x0000000000000001u64, a0)\n")
-@@ -1445,7 +1459,9 @@ priv fn push_bmod_entry_fn(
+@@ -1835,7 +1849,9 @@ priv fn push_bmod_entry_fn(
      b.push_str("        },\n")
      b.push_str("        2u64 => {\n")
      if (clean_hooks & HOOK_SHUTDOWN) != 0u64 {
@@ -455,7 +455,7 @@ index 46dda185..2b3fbc80 100644
          b.push_str("                let _rc: i64 = bmod_dispatch_hook(0x0000000000000002u64, a0)\n")
          b.push_str("            }\n")
      } else {
-@@ -1454,13 +1470,19 @@ priv fn push_bmod_entry_fn(
+@@ -1844,13 +1860,19 @@ priv fn push_bmod_entry_fn(
      b.push_str("            BMOD_ERR_OK.to_i64()\n")
      b.push_str("        },\n")
      b.push_str("        3u64 => {\n")
@@ -478,7 +478,7 @@ index 46dda185..2b3fbc80 100644
      } else {
          b.push_str("        4u64 => {\n")
          b.push_str("            let _buf: u64 = a0\n")
-@@ -1498,7 +1520,9 @@ priv fn push_bmod_entry_fn(
+@@ -1888,7 +1910,9 @@ priv fn push_bmod_entry_fn(
          b.push_str("        9u64 => provide { BmodC } { bmod_run_terrain_preview(a0, a1) },\n")
      }
      if has_ext_hooks {
@@ -487,18 +487,18 @@ index 46dda185..2b3fbc80 100644
 +        b.push_str(extern_needs)
 +        b.push_str(" } { bmod_dispatch_ext_hook(a1, a0) },\n")
      }
-     b.push_str("        _ => BMOD_ERR_UNKNOWN_OP.to_i64(),\n")
-     b.push_str("    }\n")
-@@ -1589,7 +1613,7 @@ pub fn emit_bmod_entry_shim(mod_id: str, hooks_mask: u64, caps_mask: u64, hook_f
+     if has_audio_tick {
+         b.push_str("        11u64 => provide { BmodC } { bmod_dispatch_audio_tick(a0, a1) },\n")
+@@ -1985,7 +2009,7 @@ pub fn emit_bmod_entry_shim(mod_id: str, hooks_mask: u64, caps_mask: u64, hook_f
          b.push_str("}\n\n")
      }
  
--    push_bmod_entry_fn(mut b, clean_hooks, false, false, false, false)
-+    push_bmod_entry_fn(mut b, clean_hooks, false, false, false, false, "")
+-    push_bmod_entry_fn(mut b, clean_hooks, false, false, false, false, false, false)
++    push_bmod_entry_fn(mut b, clean_hooks, false, false, false, false, false, false, "")
      finish_utf8(b)
  }
  
-@@ -1680,6 +1704,33 @@ pub fn emit_fused_bmod_shim_checked(
+@@ -2080,6 +2104,33 @@ pub fn emit_fused_bmod_shim_checked(
          .Err { error } => return .Err(move error),
      }
  
@@ -532,7 +532,7 @@ index 46dda185..2b3fbc80 100644
      let canon_ns: str = if pkg_ns.len() == 0u64 { "fused_pack" } else { pkg_ns }
      let canon_id: str = if pack_id.len() == 0u64 { canon_ns } else { pack_id }
      let b: std.bytes.Bytes = std.bytes.Bytes.new()
-@@ -1693,7 +1744,9 @@ pub fn emit_fused_bmod_shim_checked(
+@@ -2093,7 +2144,9 @@ pub fn emit_fused_bmod_shim_checked(
          BMOD_FN_DISPATCH_PER_SLOT,
      )
  
@@ -543,46 +543,49 @@ index 46dda185..2b3fbc80 100644
      b.push_str("    let _frame: u64 = frame_addr\n")
      if union_hooks == 0u64 {
          b.push_str("    let _hook_arg: u64 = hook_arg\n")
-@@ -1765,17 +1818,17 @@ pub fn emit_fused_bmod_shim_checked(
+@@ -2165,13 +2218,13 @@ pub fn emit_fused_bmod_shim_checked(
      }
  
      if keeps_state {
 -        push_bmod_state_fns(mut b, mods, valid_slots, slot_ns)
 +        push_bmod_state_fns(mut b, mods, valid_slots, slot_ns, extern_needs)
      }
-     if has_jobs || has_preview || has_ext_hooks {
+     if has_jobs || has_preview || has_ext_hooks || has_audio_tick || has_services {
          push_bmod_slot_features_fn(mut b, mods, valid_slots)
      }
      if has_ext_hooks {
 -        push_bmod_ext_hook_fns(mut b, mods, valid_slots, slot_ns, union_ext_hooks)
 +        push_bmod_ext_hook_fns(mut b, mods, valid_slots, slot_ns, union_ext_hooks, extern_needs)
      }
+     if has_audio_tick {
+         push_bmod_audio_tick_fn(mut b, mods, valid_slots, slot_ns)
+@@ -2182,6 +2235,6 @@ pub fn emit_fused_bmod_shim_checked(
      if has_jobs || has_preview {
          push_bmod_job_fns(mut b, mods, valid_slots, slot_ns, has_jobs, has_preview)
      }
--    push_bmod_entry_fn(mut b, union_hooks, keeps_state, has_jobs, has_preview, has_ext_hooks)
-+    push_bmod_entry_fn(mut b, union_hooks, keeps_state, has_jobs, has_preview, has_ext_hooks, extern_needs)
+-    push_bmod_entry_fn(mut b, union_hooks, keeps_state, has_jobs, has_preview, has_ext_hooks, has_audio_tick, has_services)
++    push_bmod_entry_fn(mut b, union_hooks, keeps_state, has_jobs, has_preview, has_ext_hooks, has_audio_tick, has_services, extern_needs)
      .Ok(finish_utf8(b))
  }
 \ No newline at end of file
 diff --git a/packages/core/manifest/lib.blood b/packages/core/manifest/lib.blood
-index ca8a60a2..17bb66e7 100644
+index d712cf23..d5a6b6a7 100644
 --- a/packages/core/manifest/lib.blood
 +++ b/packages/core/manifest/lib.blood
-@@ -82,6 +82,9 @@ pub struct ModManifest {
-     pub terrain_preview: bool = false
-     /// Optional Marrow SDK SemVer requirement (for example `"^0.3.1"`; empty skips check during `0.3.x`).
-     pub sdk: str = ""
+@@ -154,6 +154,9 @@ pub struct ModManifest {
+     pub client_config: Vec<str> = []
+     /// `true` when `marrow fuse` should seed built-in conventional `c:*` tags even without `data/` references.
+     pub include_c_tags: bool = false
 +    /// `extern service`s of the pack's own packages that the `.bmod` entry provides to hooks, as
 +    /// `pkg.Service`. Native code, so fusing needs `--allow-host-caps`.
 +    pub extern_services: Vec<str> = []
  }
  
  /// Errors produced while parsing or resolving Marrow mod manifests.
-@@ -284,9 +287,35 @@ pub fn clone_manifest(m: ModManifest) -> ModManifest {
-         has_jobs: m.has_jobs
-         terrain_preview: m.terrain_preview
-         sdk: m.sdk.clone()
+@@ -411,9 +414,35 @@ pub fn clone_manifest(m: ModManifest) -> ModManifest {
+         commands: clone_command_vec(m.commands)
+         client_config: clone_str_vec(m.client_config)
+         include_c_tags: m.include_c_tags
 +        extern_services: clone_str_vec(m.extern_services)
      }
  }
@@ -616,29 +619,29 @@ index ca8a60a2..17bb66e7 100644
  priv fn str_lt(a: str, b: str) -> bool {
      let la: u64 = a.len()
 diff --git a/packages/core/manifest/parser.blood b/packages/core/manifest/parser.blood
-index a01ffe53..564045ee 100644
+index cfbbda87..8ef6398e 100644
 --- a/packages/core/manifest/parser.blood
 +++ b/packages/core/manifest/parser.blood
-@@ -522,6 +522,7 @@ priv fn parse_manifest_impl(src: str, collect: bool, mut detail: str) -> ModMani
-     let has_jobs: bool = false
-     let terrain_preview: bool = false
-     let sdk_req: str = ""
+@@ -1093,6 +1093,7 @@ priv fn parse_manifest_impl(src: str, collect: bool, mut detail: str) -> ModMani
+     let raw_commands: Vec<(CommandSpec, bool, u32)> = []
+     let client_config: Vec<str> = []
+     let include_c_tags: bool = false
 +    let extern_services: Vec<str> = []
  
      let has_id: bool = false
      let has_name: bool = false
-@@ -545,6 +546,7 @@ priv fn parse_manifest_impl(src: str, collect: bool, mut detail: str) -> ModMani
-     let has_terrain_preview: bool = false
-     let has_sdk: bool = false
+@@ -1134,6 +1135,7 @@ priv fn parse_manifest_impl(src: str, collect: bool, mut detail: str) -> ModMani
      let terrain_preview_line: u32 = start_line
+     let config_screen_line: u32 = start_line
+     let client_config_line: u32 = start_line
 +    let has_extern_services: bool = false
  
      let id_line: u32 = start_line
      let version_line: u32 = start_line
-@@ -728,6 +730,22 @@ priv fn parse_manifest_impl(src: str, collect: bool, mut detail: str) -> ModMani
-             terrain_preview = word == "true"
-             has_terrain_preview = true
-             terrain_preview_line = field_line
+@@ -1456,6 +1458,22 @@ priv fn parse_manifest_impl(src: str, collect: bool, mut detail: str) -> ModMani
+             }
+             include_c_tags = word == "true"
+             has_include_c_tags = true
 +        } else if key == "extern_services" {
 +            if has_extern_services {
 +                fail_dup_field(collect, mut detail, head, "extern_services", field_line)?
@@ -658,17 +661,17 @@ index a01ffe53..564045ee 100644
          } else {
              if collect {
                  detail = "unknown ${head} field '${key}' at line ${field_line} (valid: ${VALID_MOD_FIELDS})"
-@@ -828,6 +846,7 @@ priv fn parse_manifest_impl(src: str, collect: bool, mut detail: str) -> ModMani
-         has_jobs: has_jobs
-         terrain_preview: terrain_preview
-         sdk: move sdk_req
+@@ -1623,6 +1641,7 @@ priv fn parse_manifest_impl(src: str, collect: bool, mut detail: str) -> ModMani
+         commands: move commands
+         client_config: move client_config
+         include_c_tags: include_c_tags
 +        extern_services: move extern_services
      }
  }
  
-@@ -899,6 +918,10 @@ pub fn format_manifest(m: ModManifest) -> str {
-     if m.terrain_preview {
-         b.push_str("\n    terrain_preview: true")
+@@ -1704,6 +1723,10 @@ pub fn format_manifest(m: ModManifest) -> str {
+     if m.include_c_tags {
+         b.push_str("\n    include_c_tags: true")
      }
 +    if m.extern_services.len() > 0u64 {
 +        b.push_str("\n    extern_services: ")
@@ -677,22 +680,22 @@ index a01ffe53..564045ee 100644
      b.push_str("\n}\n")
      finish_utf8(b)
  }
-@@ -907,7 +930,7 @@ priv const VALID_HEADINGS: str = "Mod, Library, Kit, Pack"
+@@ -1712,7 +1735,7 @@ priv const VALID_HEADINGS: str = "Mod, Library, Kit, Pack"
  priv const VALID_SIDE_VARIANTS: str = ".Client, .Server, .Both"
  priv const VALID_KIND_VARIANTS: str = ".Mod, .Library, .Kit, .Pack"
  priv const VALID_DEP_FIELDS: str = "id, req"
--priv const VALID_MOD_FIELDS: str = "id, name, version, side, mc, caps, hooks, deps, kind, provides, optional_deps, breaks, license, authors, repo, exports, allow_caps, keeps_state, has_jobs, terrain_preview, sdk"
-+priv const VALID_MOD_FIELDS: str = "id, name, version, side, mc, caps, hooks, deps, kind, provides, optional_deps, breaks, license, authors, repo, exports, allow_caps, keeps_state, has_jobs, terrain_preview, sdk, extern_services"
+-priv const VALID_MOD_FIELDS: str = "id, name, version, side, mc, caps, hooks, deps, kind, provides, optional_deps, breaks, license, authors, repo, exports, allow_caps, keeps_state, has_jobs, terrain_preview, has_services, sdk, description, icon, homepage, issues, parent, badges, links, contributors, update_checker, has_config_screen, provides_config_for, namespaces, commands, client_config, include_c_tags"
++priv const VALID_MOD_FIELDS: str = "id, name, version, side, mc, caps, hooks, deps, kind, provides, optional_deps, breaks, license, authors, repo, exports, allow_caps, keeps_state, has_jobs, terrain_preview, has_services, sdk, description, icon, homepage, issues, parent, badges, links, contributors, update_checker, has_config_screen, provides_config_for, namespaces, commands, client_config, include_c_tags, extern_services"
  priv const MAX_ERROR_SNIPPET_LEN: u64 = 120u64
  
  priv fn strip_outer_brackets(s: str) -> str {
 diff --git a/packages/core/manifest/tests.blood b/packages/core/manifest/tests.blood
-index 143b0645..12fb84d1 100644
+index 080d5dae..7d764e3a 100644
 --- a/packages/core/manifest/tests.blood
 +++ b/packages/core/manifest/tests.blood
-@@ -2829,3 +2829,56 @@ test "PlayerDeath and PlayerRespawn parse, round-trip, gate .WorldRead, and wire
-     assert !plain_fused.contains("bmod_dispatch_ext_hook")
-     assert !plain_fused.contains("bmod_slot_ext_hooks")
+@@ -3550,3 +3550,56 @@ test "include_c_tags defaults to false, parses across sides, round-trips, and re
+     assert explain_of(dup) == "duplicate Mod field 'include_c_tags' at line 1"
+     assert explain_of("Mod { id: \"x\", version: \"1.0.0\", bogus: 1 }").contains("include_c_tags")
  }
 +
 +test "extern_services parses, round-trips and refuses anything but pkg.Service" {
@@ -748,10 +751,10 @@ index 143b0645..12fb84d1 100644
 +    assert emit_fused_bmod_shim("fused_pack", "fused_pack", [bad], [0u32], []) == ""
 +}
 diff --git a/site/content/docs/quickstart.md b/site/content/docs/quickstart.md
-index 4526a99b..e10eb773 100644
+index 69b91fc7..125bf47a 100644
 --- a/site/content/docs/quickstart.md
 +++ b/site/content/docs/quickstart.md
-@@ -78,6 +78,24 @@ marrow inspect pack.clot --json
+@@ -80,6 +80,24 @@ marrow inspect pack.clot --json
  When you launch Minecraft with `--agent --headless`, `marrow drive` can open your HUD, advance an exact number of frames, and save a PNG without stealing focus from your editor.
  
  
