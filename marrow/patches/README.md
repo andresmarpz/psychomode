@@ -7,6 +7,10 @@ games can run the Rust engine (`../packages/pm_engine`) until the official Psych
 the feature (their issue 212): it is never released, never sent to them, and removed when that runs our scripts. Nothing
 that we release may need it.
 
+Since `14a7a40b` Marrow refuses `ffi` in mods, on purpose, so the patch also lets it through for a mod that lists
+`extern_services` and the packages it names, in a fuse with `--allow-host-caps` only. That is for test games only. A
+release needs the official Psychoscript and no patch: a `pack.clot` built here is never one to give to others.
+
 ## Test games
 
 Not patches, but kept here to be seen with them. They are in `../testkit`, which only the pack for test games has.

@@ -269,8 +269,9 @@ function stageAssets(root, assets) {
  */
 export function stageMod(root, src, ws, check, { testkit = false } = {}) {
   rmSync(ws, { recursive: true, force: true })
-  cpSync(join(src, 'packages'), join(ws, 'packages'), { recursive: true })
-  const theirs = readFileSync(join(src, 'workspace.blood'), 'utf8').match(/"packages\/[^"]+"/g)
+  // Marrow's runtime depends on its kits, so they are members as well.
+  for (const dir of ['packages', 'kits']) cpSync(join(src, dir), join(ws, dir), { recursive: true })
+  const theirs = readFileSync(join(src, 'workspace.blood'), 'utf8').match(/"(packages|kits)\/[^"]+"/g)
   const ours = readdirSync(join(root, 'marrow', 'packages')).map((name) => {
     const from = join(root, 'marrow', 'packages', name)
     const at = existsSync(join(from, 'marrow.blood')) ? `mods/${name}` : `packages/${name}`
