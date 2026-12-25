@@ -331,4 +331,5 @@ pub fn host_frame(mut h: Host) needs { Game, pm_host.Engine } {
     drive(mut h.calls, pm_host.Engine.pump(true, FRAME_BUDGET_US))
     let took: u64 = (marrow.Core.monotonic_ns() - begun) / 1000u64
     if took > h.worst_frame_us { h.worst_frame_us = took }
+    h.calls.hands.frames += 1u64
 }

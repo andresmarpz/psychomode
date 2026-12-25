@@ -59,6 +59,9 @@ pub struct Hands {
     pub closing: bool = false
     /// The hotbar key that was pressed for `select`, until the game shows that slot.
     pub pressed: Option<u64> = .None
+    /// Frames so far, and how many there were at the first press: the game takes keys once a frame.
+    pub frames: u64 = 0u64
+    pub frames_then: u64 = 0u64
     pub pressed_at: u64 = 0u64
     /// The inventory as it will be when the tasks are done; empty when there are none.
     pub view: Vec<Held>
@@ -154,7 +157,8 @@ fn take_in_hand(mut c: Calls, slot: u64) needs { marrow.Core, marrow.InputWrite,
         give_up(mut c, "a menu is open")
     } else if c.hands.pressed is .Some(was) && was == slot {
         if c.tick > c.hands.since + OPEN_TICKS {
-            give_up(mut c, "the game did not take the hotbar slot")
+            let shows: i32 = marrow.WorldRead.player_selected_slot(0u64).to_i32()
+            give_up(mut c, "the game did not take the hotbar slot ${slot} and shows ${shows}, ${c.hands.frames - c.hands.frames_then} frames after the first press")
         } else if c.tick >= c.hands.pressed_at + PRESS_AGAIN {
             marrow.InputWrite.action_click(marrow.ACTION_HOTBAR_1 + slot.to_u32())
             c.hands.pressed_at = c.tick
@@ -162,6 +166,7 @@ fn take_in_hand(mut c: Calls, slot: u64) needs { marrow.Core, marrow.InputWrite,
     } else {
         marrow.InputWrite.action_click(marrow.ACTION_HOTBAR_1 + slot.to_u32())
         c.hands.pressed = .Some(slot)
+        c.hands.frames_then = c.hands.frames
         c.hands.pressed_at = c.tick
         c.hands.since = c.tick
     }
