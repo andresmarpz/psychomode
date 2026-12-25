@@ -64,3 +64,6 @@ that needs a patched Marrow, so nothing can be released yet; the official Psycho
   can look back at a block while it goes on. Marrow takes clicks up to 80 degrees off the way, 60 while sprinting.
 - `wall.ts` could place in passing with `goTo(rest(), { build: true, place: [] })`. On Fabric the wall should come out
   the same, the way there may differ. Not changed: shared file, and it waits for a game run on both.
+
+- dev/tests/plain.ts (marrow-next) gives one of each kind of item, plain and with something put on it, and compares
+  `count` with and without `{ plain: true }`. For both versions: please run it on Fabric with 63f5ba6 in.
