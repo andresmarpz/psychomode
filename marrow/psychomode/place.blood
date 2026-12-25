@@ -398,8 +398,10 @@ priv fn click_for(me: Stance, s: Spot, state: u32) -> Option<(Plan, f64)> needs 
         if fluid && !takes_no_water(me.dim, on) { continue }
         best = cheaper(best, click_on(me, s, on, other_side(side), "", false))
     }
-    // Grass, snow or water there can itself be clicked on.
-    if best is .None && !fluid && !air(kind_of(state)) { return on_itself(me, s, "", false) }
+    // Grass or snow there can itself be clicked on. Water and lava can't: with a block in the hand the crosshair goes
+    // through them.
+    let there: str = kind_of(state)
+    if best is .None && !fluid && !air(there) && there != "water" && there != "lava" { return on_itself(me, s, "", false) }
     best
 }
 

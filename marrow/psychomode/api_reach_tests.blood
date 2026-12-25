@@ -610,7 +610,13 @@ priv fn building(name: str, move args: Vec<pm_host.Value>, aux: u64, below: u32)
         marrow.sim_register_block_state(game, 10u32, "minecraft:oak_sign", true, 0u32, 1.0f32, full)
         marrow.sim_register_block_state(game, 11u32, "minecraft:oak_wall_sign", true, 0u32, 1.0f32, full)
         ripe(game)
-        if below == RIPE {
+        if below == POND {
+            // Water with nothing solid beside it.
+            let none: Vec<f32> = Vec.new<f32>()
+            marrow.sim_register_block_state(game, POND, "minecraft:water", true,
+                marrow.BLOCK_REPLACEABLE | marrow.BLOCK_FLUID_WATER | marrow.BLOCK_FLUID_SOURCE, 0.0f32, none.view_of())
+            lay(game, mut w, 3i32, 66i32, -1i32, POND)
+        } else if below == RIPE {
             lay(game, mut w, 3i32, 64i32, -1i32, RIPE)
         } else if below == COFFER {
             lay(game, mut w, 3i32, 64i32, -1i32, COFFER)
@@ -1029,4 +1035,14 @@ test "while the body swims for air a click holds still, and goes on afterwards" 
         let _ = std.sync.Mutex.into_inner(move state)
     }
     marrow.sim_close(move game)
+}
+
+/// Water, at (3, 66, -1), in `building`.
+const POND: u32 = 14u32
+
+test "water with nothing solid beside it is nothing to place against, as air is not" {
+    let (over_water, none) = building("player.place", cobble_at(3.0, 66.0, -1.0), 0u64, POND)
+    let (in_air, also_none) = building("player.place", cobble_at(3.0, 66.0, -1.0), 0u64, STONE)
+    assert none.len() == 0u64 && also_none.len() == 0u64 && over_water != "true"
+    assert over_water == in_air
 }
