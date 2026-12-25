@@ -1,0 +1,94 @@
+namespace gctest
+
+/// Every host function with a callback suspends the run.
+priv layer Suspends: ps.OsAbi {
+    fn invoke(_fp: u64, _ud: u64, _cid: u64, _p: [u8], _a: [u8], _l: [u8], _lk: u32, mut _out: [u8]) -> i64 { -100i64 }
+    fn ns_keys(_fp: u64, _ud: u64, _p: [u8], mut _out: [u8]) -> i64 { -3i64 }
+    fn label_decide(_fp: u64, _ud: u64, _j: [u8], mut _out: [u8]) -> i64 { 0i64 }
+    fn label_derive(_fp: u64, _ud: u64, _j: [u8], mut _out: [u8]) -> i64 { 0i64 }
+    fn fetch_hook(_fp: u64, _ud: u64, _r: [u8], mut _out: [u8]) -> i64 { -1i64 }
+    fn module_hook(_fp: u64, _ud: u64, _n: [u8], mut _out: [u8]) -> i64 { -3i64 }
+    fn reply_len() -> i64 { 0i64 }
+    fn take_reply(mut _out: [u8]) -> i64 { 0i64 }
+    fn sys_random(mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_env_get(_name: [u8], mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_fs_read_bounded(_path: [u8], _max: u64, mut _out: [u8]) -> i64 { -1013i64 }
+    fn sys_fs_write_atomic(_path: [u8], _data: [u8], _mode: i32) -> i64 { 13i64 }
+    fn sys_fs_stat(_path: [u8], mut _out: [u8]) -> i64 { -1013i64 }
+    fn sys_fs_list(_path: [u8], mut _out: [u8]) -> i64 { -1013i64 }
+    fn sys_fs_remove(_path: [u8], _rec: i32) -> i64 { -1013i64 }
+    fn sys_proc_exec(_ab: [u8], _ac: u32, _eb: [u8], _ec: u32, _c: [u8], _sb: [u8], _hs: i32, _tm: u64, _cb: u64, _lb: u64, mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_dns_resolve(_host: [u8], mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_http_exchange(_ip: [u8], _port: u32, _v6: i32, _req: [u8], _tm: u32, _mr: u64, mut _out: [u8]) -> i64 { -1i64 }
+}
+
+priv fn start(lim: ps.VmLimits) -> ps.Runtime needs { std.sys.Clock } {
+    let rt: ps.Runtime = ps.rt_new()
+    let _ = ps.rt_set_limits(mut rt, lim)
+    ps.rt_register_host_fn(mut rt, "ask", 1u32, ps.HOST_FLAG_ASYNC, 5000u64, 0u64)
+    rt
+}
+
+/// The id of the call the run waits for, or 0.
+priv fn waits_for(rt: ps.Runtime) -> u64 {
+    let pending: str = ps.rt_pending_call_json(rt)
+    if pending.len() == 0u64 { return 0u64 }
+    let bytes: Vec<u8> = std.bytes.of_str(pending)
+    let id: u64 = try { std.json.Cursor.new(bytes).field("call_id")?.as_u64()? } catch {
+        std.json.Bad { .. } => 0u64,
+    }
+    id
+}
+
+priv fn outcome(o: ps.OutcomeData) -> str {
+    if o.ok { o.value_json.clone() } else { "error ${o.error.message}" }
+}
+
+/// Answers the calls one at a time. With `restore`, each suspended run is saved and continued in a new runtime.
+priv fn run(source: str, session: bool, restore: bool) -> str needs { ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock } {
+    let rt: ps.Runtime = start(ps.diag_limits_default())
+    let out: ps.OutcomeData = if session {
+        let began: ps.OutcomeData = ps.rt_session_start(mut rt, source)
+        if !began.ok { return outcome(began) }
+        ps.rt_session_call(mut rt, "run", "[]")
+    } else {
+        ps.rt_eval_resumable_batch(mut rt, source)
+    }
+    let n: u64 = 0u64
+    loop {
+        let id: u64 = waits_for(rt)
+        if id == 0u64 { break }
+        if restore {
+            match ps.rt_snapshot_to_bytes(rt) {
+                .Ok(bytes) => {
+                    let next: ps.Runtime = start(ps.diag_limits_default())
+                    if ps.rt_snapshot_from_bytes(mut next, bytes) is .Some(msg) { return "not restored: ${msg}" }
+                    rt = next
+                },
+                .Err(e) => return "not saved: ${e}",
+            }
+        }
+        out = ps.rt_resume_call(mut rt, id, false, "", "1")
+        n += 1u64
+        if n > 100u64 { return "more than 100 calls" }
+    }
+    outcome(out)
+}
+
+/// `gctest <file>..`, run in the folder of the cases.
+pub fn main() -> u8 {
+    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemFs, ps.NoHost, ps.InternalSecrets, ps.NoCodeStore, Suspends } {
+        let args: Vec<str> = std.os.args()
+        for i in 0u64..args.len() {
+            let file: str = args[i].clone()
+            let code: str = try { std.sys.Fs.read_text(file)? } catch {
+                std.sys.IoError { .. } => "",
+                std.Malformed { .. } => "",
+            }
+            let session: bool = file.starts_with("session_")
+            std.sys.Stdio.eprintln("${file} plain ${run(code.clone(), session, false)}")
+            std.sys.Stdio.eprintln("${file} restored ${run(code, session, true)}")
+        }
+        0
+    }
+}

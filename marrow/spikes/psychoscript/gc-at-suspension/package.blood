@@ -1,0 +1,9 @@
+Package {
+    name: "gctest"
+    version: "0.1.0"
+    entry: "gctest.main"
+    deps: [
+        Dep { name: "psychoscript", caps: [] },
+    ]
+    caps: [.Clock, .Env, .Fs, .Stdio]
+}
