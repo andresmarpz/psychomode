@@ -91,17 +91,25 @@ export async function arrived<T>(look: () => T, wait = 0): Promise<T | null> {
 export async function pickUp(items: Names = '*', range = 8, given = new Set<number>()) {
   const wanted = (e: Entity) => matches(items, e.item!.id)
   const around = () => world.entities({ type: 'item', range }).filter((e) => !given.has(e.id) && wanted(e))
+  // What leaves the ground can be in the inventory only a tick later. It may also have been taken by somebody else.
+  const counted = (before: number) => until(() => inventory.count(items) > before, 3)
   for (let wait = 8; inventory.free() > 0 && await arrived(() => around().length, wait); wait = 0) {
+    const before = inventory.count(items)
     // One that still falls is left until it lies.
     const drop = await until(() => { const all = around(); return !all.length || all.filter(landed)[0] }, 40)
     if (!drop) return
-    if (drop === true) continue
+    if (drop === true) {
+      await counted(before)
+      continue
+    }
     given.add(drop.id)
     try {
       // It may have rolled on while it was too new to be picked up: then right onto it.
       for (const within of [1, 0]) {
         await player.goTo(drop, { within, seconds: 18 })
-        if (await until(() => !world.entity(drop), 12)) break
+        if (!(await until(() => !world.entity(drop), 12))) continue
+        await counted(before)
+        break
       }
     } catch { /* out of reach: leave it */ }
   }
