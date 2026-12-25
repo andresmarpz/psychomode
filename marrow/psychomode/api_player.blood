@@ -128,7 +128,7 @@ fn slot_item(mut c: Calls, slot: u64) -> pm_host.Value needs { Game } fails { Wr
 }
 
 /// The player among the entities, which tells of what `player_vitals` does not.
-fn own_entity(at: (f64, f64, f64)) -> Option<marrow.EntityInfo> needs { marrow.WorldRead } {
+fn own_entity(own: Option<(u64, u64)>, at: (f64, f64, f64)) -> Option<marrow.EntityInfo> needs { marrow.WorldRead } {
     let found: Vec<ai.EntityId> = Vec.filled<ai.EntityId>(64u64, ai.EntityId { bits: 0u64 })
     let n: u64 = marrow.WorldRead.entity_query_box(
         marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID),
@@ -137,22 +137,11 @@ fn own_entity(at: (f64, f64, f64)) -> Option<marrow.EntityInfo> needs { marrow.W
         marrow.Vec3d { x: at.0 + 8.0, y: at.1 + 8.0, z: at.2 + 8.0 },
         mut found[0u64..64u64],
     ).to_u64()
-    let own: Option<(u64, u64)> = marrow.WorldRead.player_uuid(marrow.LOCAL_PLAYER_ID)
     for i in 0u64..std.num.min(n, 64u64) {
         let .Some(e) = marrow.WorldRead.entity_get(found[i]) else { continue }
         if e.type_hash == id_hash("player") && is_own(own, at, e.pos, marrow.WorldRead.entity_uuid(found[i])) { return .Some(e) }
     }
     .None
-}
-
-/// Whether a player that is seen is the character: by its uuid. A moving body is not where its entity is, so the place
-/// only tells it where there is no uuid to go by.
-fn is_own(own: Option<(u64, u64)>, at: (f64, f64, f64), pos: marrow.Vec3d, uuid: Option<(u64, u64)>) -> bool {
-    if own is .Some(mine) { return uuid is .Some(its) && its.0 == mine.0 && its.1 == mine.1 }
-    let dx: f64 = pos.x - at.0
-    let dy: f64 = pos.y - at.1
-    let dz: f64 = pos.z - at.2
-    dx * dx + dy * dy + dz * dz < 0.000001
 }
 
 fn mode_name(mode: u8) -> Option<str> {
@@ -174,7 +163,7 @@ fn state(mut c: Calls) -> pm_host.Answer needs { Game } {
         pos = (pos.0, pos.1 + EYES - EYES_SNEAKING, pos.2)
     }
     let (yaw, pitch): (f32, f32) = marrow.Input.view_angles()
-    let self_seen: Option<marrow.EntityInfo> = own_entity(pos)
+    let self_seen: Option<marrow.EntityInfo> = own_entity(marrow.WorldRead.player_uuid(marrow.LOCAL_PLAYER_ID), pos)
     let out = object()
     put(mut out, "x", num(pos.0))
     put(mut out, "y", num(pos.1))

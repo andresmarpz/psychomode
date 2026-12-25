@@ -511,13 +511,51 @@ test "ui.message shows as a notice, and sends nothing to the server" {
     marrow.sim_close(move sim)
 }
 
-test "the character is told by its uuid, wherever its entity is left, and by the place without one" {
-    let far = marrow.Vec3d { x: 2.0, y: 70.0, z: 0.0 }
-    let here = marrow.Vec3d { x: 0.0, y: 64.0, z: 0.0 }
-    let me: Option<(u64, u64)> = .Some((1u64, 2u64))
-    assert is_own(me, (0.0, 64.0, 0.0), far, me)
-    assert !is_own(me, (0.0, 64.0, 0.0), here, .Some((3u64, 4u64)))
-    assert !is_own(me, (0.0, 64.0, 0.0), here, .None)
-    assert is_own(.None, (0.0, 64.0, 0.0), here, .None)
-    assert !is_own(.None, (0.0, 64.0, 0.0), far, .None)
+/// A character whose entity stands where it was, and whoever else is said, each a player with a uuid of its own.
+priv fn seen_players(other: bool) -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
+    let sim = marrow.sim_new()
+    let at = marrow.Vec3d { x: 0.5, y: 64.0, z: 0.5 }
+    // The simulated player entity has no definition of its own.
+    let player: u64 = id_hash("player")
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.canonical_hashes.insert(TEST_ENTITY_TABLE << 32u64, player)
+    })
+    let me = marrow.sim_add_player(sim, marrow.LOCAL_PLAYER_ID, 0i32, at)
+    marrow.sim_set_entity_uuid(sim, me, .Some((1u64, 2u64)))
+    if other {
+        let them = marrow.sim_add_player(sim, 7u32, 0i32, at)
+        marrow.sim_set_entity_uuid(sim, them, .Some((3u64, 4u64)))
+    }
+    sim
+}
+
+priv fn body_there(x: f64, y: f64, z: f64) -> Stance {
+    Stance {
+        feet: pm_act.Point { x: x, y: y, z: z },
+        eye: pm_act.Point { x: x, y: y + 1.62, z: z },
+        yaw: 0.0,
+        pitch: 0.0,
+        dim: 0i32,
+        flags: 0u32,
+        creative: false,
+        vitals: marrow.player_vitals_empty(),
+        own: .Some((1u64, 2u64)),
+    }
+}
+
+test "a moving or falling character is not in its own way, and another player where it stands is" {
+    for other in [false, true] {
+        let sim = seen_players(other)
+        let rest: u64 = if other { 1u64 } else { 0u64 }
+        provide { marrow.SimHost(sim) } {
+            // Where the entity is, walked on from it, and fallen below it.
+            let places: [(f64, f64, f64)] = [(0.5, 64.0, 0.5), (0.5, 64.0, 1.4), (0.5, 62.6, 0.5)]
+            for at in places {
+                assert entities_near(body_there(at.0, at.1, at.2), 7.0).len() == rest
+                assert own_entity(.Some((1u64, 2u64)), at) is .Some(_)
+            }
+            assert own_entity(.Some((5u64, 6u64)), (0.5, 64.0, 0.5)) is .None
+        }
+        marrow.sim_close(move sim)
+    }
 }

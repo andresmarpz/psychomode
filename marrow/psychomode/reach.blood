@@ -130,6 +130,15 @@ struct Stance {
     flags: u32
     creative: bool
     vitals: marrow.PlayerVitals
+    /// The character's uuid, by which its own entity is told from others.
+    own: Option<(u64, u64)>
+}
+
+/// Whether a player that is seen is the character: by its uuid. A moving body is not where its entity is, so the place
+/// only tells it where there is no uuid to go by.
+fn is_own(own: Option<(u64, u64)>, at: (f64, f64, f64), pos: marrow.Vec3d, uuid: Option<(u64, u64)>) -> bool {
+    if own is .Some(mine) { return uuid is .Some(its) && its.0 == mine.0 && its.1 == mine.1 }
+    std.f64.abs(pos.x - at.0) < 0.05 && std.f64.abs(pos.y - at.1) < 0.05 && std.f64.abs(pos.z - at.2) < 0.05
 }
 
 fn body_now() -> Option<Stance> needs { marrow.Input, marrow.WorldRead } {
@@ -147,6 +156,7 @@ fn body_now() -> Option<Stance> needs { marrow.Input, marrow.WorldRead } {
         flags: v.flags,
         creative: v.game_mode == 1u8,
         vitals: v,
+        own: marrow.WorldRead.player_uuid(marrow.LOCAL_PLAYER_ID),
     })
 }
 
@@ -221,8 +231,11 @@ fn entities_near(me: Stance, range: f64) -> Vec<pm_act.Aabb> needs { marrow.Worl
         if i >= 64u32 { break }
         let .Some(e) = marrow.WorldRead.entity_get(ids[i.to_u64()]) else { continue }
         if e.type_hash == id_hash("item") || e.type_hash == id_hash("experience_orb") || e.type_hash == id_hash("arrow") { continue }
-        // The character itself.
-        if std.f64.abs(e.pos.x - me.feet.x) < 0.05 && std.f64.abs(e.pos.z - me.feet.z) < 0.05 && std.f64.abs(e.pos.y - me.feet.y) < 0.05 { continue }
+        if e.type_hash == id_hash("player")
+            && is_own(me.own, (me.feet.x, me.feet.y, me.feet.z), e.pos, marrow.WorldRead.entity_uuid(ids[i.to_u64()]))
+        {
+            continue
+        }
         out.push(box_of(e))
     }
     out

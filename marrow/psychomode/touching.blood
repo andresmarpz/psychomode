@@ -46,6 +46,7 @@ pub struct Spots {
     index: Map<u64, u64>
     pub leans: Map<u64, (i32, i32)>
     pub worth: Map<u64, i32>
+    pub own: Option<(u64, u64)> = .None
 }
 
 pub fn Spots.new(dim: i32, targets: [pm_nav.Pos], s: pm_walk.Sense, move digging: Option<Digging>) -> Spots {
