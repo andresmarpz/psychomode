@@ -479,6 +479,22 @@ test "goTo digs only at the places it is given" {
     close(move state, move w)
 }
 
+test "goTo with touch stays where it is when the block is at hand, however little it can look round" {
+    for step in [0u64, 100000u64, 3000000u64] {
+        let state = script_state()
+        let w = with_chests()
+        put_blocks(w, (1i32, 65i32, 0i32), (1i32, 65i32, 0i32), CHEST)
+        marrow.sim_set_monotonic_step_ns(w.sim, step)
+        go(state, mut w, 1u64, walk_to(1.0, 65.0, 0.0), walk_option("touch", flag(true)))
+        for _ in 0i32..60i32 {
+            assert tick(state, mut w) == 0u32
+            if given(state) != "nothing" { break }
+        }
+        assert ends_at(given(state), 1i32, 65i32, 0i32)
+        close(move state, move w)
+    }
+}
+
 test "goTo with touch gets on with the cells when each look takes the whole tick, and sets off at the first" {
     let state = script_state()
     let w = with_chests()

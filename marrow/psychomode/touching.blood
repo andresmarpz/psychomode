@@ -6,6 +6,7 @@ namespace psychomode
 const OFF_MIDDLE: f64 = 0.12
 /// The cells tried around a block: so many across, and from so far below it upwards.
 const ACROSS_SPOTS: u64 = 11u64
+const SIDE: i32 = 5i32
 const BELOW: i32 = 7i32
 const HIGH: u64 = 12u64
 const AROUND: u64 = ACROSS_SPOTS * ACROSS_SPOTS * HIGH
@@ -26,7 +27,7 @@ pub struct Spots {
     /// The next cell to try, counted over all the blocks.
     next: u64 = 0u64
     pub ticks: i32 = 0i32
-    /// Where the body was: the cells on its side and at its height are tried first.
+    /// Where the body was: its own cell is tried first, and then on outwards.
     from: (f64, f64, f64)
     /// The point of the cell at hand that is to be looked from next, and the block that the blocks are read for.
     corner: u64 = 0u64
@@ -131,12 +132,12 @@ fn sure_from(mut s: Spots, dim: i32, t: pm_nav.Pos, x: i32, y: i32, z: i32, crea
     .Yes
 }
 
-/// The layer of cells that is tried after `before` others, over or under the block: from `first` outwards.
-fn layer(before: u64, first: i32) -> i32 {
+/// Which of the `count` places from `least` upwards is tried after `before` others: from `first` outwards.
+fn outward(before: u64, first: i32, least: i32, count: u64) -> i32 {
     let found: u64 = 0u64
-    for out in 0i32..HIGH.to_i64().to_i32() {
+    for out in 0i32..count.to_i64().to_i32() {
         for y in [first - out, first + out] {
-            if y < -BELOW || y >= HIGH.to_i64().to_i32() - BELOW { continue }
+            if y < least || y >= count.to_i64().to_i32() + least { continue }
             if found == before { return y }
             found += 1u64
             if out == 0i32 { break }
@@ -190,12 +191,14 @@ pub fn look_for_spots(mut s: Spots, dim: i32, creative: bool, until: u64) needs 
                 if marrow.Core.monotonic_ns() >= until { break }
             }
         }
-        let side_x: i32 = if s.from.0 < t.x.to_f64() + 0.5 { -1i32 } else { 1i32 }
-        let side_z: i32 = if s.from.2 < t.z.to_f64() + 0.5 { -1i32 } else { 1i32 }
+        // Looking stops at the first few cells. They were those farthest out on the side of the body, so that who stood
+        // beside a block walked four blocks away from it.
+        let own_x: i32 = std.num.min(std.num.max(std.f64.floor(s.from.0).to_i32() - t.x, -SIDE), SIDE)
+        let own_z: i32 = std.num.min(std.num.max(std.f64.floor(s.from.2).to_i32() - t.z, -SIDE), SIDE)
         let height: i32 = std.num.min(std.num.max(std.f64.floor(s.from.1 + 0.5).to_i32() - t.y, -BELOW), HIGH.to_i64().to_i32() - BELOW - 1i32)
-        let x: i32 = t.x + side_x * (5i32 - (k % ACROSS_SPOTS).to_i64().to_i32())
-        let z: i32 = t.z + side_z * (5i32 - ((k / ACROSS_SPOTS) % ACROSS_SPOTS).to_i64().to_i32())
-        let y: i32 = t.y + layer(k / (ACROSS_SPOTS * ACROSS_SPOTS), height)
+        let x: i32 = t.x + outward(k % ACROSS_SPOTS, own_x, -SIDE, ACROSS_SPOTS)
+        let z: i32 = t.z + outward((k / ACROSS_SPOTS) % ACROSS_SPOTS, own_z, -SIDE, ACROSS_SPOTS)
+        let y: i32 = t.y + outward(k / (ACROSS_SPOTS * ACROSS_SPOTS), height, -BELOW, HIGH)
         let key: u64 = pm_nav.block_key(x, y, z)
         if s.seen.lookup(key) is .Some(_) {
             s.next += 1u64
