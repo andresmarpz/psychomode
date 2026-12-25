@@ -92,12 +92,12 @@ async function ran(args, seconds) {
  * This computer has room for so many test games and builds, of all copies together; for one game less while the player
  * plays. With four the processor is still half idle, but the servers of several stand still for 2 to 4 s at the same moment.
  */
-const ROOM = { game: +(process.env.PSYCHOMODE_GAMES ?? 3), build: 1 }
+const ROOM = { game: +(process.env.PSYCHOMODE_GAMES ?? 3), build: 1, check: 2 }
 /**
  * What has to be left of the memory that Windows can still promise, in GB, before one more game or build begins. When it
  * ran out, Windows closed the test game and its own dwm.exe, which draws the desktop.
  */
-const SPARE = { game: +(process.env.PSYCHOMODE_SPARE ?? 6), build: +(process.env.PSYCHOMODE_SPARE ?? 4) }
+const SPARE = { game: +(process.env.PSYCHOMODE_SPARE ?? 6), build: +(process.env.PSYCHOMODE_SPARE ?? 4), check: +(process.env.PSYCHOMODE_SPARE ?? 2) }
 /** What is left now. Free memory says nothing here: what programs have asked for counts, used or not. */
 const spare = () => {
   if (!windows) return Infinity
@@ -297,8 +297,9 @@ function marrowNames() {
 }
 
 /**
- * Whether the mod compiles, with its tests, without waiting for a turn: for each change before `marrow mod`. With names
- * of packages of ours, whether those do: the tests of a package are not checked with the mod.
+ * Whether the mod compiles, with its tests: for each change before `marrow mod`. It waits for no build, but two run at
+ * most: after a new Marrow six at once took 3 GB while Windows had less than 1 left, and none was done in 10 minutes.
+ * With names of packages of ours, whether those do: the tests of a package are not checked with the mod.
  */
 async function marrowCheck(words) {
   const unknown = words.filter((name) => !existsSync(join(root, 'marrow', 'packages', name, 'package.blood')))
@@ -307,10 +308,15 @@ async function marrowCheck(words) {
   const p = marrow.plan(root)
   if (!existsSync(join(p.src, 'packages'))) throw new Error('Marrow is not here yet: `marrow build` first')
   if (windows) setPriority(constants.priority.PRIORITY_LOW)
-  for (const name of words) await marrow.checkMod(p, join(root, 'run', 'check.log'), { what: `packages/${name}` })
-  if (words.length) return console.log(`compiles with its tests: ${words.join(' ')}`)
-  for (const testkit of [false, true]) await marrow.checkMod(p, join(root, 'run', testkit ? 'check-testkit.log' : 'check.log'), { testkit })
-  console.log('the mod and its tests compile; `marrow mod` runs them')
+  await take('check')
+  try {
+    for (const name of words) await marrow.checkMod(p, join(root, 'run', 'check.log'), { what: `packages/${name}` })
+    if (words.length) return console.log(`compiles with its tests: ${words.join(' ')}`)
+    for (const testkit of [false, true]) await marrow.checkMod(p, join(root, 'run', testkit ? 'check-testkit.log' : 'check.log'), { testkit })
+    console.log('the mod and its tests compile; `marrow mod` runs them')
+  } finally {
+    give('check')
+  }
 }
 
 /** Tests our mod for Marrow and builds it, in a turn of its own; `up` only builds it. */
