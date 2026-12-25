@@ -66,6 +66,8 @@ public final class Walk extends Action {
 	/** Ticks spent on the step it is at. */
 	private int spent;
 	private int plannedAt;
+	/** Where it last hopped about for too long. */
+	private BlockPos hopped;
 	private Action child;
 	private boolean building;
 	/** Places what it goes to build as soon as it can, when it has the hands. */
@@ -286,8 +288,12 @@ public final class Walk extends Action {
 			stray = off + 2;
 		}
 		boolean lost = off > stray || (settled && (c.getY() < s.y() - 1 && s.move() != Planner.Move.CLIMB || c.getY() > s.y() + 24));
-		// Hopping in one place is not getting on either.
-		if (++spent > 160) lost = true;
+		// Hopping in one place is not getting on either, and twice in the same place another way will not do better.
+		if (++spent > 160) {
+			lost = true;
+			if (hopped != null && c.distManhattan(hopped) <= 1) throw new ScriptError("Stuck", "stuck at " + c.toShortString() + " on the way (" + s.move().name().toLowerCase() + "), hopping and not getting on");
+			hopped = c;
+		}
 		if (age - lastMove > 40 || lost) {
 			spent = 0;
 			if (planning == null) retry(p, "Stuck", "stuck at " + c.toShortString() + " on the way (" + s.move().name().toLowerCase() + ")");
@@ -585,7 +591,13 @@ public final class Walk extends Action {
 		if (p.getXRot() < 80) return;
 		body.keys.jump();
 		BlockHitResult on = Sight.crosshairBlock(p);
-		if (p.getY() > s.y() + 0.01 && on != null && on.getDirection() == Direction.UP && on.getBlockPos().equals(under.below())) body.keys.clickUse();
+		if (p.getY() > s.y() + 0.01 && on != null && (on.getDirection() == Direction.UP && on.getBlockPos().equals(floor) || on.getBlockPos().equals(under) && gives(p, under))) body.keys.clickUse();
+	}
+
+	/** Snow one layer high, short grass and the like take the click themselves, and the block goes where they are. */
+	private static boolean gives(LocalPlayer p, BlockPos b) {
+		BlockState state = p.level().getBlockState(b);
+		return state.canBeReplaced() && state.getCollisionShape(p.level(), b).isEmpty();
 	}
 
 	/** Opens a door that is in the way, into its block or out of it. True while it does. */
