@@ -80,7 +80,8 @@ test('the mod is built in a workspace with their packages and ours, and nothing 
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, text)
   }
-  put(join(src, 'workspace.blood'), 'Workspace { members: [ "packages/sdk", "examples/vitals", "packages/core/math" ] }')
+  put(join(src, 'workspace.blood'), 'Workspace { members: [ "packages/sdk", "examples/vitals", "kits/vanilla", "packages/core/math" ] }')
+  put(join(src, 'kits', 'vanilla', 'package.blood'), 'kit')
   put(join(src, 'packages', 'sdk', 'package.blood'), 'theirs')
   put(join(root, 'marrow', 'packages', 'pm_act', 'package.blood'), 'ours')
   put(join(root, 'marrow', 'packages', 'pm_engine', 'marrow.blood'), 'library')
@@ -96,11 +97,12 @@ test('the mod is built in a workspace with their packages and ours, and nothing 
   stageMod(root, src, ws)
   assert.equal(readFileSync(join(ws, 'packages', 'sdk', 'package.blood'), 'utf8'), 'theirs')
   assert.equal(readFileSync(join(ws, 'packages', 'pm_act', 'package.blood'), 'utf8'), 'ours')
+  assert.equal(readFileSync(join(ws, 'kits', 'vanilla', 'package.blood'), 'utf8'), 'kit')
   assert.equal(readFileSync(join(ws, 'mods', 'psychomode', 'marrow.blood'), 'utf8'), 'mod')
   assert.ok(!existsSync(join(ws, 'mods', 'psychomode', 'gone.blood')))
   assert.equal(readFileSync(join(ws, 'mods', 'pm_engine', 'marrow.blood'), 'utf8'), 'library')
   const members = readFileSync(join(ws, 'workspace.blood'), 'utf8').match(/"[^"]+"/g)
-  assert.deepEqual(members, ['"packages/sdk"', '"packages/core/math"', '"packages/pm_act"', '"mods/pm_engine"', '"mods/psychomode"'])
+  assert.deepEqual(members, ['"packages/sdk"', '"kits/vanilla"', '"packages/core/math"', '"packages/pm_act"', '"mods/pm_engine"', '"mods/psychomode"'])
 })
 
 test('a build of the same sources is taken from another worktree, but not over work in the clone', () => {
@@ -262,7 +264,7 @@ test('the list of functions that the mod for Marrow knows is the one of the Java
 
 test('only the pack for test games has the testkit', () => {
   const real = fileURLToPath(new URL('..', import.meta.url)), src = join(dir, 'kit-src'), ws = join(dir, 'kit-ws')
-  mkdirSync(join(src, 'packages'), { recursive: true })
+  for (const tree of ['packages', 'kits']) mkdirSync(join(src, tree), { recursive: true })
   writeFileSync(join(src, 'workspace.blood'), 'Workspace { members: ["packages/sdk"] }')
   const calls = () => readFileSync(join(ws, 'mods', 'psychomode', 'dev_calls.blood'), 'utf8')
   stageMod(real, src, ws)
