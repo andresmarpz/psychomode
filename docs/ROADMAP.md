@@ -39,14 +39,13 @@ As of 24 December 2026. Whoever lands a branch changes its row.
 
 Measure with `dev/bench/motion.ts` before and after, one change at a time.
 
-- **Nodding in fights.** `Attack` aims at 0.6 of a monster's height (`Sight.onEntity`), and while it waits `guard` calls
-  `player.look(foe)`, which goes to the eyes. Look at 0.6 in `guard.ts` too. `Look` itself stays: eyes are right for
-  villagers. Never tried.
-- **Swinging between two monsters**, 41 to 64 degrees: `fight()` takes the nearest anew each tick. Stay with one until
-  another is clearly nearer, or can be struck when that one can't. Never tried. Both have to win the 40 test fights as
-  before.
-- **Bobbing at the wall**: the view turns back 17 to 19 times in 14 s. A guess: the walk asks for it with priority 1 and
-  the hands with 10, in turns. Log who has the camera in each tick first.
+- **Swinging between two monsters**: the view goes 40 to 75 degrees from one to the other, mostly as the guard strikes
+  whoever is in reach. Staying with one for the view alone showed no difference. A change has to win the fights of
+  `dev/bench/fights.ts` as before.
+- **Bobbing at the wall**: the view still turns back 14 to 20 times in 13 s. With the old order, of 16 turns back 11
+  happened while `Build` had the camera from one block to the next, 2 as the walk handed it over to the hands, 1 during
+  the walk and 2 at a block that was mined. So the order of the blocks, and how far the view goes between them, is what
+  to work on.
 - **Harvest**: bring `harvest` up to `main`, run its last changes, compare with the old way, then `keeper`.
 - Smaller: a third of the key presses in walk and wall last under 3 ticks; a point straight below may spin the view; a
   view that keeps to one point of a skeleton. When the limits hold, make them a check in the suite.

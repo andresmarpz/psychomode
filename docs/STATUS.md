@@ -16,7 +16,7 @@ and the builder's last words changed: `ways`, `edges`, `builder` and `storing` p
 | Panel, settings, overlay, commands, keys that clash, also with MaLiLib's | Live `panel`, `bundled` |
 | Taking over and giving back, walking, digging, edges | Live `takeover`, `ways`, `edges` |
 | The view turns as a hand does: no jumps in the walk and the wall, 720 degrees a second at most at the usual camera speed of 24 | `dev/bench/motion.ts`, 3 runs each; [the numbers](BENCHMARKS.md#how-it-moves) |
-| Guard, gather, wall, librarian roller | Live `bundled`, `gather`, `disturbed`. The guard won 18 of 18 test fights. Gather that gets nothing fails and says why |
+| Guard, gather, wall, librarian roller | Live `bundled`, `gather`, `disturbed`. The guard at 9 health and hungry won 38 of 40 fights at 1x, before and after its last change (`dev/bench/fights.ts`; an earlier "18 of 18" was other fights). Gather that gets nothing fails and says why |
 | Crafting, smelting, menus, signs, books | Live `making`, `smelting`, `furnaces`, `menus`, `things`. Crafting goes on when a table opens a second time: `late` |
 | Crafting and furnaces leave named, enchanted, damaged and filled stacks alone, and those with lore or a server's own data | Live `precious`, 26 of 26. A filled shulker box or bundle isn't dyed either, though that would keep what is in it |
 | Nothing left behind with a late server: `world.settled()`, `pickUp` | Live `left`, `late`; unit tests |
@@ -93,7 +93,8 @@ busy computer; its cost to the picture was lost in the noise (`dev/bench/survey.
 - A tap of the player's use button within one tick, while a script's click is still being answered, may be missed: the
   menu they opened is then closed as the script's. Read from the code, not tried.
 - `gather` once left 1 of 9 logs: the last drop lay on the last log, and the character stood at the edge of it.
-- Fights: the view nods between the body and the eyes of a monster, and swings between two that are equally near.
+- Fights: the view swings between two monsters as the guard strikes now one, now the other.
+- The wall: the view still turns back about once a second.
 
 - **`schematic.open` is slow on large files**: 14.9 s for 100 x 100 x 384 blocks, with one frame of 244 ms.
 - `world.survey` takes terracotta in the colours of the badlands for land, and all built things that touch for one: a
