@@ -1,16 +1,18 @@
 //! Connects an AI agent to Psychomode over standard input and output. The mod itself is an MCP server; this stands in
 //! between, so that the agent has its tools also before the game is started and after it is restarted.
 //!
-//! It lies in the `psychomode` folder of the game, beside the files it reads.
+//! It lies in the `psychomode` folder of the game, beside the files it reads. With `--game <folder>` it may lie
+//! anywhere, and reaches a game on Marrow, which has no port, through files (`files.rs`).
 //!
 //! It speaks the protocol from `initialize` on, and beside it the one of 2026-07-28, which has no such start: there each
 //! request names its version. Only that one has events.
 
 mod events;
+mod files;
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{env, fs, process, thread};
 
@@ -23,8 +25,16 @@ const VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 
 fn main() {
     let exe = env::current_exe().unwrap_or_default();
-    let here = exe.parent().unwrap_or(Path::new("."));
-    let known = match read(&here.join("agent-tools.json")) {
+    let mut args = env::args_os().skip(1);
+    let game = args.find(|a| a == "--game").and_then(|_| args.next()).map(PathBuf::from);
+    let mod_folder = game.as_ref().map(|game| game.join("psychomode"));
+    let here = mod_folder.as_deref().unwrap_or(exe.parent().unwrap_or(Path::new(".")));
+    // The mod for Fabric leaves agent.json there, and then the game has a port.
+    let known = match &game {
+        Some(game) if !here.join("agent.json").is_file() => files::open(game),
+        _ => read(&here.join("agent-tools.json")),
+    };
+    let known = match known {
         Ok(known) => known,
         Err(error) => {
             eprintln!("agent-tools.json, which Psychomode writes beside this program, can't be read: {error}");
@@ -142,12 +152,21 @@ fn call(here: &Path, request: &Value) -> Value {
         let note = format!("// {NOT_RUNNING} What libraries such as lib.ts export is added here once it does.\n\n");
         return json!({ "result": { "content": [{ "type": "text", "text": note + &docs }] } });
     }
-    let why = if off { NOT_RUNNING.into() } else { format!("The game can't be reached: {error}") };
+    let why = if off {
+        NOT_RUNNING.into()
+    } else if error.kind() == io::ErrorKind::PermissionDenied && files::GAME.get().is_some() {
+        error.to_string()
+    } else {
+        format!("The game can't be reached: {error}")
+    };
     json!({ "result": { "isError": true, "content": [{ "type": "text", "text": why }] } })
 }
 
 /// Waits for ever without `patience`: a script may run for minutes.
 fn ask(here: &Path, request: &Value, patience: Option<Duration>) -> io::Result<Value> {
+    if let Some(game) = files::GAME.get() {
+        return game.ask(request, patience);
+    }
     // Read every time: another start of the game may have another port.
     let agent = read(&here.join("agent.json"))?;
     let (Some(url), Some(token)) = (agent["url"].as_str(), agent["token"].as_str()) else {
