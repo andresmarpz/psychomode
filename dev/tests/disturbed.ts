@@ -130,6 +130,33 @@ await check('and gets to a skeleton that backs off', async () => {
   const f = await fight('skeleton 206 101 206')
   return f.won && f.took < 100 || f
 })
+/** A zombie over a trench, too far to strike and near enough to count: what the guard does, and the job below it. */
+async function across(items: Record<string, number>) {
+  scripts.stop('guard')
+  await arena(items)
+  command('gamerule spawn_mobs false', 'difficulty normal', 'time set midnight', 'fill 202 96 185 203 100 215 air', 'tp @s 199.9 101 200.5 -90 0')
+  await settled()
+  scripts.run('guard')
+  await tick(5)
+  command('summon zombie 204.5 101 200.5 {IsBaby:0b,NoAI:1b}')
+  const near = () => world.entities({ hostile: true, range: 40 })
+  const fights = await until(() => scripts.list().some((s) => s.name === 'guard' && s.status === 'Fighting'), 100)
+  let done = false
+  player.goTo(at(199, 101, 203)).then(() => { done = true }, () => {})
+  await until(() => done, 400)
+  // With a bow the zombie has to be shot by then, or soon after.
+  if (items.bow) await until(() => !near().length, 200)
+  scripts.stop('guard')
+  return { fights: !!fights, done, left: near().length, health: player.state().health }
+}
+await check('a zombie that cannot come does not keep the guard from the job for ever', async () => {
+  const f = await across({ iron_sword: 1 })
+  return f.fights && f.done && f.left === 1 && f.health === 20 || f
+})
+await check('with a bow it shoots that one', async () => {
+  const f = await across({ iron_sword: 1, bow: 1, arrow: 16 })
+  return f.fights && f.done && !f.left && f.health === 20 || f
+})
 await check('and gets away from a drop before anyone can throw it down', async () => {
   scripts.stop('guard')
   await arena({ iron_sword: 1, bread: 8 })

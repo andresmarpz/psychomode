@@ -18,8 +18,21 @@ function threats() {
   return world.entities({ hostile: true, range: 16, visible: true }).filter((e) => !PEACEFUL.includes(e.type) && !e.tame)
 }
 const shoots = (e: Entity) => SHOOTERS.includes(e.type) || FLYERS.includes(e.type)
-/** Whether it is worth stopping other work for. */
-const matters = (e: Entity) => e.distance < (e.type === 'creeper' ? 7 : shoots(e) ? 14 : args.range)
+/** Those it could not get at: how near each came, and the health it had then. */
+const unreached = new Map<number, { near: number; health: number }>()
+/** Whether it is worth stopping other work for. One it could not get at is, once it comes nearer or something hurts. */
+function matters(e: Entity) {
+  const left = unreached.get(e.id)
+  if (left) {
+    const { health } = player.state()
+    if (e.distance > left.near - 0.7 && health >= left.health) {
+      left.health = health
+      return false
+    }
+    unreached.delete(e.id)
+  }
+  return e.distance < (e.type === 'creeper' ? 7 : shoots(e) ? 14 : args.range)
+}
 const canShoot = () => inventory.count('bow') > 0 && inventory.count('arrow') > 0
 
 /** The height of firm ground near a height, or undefined. */
@@ -140,11 +153,15 @@ async function shoot(target: Entity) {
 
 /** How near one has to be to be struck, from feet to feet. */
 const REACH = 3.2
+/** So many ticks without a hit and without coming nearer, and one is not going to get here. */
+const PATIENCE = 30
 
 async function fight() {
   const weapon = inventory.count('*_sword') ? '*_sword' : inventory.count('*_axe') ? '*_axe' : null
   /** Whom it is striking at, or 0. */
   let striking = 0
+  /** Whom it waits for to come within reach, since when, how near that one came, and when it last looked. */
+  let awaited = 0, since = 0, closest = 0, seen = 0
   // It stops when nothing is near any more, and never follows far.
   for (let calm = 0; calm < 10;) {
     const me = player.state()
@@ -187,13 +204,33 @@ async function fight() {
       await run([foe], 16, 40)
       continue
     }
+    // One that can't come, such as over a gap, would be waited for without end, and the job below with it.
+    if (!shoots(foe) && !inwards) {
+      if (foe.id !== awaited || ticks() - seen > 10 || foe.distance < closest - 0.5) {
+        awaited = foe.id
+        since = ticks()
+        closest = foe.distance
+      }
+      const stuck = ticks() - since
+      if (stuck > PATIENCE) {
+        if (stuck < 7 * PATIENCE && canShoot() && (foe.type !== 'creeper' || args.creepers)) await shoot(foe)
+        else {
+          const up = foe.type !== 'creeper' && stuck < 2 * PATIENCE && stepUp(foe)
+          if (up) await player.press(up.filter((k) => k !== 'sprint'), 2)
+          else unreached.set(foe.id, { near: closest, health: me.health })
+        }
+        seen = ticks()
+        continue
+      }
+    }
+    seen = ticks()
     if (weapon) player.hold(weapon)
     // One that was thrown back is out of reach for a while: whoever stands here meanwhile gets the next strike.
     const struck = all.find((e) => e.id === striking)
     if (foe.distance < 4 && (!striking || foe.distance < REACH && (struck?.distance ?? 99) > REACH)) {
       const { id } = foe
       striking = id
-      player.attack(foe).catch(() => { /* it moved out of reach, or another came nearer */ }).finally(() => { if (striking === id) striking = 0 })
+      player.attack(foe).then((hit) => { if (hit) since = ticks() }).catch(() => { /* it moved out of reach, or another came nearer */ }).finally(() => { if (striking === id) striking = 0 })
     } else if (!striking) {
       player.look(foe).catch(() => {})
     }
