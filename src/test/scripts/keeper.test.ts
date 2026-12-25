@@ -214,3 +214,12 @@ test('picks up what was left lying in the field, and nothing else', async () => 
   assert.equal(g.stored().wheat, 3, tail(g))
   assert.ok(g.drops.every((d) => d.item.id === 'emerald'), tail(g))
 })
+
+test('puts no fuel in for raw iron that is somebody\'s', async () => {
+  const g = base([{ raw_iron: 8, coal: 4 }])
+  g.stays = 'raw_iron'
+  g.named('raw_iron', 8)
+  await g.run('keeper.ts', { ...OPTIONS, smelt: 'raw iron', fields: false, gather: false }, 6000)
+  const burnt = [...g.boxes.values()].filter((b) => b.type === 'furnace').map((b) => b.slots[1])
+  assert.deepEqual([burnt, g.count('raw_iron')], [[null, null], 8], tail(g))
+})

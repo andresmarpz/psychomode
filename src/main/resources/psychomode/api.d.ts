@@ -276,8 +276,8 @@ declare const inventory: {
   items(): (Item & { slot: number })[]
   /** What is worn: slots 36-39 are boots to helmet, 40 is the other hand. */
   worn(): (Item & { slot: number })[]
-  /** How many are carried, as in items(). */
-  count(item: Names): number
+  /** How many are carried, as in items(). With `plain`, only what crafting and furnaces use up: no stack that is `kept`. */
+  count(item: Names, options?: { plain?: boolean }): number
   /** Empty slots. */
   free(): number
   /** Swaps a slot with a hotbar slot, or with 40, the other hand. */

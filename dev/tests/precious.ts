@@ -46,6 +46,11 @@ for (const learned of [true, false]) {
   }
 }
 
+await holds(['oak_log[custom_name="Keep"] 3', 'oak_log 2', 'fishing_rod[damage=10]'], true)
+await check('counts only plain ones when asked to', () => {
+  const n = [inventory.count('oak_log'), inventory.count('oak_log', { plain: true }), inventory.count('fishing_rod'), inventory.count('fishing_rod', { plain: true }), inventory.count('*', { plain: true })]
+  return n.join() === '5,2,1,0,2' || n
+})
 await holds(['oak_log[custom_name="Keep"]'], true)
 await check('a plan does not count a named log', () => {
   const { missing } = inventory.plan({ oak_planks: 4 })

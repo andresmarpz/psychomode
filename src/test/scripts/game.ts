@@ -90,6 +90,8 @@ export class Game {
   refused = 0
   /** How many puts of a slot move the things and tell that nothing went, as when the answer comes late. */
   silent = 0
+  /** What a chest does not give up, as when another has taken it in the meantime. */
+  stays = ''
   /** What a script gave back by `result`. */
   result: any
   /** What can be got at only under water. */
@@ -158,7 +160,9 @@ export class Game {
     }
     return went
   }
-  private usable(id: string) { return this.inventory.slice(0, 36).reduce((n, s) => n + (s?.id === id && !s.kept ? s.count : 0), 0) }
+  private usable(id: string | string[]) { return this.inventory.slice(0, 36).reduce((n, s) => n + (s && matches(id, s.id) && !s.kept ? s.count : 0), 0) }
+  /** Carries a stack that somebody has named. */
+  named(id: string, n: number, name = 'mine') { this.inventory[this.inventory.findIndex((s) => !s)] = { id, count: n, name, kept: 'named' } }
   /** Everything there is, wherever it is. */
   all() {
     const out: Record<string, number> = {}
@@ -349,7 +353,7 @@ export class Game {
           return game.inventory.slice(0, 36).flatMap(stackOut).filter((s) => s.id !== gone)
         },
         worn: () => game.inventory.flatMap((s, i) => i < 36 ? [] : stackOut(s, i)),
-        count: (id: string | string[]) => game.count(id) - (game.countsLate && game.picked.at === game.time ? Object.entries(game.picked.items).reduce((n, [i, k]) => n + (matches(id, i) ? k : 0), 0) : 0),
+        count: (id: string | string[], o: { plain?: boolean } = {}) => (o.plain ? game.usable(id) : game.count(id)) - (game.countsLate && game.picked.at === game.time ? Object.entries(game.picked.items).reduce((n, [i, k]) => n + (matches(id, i) ? k : 0), 0) : 0),
         free: () => game.inventory.slice(0, 36).filter((s) => !s).length,
         about: (id: string) => { if (!stackSize(id)) throw error('Error', `no item ${id}`); return { id, stack: stackSize(id), durability: LASTS[id], tags: [], ...(/^(bread|cooked_beef|rotten_flesh)$/.test(id) && { food: 5 }), ...(/planks|_log|stone$|glass|dirt|gravel|stairs/.test(id) && { block: id }) } },
         recipes: (id: string) => RECIPES.filter((x) => id === '*' || x.id === id),
@@ -363,13 +367,13 @@ export class Game {
           const b = game.open
           if (typeof what === 'number') return game.takes(1, () => {
             const s = b.slots[what]
-            if (!s) return 0
+            if (!s || s.id === game.stays) return 0
             const k = Math.min(n, s.count), got = k - game.into(game.inventory, s.id, k, 36, { ...(s.name && { name: s.name }), ...(s.kept && { kept: s.kept }) })
             if (!(s.count -= got)) b.slots[what] = null
             return game.short > 0 && got ? (game.short--, got - 1) : got
           })
           const id = what
-          return game.takes(Math.max(1, Math.ceil(Math.min(n, 6400) / 64)), () => game.move(b.slots, game.inventory, id, n, 36))
+          return game.takes(Math.max(1, Math.ceil(Math.min(n, 6400) / 64)), () => id === game.stays ? 0 : game.move(b.slots, game.inventory, id, n, 36))
         },
         put: (what: string | number, n = Infinity, o: { slot?: number } = {}) => {
           if (!game.open) throw error('NoMenu')
