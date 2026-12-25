@@ -10,6 +10,20 @@ priv fn want(key: str, value: str) -> Vec<Prop> {
 
 priv fn places(block: str, key: str, value: str, t: Touch) -> bool { click_gives(block, want(key, value).view_of(), t) }
 
+test "a door takes its hinge from what stands beside it before the half that is clicked" {
+    // Looking north, west is on the left.
+    assert door_sides(180.0).0.0 == -1i32 && door_sides(180.0).1.0 == 1i32
+    assert door_sides(0.0).0.0 == 1i32 && door_sides(90.0).0.1 == 1i32 && door_sides(-90.0).0.1 == -1i32
+    assert forced_hinge(0u32, 0u32, false, false) == 0i32 && forced_hinge(2u32, 2u32, true, true) == 0i32
+    assert forced_hinge(0u32, 1u32, false, false) == 1i32 && forced_hinge(2u32, 1u32, false, false) == -1i32
+    assert forced_hinge(2u32, 0u32, true, false) == 1i32 && forced_hinge(0u32, 2u32, false, true) == -1i32
+    // Clicked on the left half, looking south.
+    let t = Touch { face: UP, x: 0.75, y: 1.0, z: 0.5, yaw: 0.0, pitch: 40.0 }
+    let forced = Touch { face: UP, x: 0.75, y: 1.0, z: 0.5, yaw: 0.0, pitch: 40.0, hinge: 1i32 }
+    assert places("oak_door", "hinge", "left", t) && !places("oak_door", "hinge", "right", t)
+    assert places("oak_door", "hinge", "right", forced) && !places("oak_door", "hinge", "left", forced)
+}
+
 test "stairs face the way one looks, and their half is where one clicks" {
     // Yaw 0 looks south, 90 west, 180 north, 270 east.
     assert heading(0.0) == "south" && heading(90.0) == "west" && heading(180.0) == "north" && heading(-90.0) == "east"

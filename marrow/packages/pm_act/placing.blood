@@ -5,9 +5,29 @@ namespace pm_act
 
 pub struct Prop { key: str, value: str }
 
-/// A click: the face of the block clicked, where on it as parts of that block, and where the eyes point.
+/// A click: the face of the block clicked, where on it as parts of that block, and where the eyes point. `hinge` is
+/// what the neighbours make of a door there, as `forced_hinge` says.
 @derive(Copy)
-pub struct Touch { face: u8, x: f64, y: f64, z: f64, yaw: f64, pitch: f64 }
+pub struct Touch { face: u8, x: f64, y: f64, z: f64, yaw: f64, pitch: f64, hinge: i32 = 0i32 }
+
+/// The steps along x and z to what is left and right of a door that is placed looking along `yaw`.
+pub fn door_sides(yaw: f64) -> ((i32, i32), (i32, i32)) {
+    match heading(yaw) {
+        "south" => ((1i32, 0i32), (-1i32, 0i32)),
+        "west" => ((0i32, 1i32), (0i32, -1i32)),
+        "north" => ((-1i32, 0i32), (1i32, 0i32)),
+        _ => ((0i32, -1i32), (0i32, 1i32)),
+    }
+}
+
+/// The hinge that a door gets from what stands beside it, as in the game's `DoorBlock.getHinge`: -1 left, 1 right,
+/// 0 when the clicked half decides. `full` counts the full blocks at both heights of a side, `door` is whether the
+/// lower half of a door stands there.
+pub fn forced_hinge(full_left: u32, full_right: u32, door_left: bool, door_right: bool) -> i32 {
+    if door_left && !door_right || full_right > full_left { return 1i32 }
+    if door_right && !door_left || full_left > full_right { return -1i32 }
+    0i32
+}
 
 priv fn ends(name: str, end: str) -> bool { std.text.ends_with(name, end) }
 
@@ -161,6 +181,7 @@ priv fn comes_out(block: str, key: str, t: Touch) -> Option<str> {
         return .Some("${(steps % 16i64 + 16i64) % 16i64}")
     }
     if key == "hinge" && ends(block, "_door") {
+        if t.hinge != 0i32 { return .Some(if t.hinge < 0i32 { "left".clone() } else { "right".clone() }) }
         let toward: str = heading(t.yaw)
         let left: bool = if toward == "east" { t.z <= 0.5 } else if toward == "west" { t.z >= 0.5 }
             else if toward == "south" { t.x >= 0.5 } else { t.x <= 0.5 }
