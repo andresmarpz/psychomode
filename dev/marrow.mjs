@@ -313,6 +313,20 @@ export function clashes(...folders) {
   }
   return out
 }
+
+/**
+ * The packages of ours that the files of a folder use and its package.blood does not name. `blood check` lets them
+ * pass; only fusing the pack refuses them, after the wait for a build.
+ */
+export function undeclared(dir) {
+  const named = new Set([...readFileSync(join(dir, 'package.blood'), 'utf8').matchAll(/Dep \{ name: "(\w+)"/g)].map((m) => m[1])), out = new Set()
+  for (const f of readdirSync(dir)) if (f.endsWith('.blood') && f !== 'package.blood') {
+    const code = readFileSync(join(dir, f), 'utf8').replace(/\/\/.*$/gm, '')
+    for (const [, name] of code.matchAll(/\b(pm_[a-z]+)\./g)) if (!named.has(name)) out.add(name)
+  }
+  return [...out].sort()
+}
+
 /** The assets of a finished pack by name, read from its table (Marrow's packages/core/pack). */
 export function packAssets(pack) {
   if (pack.toString('latin1', 0, 8) !== 'CLOTIMG1') throw new Error('that is no pack of Marrow')

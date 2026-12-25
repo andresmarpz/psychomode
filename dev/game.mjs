@@ -290,10 +290,16 @@ async function marrowBuild() {
   }
 }
 
-/** Throws for a name that the mod has twice. */
+/** Throws for a name that the mod has twice, and for a package of ours that is used but not named in the deps. */
 function marrowNames() {
   const mod = join(root, 'marrow', 'psychomode'), twice = [...new Set([...marrow.clashes(mod), ...marrow.clashes(mod, join(root, 'marrow', 'testkit', 'psychomode'))])]
   if (twice.length) throw new Error(`a name can only be used once in the mod:\n${twice.join('\n')}`)
+  const packages = join(root, 'marrow', 'packages')
+  for (const dir of [mod, ...readdirSync(packages).map((name) => join(packages, name))].filter((d) => existsSync(join(d, 'package.blood')))) {
+    // A package may name itself.
+    const missing = marrow.undeclared(dir).filter((name) => name !== basename(dir))
+    if (missing.length) throw new Error(`${join(dir, 'package.blood')} has to name ${missing.join(', ')} in its deps: its files use it`)
+  }
 }
 
 /**

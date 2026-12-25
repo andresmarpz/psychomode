@@ -10,7 +10,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { deflateRawSync } from 'node:zlib'
 import { names } from './marrow-names.mjs'
-import { HIDES, OUTPUTS, ask, borrow, checkScripts, clashes, logLine, pieces, refusePatched, stageMod, toolDir, unhidden, watchdog, watched } from './marrow.mjs'
+import { HIDES, OUTPUTS, ask, borrow, checkScripts, clashes, logLine, pieces, refusePatched, stageMod, toolDir, undeclared, unhidden, watchdog, watched } from './marrow.mjs'
 
 /** A jar with these files, deflated as `jar` does; checksums are left out, as nothing reads them. */
 function jar(files) {
@@ -320,4 +320,12 @@ test('a name that two files of the mod declare is found, but not in a file that 
   writeFileSync(join(kit, 'b.blood'), 'priv fn one() {}\n')
   assert.deepEqual(clashes(mod), ['MOST is in a.blood and in b.blood'])
   assert.deepEqual(clashes(mod, kit), ['one is in a.blood and in b.blood'])
+})
+
+test('a package that is used but not named in the deps is found', () => {
+  const at = join(dir, 'deps')
+  mkdirSync(at)
+  writeFileSync(join(at, 'package.blood'), 'Package {\n    name: "x"\n    deps: [\n        Dep { name: "pm_act", caps: [] },\n    ]\n}\n')
+  writeFileSync(join(at, 'a.blood'), '// as pm_nav.way does\nfn one() { pm_act.turn(pm_host.Value.Null) }\n')
+  assert.deepEqual(undeclared(at), ['pm_host'])
 })
