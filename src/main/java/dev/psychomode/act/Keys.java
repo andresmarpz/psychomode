@@ -34,6 +34,10 @@ public final class Keys {
 		return want[0] || want[1] || want[2] || want[3] || want[4];
 	}
 
+	public boolean sneaks() {
+		return want[5];
+	}
+
 	public void clickAttack() { VirtualKey.of(options.keyAttack).psychomode$click(); }
 	public void clickUse() { VirtualKey.of(options.keyUse).psychomode$click(); }
 

@@ -37,4 +37,15 @@ await check('finds ore that was put down in the same moment', async () => {
   return inventory.count('coal') === 1 || [world.block({ x: 203, y: 101, z: 200 }), inventory.items()]
 })
 await arena()
+// A shaft of water with a lid: there is no air to be had, so it must not push against the lid for good.
+command('fill 199 100 199 201 106 201 stone', 'fill 200 101 200 200 105 200 water')
+await settled()
+await check('lets go of the jump key under a lid', async () => {
+  // An action, as a script that only waits looks after nothing.
+  await player.look({ x: 201, y: 102, z: 200.5 })
+  const rose = await until(() => player.pos().y > 103.5, 400)
+  const sank = await until(() => player.pos().y < 102.5, 140)
+  return !!rose && !!sank || [!!rose, !!sank, player.pos().y, player.state().air]
+})
+await arena()
 done()
