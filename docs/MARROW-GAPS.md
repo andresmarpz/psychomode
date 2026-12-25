@@ -21,6 +21,13 @@ At the pinned Marrow these fields of `api.d.ts` are not in the object at all, so
 - `gliding`, `onFire`: absent while the player is not among the mirrored entities. There is no flag for gliding:
   it is worked out from a body 0.6 high in the air under an elytra.
 
+## A lectern's menu
+
+`Ui.menu_info()` is `None` while a lectern is open: Marrow reports the menus of container screens only. So
+`player.interact` with `{ menu: true }` on a lectern closes the screen and fails with `NoMenu`, and
+`container.state()` can't read one. Without `menu: true` the screen stays, and what needs the hands waits until the
+player closes it. When Marrow reports it, `no_menu_screen` in `reach.blood` goes, or keeps only its second case.
+
 ## `world.survey`
 
 Villagers come without `profession` and `level`: a client is not told them. The columns are looked at over ticks, 2 ms

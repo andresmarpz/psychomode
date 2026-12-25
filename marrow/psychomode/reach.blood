@@ -18,6 +18,8 @@ const HANDLES: u32 = 10u32
 const AGAIN: u64 = 40u64
 /// Ticks `interact` waits for a server that has not confirmed its click, before it gives up.
 const UNCONFIRMED: u64 = 600u64
+/// Ticks that a screen may be up after a confirmed click before `menu_info` has its menu; after these it never will.
+const BARE: u64 = 10u64
 /// Ticks after which a blow that did not break a plant is repeated.
 const BLOW_AGAIN: u64 = 10u64
 
@@ -59,6 +61,8 @@ pub struct Reach {
     clicked_at: u64 = 0u64
     tries: u64 = 0u64
     filled: Option<u64> = .None
+    /// Ticks in a row with a screen up that Marrow gives no menu for.
+    bare: u64 = 0u64
     /// Of `use`: the ticks to hold the button, -1 until the item is used up, and what was in the hand when it went down.
     ticks: i64 = 0i64
     mark: [u64; 5] = [0u64; 5]
@@ -603,6 +607,19 @@ priv fn before_outlines(dim: i32, eye: pm_act.Point, at: pm_act.Point, box: pm_a
     marrow.WorldRead.raycast_shapes(dim, marrow.Vec3d { x: eye.x, y: eye.y, z: eye.z }, way, far.to_f32(), marrow.RAYCAST_OUTLINE).is_none()
 }
 
+/// The click opened a screen and there is no menu to it. A lectern's is one Marrow does not report (see
+/// docs/MARROW-GAPS.md) and is closed, as nothing else would get past it. Any other stays: it may be the player's.
+priv fn no_menu_screen(mut c: Calls, r: Reach, me: Stance) -> Wrong needs { Game } {
+    let lectern: bool = r.entity is .None && kind_of(marrow.WorldRead.get_block(me.dim, r.bx, r.by, r.bz)) == "lectern"
+    if lectern { shut_menu(mut c) }
+    let why: str = if lectern {
+        "Marrow can't read the menu of a lectern yet, so its screen was closed"
+    } else {
+        "a screen is open that has no menu that can be read"
+    }
+    Wrong { name: "NoMenu".clone(), message: why.clone() }
+}
+
 priv fn interact_step(mut c: Calls, mut r: Reach) -> Option<pm_host.Value> needs { Game } fails { Wrong } {
     let .Some(me) = body_now() else { fail Wrong { name: "NoWorld".clone(), message: "there is no world".clone() } }
     if r.clicked {
@@ -624,6 +641,9 @@ priv fn interact_step(mut c: Calls, mut r: Reach) -> Option<pm_host.Value> needs
             let filled: u64 = r.filled ?? r.age
             return if r.age >= filled + 2u64 || waited > 60u64 { .Some(pm_host.Value.Bool(true)) } else { .None }
         }
+        // Another click would not help, and the branch below would wait for that screen for ever.
+        r.bare = if marrow.Ui.gui_screen_open() { r.bare + 1u64 } else { 0u64 }
+        if r.bare >= BARE { fail no_menu_screen(mut c, r, me) }
         if waited < AGAIN { return .None }
         r.tries += 1u64
         if r.tries >= 3u64 { fail Wrong { name: "NoMenu".clone(), message: "no menu opened".clone() } }

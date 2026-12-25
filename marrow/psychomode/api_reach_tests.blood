@@ -439,6 +439,49 @@ test "a menu that does not come is asked for three times, and then it fails" {
     let (said, clicks) = opens(wanting_a_menu())
     assert said == "NoMenu: no menu opened" && clicks == 3u64
 }
+/// Clicks a block that opens a screen with no menu to it. Gives what the call answered and whether the screen is left.
+priv fn bare_screen(name: str) -> (str, bool) {
+    let game = carrying()
+    let said: str = "".clone()
+    let left: bool = false
+    provide { marrow.SimHost(game) } {
+        let w = terrain()
+        standing(game, mut w)
+        let full: [f32; 6] = [0.0f32, 0.0f32, 0.0f32, 1.0f32, 1.0f32, 1.0f32]
+        marrow.sim_register_block_state(game, 30u32, name, true, 0u32, 1.0f32, full)
+        lay(game, mut w, 4i32, 65i32, -3i32, 30u32)
+        let h = Host.new("")
+        h.calls.tick = 10u64
+        let state = calling("player.interact", 5u64, these(cell_at(4.0, 65.0, -3.0), wanting_a_menu()))
+        drive_scripted(state, mut h)
+        let progress: u32 = 0u32
+        for _ in 0u32..300u32 {
+            if h.calls.jobs.len() == 0u64 { break }
+            pass(game, mut w, state, mut h, mut progress)
+            if (marrow.sim_action_clicks(game) & (1u32 << marrow.ACTION_USE)) != 0u32 {
+                marrow.sim_set_gui_screen(game, true, 1u32)
+                std.sync.Shared.with_mutex<marrow.SimState, ()>(game, |mut st: marrow.SimState| { st.action_clicks = 0u32 })
+            }
+        }
+        assert h.calls.jobs.len() == 0u64
+        let after = std.sync.Mutex.into_inner(move state)
+        said = shown(after.given[after.given.len() - 1u64], 0u64)
+        left = marrow.Ui.gui_screen_open()
+    }
+    marrow.sim_close(move game)
+    (said, left)
+}
+
+test "a lectern's screen that gives no menu is closed, and the call fails" {
+    let (said, left) = bare_screen("minecraft:lectern[facing=north]")
+    assert said == "NoMenu: Marrow can't read the menu of a lectern yet, so its screen was closed" && !left
+}
+
+test "any other screen without a menu fails the call and stays" {
+    let (said, left) = bare_screen("minecraft:oak_sign")
+    assert said == "NoMenu: a screen is open that has no menu that can be read" && left
+}
+
 /// A chest's menu, as the server opens it.
 priv fn show_chest(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
     let slots = Vec.new<marrow.StackHandle>()
