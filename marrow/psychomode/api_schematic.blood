@@ -27,13 +27,10 @@ pub struct Shelf {
     opened: Vec<Opened>
     opening: Vec<Opening>
     last: u64 = 0u64
-    /// What the states of the game that `todo` came across are.
-    nows: Map<u32, u32>
-    facts: Vec<pm_schematic.Now>
 }
 
 pub fn Shelf.new() -> Shelf {
-    Shelf { opened: [], opening: [], nows: Map.new<u32, u32>(), facts: [] }
+    Shelf { opened: [], opening: [] }
 }
 
 /// A run is over: what it had open goes.
@@ -326,19 +323,11 @@ priv fn now_of(state: u32) -> pm_schematic.Now needs { marrow.WorldRead } {
     }
 }
 
-/// What is at a place; nothing where nothing is loaded. Each state of the game is judged once.
-priv fn look_at(mut nows: Map<u32, u32>, mut facts: Vec<pm_schematic.Now>, dim: i32, x: i32, y: i32, z: i32) -> Option<pm_schematic.Now>
-needs { marrow.WorldRead } {
+/// The state at a place; nothing where nothing is loaded.
+priv fn look_at(dim: i32, x: i32, y: i32, z: i32) -> Option<u32> needs { marrow.WorldRead } {
     let state: u32 = state_at(dim, x, y, z)
     if state == marrow.BLOCK_UNLOADED { return .None }
-    let at: u64 = if nows.lookup(state) is .Some(i) {
-        i.to_u64()
-    } else {
-        facts.push(now_of(state))
-        nows.insert(state, (facts.len() - 1u64).to_u32())
-        facts.len() - 1u64
-    }
-    .Some(facts[at].clone())
+    .Some(state)
 }
 
 priv fn replaceable(dim: i32, x: i32, y: i32, z: i32) -> bool needs { marrow.WorldRead } {
@@ -427,17 +416,15 @@ priv fn todo_call(mut c: Calls, handle: pm_host.Value, given: pm_host.Value) -> 
     let .Some(i) = index_of(c.shelf, handle) else { return no_schematic("schematic.todo") }
     let options: pm_schematic.Options = try { todo_options(given)? } catch { w => return fails_with(w.name, w.message), }
     let dim: i32 = own_dim()
-    // Taken off the shelf for the while: what the states are is kept beside it, and is written to.
-    let .Some(one) = c.shelf.opened.try_remove(i) else { return no_schematic("schematic.todo") }
     let out: pm_schematic.Todo = pm_schematic.todo(
-        one.grid,
+        c.shelf.opened[i].grid,
         options,
-        |x, y, z| look_at(mut c.shelf.nows, mut c.shelf.facts, dim, x, y, z),
+        |x, y, z| look_at(dim, x, y, z),
+        |state| now_of(state),
         |x, y, z, _| supported_now(dim, x, y, z),
     )
     let blocks: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
-    for f in out.blocks { blocks.push(found_value(one.grid, f)) }
-    c.shelf.opened.push(move one)
+    for f in out.blocks { blocks.push(found_value(c.shelf.opened[i].grid, f)) }
     let answer: Vec<pm_host.Field> = object()
     put(mut answer, "left", num(out.left.to_f64()))
     put(mut answer, "unloaded", num(out.unloaded.to_f64()))

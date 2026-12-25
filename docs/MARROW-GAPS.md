@@ -26,9 +26,11 @@ which it confirms and breaks later, is not waited for.
 
 - `marrow.Files` reads only under `config/psychomode/`, whole files of at most 1 MiB, with no offset to read a part, and
   writes none. So the schematics folder is `config/psychomode/schematics/` and `schematic.save` is `NotThere`.
-- `schematic.todo` goes over all cells in one call: about 0.1 ms per 1,000 blocks that are missing (115 ms for a
-  million, measured in a release build without the game). A real file that takes over 10 ms calls for keeping what is
-  known to be done between calls.
+- `schematic.todo` goes over all cells in one call, and that call is one frame. In a test game: a hut of 174 blocks
+  0.2 to 0.5 ms (1.4 to 2.8 ms with `ready`), a schematic of 400,000 blocks 0.35 to 0.45 s, far over the 50 ms wanted.
+  Left to try: read the world by sections (`get_blocks`), order only as many candidates as `limit` takes, and, for
+  `near` with `limit`, walk the cells nearest first and stop early (`left` and the item counts still need all cells).
+  Keeping counts between calls can't be trusted: no mod hears of a client chunk that is loaded anew.
 - Nothing asks a block whether it would stay (`canSurvive`): `supports` of `schematic.open` is empty, and `ready`
   only asks for something to place against.
 
