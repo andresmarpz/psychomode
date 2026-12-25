@@ -243,7 +243,10 @@ fn say(mut c: Calls, what: pm_host.Value, lead: str) -> pm_host.Answer needs { m
     if full.len() > marrow.CHAT_MAX_BYTES {
         return fails_with("Refused", "too long: ${full.len()} of ${marrow.CHAT_MAX_BYTES}")
     }
-    if !marrow.Ui.send_chat(full) {
+    let own: Option<str> = if lead == "/" { psycho_words(full[1u64..full.len()].clone()) } else { .None }
+    if own is .Some(words) {
+        c.typed.push(words.clone())
+    } else if !marrow.Ui.send_chat(full) {
         return fails_with("Refused", "the game takes no such line, or there is no server")
     }
     remember(mut c, "player.talk", num(used + 1.0))

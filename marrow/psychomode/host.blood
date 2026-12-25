@@ -275,6 +275,7 @@ pub fn host_tick(mut h: Host) needs { Game, pm_host.Engine } {
     // Also without scripts: one that starts later asks what is on the screen then.
     hud_tick(mut h.calls, in_world)
     host_ask(mut h)
+    psycho_typed(mut h.calls)
     if alive_count(h.calls) == 0u64 {
         h.calls.keys = 0u32
         walk_coast(mut h.calls)

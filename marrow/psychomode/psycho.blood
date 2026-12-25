@@ -1,0 +1,135 @@
+// `/psycho`: run, stop and list scripts, and name places, from the chat (Java's Commands). The command stays on the
+// client. Marrow prints nothing into the chat for a mod, so what it says is a notice.
+namespace psychomode
+
+/// The words after `psycho`, or none when the command is another's.
+pub fn psycho_words(command: str) -> Option<str> {
+    if command == "psycho" { return .Some("".clone()) }
+    if !std.text.starts_with(command, "psycho ") { return .None }
+    .Some(command[7u64..command.len()].clone())
+}
+
+/// Runs what was typed since the last tick.
+pub fn psycho_typed(mut c: Calls) needs { Game, pm_host.Engine } {
+    if c.typed.len() == 0u64 { return }
+    let typed: Vec<str> = c.typed.clone()
+    c.typed = Vec.new<str>()
+    for words in typed { psycho_command(mut c, words) }
+}
+
+/// The first word and the rest.
+fn psycho_split(words: str) -> (str, str) {
+    let parts: Vec<str> = std.text.split(words, " ")
+    let first: str = "".clone()
+    let rest: Vec<str> = Vec.new<str>()
+    for p in parts {
+        if first == "" { first = p.clone() } else { rest.push(p.clone()) }
+    }
+    (move first, std.text.join(rest, " "))
+}
+
+fn psycho_say(mut c: Calls, line: str) needs { marrow.Core } {
+    marrow.Core.log(.Info, "psychomode: /psycho says: ${line}")
+    toast_add(mut c.toasts, "Psychomode", line)
+}
+
+/// What the player typed after `/psycho`.
+fn psycho_command(mut c: Calls, words: str) needs { Game, pm_host.Engine } {
+    let (verb, rest) = psycho_split(words)
+    match verb {
+        "run" => psycho_run(mut c, rest),
+        "stop" => psycho_stop(mut c, rest),
+        "place" => psycho_place(mut c, rest),
+        "resume" => resume(mut c),
+        "list" => psycho_list(mut c),
+        _ => psycho_say(mut c, "/psycho run <script> | stop [script] | list | resume | place [set|forget <name>]"),
+    }
+}
+
+fn psycho_run(mut c: Calls, name: str) needs { Game, pm_host.Engine } {
+    match launch(mut c, name, pm_host.Value.Null, 0u64) {
+        .Ok(id) => {
+            if run_at(c, id) is .Some(i) {
+                let title: str = c.runs[i].title.clone()
+                psycho_say(mut c, "Started ${title}")
+            }
+        }
+        .Err(why) => psycho_say(mut c, why.message),
+    }
+}
+
+fn psycho_stop(mut c: Calls, name: str) needs { Game, pm_host.Engine } {
+    if name == "" {
+        stop_all(mut c)
+        psycho_say(mut c, "Stopped all scripts")
+        return
+    }
+    let id: u64 = by_name(c, name) ?? 0u64
+    let .Some(i) = run_at(c, id) else { return psycho_say(mut c, "${name} is not running") }
+    if c.runs[i].state != RunState.Alive { return psycho_say(mut c, "${name} is not running") }
+    let title: str = c.runs[i].title.clone()
+    stop_run(mut c, id)
+    psycho_say(mut c, "Stopped ${title}")
+}
+
+fn psycho_list(mut c: Calls) needs { Game } {
+    let lines: Vec<str> = Vec.new<str>()
+    for f in script_files(mut c) {
+        if f.library { continue }
+        let id: str = script_id(f.file)
+        let line: str = id.clone()
+        for r in c.runs {
+            if r.script != id || r.state != RunState.Alive { continue }
+            line = "${id}: ${state_of(r)}"
+            if r.status != "" { line = "${line}, ${r.status}" }
+        }
+        lines.push(move line)
+    }
+    psycho_say(mut c, std.text.join(lines, "; "))
+}
+
+fn psycho_place(mut c: Calls, words: str) needs { Game } {
+    let (verb, name) = psycho_split(words)
+    try {
+        match verb {
+            "" | "list" => {
+                let lines: Vec<str> = Vec.new<str>()
+                if list_places(c.mem) is .List(all) {
+                    for p in all { lines.push(psycho_at(p)) }
+                }
+                if lines.len() == 0u64 {
+                    psycho_say(mut c, "No places have a name here. Stand somewhere and type /psycho place set home")
+                } else {
+                    psycho_say(mut c, std.text.join(lines, "; "))
+                }
+            }
+            "set" => {
+                let .Some(at) = block_at(feet_now()) else { return }
+                let dimension: str = here()
+                let p: pm_host.Value = set_place(mut c.mem, name, dimension, at, c.unix)?
+                psycho_say(mut c, "Named: ${psycho_at(p)}")
+            }
+            "forget" => {
+                if forget_place(mut c.mem, name)? {
+                    psycho_say(mut c, "Forgot ${name}")
+                } else {
+                    psycho_say(mut c, "there is no place ${name}")
+                }
+            }
+            _ => psycho_say(mut c, "/psycho place [list | set <name> | forget <name>]"),
+        }
+    } catch {
+        Wrong { message, .. } => psycho_say(mut c, message),
+    }
+}
+
+fn psycho_at(place: pm_host.Value) -> str {
+    let name: str = shown(get(place, "name"), 0u64)
+    let x: str = shown(get(place, "x"), 0u64)
+    let y: str = shown(get(place, "y"), 0u64)
+    let z: str = shown(get(place, "z"), 0u64)
+    let dimension: str = shown(get(place, "dimension"), 0u64)
+    let out: str = "${name}: ${x} ${y} ${z}, ${dimension}"
+    if get(place, "use") is .Text(use) { out = "${out}, ${use}" }
+    out
+}

@@ -109,6 +109,31 @@ test "scripts.list has each script but no library, by title, with no state befor
     spent(move state)
 }
 
+priv fn typed_now(state: std.sync.Mutex<pm_host.Script>, sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host) {
+    provide { marrow.SimHost(sim) } {
+        provide { pm_host.Engine.Scripted(state) } { psycho_typed(mut h.calls) }
+    }
+}
+
+test "/psycho runs and stops scripts and names places, and a script's goes the same way, unsent" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = Host.new("")
+    make_call(state, sim, mut h, 0u64, "player.command", 0u64, words("psycho place set Spot"))
+    assert h.calls.typed.len() == 1u64 && marrow.sim_pending_chat_count(sim) == 0u64
+    h.calls.typed.push(psycho_words("psycho run job") ?? "".clone())
+    h.calls.typed.push(psycho_words("psycho stop job") ?? "".clone())
+    h.calls.typed.push(psycho_words("psycho stop job") ?? "".clone())
+    typed_now(state, sim, mut h)
+    assert h.calls.typed.len() == 0u64 && was_asked(state, "start job.ts") == 1u64 && was_asked(state, "stop 1") == 1u64
+    assert std.text.starts_with(h.calls.toasts[0u64].more, "Named: Spot: ")
+    assert h.calls.toasts[1u64].more == "Started A job" && h.calls.toasts[2u64].more == "Stopped A job"
+    assert h.calls.toasts[3u64].more == "job is not running"
+    assert psycho_words("psychotic") is .None && psycho_words("time set day") is .None
+    marrow.sim_close(move sim)
+    spent(move state)
+}
+
 test "scripts.run starts one, anew when it runs already" {
     let sim = scripted_world()
     let state = new_state()

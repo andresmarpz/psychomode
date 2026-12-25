@@ -41,6 +41,15 @@ pub fn on_frame_begin()
     marrow.state_release<Mod>(move lease)
 }
 
+/// `/psycho` is the mod's own and stays on the client.
+pub fn on_client_command() needs { marrow.Core } {
+    let .Some(words) = psycho_words(marrow.Core.command_text()) else { return }
+    marrow.Core.cancel_event()
+    let .Some(lease) = claim() else { return }
+    lease.value.scripts.calls.typed.push(words)
+    marrow.state_release<Mod>(move lease)
+}
+
 /// Draws what the mod shows over the game.
 pub fn on_hud_2d() needs { marrow.Core, marrow.Input, marrow.Ui } {
     let .Some(lease) = claim() else { return }
