@@ -97,10 +97,13 @@ async function marks() {
 }
 const when = (all, what, after = 0) => all.find(([at, w]) => w === what && at >= after)?.[0]
 
+/** What the bench saw beside the numbers. */
+const notes = []
+
 /** Waits for the message that wakes an agent that none was waiting for. */
-async function woken(c, kind) {
+async function woken(c, kind, script) {
   for (let i = 0; i < 900; i++) {
-    const got = events.find((e) => e.params.data.events.some((x) => x.kind === kind))
+    const got = events.find((e) => e.params.data.events.some((x) => x.kind === kind && (!script || x.script === script)))
     if (got) {
       const { name, eventId, timestamp, data } = got.params
       events.length = 0
@@ -231,6 +234,12 @@ psychomodeDev.mark('act')
 await player.goTo({ x: 200, y: 101, z: args.where === 'north' ? 194 : 206 }, { within: 1 })
 args.where`
 
+/** How far from where the character died each thing lies, and where the character is; for the bench alone. */
+const lying = (at) => setup(`// @background
+const at = { x: ${at[0]} + 0.5, y: ${at[1]}, z: ${at[2]} + 0.5 }
+const far = (p: Pos) => Math.round(Math.hypot(p.x - at.x, p.y - at.y, p.z - at.z) * 10) / 10
+;({ items: world.entities({ type: 'item', range: 64 }).map(far), player: far(player.pos()), dead: player.state().dead })`, 'probe')
+
 /** @returns what the event cost, with the times from the event to the wake and from the last call to the next action */
 const SITUATIONS = {
   'a question with a clear choice': async () => {
@@ -256,6 +265,13 @@ const SITUATIONS = {
     const r = await change(c, 'row', ROW, ROW_FIX)
     if (r.data.state !== 'done') throw new Error(r.text)
     const m = await marks()
+    if (EDIT) {
+      // One more round for an agent whose old text is not in the code; nothing is run or stopped by it.
+      const wrong = { name: 'row', edit: [{ old: ROW_FIX[0].replace('cobblestone', 'cobble'), new: ROW_FIX[1] }] }
+      const said = await call('run', wrong)
+      if (!said.isError) throw new Error(`an edit that does not match ran: ${said.content[0].text}`)
+      notes.push(`an old that does not match: writes ${JSON.stringify(wrong).length}, reads ${said.content[0].text.length} characters, one turn`)
+    }
     const event = when(m, 'there'), answered = when(m, 'answered', event), act = when(m, 'act', at), back = when(m, 'past', at)
     return { c, wake: answered - event, after: act - at, redo: back - at }
   },
@@ -283,14 +299,17 @@ const SITUATIONS = {
     events.length = 0
     await setup("// @background\npsychomodeDev.mark('event')\nplayer.command('kill @s')")
     const got = await woken(c, 'death')
-    const at = clock()
-    const status = await c.does('status', { script: 'patrol' })
     const spot = /the character died at (-?\d+) (-?\d+) (-?\d+)/.exec(got.text)?.slice(1)
     if (!spot) throw new Error(`the event has no place: ${got.text}`)
+    const fell = await lying(spot)
+    const at = clock()
+    const status = await c.does('status', { script: 'patrol' })
     c.thinks()
     const r = await c.does('run', { name: 'recover', code: recover(spot), wait: 60 })
     const m = await marks(), event = when(m, 'event'), act = when(m, 'act', at)
-    if (r.data.state !== 'done' || !r.data.result.back) throw new Error(`nothing came back: ${r.text}\n${status.text}`)
+    const left = await lying(spot)
+    notes.push(`death at ${spot}: lay ${JSON.stringify(fell.items)} blocks away, after the recovery ${JSON.stringify(left.items)}; back ${JSON.stringify(r.data.result)}`)
+    if (r.data.state !== 'done' || !r.data.result.back) throw new Error(`nothing came back: ${r.text}\n${status.text}\nbefore ${JSON.stringify(fell)}, after ${JSON.stringify(left)}`)
     await call('stop')
     return { c, wake: got.at - event, after: act - at }
   },
@@ -305,6 +324,23 @@ const SITUATIONS = {
     await c.does('run', { script: 'test/sweep', args: { where: 'south' }, wait: 30 })
     const m = await marks(), start = when(m, 'start'), event = when(m, 'exit', start), act = when(m, 'act', at)
     return { c, wake: got.at - event, after: act - at }
+  },
+  'a woken agent changes a line it never saw': async () => {
+    // Without edit there was no way to read code that is in no file.
+    if (!EDIT) return null
+    await reset({ cobblestone: 16 }, "command('setblock 201 101 204 obsidian')\nawait settled()")
+    const c = cost()
+    events.length = 0
+    await trace(true)
+    await call('run', { name: 'layer', code: ROW, wait: 0 })
+    const got = await woken(c, 'failed', 'Layer')
+    const at = clock()
+    await c.does('docs', { script: 'layer' })
+    c.thinks()
+    const r = await c.does('run', { name: 'layer', edit: [{ old: ROW_FIX[0], new: ROW_FIX[1] }], wait: 60 })
+    if (r.data.state !== 'done') throw new Error(r.text)
+    const m = await marks()
+    return { c, wake: got.at - when(m, 'there'), after: when(m, 'act', at) - at, redo: when(m, 'past', at) - at }
   },
 }
 
@@ -331,7 +367,8 @@ try {
   const docs = (await call('docs')).content[0].text.length
   // All of it: where the player is, what runs and what is saved.
   const status = await call('status')
-  console.log(`once a session, in characters (tokens): tool descriptions and inputs ${plain} (${tok(plain)}), output shapes ${shapes} (${tok(shapes)}), docs ${docs} (${tok(docs)}), one status of all ${status.content[0].text.length} as text, ${JSON.stringify(status.structuredContent).length} as data\n`)
+  const searched = (await call('docs', { search: 'gather' })).content[0].text.length
+  console.log(`once a session, in characters (tokens): tool descriptions and inputs ${plain} (${tok(plain)}), output shapes ${shapes} (${tok(shapes)}), docs ${docs} (${tok(docs)}), one status of all ${status.content[0].text.length} as text, ${JSON.stringify(status.structuredContent).length} as data, docs searched for gather ${searched}\n`)
 
   const before = clock(), there = await setup('// @background\npsychomodeDev.now()'), apart = there - (before + clock()) / 2
   if (Math.abs(apart) > 1000) offset = apart
@@ -348,9 +385,10 @@ try {
     const got = []
     for (let i = 0; i < times; i++) {
       // Three wakes a minute are the most, and two of them for what is not urgent.
-      if (i && /death|long job/.test(name)) await sleep(31_000)
+      if ((i && /death|long job/.test(name)) || /woken/.test(name)) await sleep(31_000)
       try {
         const one = await play()
+        if (!one) break
         // The log is a moment behind.
         await sleep(1500)
         got.push({ ...one, stalls: stalls(stretch) })
@@ -369,10 +407,11 @@ try {
     const num = (key) => clean.map((g) => g[key]).filter(Number.isFinite)
     // While a question is open or after an end the character stands until the next action; a job whose target changes goes on.
     const idle = clean.map((g) => (g.wake === undefined ? g.after : g.wake + model + g.after))
-    all.push([name, c.calls, c.turns, c.reads, tok(c.reads), c.data, c.writes, tok(c.writes), both(num('wake')), both(num('after')), model, both(idle), both(num('redo')), `${still} of ${got.length}`])
+    all.push([name, c.calls, c.turns, c.reads, tok(c.reads), c.data, c.writes, tok(c.writes), both(num('wake')), both(num('after')), model, both(idle), both(num('redo')), still < got.length ? `${clean.length} of ${times}` : `none clean: ${got.length} of ${times}, stalled`, `${still} of ${got.length}`])
   }
-  const head = ['Situation', 'calls', 'turns', 'reads as text, chars', 'tokens', 'reads as data, chars', 'writes, chars', 'tokens', 'event to wake, ms', 'call to action, ms', 'model, ms (not measured)', 'character idle, ms', 'back where it was, ms', 'rounds with a server stall']
+  const head = ['Situation', 'calls', 'turns', 'reads as text, chars', 'tokens', 'reads as data, chars', 'writes, chars', 'tokens', 'event to wake, ms', 'call to action, ms', 'model, ms (not measured)', 'character idle, ms', 'back where it was, ms', 'rounds the times rest on', 'of those that worked, with a server stall']
   console.log(`\n| ${head.join(' | ')} |\n|${head.map(() => '---').join('|')}|\n${all.map((r) => `| ${r.join(' | ')} |`).join('\n')}`)
+  console.log(`\n${notes.join('\n')}`)
 } catch (e) {
   bad++
   console.log(`FAIL ${e.stack}`)
