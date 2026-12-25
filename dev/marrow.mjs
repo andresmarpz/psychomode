@@ -240,6 +240,9 @@ function runner(file, log, env) {
  * `mods`: Marrow (at 1663bc51) loads one built from several mods as a single slot, so all but the first get no services.
  */
 export const MOD = 'pack.clot'
+
+/** The name the finished pack is built under: its Marrow is patched, so a copy of the file says what it is. */
+export const BUILT_MOD = 'pack-test-only.clot'
 /** Those that check Marrow in a game; each goes alone into `mods`, in place of ours. */
 export const CHECKS = ['probe', 'clock', 'courses']
 
@@ -379,9 +382,9 @@ export async function makeMod(p, log, { test = true, check, testkit = false } = 
     const own = testkit ? [] : tested(root)
     if (test) for (const what of [...own, 'psychomode']) await run(blood.exe, ['--no-color', '--db', db, 'test', what, '-k', `${what}.`, '--timeout', '300'], ws)
     refusePatched(p.patches)
-    const fuse = ['fuse', 'mods', '--compile', '--allow-host-caps', '--no-export-content', '--sdk', ws, '-o', join(out, testkit ? TEST_MOD : MOD)]
+    const fuse = ['fuse', 'mods', '--compile', '--allow-host-caps', '--no-export-content', '--sdk', ws, '-o', join(out, testkit ? TEST_MOD : BUILT_MOD)]
     await run(join(out, 'marrow.exe'), fuse, ws)
-    checkScripts(root, readFileSync(join(out, testkit ? TEST_MOD : MOD)))
+    checkScripts(root, readFileSync(join(out, testkit ? TEST_MOD : BUILT_MOD)))
   } finally {
     closeSync(file)
   }

@@ -327,7 +327,7 @@ async function marrowMod(words, { test = true, testkit = false } = {}) {
     await marrow.makeMod(marrow.plan(root), join(root, 'run', 'build.log'), { test, check, testkit })
     // `marrow mod` also tests what only test games get.
     if (test && !check && !testkit) await marrow.makeMod(marrow.plan(root), join(root, 'run', 'build-testkit.log'), { test, testkit: true })
-    const made = check ? `${check}.bmod.dll` : testkit ? marrow.TEST_MOD : marrow.MOD
+    const made = check ? `${check}.bmod.dll` : testkit ? marrow.TEST_MOD : marrow.BUILT_MOD
     console.log(`${join(root, 'run', 'marrow', 'out', made)} ${test && !check ? 'tested and built' : 'built'}`)
   } finally {
     if (windows) setPriority(constants.priority.PRIORITY_BELOW_NORMAL)
