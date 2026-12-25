@@ -626,3 +626,36 @@ test "goTo with build steps clear of a block that the body reaches into, rather 
     assert std.text.contains(given(state), "aim:{x:1,y:65,z:0}")
     close(move state, move w)
 }
+
+test "goTo with build and place keeps what it builds with for last" {
+    let state = script_state()
+    let w = walk_world()
+    provide { marrow.SimHost(w.sim) } {
+        give(w.sim, 0u64, stack("stone", 64i64, 0u64))
+        give(w.sim, 1u64, stack("dirt", 20i64, 0u64))
+    }
+    let options = object()
+    put(mut options, "build", flag(true))
+    let fillers = Vec.new<pm_host.Value>()
+    fillers.push(text("dirt"))
+    fillers.push(text("stone"))
+    put(mut options, "place", pm_host.Value.List(move fillers))
+    let wanted_block = object()
+    put(mut wanted_block, "x", num(0.0))
+    put(mut wanted_block, "y", num(65.0))
+    put(mut wanted_block, "z", num(6.0))
+    put(mut wanted_block, "state", text("stone"))
+    go(state, mut w, 1u64, record(move wanted_block), map(move options))
+    let _ = tick(state, mut w)
+    provide { marrow.SimHost(w.sim) } {
+        match filler_of(w.host.calls, w.host.calls.legs.trips[0u64].fill) {
+            .Some(fill) => {
+                assert filler_slot(w.host.calls, fill, w.host.calls.legs.trips[0u64].spared.view_of()) == .Some(1u64)
+                give(w.sim, 1u64, stack("dirt", 0i64, 0u64))
+                assert filler_slot(w.host.calls, fill, w.host.calls.legs.trips[0u64].spared.view_of()) == .Some(0u64)
+            }
+            .None => { assert false }
+        }
+    }
+    close(move state, move w)
+}

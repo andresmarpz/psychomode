@@ -369,7 +369,11 @@ fn go_to(mut c: Calls, to: pm_host.Value, options: pm_host.Value) -> pm_host.Ans
                 let checked: Laying = empty_laying(c.call)
                 try { spots(mut c, pm_host.Value.List(items.clone()), mut checked)? } catch { w => return as_failure(w), }
                 for item in items {
-                    if block_given(item) is .Some(b) && get(item, "state") is .Text(state) { trip.build.push((b, state.clone())) }
+                    if block_given(item) is .Some(b) && get(item, "state") is .Text(state) {
+                        trip.build.push((b, state.clone()))
+                        let id: str = spot_for(b.x, b.y, b.z, state.clone()).id
+                        try { trip.spared.push(wanted(c, pm_host.Value.Text(move id))?) } catch { Wrong { .. } => {}, }
+                    }
                 }
             }
             let place: pm_host.Value = get(options, "place")

@@ -50,6 +50,8 @@ pub struct Trip {
     spots: Option<Spots> = .None
     /// With `build`: the blocks it goes to put down, with their states. The walk ends where one can be put.
     pub build: Vec<(pm_nav.Pos, str)> = []
+    /// The items those blocks are placed with: not to be built with on the way while there is another filler.
+    pub spared: Vec<Wanted> = []
     /// What may be broken on the way: true, names, or nothing for no digging. And where, when the script listed places.
     pub dig: pm_host.Value = .Undefined
     pub dig_at: Vec<u64> = []
@@ -96,12 +98,23 @@ fn is_filler(c: Calls, w: Wanted, slot: u64) -> bool needs { marrow.Data, marrow
     matches(c, w, held(slot).hash) && own_about(slot).plain
 }
 
-/// The slot to build from, the hand's before the others.
-fn filler_slot(c: Calls, w: Wanted) -> Option<u64> needs { marrow.Data, marrow.WorldRead } {
+/// Whether the walk is to build with the item itself.
+fn is_spared(c: Calls, spared: [Wanted], slot: u64) -> bool needs { marrow.Data, marrow.WorldRead } {
+    for i in 0u64..spared.len() {
+        if matches(c, spared[i], held(slot).hash) { return true }
+    }
+    false
+}
+
+/// The slot to build from on the way, the hand's before the others. What is to be built with comes last, or a wall runs
+/// short of the blocks that went into its scaffolding.
+fn filler_slot(c: Calls, w: Wanted, spared: [Wanted]) -> Option<u64> needs { marrow.Data, marrow.WorldRead } {
     let selected: u64 = marrow.WorldRead.player_selected_slot(0u64).to_u64()
-    if is_filler(c, w, selected) { return .Some(selected) }
-    for slot in 0u64..CARRIED_SLOTS {
-        if is_filler(c, w, slot) { return .Some(slot) }
+    for any in [false, true] {
+        if is_filler(c, w, selected) && (any || !is_spared(c, spared, selected)) { return .Some(selected) }
+        for slot in 0u64..CARRIED_SLOTS {
+            if is_filler(c, w, slot) && (any || !is_spared(c, spared, slot)) { return .Some(slot) }
+        }
     }
     .None
 }
@@ -618,7 +631,7 @@ fn lay_floor(mut c: Calls, i: u64, call: u64, p: pm_nav.Pos) -> Option<pm_host.V
 /// that the walk asked for, without the click while the hand holds something else.
 fn hold_filler(mut c: Calls, i: u64, dim: i32, under: pm_nav.Pos, keys: u32) -> u32 needs { Game } fails { Wrong } {
     want(mut c, i, under)
-    let slot: Option<u64> = if filler_of(c, c.legs.trips[i].fill) is .Some(w) { filler_slot(c, w) } else { .None }
+    let slot: Option<u64> = if filler_of(c, c.legs.trips[i].fill) is .Some(w) { filler_slot(c, w, c.legs.trips[i].spared.view_of()) } else { .None }
     let .Some(at) = slot else { fail Wrong { name: "NoItem".clone(), message: "no blocks left to place on the way".clone() } }
     let out: u32 = keys
     if at != marrow.WorldRead.player_selected_slot(0u64).to_u64() {
