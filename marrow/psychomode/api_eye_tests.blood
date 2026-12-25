@@ -1,0 +1,39 @@
+// The height that rays and clicks start from, by the pose of the body.
+namespace psychomode
+
+/// How high the eyes are taken to be, with the sneak key so and the body's own box so high; 0 for none seen.
+priv fn eyes_at(sneaking: bool, high: f32) -> f64 {
+    let game = carrying()
+    let eyes: f64 = 0.0
+    provide { marrow.SimHost(game) } {
+        let w = terrain()
+        standing(game, mut w)
+        let vitals = marrow.player_vitals_empty()
+        vitals.health = 20.0f32
+        vitals.flags = if sneaking { marrow.PLAYER_FLAG_SNEAKING } else { 0u32 }
+        marrow.sim_set_player_vitals(game, marrow.LOCAL_PLAYER_ID, .Some(vitals))
+        if high > 0.0f32 {
+            let hash: u64 = id_hash("player")
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(game, |mut st: marrow.SimState| {
+                st.canonical_hashes.insert((TEST_ENTITY_TABLE << 32u64) | 9u64, hash)
+            })
+            let feet = marrow.WorldRead.player_pose(marrow.LOCAL_PLAYER_ID)
+            if feet is .Some(pose) {
+                let body = marrow.WorldWrite.spawn_entity(9u32, 0i32, pose.0, 0.3f32, high, 20.0f32)
+                if marrow.WorldRead.player_uuid(marrow.LOCAL_PLAYER_ID) is .Some(own) { marrow.sim_set_entity_uuid(game, body, .Some(own)) }
+            }
+        }
+        if body_now() is .Some(me) { eyes = me.eye.y - me.feet.y }
+    }
+    marrow.sim_close(move game)
+    eyes
+}
+
+priv fn about(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.001 }
+
+test "the eyes are where the pose of the body puts them, whatever the sneak key says" {
+    assert about(eyes_at(false, 0.0f32), 1.62) && about(eyes_at(true, 0.0f32), 1.27)
+    // Flying with the key held, and ducked under a ceiling without it.
+    assert about(eyes_at(true, 1.8f32), 1.62) && about(eyes_at(false, 1.5f32), 1.27)
+    assert about(eyes_at(false, 0.6f32), 0.4) && about(eyes_at(false, 0.2f32), 0.2)
+}

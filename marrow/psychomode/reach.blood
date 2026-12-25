@@ -23,6 +23,8 @@ const BLOW_AGAIN: u64 = 10u64
 
 const EYE_STANDING: f64 = 1.62
 const EYE_SNEAKS: f64 = 1.27
+const EYE_SWIMS: f64 = 0.4
+const EYE_SLEEPS: f64 = 0.2
 
 /// What one call of `look` or `mine` keeps from tick to tick.
 pub struct Reach {
@@ -153,12 +155,27 @@ fn is_own(own: Option<(u64, u64)>, at: (f64, f64, f64), pos: marrow.Vec3d, uuid:
     std.f64.abs(pos.x - at.0) < 0.05 && std.f64.abs(pos.y - at.1) < 0.05 && std.f64.abs(pos.z - at.2) < 0.05
 }
 
+/// How high over the feet the game looks from, by the box of the body: the sneak key is down while flying too, the body
+/// stays ducked under a low ceiling without it, and one that swims or crawls looks from just over the floor. This is
+/// the height the crosshair goes by, which changes at once; only the picture on the screen glides.
+priv fn eye_height(own: Option<(u64, u64)>, feet: (f64, f64, f64), flags: u32) -> f64 needs { marrow.WorldRead } {
+    if own_entity(own, feet) is .Some(e) {
+        let high: f64 = e.bb_max.y - e.bb_min.y
+        if high > 1.65 { return EYE_STANDING }
+        if high > 1.0 { return EYE_SNEAKS }
+        if high > 0.4 { return EYE_SWIMS }
+        // Asleep. None at all means that the box has not been told.
+        if high > 0.1 { return EYE_SLEEPS }
+    }
+    if (flags & marrow.PLAYER_FLAG_SNEAKING) != 0u32 { EYE_SNEAKS } else { EYE_STANDING }
+}
+
 fn body_now() -> Option<Stance> needs { marrow.Input, marrow.WorldRead } {
     let .Some(v) = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) else { return .None }
     let .Some(pose) = marrow.WorldRead.player_pose(marrow.LOCAL_PLAYER_ID) else { return .None }
     let (yaw, pitch): (f32, f32) = marrow.Input.view_angles()
     let feet = pm_act.Point { x: pose.0.x, y: pose.0.y, z: pose.0.z }
-    let height: f64 = if (v.flags & marrow.PLAYER_FLAG_SNEAKING) != 0u32 { EYE_SNEAKS } else { EYE_STANDING }
+    let height: f64 = eye_height(marrow.WorldRead.player_uuid(marrow.LOCAL_PLAYER_ID), (feet.x, feet.y, feet.z), v.flags)
     .Some(Stance {
         feet: feet,
         eye: pm_act.Point { x: feet.x, y: feet.y + height, z: feet.z },
