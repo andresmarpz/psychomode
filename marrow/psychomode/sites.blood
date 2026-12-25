@@ -30,8 +30,17 @@ pub fn Spots.build_for(mut s: Spots, build: [(pm_nav.Pos, str)]) {
     }
 }
 
-/// Whether a click from these eyes puts the block `i`, or gets it on its way.
-priv fn can_put(dim: i32, mut wants: Vec<Spot>, i: u64, eye: pm_act.Point, sneaking: bool, creative: bool) -> bool needs { marrow.WorldRead } {
+/// Whether a body with these eyes reaches into the block.
+priv fn overlaps(eye: pm_act.Point, height: f64, x: i32, y: i32, z: i32) -> bool {
+    let (ox, oy, oz): (f64, f64, f64) = (x.to_f64(), y.to_f64(), z.to_f64())
+    eye.x + 0.3 > ox && eye.x - 0.3 < ox + 1.0 && eye.y > oy && eye.y - height < oy + 1.0 && eye.z + 0.3 > oz && eye.z - 0.3 < oz + 1.0
+}
+
+/// Whether a click from these eyes puts the block `i`, or gets it on its way. `own` is where the character is now,
+/// which is not where a planned click is made from.
+priv fn can_put(dim: i32, mut wants: Vec<Spot>, i: u64, eye: pm_act.Point, own: (f64, f64, f64), sneaking: bool, creative: bool) -> bool
+    needs { marrow.WorldRead }
+{
     let state: u32 = marrow.WorldRead.get_block(dim, wants[i].x, wants[i].y, wants[i].z)
     if state == marrow.BLOCK_UNLOADED || state != 0u32 && is_done(wants[i], state) { return false }
     let way: Option<bool> = if state == 0u32 { .None } else { on_the_way(wants[i], state) }
@@ -39,7 +48,8 @@ priv fn can_put(dim: i32, mut wants: Vec<Spot>, i: u64, eye: pm_act.Point, sneak
     wants[i].way = way
     let height: f64 = if sneaking { 1.27 } else { 1.62 }
     let me = Stance {
-        feet: pm_act.Point { x: eye.x, y: eye.y - height, z: eye.z },
+        // By its feet the character is told from other entities, which are in the way of a click.
+        feet: pm_act.Point { x: own.0, y: own.1, z: own.2 },
         eye: eye,
         yaw: 0.0,
         pitch: 45.0,
@@ -48,6 +58,10 @@ priv fn can_put(dim: i32, mut wants: Vec<Spot>, i: u64, eye: pm_act.Point, sneak
         creative: creative,
         vitals: marrow.player_vitals_empty(),
     }
+    // What `build` passes by has to be passed by here too, or the walk ends where nothing can be put, again and again:
+    // a solid block does not go where the body or an entity is, be it by a finger's width.
+    let (x, y, z) = (wants[i].x, wants[i].y, wants[i].z)
+    if way is .None && (wants[i].id == "" || pm_act.solid(wants[i].id)) && (overlaps(eye, height, x, y, z) || entity_in(me, x, y, z)) { return false }
     click_for(me, wants[i], state) is .Some(_)
 }
 
@@ -131,7 +145,7 @@ fn site_from(mut s: Spots, dim: i32, t: pm_nav.Pos, x: i32, y: i32, z: i32, crea
             z: z.to_f64() + 0.5 + dz.to_f64() * LEANS,
         }
         let begun: u64 = marrow.Core.monotonic_ns()
-        let can: bool = can_put(dim, mut s.wants, i, eye, out, creative)
+        let can: bool = can_put(dim, mut s.wants, i, eye, s.from, out, creative)
         let now: u64 = marrow.Core.monotonic_ns()
         s.one = std.num.max(s.one, now - begun)
         s.corner += 1u64
@@ -157,7 +171,7 @@ pub fn at_site(s: pm_walk.Sense, build: [(pm_nav.Pos, str)]) -> Option<pm_nav.Po
     for i in 0u64..wants.len() {
         let at = build[i].0
         if far_apart(eye, pm_act.Point { x: at.x.to_f64() + 0.5, y: at.y.to_f64() + 0.5, z: at.z.to_f64() + 0.5 }) > hand_reach(creative) + 1.0 { continue }
-        if can_put(s.dim, mut wants, i, eye, s.eye < 1.5, creative) { return .Some(at) }
+        if can_put(s.dim, mut wants, i, eye, (s.x, s.y, s.z), s.eye < 1.5, creative) { return .Some(at) }
     }
     .None
 }
