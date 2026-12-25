@@ -254,6 +254,8 @@ pub fn block_names(mut c: Calls, what: pm_host.Value) -> ()
         if !std.text.contains(id, "*") {
             let full: str = if std.text.contains(id, ":") { id.clone() } else { "minecraft:${id}" }
             if marrow.WorldRead.block_state_id(full) is .None { fail no_block(mut c, id) }
+            // A script that looks asks by the same names many times a tick.
+            c.names_seen.insert(id_hash(text), true)
             continue
         }
         if with.len() == 0u64 { continue }
