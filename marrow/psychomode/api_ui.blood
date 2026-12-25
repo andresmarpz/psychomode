@@ -14,6 +14,12 @@ pub fn ui_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host
         "ui.toast" => .Some(toast(mut c, arg(args, 0u64), arg(args, 1u64))),
         "ui.hud" => .Some(hud(c)),
         "ui.ask" => .Some(ask_call(mut c, args)),
+        "ui.message" => .Some(message(mut c, arg(args, 0u64))),
+        "ui.highlight" => .Some(mark_call(mut c, args)),
+        "ui.clear" => {
+            marks_forget(mut c, c.script)
+            .Some(done(pm_host.Value.Null))
+        }
         _ => .None,
     }
 }
@@ -29,6 +35,17 @@ fn toast(mut c: Calls, title: pm_host.Value, more: pm_host.Value) -> pm_host.Ans
     marrow.Core.log(.Info, "psychomode: ${said}")
     toast_add(mut c.toasts, head, under)
     done(pm_host.Value.Null)
+}
+
+/// Marrow has no chat line that only the player sees, and `send_chat` would tell the server: it is a notice instead.
+fn message(mut c: Calls, what: pm_host.Value) -> pm_host.Answer needs { marrow.Core } {
+    let said: str = match what {
+        .Text(s) => s.clone(),
+        .Undefined | .Null => "".clone(),
+        _ => shown(what, 0u64),
+    }
+    let from: str = if run_at(c, c.script) is .Some(i) { c.runs[i].title.clone() } else { "Psychomode".clone() }
+    toast(mut c, pm_host.Value.Text(move from), pm_host.Value.Text(move said))
 }
 
 // ---------- what the server shows ----------

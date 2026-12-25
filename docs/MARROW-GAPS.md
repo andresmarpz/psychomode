@@ -160,8 +160,8 @@ The issue texts named above are in `%TEMP%\opencode\marrow\issues`.
 | `schematic.save` | 1 | `get_block` | names and properties; block entity contents, entities | B E N |
 | `ui.status` | 9 | `Ui.surface`, `Ui.glyph_run` in Hud2d | engine | N |
 | `ui.toast` | 5 | `Ui.surface`, `Ui.glyph_run` in Hud2d | engine | N |
-| `ui.message` | 0 | own HUD lines in Hud2d; none in vanilla's chat | engine | N |
-| `ui.highlight` | 1 | `Gpu.line_draw`, `Gpu.camera_pose` (drawing on 26.4.1 not verified) | engine; entity boxes | N E |
+| `ui.message` | 0 | a notice as `ui.toast` shows it: Marrow has no chat line that only the player sees | such a line (vanilla `ChatComponent.addClientSystemMessage`) | engine | N |
+| `ui.highlight` | 1 | outlines with `Gpu.line_draw`; a wall hides them, `through` or not; no fill and no label | lines without a depth test (`BEAM_XRAY_DASH`: drawn on Marrow `main` since #468, not at the pin); text in the world, or the view and projection matrices | engine; entity boxes | N E |
 | `ui.clear` | 0 | the mod's own | engine | N |
 | `ui.hud` | 21 | - | no title, actionbar, bossbar, sidebar | T |
 | `ui.ask` | 6 | `Ui.sense`, `Ui.text_edit`, `Ui.capture_mouse` (a screen of its own not verified) | engine | N |

@@ -1,0 +1,163 @@
+// `ui.highlight` and `ui.clear`: outlines around blocks or an entity, drawn with Marrow's lines every frame.
+//
+// As the Fabric mod's: 2 pixels wide, ten seconds, a script's own marks go with it. A wall hides them, also with
+// `through`: the pinned Marrow declares a flag for dashed lines behind things but does not draw it; its `main` does.
+// No fill and no label either.
+namespace psychomode
+
+/// How far away blocks are still outlined.
+const MARK_FAR: f64 = 128.0
+const MARK_WIDE: f32 = 2.0f32
+/// The most blocks of one mark, and the most outlines in one frame.
+const MARK_BLOCKS: u64 = 4096u64
+const MARK_BOXES: u64 = 4096u64
+
+pub struct Mark {
+    script: u64,
+    /// The blocks, by their lowest corner; none when it is an entity.
+    blocks: Vec<(f64, f64, f64)>,
+    entity: Option<u64> = .None,
+    /// Red in the lowest byte, as the lines take it.
+    color: u32,
+    /// The tick at which it goes.
+    until: u64,
+}
+
+fn mark_digit(b: u8) -> Option<u32> {
+    if b >= '0' && b <= '9' { return .Some((b - '0').to_u32()) }
+    if b >= 'a' && b <= 'f' { return .Some((b - 'a').to_u32() + 10u32) }
+    if b >= 'A' && b <= 'F' { return .Some((b - 'A').to_u32() + 10u32) }
+    .None
+}
+
+/// `#RRGGBB` as the lines take it.
+fn mark_color(s: str) -> Option<u32> {
+    let from: u64 = if s.len() > 0u64 && s.byte(0u64) == '#' { 1u64 } else { 0u64 }
+    if s.len() == from || s.len() - from > 6u64 { return .None }
+    let rgb: u32 = 0u32
+    for i in from..s.len() {
+        let .Some(d) = mark_digit(s.byte(i)) else { return .None }
+        rgb = rgb * 16u32 + d
+    }
+    .Some(0xFF00_0000u32 | ((rgb & 0xFFu32) << 16u32) | (rgb & 0xFF00u32) | (rgb >> 16u32))
+}
+
+fn mark_block(v: pm_host.Value) -> Option<(f64, f64, f64)> {
+    let .Some((x, y, z)) = position(v) else { return .None }
+    .Some((std.f64.floor(x), std.f64.floor(y), std.f64.floor(z)))
+}
+
+/// `ui.highlight(position | positions | entity | id, {color, seconds, label, through})`.
+fn mark_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer {
+    let what: pm_host.Value = arg(args, 0u64)
+    let options: pm_host.Value = arg(args, 1u64)
+    if options is .Map(fields) {
+        for f in fields {
+            if f.key != "color" && f.key != "seconds" && f.key != "label" && f.key != "through" {
+                return fails_with("TypeError",
+                    "ui.highlight: there is no option \"${f.key}\", only color, seconds, label, through")
+            }
+        }
+    } else if !(options is .Undefined) && !(options is .Null) {
+        return fails_with("TypeError", "ui.highlight: argument 2 must be options such as { }")
+    }
+
+    let color: u32 = 0xFFFF_FF55u32
+    let given: pm_host.Value = get(options, "color")
+    if given is .Text(s) {
+        let .Some(packed) = mark_color(s) else {
+            return fails_with("TypeError", "ui.highlight: color must be such as \"#55FF55\"")
+        }
+        color = packed
+    }
+    let seconds: f64 = if get(options, "seconds") is .Number(n) { std.num.clamp(n, 0.0, 86400.0) } else { 10.0 }
+
+    let blocks: Vec<(f64, f64, f64)> = Vec.new<(f64, f64, f64)>()
+    let entity: Option<u64> = .None
+    let id: pm_host.Value = if what is .Map(_) { get(what, "id") } else { what.clone() }
+    if id is .Number(n) {
+        entity = .Some(n.to_i64().to_u64())
+    } else if mark_block(what) is .Some(one) {
+        blocks.push(one)
+    } else if what is .List(many) && many.len() > 0u64 {
+        for v in many {
+            let .Some(one) = mark_block(v) else {
+                return fails_with("TypeError", "ui.highlight: argument 1 must be positions such as { x: 1, y: 64, z: 1 }")
+            }
+            if blocks.len() < MARK_BLOCKS { blocks.push(one) }
+        }
+    } else {
+        return fails_with("TypeError",
+            "ui.highlight: argument 1 must be a position such as { x: 1, y: 64, z: 1 }, or a list of them")
+    }
+    c.marks.push(Mark {
+        script: c.script, blocks: blocks, entity: entity, color: color,
+        until: c.tick + std.f64.ceil(seconds * 20.0).to_i64().to_u64()
+    })
+    done(pm_host.Value.Null)
+}
+
+/// Removes the marks of a script.
+pub fn marks_forget(mut c: Calls, script: u64) {
+    c.marks.retain { m => m.script != script }
+}
+
+/// The twelve edges of a box, seen from the camera.
+fn mark_box(mut out: Vec<marrow.BeamSegment>, cam: (f64, f64, f64), low: (f64, f64, f64), high: (f64, f64, f64),
+    color: u32)
+{
+    let x: (f32, f32) = ((low.0 - cam.0).to_f32(), (high.0 - cam.0).to_f32())
+    let y: (f32, f32) = ((low.1 - cam.1).to_f32(), (high.1 - cam.1).to_f32())
+    let z: (f32, f32) = ((low.2 - cam.2).to_f32(), (high.2 - cam.2).to_f32())
+    for y1 in [y.0, y.1] {
+        mark_line(mut out, [x.0, y1, z.0], [x.1, y1, z.0], color)
+        mark_line(mut out, [x.1, y1, z.0], [x.1, y1, z.1], color)
+        mark_line(mut out, [x.1, y1, z.1], [x.0, y1, z.1], color)
+        mark_line(mut out, [x.0, y1, z.1], [x.0, y1, z.0], color)
+    }
+    for x1 in [x.0, x.1] {
+        for z1 in [z.0, z.1] {
+            mark_line(mut out, [x1, y.0, z1], [x1, y.1, z1], color)
+        }
+    }
+}
+
+fn mark_line(mut out: Vec<marrow.BeamSegment>, from: [f32; 3], to: [f32; 3], color: u32) {
+    out.push(marrow.BeamSegment {
+        rel_start: from
+        width: MARK_WIDE
+        rel_end: to
+        glow_or_dash: 0.0f32
+        rgba_start: color
+        rgba_end: color
+        uv_flags: [marrow.BEAM_PIXEL_WIDTH, 0u16, 0u16, 0u16]
+    })
+}
+
+/// Draws the marks of this frame, and drops those whose time is up.
+pub fn marks_draw(mut c: Calls) needs { marrow.Gpu, marrow.WorldRead } {
+    if c.marks.len() == 0u64 { return }
+    let now: u64 = c.tick
+    c.marks.retain { m => now < m.until }
+    let pose: marrow.CameraPose = marrow.Gpu.camera_pose()
+    let cam: (f64, f64, f64) = (pose.x, pose.y, pose.z)
+    let lines: Vec<marrow.BeamSegment> = Vec.new<marrow.BeamSegment>()
+    let boxes: u64 = 0u64
+    for m in c.marks {
+        if m.entity is .Some(id) {
+            let .Some(e) = marrow.WorldRead.entity_get(ai.EntityId { bits: id }) else { continue }
+            mark_box(mut lines, cam, (e.bb_min.x, e.bb_min.y, e.bb_min.z), (e.bb_max.x, e.bb_max.y, e.bb_max.z),
+                m.color)
+            boxes += 1u64
+        }
+        for b in m.blocks {
+            let dx: f64 = b.0 + 0.5 - cam.0
+            let dy: f64 = b.1 + 0.5 - cam.1
+            let dz: f64 = b.2 + 0.5 - cam.2
+            if dx * dx + dy * dy + dz * dz > MARK_FAR * MARK_FAR || boxes >= MARK_BOXES { continue }
+            mark_box(mut lines, cam, b, (b.0 + 1.0, b.1 + 1.0, b.2 + 1.0), m.color)
+            boxes += 1u64
+        }
+    }
+    if lines.len() > 0u64 { marrow.Gpu.line_draw(lines.view_of(), false) }
+}

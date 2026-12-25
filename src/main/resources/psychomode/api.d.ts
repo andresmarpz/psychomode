@@ -553,9 +553,9 @@ declare const ui: {
   status(text: string, progress?: number): void
   /** A short notice for the player; agents get it in the log. */
   toast(title: string, text?: string): void
-  /** A line in the chat only the player sees. */
+  /** A line in the chat only the player sees. With Marrow it shows as a notice, like toast's. */
   message(text: string): void
-  /** Outlines blocks or an entity in the world. */
+  /** Outlines blocks or an entity in the world. With Marrow walls hide them, and there is no label. */
   highlight(what: At | At[] | Entity, options?: { color?: string; seconds?: number; label?: string; through?: boolean }): void
   /** Removes this script's highlights. */
   clear(): void

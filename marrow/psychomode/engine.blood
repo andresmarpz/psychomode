@@ -50,6 +50,13 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Input, marrow.Ui } {
     marrow.state_release<Mod>(move lease)
 }
 
+/// Marrow draws lines for one frame, so the outlines are told again for each.
+pub fn on_world_render_instanced() needs { marrow.Core, marrow.Gpu, marrow.WorldRead } {
+    let .Some(lease) = claim() else { return }
+    marks_draw(mut lease.value.scripts.calls)
+    marrow.state_release<Mod>(move lease)
+}
+
 pub fn on_shutdown()
     needs { marrow.Assets, marrow.Core, marrow.Data, marrow.Files, marrow.Input, marrow.InputWrite, marrow.MenuWrite, marrow.Save, marrow.Ui, marrow.WorldRead, pm_engine.Native }
 {

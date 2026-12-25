@@ -85,6 +85,8 @@ pub struct Calls {
     pub toasts: Vec<Toast>
     /// The questions of `ui.ask`, the one on the screen first.
     pub asks: Vec<Question>
+    /// What `ui.highlight` outlines.
+    pub marks: Vec<Mark>
     /// Calls that wait for the hands, the oldest first.
     pub later: Vec<Later>
     /// The schematics that scripts have open.
@@ -121,6 +123,7 @@ pub fn Calls.new() -> Calls {
         hud: HudSeen.new(),
         toasts: Vec.new<Toast>(),
         asks: Vec.new<Question>(),
+        marks: Vec.new<Mark>(),
         legs: Legs.new(),
         later: Vec.new<Later>(),
         shelf: Shelf.new(),

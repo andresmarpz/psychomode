@@ -428,3 +428,85 @@ test "ui.ask leaves no screen behind when its script ends" {
     assert h.calls.asks.len() == 0u64
     marrow.sim_close(move sim)
 }
+
+priv fn ui_said(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host, name: str, move args: Vec<pm_host.Value>) -> str {
+    let answer = provide { marrow.SimHost(sim) } { ui_call(mut h.calls, name, args) }
+    let .Some(.Done(value)) = move answer else { return "no answer".clone() }
+    shown(value, 0u64)
+}
+
+priv fn a_place(x: f64, y: f64, z: f64) -> pm_host.Value {
+    let out = object()
+    put(mut out, "x", num(x))
+    put(mut out, "y", num(y))
+    put(mut out, "z", num(z))
+    record(move out)
+}
+
+/// The lines of one frame.
+priv fn lines_drawn(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host) -> u64 {
+    marrow.sim_advance_frame(sim)
+    provide { marrow.SimHost(sim) } { marks_draw(mut h.calls) }
+    std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut st: marrow.SimState| {
+        let n: u64 = 0u64
+        for d in st.beam_draws { n += d.segments.len() }
+        st.beam_draws.clear()
+        n
+    })
+}
+
+test "ui.highlight outlines each block with twelve lines until its time is up or it is cleared" {
+    let sim = marrow.sim_new()
+    let h = Host.new("")
+    let two: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    two.push(a_place(1.0, 2.0, 3.0))
+    two.push(a_place(2.0, 2.0, 3.0))
+    let args: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    args.push(pm_host.Value.List(move two))
+    let options = object()
+    put(mut options, "seconds", num(1.0))
+    put(mut options, "color", text("#FF8000"))
+    args.push(record(move options))
+    h.calls.tick = 10u64
+    assert ui_said(sim, mut h, "ui.highlight", move args) == "null"
+    assert lines_drawn(sim, mut h) == 24u64
+    assert h.calls.marks[0u64].color == 0xFF0080FFu32
+    h.calls.tick = 30u64
+    assert lines_drawn(sim, mut h) == 0u64
+    let one: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    one.push(a_place(1.0, 2.0, 3.0))
+    assert ui_said(sim, mut h, "ui.highlight", move one) == "null"
+    assert lines_drawn(sim, mut h) == 12u64
+    assert ui_said(sim, mut h, "ui.clear", Vec.new<pm_host.Value>()) == "null"
+    assert lines_drawn(sim, mut h) == 0u64
+    marrow.sim_close(move sim)
+}
+
+test "ui.highlight refuses what is no position, color or option" {
+    let sim = marrow.sim_new()
+    let h = Host.new("")
+    let bad: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    bad.push(text("there"))
+    assert std.text.starts_with(ui_said(sim, mut h, "ui.highlight", move bad), "TypeError")
+    for wrong in ["color", "colour"] {
+        let args: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+        args.push(a_place(1.0, 2.0, 3.0))
+        let options = object()
+        put(mut options, wrong, text("green"))
+        args.push(record(move options))
+        assert std.text.starts_with(ui_said(sim, mut h, "ui.highlight", move args), "TypeError")
+    }
+    assert h.calls.marks.len() == 0u64
+    marrow.sim_close(move sim)
+}
+
+test "ui.message shows as a notice, and sends nothing to the server" {
+    let sim = marrow.sim_new()
+    let h = Host.new("")
+    let args: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    args.push(text("12 areas"))
+    assert ui_said(sim, mut h, "ui.message", move args) == "null"
+    assert h.calls.toasts.len() == 1u64
+    assert toasts_at(sim, mut h, 0u64) != ""
+    marrow.sim_close(move sim)
+}
