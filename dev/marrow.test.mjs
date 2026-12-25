@@ -1,6 +1,7 @@
 // What `marrow up` and the commands beside it do without any game: node --test dev/marrow.test.mjs
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -9,7 +10,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { deflateRawSync } from 'node:zlib'
 import { names } from './marrow-names.mjs'
-import { HIDES, ask, checkScripts, clashes, logLine, pieces, stageMod, toolDir, unhidden, watchdog, watched } from './marrow.mjs'
+import { HIDES, OUTPUTS, ask, borrow, checkScripts, clashes, logLine, pieces, stageMod, toolDir, unhidden, watchdog, watched } from './marrow.mjs'
 
 /** A jar with these files, deflated as `jar` does; checksums are left out, as nothing reads them. */
 function jar(files) {
@@ -100,6 +101,39 @@ test('the mod is built in a workspace with their packages and ours, and nothing 
   assert.equal(readFileSync(join(ws, 'mods', 'pm_engine', 'marrow.blood'), 'utf8'), 'library')
   const members = readFileSync(join(ws, 'workspace.blood'), 'utf8').match(/"[^"]+"/g)
   assert.deepEqual(members, ['"packages/sdk"', '"packages/core/math"', '"packages/pm_act"', '"mods/pm_engine"', '"mods/psychomode"'])
+})
+
+test('a build of the same sources is taken from another worktree, but not over work in the clone', () => {
+  const trees = join(dir, 'trees'), git = (at, ...args) => execFileSync('git', ['-C', at, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { windowsHide: true, stdio: 'pipe' })
+  const tree = (name, key) => {
+    const root = join(trees, name), at = join(root, 'run', 'marrow'), src = join(at, 'src'), out = join(at, 'out')
+    mkdirSync(out, { recursive: true })
+    writeFileSync(join(root, '.git'), `gitdir: ${join(trees, 'home').replaceAll('\\', '/')}/.git/worktrees/${name}\n`)
+    return { root, at, src, out, key }
+  }
+  const fill = (p) => {
+    mkdirSync(p.src)
+    git(p.src, 'init', '-q')
+    writeFileSync(join(p.src, 'a.txt'), 'theirs\n')
+    git(p.src, 'add', '.')
+    git(p.src, 'commit', '-q', '-m', 'a')
+    for (const f of OUTPUTS) writeFileSync(join(p.out, f), `${p.key} ${f}`)
+    writeFileSync(join(p.at, 'build.key'), p.key)
+    // Of a clone without changes: what `status` and `diff` say is empty.
+    writeFileSync(join(p.at, 'changes.key'), createHash('sha1').update('').digest('hex'))
+  }
+  const other = tree('other', 'one'), mine = tree('mine', 'two')
+  fill(other)
+  assert.equal(borrow(mine), null, 'another key')
+  assert.equal(existsSync(mine.src), false)
+  mine.key = 'one'
+  assert.equal(borrow(mine), other.root)
+  assert.equal(readFileSync(join(mine.out, 'marrow.dll'), 'utf8'), 'one marrow.dll')
+  assert.equal(readFileSync(join(mine.at, 'build.key'), 'utf8'), 'one')
+  rmSync(join(mine.at, 'build.key'))
+  writeFileSync(join(mine.src, 'a.txt'), 'my work\n')
+  assert.equal(borrow(mine), null, 'work in the clone')
+  assert.equal(readFileSync(join(mine.src, 'a.txt'), 'utf8'), 'my work\n')
 })
 
 test('a tool is where the variable says, or a file of this copy, or one of its checkout', () => {

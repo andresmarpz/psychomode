@@ -246,14 +246,22 @@ async function build(words) {
   }
 }
 
-/** Builds Marrow, all of it in one turn, and only if its sources changed. */
+/** Builds Marrow, all of it in one turn, and only if its sources changed and no other worktree has them built. */
 async function marrowBuild() {
-  if (marrow.built(marrow.plan(root))) return console.log('Marrow is built already')
+  const there = () => {
+    const p = marrow.plan(root)
+    if (marrow.built(p)) return 'Marrow is built already'
+    const from = marrow.borrow(p)
+    return from && `Marrow is taken from ${from}, which has it built`
+  }
+  const before = there()
+  if (before) return console.log(before)
   await take('build')
   try {
-    // What it builds is what is there now, not what was there before the wait.
+    // What it builds is what is there now, not what was there before the wait; meanwhile another may have built it.
+    const now = there()
+    if (now) return console.log(now)
     const p = marrow.plan(root)
-    if (marrow.built(p)) return console.log('Marrow is built already')
     mkdirSync(join(root, 'run'), { recursive: true })
     // What this starts begins with its priority.
     setPriority(constants.priority.PRIORITY_LOW)

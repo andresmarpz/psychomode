@@ -149,6 +149,45 @@ export function plan(root) {
 /** Whether what is in run/marrow/out was built from these sources. */
 export const built = ({ at, out, key }) => existsSync(join(at, 'build.key')) && readFileSync(join(at, 'build.key'), 'utf8') === key && OUTPUTS.every((f) => existsSync(join(out, f)))
 
+/** What the clone `src` has that its commit has not; after our own patches that is what we put there. */
+function changed(src, env = process.env) {
+  const git = (...args) => execFileSync('git', ['-C', src, ...args], { env, windowsHide: true, maxBuffer: 1 << 26 }).toString()
+  return sha1(git('status', '--porcelain') + git('diff', 'HEAD', '--binary'))
+}
+
+/**
+ * Takes a finished build of the same sources from another worktree on this computer, instead of a quarter of an hour of
+ * the one place there is for builds. Gives the folder it came from, or null.
+ */
+export function borrow(p) {
+  const home = checkout(p.root), beside = dirname(p.root)
+  const others = [...home ? [home, ...readdirSync(beside).map((name) => join(beside, name))] : []].filter((at) => at !== p.root)
+  const left = join(p.at, 'changes.key')
+  for (const other of others) {
+    const from = { at: join(other, 'run', 'marrow'), out: join(other, 'run', 'marrow', 'out'), key: p.key }
+    if (!built(from) || !existsSync(join(from.at, 'changes.key')) || !existsSync(join(from.at, 'src', '.git'))) continue
+    // Work in the clone that no build made is not written over; the build says so.
+    if (existsSync(p.src) && !(existsSync(left) && readFileSync(left, 'utf8') === changed(p.src))) return null
+    for (const old of [join(p.at, 'build.key'), left, p.src]) rmSync(old, { recursive: true, force: true, maxRetries: 5 })
+    mkdirSync(p.out, { recursive: true })
+    try {
+      cpSync(join(from.at, 'src'), p.src, { recursive: true, preserveTimestamps: true })
+      for (const f of OUTPUTS) copyFileSync(join(from.out, f), join(p.out, f))
+      copyFileSync(join(from.at, 'changes.key'), left)
+    } catch (error) {
+      console.log(`could not take the build of ${other}: ${error.message}`)
+      rmSync(p.src, { recursive: true, force: true, maxRetries: 5 })
+      return null
+    }
+    // It may have begun another build meanwhile: that takes its key away first.
+    if (built(from) && readFileSync(left, 'utf8') === changed(p.src)) {
+      writeFileSync(join(p.at, 'build.key'), p.key)
+      return other
+    }
+    rmSync(p.src, { recursive: true, force: true, maxRetries: 5 })
+  }
+  return null
+}
 /** What Blood and Marrow's command line see. */
 function environment({ at, blood, clang }) {
   const std = join(blood.dir, 'share', 'blood', 'std-store')
