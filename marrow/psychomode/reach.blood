@@ -65,16 +65,20 @@ pub struct Reach {
     /// Of `attack`: whether to wait for the weapon, and since when.
     charge: bool = true
     began: u64 = 0u64
+    /// Of `write`.
+    lines: Vec<str>
 }
 
 pub fn Reach.new(call: u64) -> Reach {
-    Reach { call: call, tool: pm_host.Value.Bool(true), before: "".clone(), missed: Vec.new<pm_act.Point>() }
+    Reach { call: call, tool: pm_host.Value.Bool(true), before: "".clone(), missed: Vec.new<pm_act.Point>(), lines: Vec.new<str>() }
 }
 
 /// The hands and the head, shared by all scripts.
 pub struct Arms {
     pub reaches: Vec<Reach>
     pub layings: Vec<Laying>
+    /// Signs whose editors are to be closed.
+    pub signs: Vec<SignDue>
     camera: pm_act.Camera
     /// The call that the view follows, and how much that counts.
     owner: u64 = 0u64
@@ -85,7 +89,7 @@ pub struct Arms {
     swung_slot: u64 = 99u64
 }
 
-pub fn Arms.new() -> Arms { Arms { reaches: Vec.new<Reach>(), layings: Vec.new<Laying>(), camera: pm_act.Camera.new() } }
+pub fn Arms.new() -> Arms { Arms { reaches: Vec.new<Reach>(), layings: Vec.new<Laying>(), signs: Vec.new<SignDue>(), camera: pm_act.Camera.new() } }
 
 /// Whether a hand or a script has the view now: a walk leaves it alone then.
 pub fn reaching_view(c: Calls) -> bool { c.arms.owner != 0u64 }
@@ -106,6 +110,8 @@ fn let_view(mut c: Calls, call: u64) {
 
 /// Turns the view each frame.
 pub fn reach_frame(mut c: Calls) needs { Game } {
+    // Also while the player has the controls, as the sign is a script's all the same.
+    close_sign_editor(mut c)
     let now: u64 = marrow.Core.monotonic_ns()
     let since: u64 = now - c.arms.last_frame
     let resting: bool = c.arms.last_frame == 0u64 || since > STOPPED_NS
@@ -743,6 +749,7 @@ pub fn reach_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
             "player.interact" => interact_step(mut c, mut r)?,
             "player.use" | "player.eat" => use_step(mut c, mut r)?,
             "player.attack" => attack_step(mut c, mut r)?,
+            "player.write" => sign_write_step(mut c, mut r)?,
             _ => look_step(mut c, mut r)?,
         }
     } catch {

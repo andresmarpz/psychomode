@@ -101,12 +101,6 @@ priv fn check_state(mut c: Calls, state: str) needs { Game } fails { Wrong } {
     let _ = block_wish(pm_host.Value.Text(state.clone()))?
 }
 
-/// The game opens a sign's editor when the sign is placed, and this Marrow cannot close it: the screen would stop every
-/// action after it. So no sign is placed until Marrow can.
-priv fn opens_editor(state: str) -> bool { std.text.ends_with(block_id(state), "_sign") }
-
-const NO_SIGNS: str = "placing a sign opens its editor, which this Marrow cannot close yet"
-
 /// A block that was checked, at a place.
 priv fn spot_for(x: i32, y: i32, z: i32, state: str) -> Spot {
     let want = Vec.new<pm_act.Prop>()
@@ -127,7 +121,6 @@ pub fn placing(mut c: Calls, call: u64, x: i32, y: i32, z: i32, what: pm_host.Va
     out.total = 1u64
     if what is .Text(state) {
         check_state(mut c, state)?
-        if opens_editor(state) { fail Wrong { name: "NotThere".clone(), message: NO_SIGNS.clone() } }
         out.left.push(spot_for(x, y, z, state))
     } else {
         load_catalog(mut c)
@@ -640,6 +633,7 @@ priv fn lay_step(mut c: Calls, mut l: Laying) -> Option<pm_host.Value> needs { G
     l.was_pitch = me.pitch
     if !clicks { return .None }
     marrow.InputWrite.action_click(marrow.ACTION_USE)
+    if std.text.ends_with(l.left[at].id, "_sign") { sign_expected(mut c, l.left[at].x, l.left[at].y, l.left[at].z) }
     l.next_click = l.age + CLICK_GAP
     l.clicks += 1u64
     l.plan = .None
@@ -698,11 +692,7 @@ priv fn spots(mut c: Calls, blocks: pm_host.Value, mut into: Laying) needs { Gam
             checked.push(state.clone())
         }
         let one: Spot = spot_for(std.f64.floor(x).to_i32(), std.f64.floor(y).to_i32(), std.f64.floor(z).to_i32(), state)
-        if opens_editor(state) {
-            into.refused.push(called_spot(one))
-        } else {
-            into.left.push(move one)
-        }
+        into.left.push(move one)
     }
     into.total = items.len()
 }

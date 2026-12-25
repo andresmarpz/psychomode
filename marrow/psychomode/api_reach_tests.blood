@@ -780,23 +780,6 @@ test "use until it is used up lets go when the stack shrinks, or gives up" {
     assert nothing == "false" && long == 200u64
 }
 
-test "a sign is not placed while its editor cannot be closed, and build goes on without it" {
-    let sign = these(cell_at(3.0, 64.0, -1.0), pm_host.Value.Text("oak_sign".clone()))
-    let (said, made) = building("player.place", move sign, 0u64, STONE)
-    assert said == "NotThere: placing a sign opens its editor, which this Marrow cannot close yet" && made.len() == 0u64
-    let blocks = Vec.new<pm_host.Value>()
-    for (x, name) in [(3.0f64, "oak_wall_sign"), (2.0f64, "cobblestone")] {
-        let b = object()
-        put(mut b, "x", num(x))
-        put(mut b, "y", num(64.0))
-        put(mut b, "z", num(-1.0))
-        put(mut b, "state", pm_host.Value.Text(name.clone()))
-        blocks.push(record(move b))
-    }
-    let (built, put_down) = building("player.build", one(pm_host.Value.List(move blocks)), 0u64, STONE)
-    assert put_down.len() == 1u64 && put_down[0u64].0 == 2i32
-    assert built == "{placed:1,left:1,total:2,missing:[],refused:[\"oak_sign at 3 64 -1\"]}"
-}
 
 /// Eats in a game that takes one of the stack in `slot` after 32 ticks of use. Gives the answer and the clicks of use.
 priv fn eating(hunger: u32, aux: u64, move what: Vec<pm_host.Value>) -> (str, u64) {
@@ -934,4 +917,70 @@ test "a block that comes into the world just after its walk ended still counts a
         assert h.calls.legs.scaffold.len() == 1u64 && h.calls.legs.scaffold[0u64].1.y == 64i32
     }
     marrow.sim_close(move game)
+}
+
+/// Calls `name` at a sign's place, in a game that opens the sign's editor at the click of use. Gives the answer, whether
+/// the editor was closed with its done button, its lines, and whether an editor that the player opened afterwards was.
+priv fn signing(name: str, move args: Vec<pm_host.Value>, there: bool) -> (str, bool, str, bool) {
+    let game = carrying()
+    let said: str = "".clone()
+    let done: bool = false
+    let lines: str = "".clone()
+    let theirs: bool = false
+    provide { marrow.SimHost(game) } {
+        let w = terrain()
+        standing(game, mut w)
+        let full: [f32; 6] = [0.0f32, 0.0f32, 0.0f32, 1.0f32, 1.0f32, 1.0f32]
+        marrow.sim_register_block_state(game, 10u32, "minecraft:oak_sign", true, 0u32, 1.0f32, full)
+        if there { lay(game, mut w, 3i32, 64i32, -1i32, 10u32) }
+        give(game, 0u64, stack("oak_sign", 4i64, 0u64))
+        tell(game)
+        see(game, w)
+        let h = Host.new("")
+        h.calls.tick = 10u64
+        let state = calling(name, 5u64, move args)
+        drive_scripted(state, mut h)
+        let progress: u32 = 0u32
+        for _ in 0u32..150u32 {
+            pass(game, mut w, state, mut h, mut progress)
+            if (marrow.sim_action_clicks(game) & (1u32 << marrow.ACTION_USE)) != 0u32 {
+                std.sync.Shared.with_mutex<marrow.SimState, ()>(game, |mut st: marrow.SimState| { st.action_clicks = 0u32 })
+                if !there { lay(game, mut w, 3i32, 64i32, -1i32, 10u32) }
+                marrow.sim_open_sign_editor(game, 3i32, 64i32, -1i32, true)
+                see(game, w)
+            }
+        }
+        assert h.calls.jobs.len() == 0u64
+        done = marrow.sim_sign_editor_done(game)
+        for i in 0u32..4u32 {
+            if marrow.sim_sign_editor_line(game, i) is .Some(line) { lines = "${lines}${line}|" }
+        }
+        let after = std.sync.Mutex.into_inner(move state)
+        said = shown(after.given[after.given.len() - 1u64], 0u64)
+        marrow.sim_open_sign_editor(game, 0i32, 64i32, 0i32, true)
+        for _ in 0u32..5u32 { reach_frame(mut h.calls) }
+        theirs = marrow.sim_sign_editor_done(game)
+    }
+    marrow.sim_close(move game)
+    (said, done, move lines, theirs)
+}
+
+test "the editor of a placed sign is closed, and one that the player opened is not" {
+    let sign = these(cell_at(3.0, 64.0, -1.0), pm_host.Value.Text("oak_sign".clone()))
+    let (said, done, lines, theirs) = signing("player.place", move sign, false)
+    assert said == "true" && done && lines == "||||"
+    assert !theirs
+}
+
+test "write clicks a sign, fills its editor and closes it" {
+    let text = Vec.new<pm_host.Value>()
+    text.push(pm_host.Value.Text("diamonds".clone()))
+    text.push(pm_host.Value.Text("here".clone()))
+    let (said, done, lines, _) = signing("player.write", these(cell_at(3.0, 64.0, -1.0), pm_host.Value.List(move text)), true)
+    assert said == "true" && done && lines == "diamonds|here|||"
+}
+
+test "write on what is no sign is refused" {
+    let (said, done, _, _) = signing("player.write", these(cell_at(3.0, 64.0, -1.0), pm_host.Value.List(Vec.new<pm_host.Value>())), false)
+    assert said == "Refused: there is no sign at 3 64 -1" && !done
 }

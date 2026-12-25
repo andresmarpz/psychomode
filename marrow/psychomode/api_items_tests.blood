@@ -128,6 +128,7 @@ fn carrying() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
     items.push(made("iron_sword", 1u32, 250u32))
     items.push(made("oak_planks", 64u32, 0u32))
     items.push(made("iron_helmet", 1u32, 165u32))
+    items.push(made("oak_sign", 16u32, 0u32))
     let hex: str = catalog_hex(items)
     std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
         st.config.insert(CATALOG_KEY.clone(), hex.clone())

@@ -1,0 +1,124 @@
+// Signs: the editor that the game opens when a script places one is closed again, and `player.write` (Java's
+// Hands.Write) clicks a sign, fills its editor and closes it. An editor that the player opened stays theirs.
+namespace psychomode
+
+/// Ticks after placing a sign in which its editor is still the script's: longer than a slow server takes to open it.
+const EDITOR_DUE: u64 = 100u64
+/// Ticks `write` waits for the editor after its click.
+const EDITOR_COMES: u64 = 30u64
+
+/// A sign that a script has just placed.
+pub struct SignDue {
+    pub x: i32
+    pub y: i32
+    pub z: i32
+    pub until: u64
+}
+
+pub fn sign_expected(mut c: Calls, x: i32, y: i32, z: i32) {
+    c.arms.signs.push(SignDue { x: x, y: y, z: z, until: c.tick + EDITOR_DUE })
+}
+
+priv fn forget_sign(mut c: Calls, x: i32, y: i32, z: i32) {
+    let i: u64 = 0u64
+    while i < c.arms.signs.len() {
+        if c.arms.signs[i].x == x && c.arms.signs[i].y == y && c.arms.signs[i].z == z {
+            let _ = c.arms.signs.try_remove(i)
+        } else {
+            i += 1u64
+        }
+    }
+}
+
+/// Closes the editor of a sign that a script placed. Called each frame, also when nothing else of a script runs.
+pub fn close_sign_editor(mut c: Calls) needs { Game } {
+    let i: u64 = 0u64
+    while i < c.arms.signs.len() {
+        if c.tick > c.arms.signs[i].until {
+            let _ = c.arms.signs.try_remove(i)
+        } else {
+            i += 1u64
+        }
+    }
+    if c.arms.signs.len() == 0u64 { return }
+    let .Some((x, y, z, _)) = marrow.Ui.sign_editor() else { return }
+    for due in c.arms.signs {
+        if due.x == x && due.y == y && due.z == z {
+            let _ = marrow.InputWrite.sign_done()
+            forget_sign(mut c, x, y, z)
+            return
+        }
+    }
+}
+
+/// What a click with it on a sign would use up, or do to the sign for good.
+priv fn marks_signs(hash: u64) -> bool needs { marrow.Data } {
+    if hash == 0u64 { return false }
+    if hash == id_hash("honeycomb") || hash == id_hash("ink_sac") || hash == id_hash("glow_ink_sac") { return true }
+    for colour in ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"] {
+        if hash == id_hash("${colour}_dye") { return true }
+    }
+    false
+}
+
+priv fn sign_write_step(mut c: Calls, mut r: Reach) -> Option<pm_host.Value> needs { Game } fails { Wrong } {
+    let .Some(me) = body_now() else { fail Wrong { name: "NoWorld".clone(), message: "there is no world".clone() } }
+    if r.clicked {
+        r.age += 1u64
+        if marrow.Ui.sign_editor() is .Some((x, y, z, _)) && x == r.bx && y == r.by && z == r.bz {
+            for i in 0u64..4u64 {
+                let line: str = if i < r.lines.len() { r.lines[i].clone() } else { "".clone() }
+                let _ = marrow.InputWrite.sign_set_line(i.to_u32(), line)
+            }
+            let _ = marrow.InputWrite.sign_done()
+            return .Some(pm_host.Value.Bool(true))
+        }
+        if r.age - r.clicked_at > EDITOR_COMES {
+            fail Wrong { name: "Refused".clone(), message: "that sign can't be written on".clone() }
+        }
+        return .None
+    }
+    if screen_in_the_way(mut c) || hands_busy(c) { return .None }
+    let selected: u64 = marrow.WorldRead.player_selected_slot(0u64).to_u64()
+    if marks_signs(held(selected).hash) {
+        for slot in 0u64..9u64 {
+            if !marks_signs(held(slot).hash) {
+                take_up(mut c, pm_host.Value.Number(slot.to_f64()))?
+                return .None
+            }
+        }
+        fail Wrong { name: "Refused".clone(), message: "everything in the hotbar would mark the sign instead of writing on it".clone() }
+    }
+    let state: u32 = marrow.WorldRead.get_block(me.dim, r.bx, r.by, r.bz)
+    if !std.text.ends_with(kind_of(state), "_sign") {
+        fail Wrong { name: "Refused".clone(), message: "there is no sign at ${r.bx} ${r.by} ${r.bz}".clone() }
+    }
+    let there: bool = aim_at_block(mut c, mut r, me, state)?
+    r.age += 1u64
+    if there {
+        // Its editor is wanted now, so it is not to be closed as one that placing opened.
+        forget_sign(mut c, r.bx, r.by, r.bz)
+        marrow.InputWrite.action_click(marrow.ACTION_USE)
+        r.clicked = true
+        r.clicked_at = r.age
+    } else if r.age > AIM_TICKS {
+        fail Wrong { name: "Unreachable".clone(), message: "could not get the crosshair on the sign".clone() }
+    }
+    .None
+}
+
+pub fn sign_write_call(mut c: Calls, at: pm_host.Value, lines: pm_host.Value) -> pm_host.Answer needs { Game, pm_host.Engine } {
+    let .Some((x, y, z)) = position(at) else { return fails_with("TypeError", "player.write takes a position and lines") }
+    let .List(given) = lines else { return fails_with("TypeError", "player.write takes a list of up to 4 lines") }
+    if given.len() > 4u64 { return fails_with("TypeError", "player.write takes a list of up to 4 lines") }
+    let r: Reach = Reach.new(c.call)
+    r.script = c.script
+    r.bx = std.f64.floor(x).to_i32()
+    r.by = std.f64.floor(y).to_i32()
+    r.bz = std.f64.floor(z).to_i32()
+    for line in given {
+        r.lines.push(if line is .Text(s) { s.clone() } else { shown(line.clone(), 0u64) })
+    }
+    c.arms.reaches.push(move r)
+    act(mut c, USES_HANDS, pm_host.Value.Null, 0u64)
+}
