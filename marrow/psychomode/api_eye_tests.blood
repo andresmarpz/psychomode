@@ -1,0 +1,29 @@
+// The height that rays and clicks start from: the game's own, whatever the sneak key says.
+namespace psychomode
+
+/// How high the eyes are taken to be, with the sneak key so and the game's eye height so.
+priv fn eyes_at(sneaking: bool, high: f32) -> f64 {
+    let game = carrying()
+    let eyes: f64 = 0.0
+    provide { marrow.SimHost(game) } {
+        let w = terrain()
+        standing(game, mut w)
+        let vitals = marrow.player_vitals_empty()
+        vitals.health = 20.0f32
+        vitals.flags = if sneaking { marrow.PLAYER_FLAG_SNEAKING } else { 0u32 }
+        marrow.sim_set_player_vitals(game, marrow.LOCAL_PLAYER_ID, .Some(vitals))
+        marrow.sim_set_player_eye_height(game, marrow.LOCAL_PLAYER_ID, .Some(high))
+        if body_now() is .Some(me) { eyes = me.eye.y - me.feet.y }
+    }
+    marrow.sim_close(move game)
+    eyes
+}
+
+priv fn about(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.001 }
+
+test "the eyes are where the game has them, whatever the sneak key says" {
+    // Flying with the key held, and ducked under a ceiling without it.
+    assert about(eyes_at(true, 1.62f32), 1.62) && about(eyes_at(false, 1.27f32), 1.27)
+    // Swimming, asleep, and a body of twice the size.
+    assert about(eyes_at(false, 0.4f32), 0.4) && about(eyes_at(false, 0.2f32), 0.2) && about(eyes_at(false, 3.24f32), 3.24)
+}

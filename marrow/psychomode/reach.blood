@@ -153,12 +153,21 @@ fn is_own(own: Option<(u64, u64)>, at: (f64, f64, f64), pos: marrow.Vec3d, uuid:
     std.f64.abs(pos.x - at.0) < 0.05 && std.f64.abs(pos.y - at.1) < 0.05 && std.f64.abs(pos.z - at.2) < 0.05
 }
 
+/// How high over the feet the game looks from. The sneak key does not tell it: it is down while flying too, the body
+/// stays ducked under a low ceiling without it, and one that swims or crawls looks from 0.4. This is the game's own
+/// `getEyeHeight`, which the crosshair goes by: it changes at once, only the picture glides. A changed `scale` is in it.
+/// What goes by the fixed heights is not scaled: where a walk could stand to reach a block, and `in_body`.
+priv fn eye_height(flags: u32) -> f64 needs { marrow.WorldRead } {
+    if marrow.WorldRead.player_eye_height(marrow.LOCAL_PLAYER_ID) is .Some(high) && high > 0.0f32 { return high.to_f64() }
+    if (flags & marrow.PLAYER_FLAG_SNEAKING) != 0u32 { EYE_SNEAKS } else { EYE_STANDING }
+}
+
 fn body_now() -> Option<Stance> needs { marrow.Input, marrow.WorldRead } {
     let .Some(v) = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) else { return .None }
     let .Some(pose) = marrow.WorldRead.player_pose(marrow.LOCAL_PLAYER_ID) else { return .None }
     let (yaw, pitch): (f32, f32) = marrow.Input.view_angles()
     let feet = pm_act.Point { x: pose.0.x, y: pose.0.y, z: pose.0.z }
-    let height: f64 = if (v.flags & marrow.PLAYER_FLAG_SNEAKING) != 0u32 { EYE_SNEAKS } else { EYE_STANDING }
+    let height: f64 = eye_height(v.flags)
     .Some(Stance {
         feet: feet,
         eye: pm_act.Point { x: feet.x, y: feet.y + height, z: feet.z },

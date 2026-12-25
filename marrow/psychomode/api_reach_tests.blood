@@ -110,6 +110,8 @@ priv fn see(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, w: Ground) {
         vitals.target_entity = ai.EntityId { bits: id }
     }
     marrow.sim_set_player_vitals(sim, marrow.LOCAL_PLAYER_ID, .Some(vitals))
+    // Without it the simulated host says 1.62, sneaking or not.
+    marrow.sim_set_player_eye_height(sim, marrow.LOCAL_PLAYER_ID, .Some(if sneaks { 1.27f32 } else { 1.62f32 }))
 }
 
 /// Three frames and one tick of the mod, then one tick of the game. `.None` for `state` turns the view only.
