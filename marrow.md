@@ -24,6 +24,9 @@ that needs a patched Marrow, so nothing can be released yet; the official Psycho
 
 ## For the other version
 
+- M3: `station().done` looked for an own table or furnace within 4 blocks of the character, but it is mined from up to 4.5
+  away and hops on from there, so it was left lying (`1dc3cfc`, `lib.ts`, a file of both versions). Measured on Marrow;
+  on Fabric it needs a block that is mined from afar. Take the one line over.
 - M2: coming up for air. Letting go at half a breath left it to the bob of the water whether the character floated or
   sank; up until the lungs are full passes each time (`60fc418`). Java still lets go at half a breath.
 - M1: crafting by the recipe book's click may let the server use a filled box, or a stack with a name or
