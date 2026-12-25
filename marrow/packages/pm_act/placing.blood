@@ -217,6 +217,23 @@ priv fn comes_out(block: str, key: str, t: Touch) -> Option<str> {
     .None
 }
 
+/// How near to the middle of a face a hand may miss, in parts of a block.
+const HAIR: f64 = 0.02
+
+/// The clicks a hair to each side of one. A half or a hinge goes by which side of the middle was clicked, so a click is
+/// only chosen if all of these give the same.
+pub fn hairs(t: Touch) -> [Touch; 6] {
+    let (x, y, z): (f64, f64, f64) = (t.x, t.y, t.z)
+    [
+        Touch { face: t.face, x: x - HAIR, y: y, z: z, yaw: t.yaw, pitch: t.pitch, hinge: t.hinge },
+        Touch { face: t.face, x: x + HAIR, y: y, z: z, yaw: t.yaw, pitch: t.pitch, hinge: t.hinge },
+        Touch { face: t.face, x: x, y: y - HAIR, z: z, yaw: t.yaw, pitch: t.pitch, hinge: t.hinge },
+        Touch { face: t.face, x: x, y: y + HAIR, z: z, yaw: t.yaw, pitch: t.pitch, hinge: t.hinge },
+        Touch { face: t.face, x: x, y: y, z: z - HAIR, yaw: t.yaw, pitch: t.pitch, hinge: t.hinge },
+        Touch { face: t.face, x: x, y: y, z: z + HAIR, yaw: t.yaw, pitch: t.pitch, hinge: t.hinge },
+    ]
+}
+
 /// Whether this click places `block` with the properties asked for, as far as the click decides them.
 pub fn click_gives(block: str, want: [Prop], t: Touch) -> bool {
     let side: bool = t.face != DOWN && t.face != UP

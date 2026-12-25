@@ -321,9 +321,12 @@ priv fn gives(s: Spot, have: str, t: pm_act.Touch) -> bool {
     pm_act.click_gives(s.id, s.want.view_of(), t)
 }
 
-/// As `gives`, and not where a hair decides the direction.
+/// As `gives`, and not where a hair decides the half, the hinge or the direction.
 priv fn surely(s: Spot, have: str, t: pm_act.Touch) -> bool {
     if !gives(s, have, t) { return false }
+    for near in pm_act.hairs(t) {
+        if !gives(s, have, near) { return false }
+    }
     if !pm_act.looks_matter(s.want.view_of()) { return true }
     for off in [-EDGE, EDGE] {
         let turned = pm_act.Touch { face: t.face, x: t.x, y: t.y, z: t.z, yaw: t.yaw + off, pitch: t.pitch, hinge: t.hinge }

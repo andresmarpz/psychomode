@@ -78,3 +78,22 @@ test "what grows on a field is not solid, and what looks like it by its name is"
     for plant in ["wheat", "carrots", "potatoes", "beetroots", "nether_wart", "pumpkin_stem", "poppy", "red_tulip"] { assert !solid(plant) }
     for block in ["stone", "crimson_stem", "mushroom_stem", "mangrove_roots", "dried_kelp_block", "red_mushroom_block", "cactus"] { assert solid(block) }
 }
+
+test "the middle of a face decides no hinge and no half, as a hair to the side gives the other" {
+    let want: Vec<Prop> = Vec.new<Prop>()
+    want.push(Prop { key: "hinge".clone(), value: "left".clone() })
+    // The floor under a door that is placed looking south: its hinge is left from the middle on.
+    let middle = Touch { face: UP, x: 0.5, y: 1.0, z: 0.5, yaw: 0.0, pitch: 40.0 }
+    assert click_gives("oak_door", want.view_of(), middle)
+    let holds: bool = true
+    for near in hairs(middle) { if !click_gives("oak_door", want.view_of(), near) { holds = false } }
+    assert !holds
+    for near in hairs(Touch { face: UP, x: 0.75, y: 1.0, z: 0.5, yaw: 0.0, pitch: 40.0 }) {
+        assert click_gives("oak_door", want.view_of(), near)
+    }
+    // The middle of a side face, where the half of a slab turns.
+    let side = Touch { face: WEST, x: 0.0, y: 0.5, z: 0.5, yaw: -90.0, pitch: 20.0 }
+    let low: bool = true
+    for near in hairs(side) { if !completes("top", near) { low = false } }
+    assert completes("top", side) && !low
+}
