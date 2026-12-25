@@ -458,23 +458,27 @@ pub struct About {
     pub name: str
     pub enchants: Vec<marrow.ItemEnchantment>
     pub potion: u64
+    /// As `ItemDetails.flags`.
+    pub flags: u32
+    /// Marrow's id of what was put on the stack, for what a box or bundle holds; 0 without, and for other items.
+    pub meta: u32
 }
 
 /// Nothing is known.
 pub fn About.unknown() -> About {
-    About { plain: false, tool: false, damage: .None, max: 0u32, name: "".clone(), enchants: Vec.new<marrow.ItemEnchantment>(), potion: 0u64 }
+    About { plain: false, tool: false, damage: .None, max: 0u32, name: "".clone(), enchants: Vec.new<marrow.ItemEnchantment>(), potion: 0u64, flags: 0u32, meta: 0u32 }
 }
 
 pub fn copy_about(a: About) -> About {
     let enchants: Vec<marrow.ItemEnchantment> = Vec.new<marrow.ItemEnchantment>()
     for e in a.enchants { enchants.push(e) }
-    About { plain: a.plain, tool: a.tool, damage: a.damage, max: a.max, name: a.name.clone(), enchants: move enchants, potion: a.potion }
+    About { plain: a.plain, tool: a.tool, damage: a.damage, max: a.max, name: a.name.clone(), enchants: move enchants, potion: a.potion, flags: a.flags, meta: a.meta }
 }
 
 fn about_of(d: marrow.ItemDetails, move name: str, move enchants: Vec<marrow.ItemEnchantment>) -> About {
     About {
         plain: is_plain(d), tool: is_used_tool(d), damage: .Some(d.damage), max: d.max_damage, name: move name,
-        enchants: move enchants, potion: d.potion_hash,
+        enchants: move enchants, potion: d.potion_hash, flags: d.flags, meta: 0u32,
     }
 }
 
@@ -486,6 +490,9 @@ fn utf8(bytes: Vec<u8>, len: u64) -> str {
 
 /// An anvil takes 50 letters.
 const NAME_BYTES: u64 = 256u64
+
+/// What says that a stack can hold others.
+const HOLDS: u32 = marrow.ITEM_FLAG_HAS_CONTAINER | marrow.ITEM_FLAG_HAS_BUNDLE
 
 /// Of a slot of the player's own, 0 to 40.
 pub fn own_about(slot: u64) -> About needs { marrow.WorldRead } {
@@ -503,7 +510,12 @@ pub fn own_about(slot: u64) -> About needs { marrow.WorldRead } {
         let n: u64 = marrow.WorldRead.player_item_enchantments(marrow.LOCAL_PLAYER_ID, at, mut out.view_of_mut()).to_u64()
         for i in 0u64..n { enchants.push(out[i]) }
     }
-    about_of(d, move name, move enchants)
+    let about: About = about_of(d, move name, move enchants)
+    // The number beside a stack of the player's holds the id.
+    if (d.flags & HOLDS) != 0u32 {
+        about.meta = (marrow.WorldRead.player_slot_get(marrow.LOCAL_PLAYER_ID, at).aux_val & 0xFFFF_FFFFu64).to_u32()
+    }
+    about
 }
 
 /// Of a slot of the open menu, the player's part included.
@@ -522,12 +534,74 @@ pub fn menu_about(slot: u64) -> About needs { marrow.Ui } {
         let n: u64 = marrow.Ui.menu_item_enchantments(at, mut out.view_of_mut()).to_u64()
         for i in 0u64..n { enchants.push(out[i]) }
     }
-    about_of(d, move name, move enchants)
+    let about: About = about_of(d, move name, move enchants)
+    if (d.flags & HOLDS) != 0u32 { about.meta = marrow.Ui.menu_item_meta(at) }
+    about
+}
+
+// ---------- what boxes and bundles hold ----------
+
+/// A box in a box in a box: Marrow tells no deeper than this.
+const DEPTH: u32 = 8u32
+
+/// Of a stack that lies in another, which is in no slot.
+fn inner_about(s: marrow.ContainerSlot) -> About needs { marrow.WorldRead } {
+    let .Some(d) = marrow.WorldRead.item_details_for(s.item_hash, s.meta_id) else {
+        let about: About = About.unknown()
+        about.damage = .Some(s.damage)
+        about.max = s.max_damage
+        return about
+    }
+    let name: str = "".clone()
+    if (d.flags & marrow.ITEM_FLAG_CUSTOM_NAME) != 0u32 {
+        let bytes: Vec<u8> = Vec.filled<u8>(NAME_BYTES, 0u8)
+        let n: u64 = marrow.WorldRead.item_text_for(s.item_hash, s.meta_id, marrow.ITEM_TEXT_CUSTOM_NAME, 0u32, mut bytes.view_of_mut()).to_u64()
+        name = utf8(bytes, if n < NAME_BYTES { n } else { NAME_BYTES })
+    }
+    let enchants: Vec<marrow.ItemEnchantment> = Vec.new<marrow.ItemEnchantment>()
+    if d.enchant_count > 0u32 {
+        let out: Vec<marrow.ItemEnchantment> = Vec.filled<marrow.ItemEnchantment>(marrow.ITEM_MAX_ENCHANTMENTS.to_u64(), marrow.item_enchantment_empty())
+        let n: u64 = marrow.WorldRead.item_enchantments_for(s.item_hash, s.meta_id, mut out.view_of_mut()).to_u64()
+        for i in 0u64..n { enchants.push(out[i]) }
+    }
+    let about: About = about_of(d, move name, move enchants)
+    about.meta = s.meta_id
+    about
+}
+
+/// What a shulker box or a bundle holds, as `Item.contents`. `.None` for other items, and where Marrow does not tell it:
+/// a filled one is never told as empty.
+fn contents_of(c: Calls, hash: u64, about: About, depth: u32) -> Option<pm_host.Value> needs { marrow.WorldRead } fails { Wrong } {
+    let alone: bool = c.catalog.items.get_view(hash) is .Some(known) && known.stack == 1u32
+    let bundle: bool = (about.flags & marrow.ITEM_FLAG_HAS_BUNDLE) != 0u32
+    let boxed: bool = alone && (about.flags & marrow.ITEM_FLAG_HAS_CONTAINER) != 0u32
+    if (!bundle && !boxed) || depth >= DEPTH { return .None }
+    let inside: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    if marrow.WorldRead.item_container_info(about.meta) is .Some(info) {
+        let raw: Vec<marrow.ContainerSlot> = Vec.filled<marrow.ContainerSlot>(info.non_empty_count.to_u64(), marrow.container_slot_empty())
+        let got: u64 = marrow.WorldRead.item_container_slots(about.meta, 0u32, mut raw.view_of_mut()).to_u64()
+        if got < info.non_empty_count.to_u64() { return .None }
+        for i in 0u64..info.non_empty_count.to_u64() {
+            let s = raw[i]
+            inside.push(value_at(c, s.item_hash, s.count, inner_about(s), .None, depth + 1u32)?)
+        }
+    } else if (about.flags & marrow.ITEM_FLAG_HAS_OTHER) != 0u32 {
+        return .None
+    }
+    .Some(pm_host.Value.List(move inside))
 }
 
 // ---------- what a script sees of a stack ----------
-/// An `Item` of `api.d.ts`. What is in a shulker box or a bundle Marrow does not tell.
+/// An `Item` of `api.d.ts`.
 pub fn item_value(c: Calls, hash: u64, count: u32, about: About, slot: Option<u64>) -> pm_host.Value
+    needs { marrow.WorldRead }
+    fails { Wrong }
+{
+    value_at(c, hash, count, about, slot, 0u32)?
+}
+
+fn value_at(c: Calls, hash: u64, count: u32, about: About, slot: Option<u64>, depth: u32) -> pm_host.Value
+    needs { marrow.WorldRead }
     fails { Wrong }
 {
     let .Some(known) = c.catalog.items.get_view(hash) else {
@@ -551,6 +625,7 @@ pub fn item_value(c: Calls, hash: u64, count: u32, about: About, slot: Option<u6
         put(mut out, "enchantments", record(move levels))
     }
     if about.potion != 0u64 { put(mut out, "potion", text(named_by(POTIONS, about.potion))) }
+    if contents_of(c, hash, about, depth)? is .Some(inside) { put(mut out, "contents", inside) }
     if slot is .Some(n) { put(mut out, "slot", num(n.to_f64())) }
     record(move out)
 }

@@ -7,7 +7,6 @@ At that pin Marrow has these, read from its contracts and not yet used by the mo
 
 - whether a block would stay (`block_can_survive`) and what a click would place (`block_placement_state`);
 - the tags of an item or a block, and a tag's members (`entry_tags`, `Data.tag_entries`);
-- what is in a shulker box or a bundle (`item_container_slots`);
 - the view and projection matrices;
 - writing `.json`, `.txt`, `.csv` and `.png` files to `exports/psychomode/` (`Files.write_export`).
 

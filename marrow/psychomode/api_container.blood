@@ -294,13 +294,13 @@ fn naming_tick(mut c: Calls) needs { marrow.Ui } {
     if shows || c.tick > c.hands.named_at + NAMING_TICKS { c.hands.naming = .None }
 }
 
-fn stack_value(c: Calls, s: marrow.StackHandle, slot: u64) -> pm_host.Value needs { marrow.Ui } fails { Wrong } {
+fn stack_value(c: Calls, s: marrow.StackHandle, slot: u64) -> pm_host.Value needs { marrow.Ui, marrow.WorldRead } fails { Wrong } {
     if s.amount <= 0i64 { return pm_host.Value.Null }
     item_value(c, s.key.bits, s.amount.to_u32(), menu_about(slot), .Some(slot))?
 }
 
 /// A stack of a trade, which is in no slot: the number beside it is its damage, and more Marrow does not tell.
-fn offered(c: Calls, s: marrow.StackHandle) -> pm_host.Value fails { Wrong } {
+fn offered(c: Calls, s: marrow.StackHandle) -> pm_host.Value needs { marrow.WorldRead } fails { Wrong } {
     if s.amount <= 0i64 { return pm_host.Value.Null }
     let about = About.unknown()
     about.damage = .Some(s.aux_val.to_u32())
@@ -423,7 +423,7 @@ fn numbers(mut out: Vec<pm_host.Field>, type_name: str) needs { marrow.Data, mar
     }
 }
 
-fn trades(c: Calls) -> pm_host.Value needs { marrow.Ui } fails { Wrong } {
+fn trades(c: Calls) -> pm_host.Value needs { marrow.Ui, marrow.WorldRead } fails { Wrong } {
     let offers: Vec<marrow.MenuOffer> = Vec.filled<marrow.MenuOffer>(MOST_TRADES, marrow.menu_offer_empty())
     let got: u64 = marrow.Ui.menu_offers(mut offers.view_of_mut()).to_u64()
     let out: Vec<pm_host.Value> = Vec.new<pm_host.Value>()

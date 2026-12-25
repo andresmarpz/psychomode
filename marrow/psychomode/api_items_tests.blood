@@ -60,6 +60,9 @@ const FILLED: u64 = 3000u64
 const BREWED: u64 = 4000u64
 const OF_ITS_KIND: u64 = 5000u64
 const OF_ITS_KIND_AND_FILLED: u64 = 6000u64
+/// Marrow's ids of what is in a box: one that it tells of, and one that it has forgotten.
+const BOXED: u64 = 77u64
+const FORGOTTEN: u64 = 78u64
 
 priv fn details_of(s: marrow.StackHandle) -> marrow.SimItemDetails {
     let max: u32 = if s.key.bits == id_hash("iron_pickaxe") {
@@ -85,6 +88,9 @@ priv fn details_of(s: marrow.StackHandle) -> marrow.SimItemDetails {
         name = "Excalibur".clone()
     } else if s.aux_val == FILLED {
         flags = marrow.ITEM_FLAG_HAS_OTHER
+    } else if s.key.bits == id_hash("shulker_box") {
+        flags = marrow.ITEM_FLAG_HAS_CONTAINER
+        if s.aux_val == BOXED || s.aux_val == FORGOTTEN { flags = flags | marrow.ITEM_FLAG_HAS_OTHER }
     } else if s.aux_val == OF_ITS_KIND || s.aux_val == OF_ITS_KIND_AND_FILLED {
         // As Marrow says of a chest, an axe, a helmet and a shulker box just made.
         flags = marrow.ITEM_FLAG_HAS_CONTAINER | marrow.ITEM_FLAG_TRANSFORMER_AXE | (1u32 << marrow.ITEM_FLAG_EQUIP_SLOT_SHIFT)
@@ -136,6 +142,7 @@ fn carrying() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
     items.push(made("oak_planks", 64u32, 0u32))
     items.push(made("iron_helmet", 1u32, 165u32))
     items.push(made("oak_sign", 16u32, 0u32))
+    items.push(made("shulker_box", 1u32, 0u32))
     let hex: str = catalog_hex(items)
     std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
         st.config.insert(CATALOG_KEY.clone(), hex.clone())
@@ -212,6 +219,27 @@ test "what an item's kind is like does not make a stack more than its item" {
     give(sim, 1u64, stack("stone", 5i64, OF_ITS_KIND_AND_FILLED))
     let h = Host.new("")
     assert asks(sim, mut h, "inventory.count", one(text("stone"))) == "3"
+    marrow.sim_close(move sim)
+}
+
+test "what a shulker box holds is told, and a filled one that Marrow forgot is not told as empty" {
+    let sim = carrying()
+    let info = marrow.item_container_info_empty()
+    info.slot_count = 27u32
+    info.non_empty_count = 1u32
+    let inside = marrow.container_slot_empty()
+    inside.slot = 3u16
+    inside.count = 5u32
+    inside.item_hash = id_hash("stone")
+    let slots: Vec<marrow.ContainerSlot> = Vec.new<marrow.ContainerSlot>()
+    slots.push(inside)
+    marrow.sim_set_item_container(sim, BOXED.to_u32(), info, slots.view_of(), "")
+    give(sim, 0u64, stack("shulker_box", 1i64, BOXED))
+    give(sim, 1u64, stack("shulker_box", 1i64, FORGOTTEN))
+    give(sim, 2u64, stack("shulker_box", 1i64, 0u64))
+    let h = Host.new("")
+    assert asks(sim, mut h, "inventory.items", none()) == "[{id:\"shulker_box\",count:1,contents:[{id:\"stone\",count:5}],slot:0},{id:\"shulker_box\",count:1,slot:1},{id:\"shulker_box\",count:1,contents:[],slot:2}]"
+    assert asks(sim, mut h, "inventory.count", one(text("shulker_box"))) == "1"
     marrow.sim_close(move sim)
 }
 
