@@ -89,7 +89,7 @@ pub fn write_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Value needs { 
         _ => fail bad("the title is a text"),
     }
     if title != "" && !marrow.book_title_valid(book_bytes(title).view_of()) { fail bad("a book can't have that title") }
-    if marrow.Ui.gui_screen_open() { fail Wrong { name: "Refused".clone(), message: "a menu is open".clone() } }
+    if shows_screen(c) { fail Wrong { name: "Refused".clone(), message: "a menu is open".clone() } }
     let old: u64 = book_pages(slot)
     let total: u64 = if old > pages.len() { old } else { pages.len() }
     c.writing = .Some(Writing { script: c.script, slot: slot, pages: move pages, title: move title, since: c.tick, total: total })

@@ -225,10 +225,7 @@ fn table_near() -> Option<(i32, i32, i32)> needs { marrow.WorldRead } {
 
 /// Closes the screen, if there is one, and counts it for the hands.
 fn close_grid(mut c: Calls, mut job: Crafting) needs { marrow.Ui } {
-    if marrow.Ui.menu_info().is_some() {
-        let _ = marrow.Ui.close_local_screen()
-        c.hands.closed_at = c.tick
-    }
+    if marrow.Ui.menu_info().is_some() { shut_menu(mut c) }
     job.opened = false
 }
 

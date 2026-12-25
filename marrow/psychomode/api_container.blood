@@ -59,6 +59,8 @@ fn clicks_open(c: Calls) -> f64 {
 fn watch_menu(mut c: Calls) needs { Game } {
     // What opens after the player has clicked is theirs.
     if clicks_open(c) > 0.0 && (c.paused || player_down(c, marrow.ACTION_USE)) { remember(mut c, "container.clicks", num(0.0)) }
+    // The game has taken the closed menu away: its number may come again.
+    if c.hands.gone is .Some(id) && !(marrow.Ui.menu_info() is .Some(now) && now.container_id == id) { c.hands.gone = .None }
     let .Some(info) = open_menu() else {
         if recall(c, "container.seen") is .Number(_) {
             remember(mut c, "container.seen", pm_host.Value.Undefined)
@@ -86,7 +88,7 @@ fn menu_is_ours(c: Calls) -> bool needs { marrow.Ui } {
 /// player opened is theirs, and the action waits.
 pub fn screen_in_the_way(mut c: Calls) -> bool needs { Game } {
     if !marrow.Ui.gui_screen_open() { return false }
-    if !hands_busy(c) && c.moving.is_none() && c.trading.is_none() && menu_is_ours(c) { close_safely(mut c) }
+    if !hands_busy(c) && c.moving.is_none() && c.trading.is_none() && !menu_closed(c) && menu_is_ours(c) { close_safely(mut c) }
     true
 }
 
@@ -105,7 +107,7 @@ pub fn container_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<
             "container.take" => .Some(transfer(mut c, args, true)?),
             "container.put" => .Some(transfer(mut c, args, false)?),
             "container.click" => .Some(click_call(mut c, args)?),
-            "container.button" => .Some(button_call(args)?),
+            "container.button" => .Some(button_call(mut c, args)?),
             "container.close" => .Some(close_call(mut c)?),
             "container.trade" => .Some(trade_call(mut c, args)?),
             "container.rename" => .Some(rename_call(mut c, arg(args, 0u64))?),
@@ -143,7 +145,7 @@ fn transfer(mut c: Calls, args: [pm_host.Value], take: bool) -> pm_host.Answer n
     load_catalog(mut c)
     let now: Option<View> = view()
     let .Some(v) = now else { fail no_menu() }
-    if c.hands.closing { fail no_menu() }
+    if menu_closed(c) { fail no_menu() }
     let what = arg(args, 0u64)
     let from: Option<u64> = .None
     let which: Wanted = if what is .Number(_) {
@@ -198,7 +200,7 @@ fn trade_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Gam
     load_catalog(mut c)
     let now: Option<View> = view()
     let .Some(v) = now else { fail no_menu() }
-    if c.hands.closing || !(open_menu() is .Some(info) && menu_name(info.menu_type_hash) == "merchant") {
+    if menu_closed(c) || !(open_menu() is .Some(info) && menu_name(info.menu_type_hash) == "merchant") {
         fail Wrong { name: "NoMenu".clone(), message: "no trader's menu is open".clone() }
     }
     let .Some(index) = whole(arg(args, 0u64), MOST_TRADES) else { fail bad("expected the index of a trade") }
@@ -221,7 +223,7 @@ fn trade_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Gam
 fn click_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Game } fails { Wrong } {
     let now: Option<View> = view()
     let .Some(v) = now else { fail no_menu() }
-    if c.hands.closing { fail no_menu() }
+    if menu_closed(c) { fail no_menu() }
     let .Some(slot) = whole(arg(args, 0u64), v.slots.len()) else { fail bad("expected a slot from 0 to ${v.slots.len() - 1u64}") }
     let options = arg(args, 1u64)
     known_options(options, "button, mode")?
@@ -256,9 +258,10 @@ fn click_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Gam
     done(pm_host.Value.Null)
 }
 
-fn button_call(args: [pm_host.Value]) -> pm_host.Answer needs { Game } fails { Wrong } {
+fn button_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Game } fails { Wrong } {
     let now: Option<marrow.MenuInfo> = open_menu()
     let .Some(info) = now else { fail no_menu() }
+    if menu_closed(c) { fail no_menu() }
     let .Some(id) = whole(arg(args, 0u64), EVERY) else { fail bad("expected the number of a button") }
     if !marrow.MenuWrite.menu_button(info.container_id, id.to_u32().to_i32()) {
         fail Wrong { name: "Refused".clone(), message: "the game takes no press of that button".clone() }
@@ -273,6 +276,7 @@ const NAMING_TICKS: u64 = 40u64
 fn rename_call(mut c: Calls, name: pm_host.Value) -> pm_host.Answer needs { Game } fails { Wrong } {
     let now: Option<marrow.MenuInfo> = open_menu()
     let .Some(info) = now else { fail no_menu() }
+    if menu_closed(c) { fail no_menu() }
     if menu_name(info.menu_type_hash) != "anvil" { fail Wrong { name: "NoMenu".clone(), message: "no anvil is open".clone() } }
     let .Text(given) = name else { fail bad("expected a name") }
     if !marrow.MenuWrite.menu_rename(info.container_id, given) {
@@ -315,6 +319,7 @@ fn menu_title() -> str needs { marrow.Ui } {
 
 fn menu_state(mut c: Calls) -> pm_host.Answer needs { Game } {
     let .Some(info) = open_menu() else { return done(pm_host.Value.Null) }
+    if menu_closed(c) { return done(pm_host.Value.Null) }
     load_catalog(mut c)
     try {
         let type_name: str = menu_name(info.menu_type_hash)
@@ -541,8 +546,7 @@ fn halt_tick(mut c: Calls) needs { Game } {
 /// Closes the open menu if a script opened it and nothing is on the cursor.
 fn close_own(mut c: Calls) needs { Game } {
     if menu_is_ours(c) && marrow.Ui.menu_carried().amount <= 0i64 {
-        let _ = marrow.Ui.close_local_screen()
-        c.hands.closed_at = c.tick
+        shut_menu(mut c)
     }
 }
 

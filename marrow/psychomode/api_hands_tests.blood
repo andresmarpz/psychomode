@@ -231,8 +231,8 @@ test "a menu is closed, and what is on the cursor is put down a tick before" {
     let _ = play(sim)
     assert on_cursor(sim) == 20i64
     assert asks(sim, mut h, "container.close", none()) == "null"
-    // The click of this tick would be lost with the menu.
-    assert asks(sim, mut h, "container.state", none()) != "null"
+    // The click of this tick would be lost with the menu, so it closes later; to the script it is closed already.
+    assert asks(sim, mut h, "container.state", none()) == "null"
     h.calls.tick += 1u64
     provide { marrow.SimHost(sim) } { close_tick(mut h.calls) }
     let _ = play(sim)
@@ -240,6 +240,20 @@ test "a menu is closed, and what is on the cursor is put down a tick before" {
     h.calls.tick += 1u64
     provide { marrow.SimHost(sim) } { close_tick(mut h.calls) }
     assert asks(sim, mut h, "container.state", none()) == "null"
+    marrow.sim_close(move sim)
+}
+
+test "a closed menu that the game still shows is closed to the script" {
+    let sim = at_chest(stacks(), stacks())
+    let h = Host.new("")
+    h.calls.tick = 5u64
+    assert asks(sim, mut h, "container.close", none()) == "null"
+    // The game takes the screen away at its next tick: until then it is there.
+    show_menu(sim, "generic_9x3", 36u32, empty_slots(27u64), Vec.new<i32>())
+    assert asks(sim, mut h, "container.state", none()) == "null"
+    assert std.text.starts_with(asks(sim, mut h, "container.click", one(num(0.0))), "NoMenu")
+    let (said, _) = with_hands(sim, mut h, "player.hold", one(num(8.0)))
+    assert said == "true"
     marrow.sim_close(move sim)
 }
 

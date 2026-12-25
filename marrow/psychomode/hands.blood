@@ -59,6 +59,8 @@ pub struct Hands {
     pub closed_at: u64 = 0u64
     /// `container.close` waits for the cursor to be empty.
     pub closing: bool = false
+    /// The menu that was closed, while the game still shows it.
+    pub gone: Option<i32> = .None
     /// The hotbar key that was pressed for `select`, until the game shows that slot.
     pub pressed: Option<u64> = .None
     /// Frames so far, and how many there were at the first press: the game takes keys once a frame.
@@ -271,7 +273,7 @@ fn creative() -> bool needs { marrow.WorldRead } {
 
 /// Adds a click task; the inventory can only be opened when no other screen is.
 fn plan_task(mut c: Calls, kind: u32, slot: u64, to: u64, named: bool) needs { marrow.Ui, marrow.WorldRead } fails { Wrong } {
-    if c.hands.phase == REST && !c.hands.closing && marrow.Ui.gui_screen_open() {
+    if c.hands.phase == REST && shows_screen(c) {
         fail Wrong { name: "Refused".clone(), message: "a menu is open; call container.close() first".clone() }
     }
     if creative() {
@@ -359,7 +361,7 @@ pub fn hold_call(mut c: Calls, what: pm_host.Value) -> pm_host.Answer needs { Ga
         }
         if slot < 9u64 {
             if slot == expected_slot(c) && c.hands.select.is_none() { return done(flag(true)) }
-            if c.hands.phase == REST && !c.hands.closing && marrow.Ui.gui_screen_open() {
+            if c.hands.phase == REST && shows_screen(c) {
                 fail Wrong { name: "Refused".clone(), message: "a menu is open; call container.close() first".clone() }
             }
             c.hands.select = .Some(slot)
@@ -482,6 +484,25 @@ pub fn drop_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { 
 
 // ---------- container.close ----------
 
+/// Closes the open menu. The game takes it away at its next tick only, so which one it was is noted: see `menu_closed`.
+pub fn shut_menu(mut c: Calls) needs { marrow.Ui } {
+    let open: Option<marrow.MenuInfo> = marrow.Ui.menu_info()
+    let _ = marrow.Ui.close_local_screen()
+    c.hands.closed_at = c.tick
+    if open is .Some(info) { c.hands.gone = .Some(info.container_id) }
+}
+
+/// Whether `container.close` was asked for the menu that is open. To scripts it is closed from that call on, as with
+/// the Java version, though a click that waits for the cursor goes first and the game takes the screen away later.
+pub fn menu_closed(c: Calls) -> bool needs { marrow.Ui } {
+    if c.hands.closing { return true }
+    if c.hands.gone is .Some(id) && marrow.Ui.menu_info() is .Some(info) { return info.container_id == id }
+    false
+}
+
+/// Whether a screen is in the way of what a script asks of the hands.
+pub fn shows_screen(c: Calls) -> bool needs { marrow.Ui } { marrow.Ui.gui_screen_open() && !menu_closed(c) }
+
 /// Closes the menu, if it can be done now without anything falling out: no click in this tick, nothing on the cursor.
 pub fn close_tick(mut c: Calls) needs { Game } {
     if !c.hands.closing { return }
@@ -499,8 +520,7 @@ pub fn close_tick(mut c: Calls) needs { Game } {
             return
         }
     }
-    let _ = marrow.Ui.close_local_screen()
-    c.hands.closed_at = c.tick
+    shut_menu(mut c)
     c.hands.closing = false
 }
 
