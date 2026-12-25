@@ -148,3 +148,24 @@ test "without the graph the recipes are those the recipe book has" {
     assert asks(sim, mut h, "inventory.recipes", one(text("torch"))) == "[]"
     marrow.sim_close(move sim)
 }
+
+test "a plan goes through the recipes to what is missing" {
+    let sim = kitchen()
+    let all = Vec.new<Sample>()
+    all.push(sample("oak_planks", "oak_planks", 4u64, 1u64, 0u64, 0u64, 0u64, ["oak_log"]))
+    all.push(sample("stick", "stick", 4u64, 0u64, 0u64, 1u64, 2u64, ["oak_planks", "oak_planks"]))
+    all.push(sample("charcoal", "charcoal", 1u64, 2u64, 200u64, 1u64, 1u64, ["oak_log"]))
+    let hex: str = graph_hex(all)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.config.insert(RECIPES_KEY.clone(), hex.clone())
+    })
+    let h = Host.new("")
+    let wanted = object()
+    put(mut wanted, "stick", num(8.0))
+    let args = one(record(move wanted))
+    assert asks(sim, mut h, "inventory.plan", move args) == "{steps:[{id:\"oak_planks\",count:4,at:null,ticks:0,uses:{oak_log:1}},{id:\"stick\",count:8,at:null,ticks:0,uses:{oak_planks:4}}],missing:{oak_log:1},left:{}}"
+    let wrong = object()
+    put(mut wrong, "stik", num(1.0))
+    assert std.text.starts_with(asks(sim, mut h, "inventory.plan", one(record(move wrong))), "TypeError: \"stik\" is no item")
+    marrow.sim_close(move sim)
+}

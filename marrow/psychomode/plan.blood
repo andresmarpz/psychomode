@@ -1,0 +1,175 @@
+// `inventory.plan`: pm_act's planner, told of the recipes by the names of their items.
+namespace psychomode
+
+/// The recipes that a plan may come to ask for.
+struct PlanBook {
+    all: Map<str, Vec<pm_act.Recipe>>
+}
+
+impl pm_act.Book for PlanBook {
+    fn recipes(mut b: PlanBook, id: str) -> Vec<pm_act.Recipe> {
+        let out: Vec<pm_act.Recipe> = Vec.new<pm_act.Recipe>()
+        if b.all.get_view(id) is .Some(found) {
+            for i in 0u64..found.len() { out.push(found[i].clone()) }
+        }
+        out
+    }
+}
+
+/// A recipe as the planner reads it; items the game has not named are left out.
+fn planned_recipe(c: Calls, id: str, r: Rec) -> pm_act.Recipe {
+    let at: Option<str> = made_at(r)
+    let in_furnace: bool = if at is .Some(block) { block == "furnace" } else { false }
+    let ingredients: Vec<str> = Vec.new<str>()
+    // What is used up in a tool or in armour is not what a recipe that takes it apart is for.
+    let gear: Set<str> = Set.new<str>()
+    let needs: Vec<pm_act.Need> = Vec.new<pm_act.Need>()
+    for need in needs_of(r) {
+        let any: Vec<str> = Vec.new<str>()
+        for hash in need.any {
+            let .Some(known) = c.catalog.items.get_view(hash) else { continue }
+            any.push(known.id.clone())
+            ingredients.push(known.id.clone())
+            if known.durability > 0u32 || (in_furnace && value_of(WORN, known.id) is .Some(_)) { let _ = gear.insert(known.id.clone()) }
+        }
+        needs.push(pm_act.Need { any: move any, count: need.count.to_i32().to_i64() })
+    }
+    let odd: bool = pm_act.odd(ingredients, |one: str| gear.contains(one))
+    pm_act.Recipe { id: id.clone(), count: r.count.to_i64(), at: move at, ticks: r.ticks.to_i64(), odd: odd, needs: move needs }
+}
+
+/// The recipes of what is wanted, of what those take, and so on.
+fn plan_book(c: Calls, wished: Vec<str>) -> PlanBook {
+    let making: Map<u64, Vec<u64>> = Map.new<u64, Vec<u64>>()
+    for i in c.recipes.order {
+        let result: u64 = c.recipes.all[i].result
+        let so_far: Vec<u64> = making.lookup(result) ?? Vec.new<u64>()
+        so_far.push(i)
+        making.insert(result, move so_far)
+    }
+    let all: Map<str, Vec<pm_act.Recipe>> = Map.new<str, Vec<pm_act.Recipe>>()
+    let queue: Vec<str> = wished.clone()
+    let seen: Set<str> = Set.new<str>()
+    for id in queue { let _ = seen.insert(id.clone()) }
+    let at: u64 = 0u64
+    while at < queue.len() {
+        let id: str = queue[at].clone()
+        at += 1u64
+        let found: Vec<pm_act.Recipe> = Vec.new<pm_act.Recipe>()
+        for i in making.lookup(id_hash(id)) ?? Vec.new<u64>() {
+            let recipe: pm_act.Recipe = planned_recipe(c, id, c.recipes.all[i])
+            for need in recipe.needs {
+                for one in need.any {
+                    if seen.insert(one.clone()) { queue.push(one.clone()) }
+                }
+            }
+            found.push(move recipe)
+        }
+        all.insert(id, move found)
+    }
+    PlanBook { all: move all }
+}
+
+/// Whether the game has a recipe named after this item, which the recipe book may not have unlocked.
+fn has_named_recipe(id: str) -> bool {
+    for name in std.text.split(RECIPE_NAMES, " ") {
+        if name == id || std.text.starts_with(name, "${id}_from_") { return true }
+    }
+    false
+}
+
+/// A count that a script gave.
+fn planned_count(v: pm_host.Value, message: str) -> i64 fails { Wrong } {
+    let .Number(n) = v else { fail bad(message) }
+    if !(n > 0.0) { return 0i64 }
+    if n >= 1000000.0 { return 1000000i64 }
+    std.f64.floor(n).to_i32().to_i64()
+}
+
+fn amounts(m: Map<str, i64>) -> pm_host.Value {
+    let out: Vec<pm_host.Field> = object()
+    m.for_each { k, n => put(mut out, k, num(n.to_i32().to_f64())) }
+    record(move out)
+}
+
+/// `inventory.plan(items, {have?, at?})`.
+pub fn plan_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Value needs { marrow.Core, marrow.Data, marrow.Ui, marrow.WorldRead } fails { Wrong } {
+    let usage: str = "expected items with their counts, such as { torch: 16 }".clone()
+    let options = arg(args, 1u64)
+    known_options(options, "have, at")?
+    need_player()?
+    load_catalog(mut c)
+    if c.catalog.items.len() == 0u64 { fail Wrong { name: "NotThere".clone(), message: NO_NAMES.clone() } }
+    let asked = arg(args, 0u64)
+    let .Map(fields) = asked else { fail bad(usage) }
+
+    let have: Map<str, i64> = Map.new<str, i64>()
+    let given = get(options, "have")
+    if given is .Map(owned) {
+        for f in owned { have.insert(shorten(f.key), planned_count(f.value, usage)?) }
+    } else {
+        for slot in 0u64..CARRIED_SLOTS {
+            let h = expected(c, slot)
+            if h.hash == 0u64 { continue }
+            if c.catalog.items.get_view(h.hash) is .Some(known) {
+                have.insert(known.id.clone(), (have.lookup(known.id) ?? 0i64) + h.count.to_i64())
+            }
+        }
+    }
+
+    let blocks: Vec<str> = Vec.new<str>()
+    if get(options, "at") is .List(named) {
+        for one in named {
+            let .Text(block) = one else { fail bad("`at` is a list of blocks, such as [\"crafting_table\"]".clone()) }
+            blocks.push(block.clone())
+        }
+    } else {
+        blocks.push("crafting_table".clone())
+        blocks.push("furnace".clone())
+    }
+
+    let wished: Vec<str> = Vec.new<str>()
+    let counts: Vec<i64> = Vec.new<i64>()
+    for f in fields {
+        if c.catalog.items.get_view(id_hash(f.key)).is_none() {
+            fail bad("\"${f.key}\" is no item${hint(c, shorten(f.key))}")
+        }
+        wished.push(shorten(f.key))
+        counts.push(planned_count(f.value, usage)?)
+    }
+    load_recipes(mut c)
+    let book: PlanBook = plan_book(c, wished)
+    // Without the graph only what the recipe book has unlocked is known: not the same as there being none.
+    if c.recipes.from % 2u64 == 0u64 {
+        for id in wished {
+            let none: bool = if book.all.get_view(id) is .Some(found) { found.len() == 0u64 } else { true }
+            if none && has_named_recipe(id) {
+                fail Wrong { name: "NotThere".clone(), message: "no recipe for ${id} is unlocked, and Marrow tells no others here" }
+            }
+        }
+    }
+
+    let plan = pm_act.CraftPlan.new(move book, move blocks, move have)
+    for i in 0u64..wished.len() {
+        if counts[i] > 0i64 { plan.make(wished[i], counts[i]) }
+    }
+    let steps: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    for step in plan.steps() {
+        let out: Vec<pm_host.Field> = object()
+        put(mut out, "id", text(step.recipe.id))
+        put(mut out, "count", num(step.count.to_i32().to_f64()))
+        if step.recipe.at is .Some(block) {
+            put(mut out, "at", text(block))
+        } else {
+            put(mut out, "at", pm_host.Value.Null)
+        }
+        put(mut out, "ticks", num((step.recipe.ticks * step.count / step.recipe.count).to_i32().to_f64()))
+        put(mut out, "uses", amounts(step.uses))
+        steps.push(record(move out))
+    }
+    let out: Vec<pm_host.Field> = object()
+    put(mut out, "steps", pm_host.Value.List(move steps))
+    put(mut out, "missing", amounts(plan.missing()))
+    put(mut out, "left", amounts(plan.left()))
+    record(move out)
+}

@@ -291,6 +291,7 @@ declare const inventory: {
    * The steps to make items from what is in the inventory, or from `have`, through everything they are made of. They go
    * once what is `missing` is there too: that is what to find, such as logs for a chest. `left` is what remains in the
    * end. `at` are the blocks it may use, better ones first: crafting_table and furnace when left out.
+   * With Marrow on a server it knows only the unlocked recipes, so `missing` may name what could be made.
    */
   plan(items: Record<string, number>, options?: { have?: Record<string, number>; at?: string[] }): {
     steps: { id: string; count: number; at: string | null; ticks: number; uses: Record<string, number> }[]
