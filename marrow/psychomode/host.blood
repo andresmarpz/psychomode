@@ -223,8 +223,13 @@ fn finish_jobs(mut h: Host) needs { Game, pm_host.Engine } {
         }
         h.calls.jobs[at].age += 1u64
         let name: str = j.name.clone()
+        let script: u64 = j.script
+        let rested: bool = !hands_busy(h.calls)
         let asked: u64 = marrow.Core.monotonic_ns()
         let given: Option<pm_host.Value> = job(mut h.calls, j)
+        // What an action takes in hand it takes for its script. Left with the script before, which no longer has the
+        // character, the hands would drop it at once, every tick.
+        if action && rested && hands_busy(h.calls) { hands_claim(mut h.calls, script) }
         note_slow("a tick of ${name}", asked)
         if given is .Some(value) {
             // What it did may have moved or ended jobs.

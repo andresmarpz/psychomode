@@ -282,6 +282,37 @@ test "the quickest tool is taken into the hand first" {
     marrow.sim_close(move game)
 }
 
+test "a tool is taken into the hand also when another script used the hands before" {
+    let game = carrying()
+    provide { marrow.SimHost(game) } {
+        let w = terrain()
+        standing(game, mut w)
+        lay(game, mut w, 4i32, 65i32, -3i32, STONE)
+        give(game, 3u64, stack("iron_pickaxe", 1i64, 0u64))
+        for slot in 0u32..36u32 { marrow.sim_set_block_break_ticks(game, 0u32, slot, STONE, 150i32) }
+        marrow.sim_set_block_break_ticks(game, 0u32, 3u32, STONE, 8i32)
+        let h = Host.new("")
+        // The hands wait a few ticks after a menu, also at the start.
+        h.calls.tick = 10u64
+        h.calls.hands.owner = 99u64
+        let pressed: u32 = 0u32
+        {
+            let state = calling("player.mine", 5u64, one(cell_at(4.0, 65.0, -3.0)))
+            drive_scripted(state, mut h)
+            let progress: u32 = 0u32
+            for _ in 0u32..100u32 {
+                if h.calls.jobs.len() == 0u64 { break }
+                pass(game, mut w, state, mut h, mut progress)
+                pressed = pressed | marrow.sim_action_clicks(game)
+            }
+            assert h.calls.jobs.len() == 0u64
+            let _ = std.sync.Mutex.into_inner(move state)
+        }
+        assert (pressed & (1u32 << (marrow.ACTION_HOTBAR_1 + 3u32))) != 0u32
+    }
+    marrow.sim_close(move game)
+}
+
 test "what can't be broken, seen or stood on without a fall fails and is not hit" {
     let game = carrying()
     provide { marrow.SimHost(game) } {
