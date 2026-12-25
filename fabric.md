@@ -12,7 +12,7 @@ whole suite has not run since.
 | Crafting | works | `precious` 26 of 26, `making`, `late` on `c307153`, landed as `efe174b`; spares what is named, enchanted, damaged, filled or marked |
 | Smelting | works | `precious`, `furnaces` on `c307153`; `smelting` on `2cd5e0d`, not since: no menu while the server stood still |
 | Eating, using, attacking | works | `bundled`, `things` on `2cd5e0d` |
-| Fights (guard) | partly | won 18 of 18 test fights; at a drop with little health it is slain; may stand still for ever, see F5 |
+| Fights (guard) | partly | won 38 of 40 at 9 health and hungry (`dev/bench/fights.ts`, 1x); at a drop with little health it is slain; spears are open |
 | Taking over the controls | works | `takeover` on `2cd5e0d`; only simulated keys |
 | Things: anvil, signs, books, brewing, fishing, boats | works | `things` on `2cd5e0d`; boat, fishing and elytra fail now and then |
 | Schematics | partly | `saving` on `2cd5e0d`, `builder` (174 blocks) on `a85d99e`; a house of 1085 has not been whole at 1x (1075) |
@@ -20,11 +20,15 @@ whole suite has not run since.
 | Agents: tools, events, questions | partly | `asks`, `dev/wake.mjs` with a stand-in for the model; a real model handling an event not checked |
 | Time per tick | works | idle 1.2 ms a second, walking 2.1 to 3.4, worst call 1.2 ms, once 24 (`dev/bench/cost.mjs`, `4277cd2`) |
 | On a server | partly | own server at 0 to 300 ms, a second player at one chest; Realm, other people, anti-cheat not checked |
-| How it looks | partly | walk and wall: no jumps, 720 degrees a second at most (`ffe1c3c`); nods in fights, turns back at walls |
+| How it looks | partly | walk and wall: no jumps, 720 degrees a second at most (`ffe1c3c`); in fights it turns back 0 to 4 times, before 3 to 10 (`b5f27d2`); still 14 to 20 times at a wall; by figures only, no clips looked at |
 
 ## For the other version
 
-- F5: the guard may stand still for ever: a monster that can't come nearer, 4 to 5 blocks away, is too near for the bow
+- F6: what made the view nod in fights was the strike: it aimed at a part of the body, and a struck monster hops. The view
+  now keeps the height it has while that is between 0.3 and 0.85 of the body (`Sight.level`, `b5f27d2`). Looking at 0.6
+  instead of the eyes, and staying with one monster, showed no difference. A wall row by row instead of by the smallest
+  turn is a second faster and bobs less (`ddfff1e`, `wall.ts`).
+- F5, repaired in `2e15105` (`guard.ts`, a file of both): the guard may stand still for ever: a monster that can't come nearer, 4 to 5 blocks away, is too near for the bow
   and too far to strike, and the fight holds the character. Seen in play for over 60 s, and read in `guard.ts`.
 - F4: under a ceiling, holding jump for air drowns the character, also with open water a few blocks away. Happened once
   in play. It has to look for a cell with air above and swim there; a head pressed against planks is not breathing.
