@@ -1,7 +1,7 @@
 // Only in test games, never in the released mod: what the live tests in `dev/tests` need beside `api.d.ts`.
 namespace psychomode
 
-pub const DEV_NAMES: str = "s psychomodeDev.command\ns psychomodeDev.use\ns psychomodeDev.useOn\ns psychomodeDev.closeMenu\ns psychomodeDev.above\ns psychomodeDev.fail\na psychomodeDev.slow\na psychomodeDev.never\ns psychomodeDev.cancelled\n"
+pub const DEV_NAMES: str = "s psychomodeDev.command\ns psychomodeDev.use\ns psychomodeDev.useOn\ns psychomodeDev.closeMenu\ns psychomodeDev.above\ns psychomodeDev.fail\na psychomodeDev.slow\na psychomodeDev.never\ns psychomodeDev.cancelled\ns psychomodeDev.reach\ns psychomodeDev.way\n"
 
 /// A test game is a world of one's own, where the Fabric mod has no limit on chat and commands either.
 pub const TALK_LIMITED: bool = false
@@ -25,6 +25,8 @@ pub fn dev_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_hos
             .Some(wait(mut c, pm_host.Value.Null, 0u64))
         }
         "psychomodeDev.cancelled" => .Some(done(flag(recall(c, "dev.cancelled") is .Bool(true)))),
+        "psychomodeDev.reach" => .Some(reach_report(arg(args, 0u64))),
+        "psychomodeDev.way" => .Some(way_report(c)),
         _ => .None,
     }
 }
@@ -186,4 +188,62 @@ pub fn keys_applied(mut c: Calls) needs { marrow.InputWrite } {
             remember(mut c, "dev.key.${action}", num(0.0))
         }
     }
+}
+
+/// The way the walk follows: how many steps, the cell it ends in, and whether that is the goal or only on the way.
+fn way_report(c: Calls) -> pm_host.Answer {
+    let out = object()
+    let n: u64 = c.legs.walker.path.len()
+    put(mut out, "walking", flag(c.legs.walker.walking))
+    put(mut out, "steps", num(n.to_f64()))
+    put(mut out, "whole", flag(c.legs.walker.complete))
+    if n > 0u64 {
+        let end = c.legs.walker.path[n - 1u64]
+        put(mut out, "end", point(end.x.to_f64(), end.y.to_f64(), end.z.to_f64()))
+    }
+    done(record(move out))
+}
+
+/// Whether these eyes get at the block, as `goTo` with `touch` and the hands judge it, and if not, whether that is for
+/// the distance or for the sight.
+fn eyes_get(dim: i32, eye: pm_act.Point, x: i32, y: i32, z: i32, creative: bool) -> str needs { marrow.WorldRead } {
+    if reach_point(dim, eye, x, y, z, creative) is .Some(_) { return "reached".clone() }
+    let state: u32 = marrow.WorldRead.get_block(dim, x, y, z)
+    let scene = block_scene(dim, eye, x, y, z, state)
+    if pm_act.points_on(scene, eye, 0.0, 0.0, hand_reach(creative), pm_act.ANY_FACE).len() > 0u64 {
+        return "sight: an outline is in the line to every point in reach".clone()
+    }
+    if pm_act.points_on(scene, eye, 0.0, 0.0, 16.0, pm_act.ANY_FACE).len() > 0u64 { return "distance".clone() }
+    "sight: blocks hide it".clone()
+}
+
+/// What `goTo` with `touch` makes of the cell the feet are in: the five places of it that all have to reach the block,
+/// and the place where the body is.
+fn reach_report(block: pm_host.Value) -> pm_host.Answer needs { marrow.Data, marrow.Input, marrow.WorldRead } {
+    let .Some((bx, by, bz)) = position(block) else { return fails_with("TypeError", "psychomodeDev.reach takes a block") }
+    let (x, y, z): (i32, i32, i32) = (std.f64.floor(bx).to_i32(), std.f64.floor(by).to_i32(), std.f64.floor(bz).to_i32())
+    let .Some(me) = body_now() else { return fails_with("NoWorld", "there is no world") }
+    let cx: i32 = std.f64.floor(me.feet.x).to_i32()
+    let cy: i32 = std.f64.floor(me.feet.y + 0.5).to_i32()
+    let cz: i32 = std.f64.floor(me.feet.z).to_i32()
+    let blocks = Cache.new()
+    blocks.clear(me.dim)
+    blocks.need(cx - 2i32, cy - 2i32, cz - 2i32, cx + 2i32, cy + 3i32, cz + 2i32, false)
+    let near = pm_walk.LevelTerrain.new(move blocks)
+    let floor: f64 = cy.to_f64() + pm_nav.Terrain.floor(mut near, cx, cy, cz)
+    let out = object()
+    put(mut out, "feet", point(me.feet.x, me.feet.y, me.feet.z))
+    put(mut out, "cell", point(cx.to_f64(), cy.to_f64(), cz.to_f64()))
+    put(mut out, "stands", flag(pm_nav.Terrain.stand(mut near, cx, cy, cz)))
+    put(mut out, "floor", num(floor))
+    put(mut out, "body", text(eyes_get(me.dim, me.eye, x, y, z, me.creative)))
+    let places: [(f64, f64)] = [(0.0, 0.0), (OFF_MIDDLE, OFF_MIDDLE), (-OFF_MIDDLE, OFF_MIDDLE), (OFF_MIDDLE, -OFF_MIDDLE),
+        (-OFF_MIDDLE, -OFF_MIDDLE)]
+    let five = Vec.new<pm_host.Value>()
+    for o in places {
+        let eye = eye_over(cx.to_f64() + 0.5 + o.0, floor, cz.to_f64() + 0.5 + o.1)
+        five.push(text(eyes_get(me.dim, eye, x, y, z, me.creative)))
+    }
+    put(mut out, "five", pm_host.Value.List(move five))
+    done(record(move out))
 }
