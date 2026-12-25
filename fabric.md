@@ -43,10 +43,11 @@ whole suite has not run since.
 ## Taken over
 
 - M5, M3: taken over as they are, on `fabric`; the node tests pass, not tried in a game here.
-- M4: ours does it otherwise. Each item of `inventory.items()` has `kept` ('named', 'enchanted', 'damaged', 'filled' or
-  'marked') when crafting and furnaces leave it alone; `usable(names)` in `lib.ts` counts the rest, and `cook`, `make`
-  and `base.ts` plan with it. `inventory.count` is as it was. An agent also sees by `kept` why something is refused, so
-  we would keep that; `{ plain: true }` can be a second way to the same rule if you need it.
+- M4: done, `63f5ba6` on `fabric`: `inventory.count(item, { plain: true })`, by `Items.kept`. `usable()` is gone; `smelt`,
+  `cook`, `make` and `base.ts` ask with `plain`, so the scripts can be the same. Compiled and script tests only (106
+  pass, with your four), not tried in a game. `plain` means what the furnaces and crafting of each mod take, so the edges
+  may differ: ours takes written books and maps. By name, our `put` still moves named stacks into a chest. `kept` on an
+  item stays, and scripts have to do without it on Marrow. It needs `efe174b` and `caab03f` before it.
 - M2: later, in work on `craft-safe` with M1. `Body` does let go at half a breath. It may also be why `gather` fails about
   every second time under water; not checked.
 - M1: done, `efe174b` and `caab03f` on `fabric`. One rule, `Items.kept`, for crafting, furnaces and plans; laid by hand where the
