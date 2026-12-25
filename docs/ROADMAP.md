@@ -78,6 +78,24 @@ it again and keeps the better one.
   `api.d.ts` anew each time. `status` of everything lists the scripts folder on the game's thread, 4.5 ms. `docs` takes
   24 to 54 ms, `screenshot` 100 to 157. Not measured: `reads`, `events` and `codemode` of `dev/bench/agent.mjs`.
 
+### What two trials found
+
+A newcomer wrote ten scripts and made 104 mistakes on purpose, an agent did jobs with only the eight tools, both on
+`92c4ecd`. Not repaired yet, the worst first:
+
+- **A failed call without `await` leaves no word in the log**: `player.goTo(...)` out of reach, or `player.place` without
+  the block, and the script goes on and ends well.
+- **`goTo` with `place` hops for ever on a layer of snow** and places nothing, until its time is up. Seen twice from
+  outside of a hut; not tried without snow.
+- **A misread `@param` is ignored in silence**: without a type, with `int`, or without a default. So is a misspelt option
+  in `scripts.call`.
+- Errors that don't say enough: `Replaced` not by what, `NoPath` with `place` not that the blocks are missing, `Timeout`
+  not where it stood, `Unreachable` not which directions would do. A death doesn't say that `player.respawn()` is needed.
+- `api.d.ts` says that a script can walk and build at once, but `goTo` with `place` or `dig` needs the hands too: the two
+  replaced each other for 197 s.
+- `const list = []` and then `push` is refused as `never`. An import that is missing names a line of the engine's own.
+- The guard with a stone axe and no armour lost 2 of 5 fights against three zombies.
+
 ### Small things
 
 - Errors for a player, not for who writes scripts: "a script may allow that with { dig: true, place: true }".
