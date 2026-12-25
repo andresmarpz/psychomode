@@ -32,6 +32,11 @@ public final class Bundled {
 		return text("api.d.ts") + Plugins.types();
 	}
 
+	/** Whether a script or library is as it came with the mod. */
+	public static boolean came(String file, String code) {
+		return Arrays.asList(text("scripts/index.txt").split("\n")).contains(file) && text("scripts/" + file).equals(code.replace("\r\n", "\n"));
+	}
+
 	static void install(Path scripts) {
 		try {
 			Files.createDirectories(scripts);

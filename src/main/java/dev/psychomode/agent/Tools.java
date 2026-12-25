@@ -145,12 +145,12 @@ final class Tools {
 
 	/** The whole documentation, or the parts between blank lines that contain a word. */
 	private static JsonObject docs(String search) throws Exception {
-		StringBuilder all = new StringBuilder(Bundled.docs());
-		game(() -> Psychomode.scripts().libraries()).forEach((file, code) -> all.append("\n// ---------- import { ... } from './").append(file).append("' ----------\n\n").append(ScriptFile.exports(code)));
-		StringBuilder out = new StringBuilder();
-		if (search == null || search.isBlank()) out.append(all);
-		else for (String part : all.toString().split("\n\n")) if (part.toLowerCase().contains(search.toLowerCase())) out.append(part).append("\n\n");
-		return whole(out.isEmpty() ? "Nothing about \"" + search + "\". Call docs without search for everything." : out.toString(), false);
+		Map<String, String> libraries = game(() -> Psychomode.scripts().libraries());
+		Set<String> bundled = new HashSet<>();
+		libraries.forEach((file, code) -> {
+			if (Bundled.came(file, code)) bundled.add(file);
+		});
+		return whole(Docs.of(Bundled.docs(), libraries, bundled, search), false);
 	}
 
 	private static JsonObject source(String name) throws Exception {
