@@ -9,6 +9,9 @@ const HAND_TICKS: u64 = 2u64
 const AFTER_CLOSE_TICKS: u64 = 3u64
 /// The inventory should be open long before this.
 const OPEN_TICKS: u64 = 20u64
+/// Ticks after which a hotbar key is pressed again. Frames that take longer than a tick put the presses of several ticks
+/// into one, where the higher slot wins.
+const PRESS_AGAIN: u64 = 5u64
 
 const SWAP_TASK: u32 = 0u32
 const WEAR_TASK: u32 = 1u32
@@ -56,6 +59,7 @@ pub struct Hands {
     pub closing: bool = false
     /// The hotbar key that was pressed for `select`, until the game shows that slot.
     pub pressed: Option<u64> = .None
+    pub pressed_at: u64 = 0u64
     /// The inventory as it will be when the tasks are done; empty when there are none.
     pub view: Vec<Held>
     /// The script that the hands work for, and whether it holds the character for that.
@@ -134,7 +138,7 @@ fn give_up(mut c: Calls, why: str) needs { marrow.Core } {
     c.hands.phase = REST
 }
 
-/// Presses the hotbar key, once, and waits for the game to show the slot.
+/// Presses the hotbar key and waits for the game to show the slot.
 fn take_in_hand(mut c: Calls, slot: u64) needs { marrow.Core, marrow.InputWrite, marrow.Ui, marrow.WorldRead } {
     if marrow.WorldRead.player_selected_slot(0u64).to_u64() == slot {
         c.hands.select = .None
@@ -145,10 +149,16 @@ fn take_in_hand(mut c: Calls, slot: u64) needs { marrow.Core, marrow.InputWrite,
     } else if marrow.Ui.gui_screen_open() {
         give_up(mut c, "a menu is open")
     } else if c.hands.pressed is .Some(was) && was == slot {
-        if c.tick > c.hands.since + OPEN_TICKS { give_up(mut c, "the game did not take the hotbar slot") }
+        if c.tick > c.hands.since + OPEN_TICKS {
+            give_up(mut c, "the game did not take the hotbar slot")
+        } else if c.tick >= c.hands.pressed_at + PRESS_AGAIN {
+            marrow.InputWrite.action_click(marrow.ACTION_HOTBAR_1 + slot.to_u32())
+            c.hands.pressed_at = c.tick
+        }
     } else {
         marrow.InputWrite.action_click(marrow.ACTION_HOTBAR_1 + slot.to_u32())
         c.hands.pressed = .Some(slot)
+        c.hands.pressed_at = c.tick
         c.hands.since = c.tick
     }
 }

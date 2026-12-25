@@ -300,3 +300,21 @@ test "several holds in a row open the inventory once and press one slot" {
     assert last == hotbar(3u32)
     marrow.sim_close(move sim)
 }
+
+test "a hotbar key that the game did not take is pressed again" {
+    let sim = carrying()
+    give(sim, 3u64, stack("stone", 5i64, 0u64))
+    let h = Host.new("")
+    h.calls.tick = 10u64
+    assert asks(sim, mut h, "player.hold", one(num(3.0))) == "true"
+    let presses: u64 = 0u64
+    for _ in 0u32..30u32 {
+        h.calls.tick += 1u64
+        provide { marrow.SimHost(sim) } { hands_tick(mut h.calls) }
+        if (marrow.sim_action_clicks(sim) & (1u32 << (marrow.ACTION_HOTBAR_1 + 3u32))) != 0u32 { presses += 1u64 }
+        let _ = game_tick(sim)
+    }
+    assert presses > 2u64 && presses < 6u64
+    assert !hands_busy(h.calls)
+    marrow.sim_close(move sim)
+}
