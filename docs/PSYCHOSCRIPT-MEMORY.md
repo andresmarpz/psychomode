@@ -2,7 +2,7 @@
 
 With `max_heap_bytes` set, their Blood engine walks the whole heap far too often: the keeper job made 2,652 calls in
 120 s against all 20,132 in 11 s without one (our fix for the walk at each suspension in, no #457). Their open #457
-addresses that. Until it is in, the other way is to set no budget, have the mod ask `heap_bytes()` every few seconds
+is meant to address that; it has not been run here yet. Until it is in, the other way is to set no budget, have the mod ask `heap_bytes()` every few seconds
 and stop a script that is too big. That needs `fix/blood-suspend-measure`, without which every suspension measures
 anyway.
 
@@ -27,6 +27,6 @@ a tick: ask seldom, and less often the larger the last answer was.
 - **Object and string counts.** By reading, `max_objects` and `max_strings` compare counters and walk nothing. Blood
   sets neither by default. They bound the number, not the bytes: a few huge strings or arrays pass. Not run.
 - **The number is what is reachable.** The process holds more: dead objects until a collection, and the tables never
-  shrink. A heap of 51 MB reachable had a peak working set of 50 MB in one run, the loop with 200 dropped objects a
-  round 188 MB (with collection at suspensions) or 494 MB (without) at 44 KB reachable.
+  shrink. A loop that drops 200 objects a round peaked at 188 MB (with collection at suspensions) or 494 MB (without)
+  with 44 KB reachable.
 - **Between two asks** a script can pass the size we would stop it at, by what it allocates in that time.
