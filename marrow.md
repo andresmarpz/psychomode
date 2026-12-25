@@ -46,3 +46,14 @@ that needs a patched Marrow, so nothing can be released yet; the official Psycho
 - F1: not needed. Laying takes only stacks that are as their item is made, and counts only those as enough: nothing
   enchanted, renamed, damaged or filled (`craft.blood`, `is_plain`; simulated test "no enchanted, renamed, damaged or
   filled item is an ingredient"). Not tried in a game.
+
+## For the merge of both versions
+
+- `inventory.count(item, { plain: true })`: ours 8506983 and 9e8c559 (marrow-next), Fabric's 63f5ba6 (needs efe174b and
+  caab03f, lib.ts also 780e884 and ff2340a). Take Fabric's side of lib.ts, base.ts, game.ts, api.d.ts and the tests for
+  the lines of 9e8c559. This lifts the WIP of 9e8c559 once both are together.
+- Differs on purpose or for now: `container.put` by name leaves special stacks alone everywhere on Marrow, only in
+  furnaces on Fabric; an item has no `kept` on Marrow. api.d.ts has to say both.
+- Also from us in shared files: c3e76d8 (own items never become a job's after one short reading) and d1d829c (putKind
+  does not go on with the player's things), base.ts.
+- Score on Marrow: 7 of 27. `left` does not count: `dev stall` did nothing there until 894363a, so it ran without lag.
