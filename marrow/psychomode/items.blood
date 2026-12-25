@@ -428,17 +428,22 @@ fn named_by(list: str, hash: u64) -> str {
     "other".clone()
 }
 
+/// The flags that say that something was put on this stack. The others say what its kind of item is like: a chest has a
+/// container, a helmet goes on the head, an axe strips logs. A container that was filled has `HAS_OTHER`.
+const PUT_ON: u32 = marrow.ITEM_FLAG_CUSTOM_NAME | marrow.ITEM_FLAG_UNBREAKABLE | marrow.ITEM_FLAG_HAS_OTHER
+    | marrow.ITEM_FLAG_STORED_ENCHANTS | marrow.ITEM_FLAG_HIDE_TOOLTIP
+
 /// Whether a stack is as its item is made: nothing on it that a script which knows only the id would lose or hide.
 /// What moves or throws a stack by its name asks this. What a potion holds is not asked: it always holds something, and
 /// a brew goes by its name, as in the Fabric mod.
 pub fn is_plain(d: marrow.ItemDetails) -> bool {
-    d.flags == 0u32 && d.damage == 0u32 && d.enchant_count == 0u32 && d.lore_lines == 0u32
+    (d.flags & PUT_ON) == 0u32 && d.damage == 0u32 && d.enchant_count == 0u32 && d.lore_lines == 0u32
         && d.book_pages == 0u32
 }
 
 /// A tool or armor that was used or enchanted, and nothing else: holding it by its name does it no harm.
 pub fn is_used_tool(d: marrow.ItemDetails) -> bool {
-    d.max_damage > 0u32 && (d.flags & ~marrow.ITEM_FLAG_STORED_ENCHANTS) == 0u32 && d.potion_hash == 0u64
+    d.max_damage > 0u32 && (d.flags & PUT_ON & ~marrow.ITEM_FLAG_STORED_ENCHANTS) == 0u32 && d.potion_hash == 0u64
         && d.lore_lines == 0u32 && d.book_pages == 0u32
 }
 

@@ -58,6 +58,8 @@ const ENCHANTED: u64 = 1000u64
 const NAMED: u64 = 2000u64
 const FILLED: u64 = 3000u64
 const BREWED: u64 = 4000u64
+const OF_ITS_KIND: u64 = 5000u64
+const OF_ITS_KIND_AND_FILLED: u64 = 6000u64
 
 priv fn details_of(s: marrow.StackHandle) -> marrow.SimItemDetails {
     let max: u32 = if s.key.bits == id_hash("iron_pickaxe") {
@@ -83,6 +85,11 @@ priv fn details_of(s: marrow.StackHandle) -> marrow.SimItemDetails {
         name = "Excalibur".clone()
     } else if s.aux_val == FILLED {
         flags = marrow.ITEM_FLAG_HAS_OTHER
+    } else if s.aux_val == OF_ITS_KIND || s.aux_val == OF_ITS_KIND_AND_FILLED {
+        // As Marrow says of a chest, an axe, a helmet and a shulker box just made.
+        flags = marrow.ITEM_FLAG_HAS_CONTAINER | marrow.ITEM_FLAG_TRANSFORMER_AXE | (1u32 << marrow.ITEM_FLAG_EQUIP_SLOT_SHIFT)
+            | marrow.ITEM_FLAG_NO_CONTAINER_NEST
+        if s.aux_val == OF_ITS_KIND_AND_FILLED { flags = flags | marrow.ITEM_FLAG_HAS_OTHER }
     } else {
         damage = s.aux_val.to_u32()
     }
@@ -196,6 +203,15 @@ test "a name, enchantments and a potion are told" {
     give(sim, 2u64, stack("stone", 1i64, BREWED))
     let h = Host.new("")
     assert asks(sim, mut h, "inventory.items", none()) == "[{id:\"stone\",count:1,name:\"Excalibur\",slot:0},{id:\"iron_pickaxe\",count:1,durability:250,enchantments:{sharpness:5},slot:1},{id:\"stone\",count:1,potion:\"long_swiftness\",slot:2}]"
+    marrow.sim_close(move sim)
+}
+
+test "what an item's kind is like does not make a stack more than its item" {
+    let sim = carrying()
+    give(sim, 0u64, stack("stone", 3i64, OF_ITS_KIND))
+    give(sim, 1u64, stack("stone", 5i64, OF_ITS_KIND_AND_FILLED))
+    let h = Host.new("")
+    assert asks(sim, mut h, "inventory.count", one(text("stone"))) == "3"
     marrow.sim_close(move sim)
 }
 
