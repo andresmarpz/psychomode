@@ -28,9 +28,9 @@ with the reason, not left out silently.
 - `internals`: tests the `java` object, which Marrow does not get.
 - `chests`, `disturbed`, `late`, `menus` and `panel` use `java` in places. They count, and need another way to do that.
 - `takeover` holds its keys with `dev key`, a stand-in of the testkit (a mod can't press a key): no real key is pressed there.
-- `dev stall` comes from an agent that only test games get (`marrow/testkit/agent`). A hook can't stand in for it: Marrow
-  holds one lock around every hook, so the client would wait with the server. Of the other `dev` commands the testkit
-  has `dev key`; `dev save` only warns, and any other fails the test.
+- `dev stall` and `psychomodeDev.useOn` come from an agent that only test games get (`marrow/testkit/agent`). A hook
+  can't stall the server: Marrow holds one lock around every hook, so the client would wait with it. Of the other `dev`
+  commands the testkit has `dev key`; `dev save` only warns, and any other fails the test.
 
 ## What Marrow lacks
 

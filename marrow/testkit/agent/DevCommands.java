@@ -12,16 +12,25 @@ import java.lang.instrument.Instrumentation;
 import java.security.ProtectionDomain;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 
 /**
- * Only in test games with Marrow, never in the player's pack: {@code /dev stall <ms>} on the test world's server, which
- * then stands still on its own thread while the game goes on, as {@code DevWorld} has it for Fabric. A hook of a mod
- * can't do this, since Marrow holds one lock around every hook and the client's would wait with the server.
+ * Only in test games with Marrow, never in the player's pack. Two commands of the test world's server:
+ * {@code /dev stall <ms>}, on which it stands still on its own thread while the game goes on, as {@code DevWorld} has it
+ * for Fabric, and {@code /dev use <pos>}, on which it takes the player to have used the block there, screen or no screen.
+ * A hook of a mod can't stall the server, since Marrow holds one lock around every hook and the client's would wait with
+ * it; and no mod can click a block that it names.
  *
  * <p>A server keeps only a copy of its command tree, so the command is added where the tree is made.
  */
-public final class Stall {
-	private Stall() {}
+public final class DevCommands {
+	private DevCommands() {}
 
 	private static final String COMMANDS = "net/minecraft/commands/Commands";
 
@@ -33,7 +42,7 @@ public final class Stall {
 				try {
 					return added(code);
 				} catch (Throwable e) {
-					System.out.println("psychomode-test: no dev stall in this game: " + e);
+					System.out.println("psychomode-test: no dev commands in this game: " + e);
 					return null;
 				}
 			}
@@ -46,7 +55,7 @@ public final class Stall {
 		CodeTransform call = new CodeTransform() {
 			@Override
 			public void atStart(CodeBuilder b) {
-				b.aload(0).invokestatic(ClassDesc.of("Stall"), "register",
+				b.aload(0).invokestatic(ClassDesc.of("DevCommands"), "register",
 						MethodTypeDesc.ofDescriptor("(Lcom/mojang/brigadier/CommandDispatcher;)V"));
 			}
 
@@ -71,7 +80,14 @@ public final class Stall {
 					}
 					System.out.println("psychomode-test: the server stood still for " + ms + " ms");
 					return 1;
+				})))
+				.then(Commands.literal("use").then(Commands.argument("at", BlockPosArgument.blockPos()).executes(c -> {
+					ServerPlayer player = c.getSource().getPlayerOrException();
+					BlockPos at = BlockPosArgument.getBlockPos(c, "at");
+					BlockHitResult top = new BlockHitResult(new Vec3(at.getX() + 0.5, at.getY() + 1, at.getZ() + 0.5), Direction.UP, at, false);
+					player.gameMode.useItemOn(player, player.level(), player.getMainHandItem(), InteractionHand.MAIN_HAND, top);
+					return 1;
 				}))));
-		System.out.println("psychomode-test: dev stall is ready");
+		System.out.println("psychomode-test: dev commands are ready");
 	}
 }

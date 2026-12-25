@@ -15,8 +15,7 @@ pub fn dev_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_hos
         "player.command" => test_command(mut c, arg(args, 0u64)),
         "psychomodeDev.command" => .Some(operator(mut c, arg(args, 0u64))),
         "psychomodeDev.use" => .Some(use_key(arg(args, 0u64))),
-        "psychomodeDev.useOn" =>
-            .Some(fails_with("NotThere", "psychomodeDev.useOn: Marrow lets no mod click a block that it names")),
+        "psychomodeDev.useOn" => .Some(use_on(arg(args, 0u64))),
         "psychomodeDev.closeMenu" => .Some(close_menu()),
         "psychomodeDev.above" => .Some(above(args)),
         "psychomodeDev.fail" => .Some(broken(arg(args, 0u64))),
@@ -58,6 +57,16 @@ fn use_key(down: pm_host.Value) -> pm_host.Answer needs { marrow.InputWrite } {
     let .Bool(held) = down else { return fails_with("TypeError", "psychomodeDev.use takes true or false") }
     if held { marrow.InputWrite.action_click(marrow.ACTION_USE) }
     marrow.InputWrite.action_set_held(marrow.ACTION_USE, held)
+    done(pm_host.Value.Null)
+}
+
+/// A use of the block at a place, whatever screen is open. Marrow lets no mod click a block that it names, so the
+/// test game's server is asked to take it as done (`testkit/agent`).
+fn use_on(at: pm_host.Value) -> pm_host.Answer needs { marrow.Ui } {
+    let .Some((x, y, z)) = position(at) else { return fails_with("TypeError", "psychomodeDev.useOn takes a position") }
+    if !marrow.Ui.send_chat("/dev use ${std.f64.floor(x).to_i64()} ${std.f64.floor(y).to_i64()} ${std.f64.floor(z).to_i64()}") {
+        return fails_with("Refused", "the game takes no command now")
+    }
     done(pm_host.Value.Null)
 }
 
