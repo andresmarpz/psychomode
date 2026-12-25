@@ -10,7 +10,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { deflateRawSync } from 'node:zlib'
 import { names } from './marrow-names.mjs'
-import { HIDES, OUTPUTS, ask, borrow, checkScripts, clashes, logLine, pieces, stageMod, toolDir, unhidden, watchdog, watched } from './marrow.mjs'
+import { HIDES, OUTPUTS, ask, borrow, checkScripts, clashes, logLine, pieces, refusePatched, stageMod, toolDir, unhidden, watchdog, watched } from './marrow.mjs'
 
 /** A jar with these files, deflated as `jar` does; checksums are left out, as nothing reads them. */
 function jar(files) {
@@ -291,6 +291,12 @@ function pack(files) {
   })
   return Buffer.concat([image, ...blobs])
 }
+
+test('a patched Marrow fuses no pack in CI', () => {
+  assert.throws(() => refusePatched(['0001.patch'], { CI: 'true' }), /no pack is fused/)
+  refusePatched(['0001.patch'], {})
+  refusePatched([], { CI: 'true' })
+})
 
 test('a pack is refused that has no script under the name the mod asks for', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..')

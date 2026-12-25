@@ -358,6 +358,14 @@ export function tested(root) {
   return readdirSync(all).filter((name) => !STAND_INS.includes(name) && existsSync(join(all, name, 'package.blood')) && readdirSync(join(all, name)).some((f) => f.endsWith('.blood') && /^test /m.test(readFileSync(join(all, name, f), 'utf8'))))
 }
 
+/**
+ * A patched Marrow lets a mod call native code, which only our test games may do (`marrow/patches/README.md`). So
+ * nothing automated may make a pack with it that could end up with others.
+ */
+export function refusePatched(patches, env = process.env) {
+  if (env.CI && patches.length) throw new Error(`CI is set and Marrow has ${patches.length} of our patches: no pack is fused. It would be for test games only (marrow/patches/README.md)`)
+}
+
 /** Tests the mod against Marrow's simulated host, unless not asked to, and fuses it into run/marrow/out. */
 export async function makeMod(p, log, { test = true, check, testkit = false } = {}) {
   const { root, at, src, out, blood } = p, ws = join(at, 'modws'), db = join(at, 'blooddb-mod')
@@ -370,6 +378,7 @@ export async function makeMod(p, log, { test = true, check, testkit = false } = 
     // Blood tests all that depends on a package with it, the stand-in engine too, so each is asked for by name.
     const own = testkit ? [] : tested(root)
     if (test) for (const what of [...own, 'psychomode']) await run(blood.exe, ['--no-color', '--db', db, 'test', what, '-k', `${what}.`, '--timeout', '300'], ws)
+    refusePatched(p.patches)
     const fuse = ['fuse', 'mods', '--compile', '--allow-host-caps', '--no-export-content', '--sdk', ws, '-o', join(out, testkit ? TEST_MOD : MOD)]
     await run(join(out, 'marrow.exe'), fuse, ws)
     checkScripts(root, readFileSync(join(out, testkit ? TEST_MOD : MOD)))
