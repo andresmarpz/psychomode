@@ -9,8 +9,8 @@ whole suite has not run since.
 | Walking, with bridges and pillars | works | `ways`, `edges` on `a85d99e`. `edges` now and then fails at a closed door, only right after `ways` |
 | Placing and building | works | `bundled`, `edges`; the wall once stopped at 20 of 32 at 1x |
 | Chests and storing | works | `storing` on `a85d99e`; `sorting`, `chests` on `2cd5e0d` |
-| Crafting | partly | `making`, `late` on `2cd5e0d`; may use up a named, enchanted or filled stack, see M1 |
-| Smelting | works | `smelting`, `furnaces` on `2cd5e0d` |
+| Crafting | partly | `making`, `late` on `2cd5e0d`; uses up named, enchanted, damaged and filled stacks, see F1 |
+| Smelting | partly | `smelting`, `furnaces` on `2cd5e0d`; cooks named items and burns named ones, see F2 |
 | Eating, using, attacking | works | `bundled`, `things` on `2cd5e0d` |
 | Fights (guard) | partly | won 18 of 18 test fights; at a drop with little health it is slain; spears are open |
 | Taking over the controls | works | `takeover` on `2cd5e0d`; only simulated keys |
@@ -24,13 +24,14 @@ whole suite has not run since.
 
 ## For the other version
 
-- F1: laying by hand has the same danger as M1, or more. The game's recipe book skips damaged, enchanted and named
-  stacks by itself (`Inventory.isUsableForCrafting`), but not filled ones. Our own laying picks by item alone and skips
-  nothing: a recipe not learned yet, such as a dispenser, may take an enchanted bow. Read, not tried. Check which stacks
-  yours picks, and what it counts as "enough".
-
+- F2: smelting has the same fault as F1: it cooked named raw iron and burnt named planks as fuel. Tried on `92c4ecd`. Look
+  at yours: input, fuel, and what a plan counts as there.
+- F1: laying by hand is the worse way of the two in M1. Ours picks by item alone and used up a named, an enchanted, a
+  damaged and a filled stack, also with a plain one beside it. Tried on `92c4ecd` with recipes not learned. Check which
+  stacks yours picks, and what it counts as enough.
 ## Taken over
 
 - M2: later, in work on `craft-safe` with M1. `Body` does let go at half a breath. It may also be why `gather` fails about
   every second time under water; not checked.
-- M1: in work on `craft-safe`. Read: true for filled stacks, not for named, enchanted or damaged ones, see F1.
+- M1: true, tried on `92c4ecd`. The book's click leaves named, enchanted and damaged stacks alone, but used up a filled
+  chest and planks with a mark of their own. The repair is written on `craft-safe`, not tested yet.
