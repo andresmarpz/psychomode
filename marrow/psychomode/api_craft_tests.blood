@@ -89,6 +89,53 @@ priv fn grid_gives(slots: Vec<marrow.StackHandle>) -> (u64, i64) {
 
 priv fn own_menu_at(slot: u64) -> u64 { if slot < 9u64 { 36u64 + slot } else { slot } }
 
+/// What of a stack finds no room in the inventory falls to the ground.
+priv fn back_in(mut slots: Vec<marrow.StackHandle>, move s: marrow.StackHandle) -> i64 {
+    if s.amount <= 0i64 { return 0i64 }
+    let left: i64 = s.amount
+    for empty in [false, true] {
+        for i in 9u64..45u64 {
+            let t = slots[i]
+            let takes: bool = if empty { t.amount <= 0i64 } else { t.amount > 0i64 && t.key.bits == s.key.bits && t.aux_val == s.aux_val }
+            if left > 0i64 && takes {
+                let has: i64 = if empty { 0i64 } else { t.amount }
+                let n: i64 = if left < 64i64 - has { left } else { 64i64 - has }
+                slots[i] = counted(s, has + n)
+                left -= n
+            }
+        }
+    }
+    left
+}
+
+/// What the server has of the open screen, the cursor last: Marrow's simulated game forgets it when it closes.
+priv fn note_screen(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut server: Vec<marrow.StackHandle>) {
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        if st.menu_info.is_none() { return }
+        server.clear()
+        for s in st.menu_slots { server.push(s) }
+        server.push(st.menu_carried)
+    })
+}
+
+/// A screen that was closed: the server gives back what was on the cursor and in the grid. Gives how many items fell to
+/// the ground.
+priv fn closed_tick(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut server: Vec<marrow.StackHandle>) -> i64 {
+    std.sync.Shared.with_mutex<marrow.SimState, i64>(sim, |mut st: marrow.SimState| -> i64 {
+        if st.menu_info.is_some() || server.len() != 47u64 { return 0i64 }
+        let cursor = server[46u64]
+        let ground: i64 = back_in(mut server, cursor)
+        for i in 1u64..5u64 {
+            let in_grid = server[i]
+            server[i] = marrow.stack_handle_empty()
+            ground += back_in(mut server, in_grid)
+        }
+        for slot in 0u64..36u64 { st.players[0u64].inv[slot] = server[own_menu_at(slot)] }
+        server.clear()
+        ground
+    })
+}
+
 /// The game's part of a tick; gives how many clicks it took.
 priv fn bench_tick(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> u64 {
     let pressed: u32 = marrow.sim_action_clicks(sim)
@@ -211,4 +258,75 @@ test "without room for what comes out nothing is laid in" {
     assert std.text.starts_with(crafts(sim, "oak_planks", 4.0), "Full: ")
     assert carried_of(sim, "oak_log") == 2i64
     marrow.sim_close(move sim)
+}
+
+/// Planks and sticks, on the cursor and in the grid too, counted in halves of a plank.
+priv fn wood(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> i64 {
+    std.sync.Shared.with_mutex<marrow.SimState, i64>(sim, |mut st: marrow.SimState| -> i64 {
+        let n: i64 = 0i64
+        let open: bool = st.menu_info.is_some()
+        let all: u64 = if open { 46u64 } else { 36u64 }
+        for i in 0u64..all {
+            // Slot 0 of the menu is what the grid gives, which is not there before it is taken.
+            if open && i == 0u64 { continue }
+            let s = if open { st.menu_slots[i] } else { st.players[0u64].inv[i] }
+            if s.amount > 0i64 && s.key.bits == id_hash("oak_planks") { n += 2i64 * s.amount }
+            if s.amount > 0i64 && s.key.bits == id_hash("stick") { n += s.amount }
+        }
+        if open && st.menu_carried.amount > 0i64 {
+            n += if st.menu_carried.key.bits == id_hash("oak_planks") { 2i64 * st.menu_carried.amount } else { st.menu_carried.amount }
+        }
+        n
+    })
+}
+
+test "a craft that is stopped at any tick, with the inventory full, throws nothing out" {
+    for planks in [2i64, 10i64] {
+        // Stopped after the game has answered that tick, and before.
+        for behind in [false, true] {
+            let finished: bool = false
+            for stop in 1u64..40u64 {
+                let sim = workbench()
+                for slot in 0u64..36u64 { give(sim, slot, stack("stone", 64i64, 0u64)) }
+                give(sim, 0u64, stack("stick", 32i64, 0u64))
+                give(sim, 12u64, stack("oak_planks", planks, 0u64))
+                let args = one(text("stick"))
+                args.push(num(4.0))
+                let state = calling("inventory.craft", 5u64, move args)
+                let server = Vec.new<marrow.StackHandle>()
+                let h = Host.new("")
+                h.calls.tick = 10u64
+                provide { marrow.SimHost(sim) } { drive_scripted(state, mut h) }
+                for k in 0u64..stop {
+                    if h.calls.jobs.len() == 0u64 { break }
+                    h.calls.tick += 1u64
+                    provide { marrow.SimHost(sim) } { finish_scripted(state, mut h) }
+                    assert closed_tick(sim, mut server) == 0i64
+                    if !(behind && k + 1u64 == stop) {
+                        let _ = bench_tick(sim)
+                        note_screen(sim, mut server)
+                    }
+                }
+                if h.calls.jobs.len() == 0u64 { finished = true }
+                h.calls.jobs.clear()
+                h.calls.tick += 1u64
+                provide { marrow.SimHost(sim) } { craft_drop(mut h.calls, 5u64) }
+                for _ in 0u64..60u64 {
+                    assert closed_tick(sim, mut server) == 0i64
+                    let _ = bench_tick(sim)
+                    note_screen(sim, mut server)
+                    h.calls.tick += 1u64
+                    provide { marrow.SimHost(sim) } { craft_tick(mut h.calls) }
+                }
+                assert closed_tick(sim, mut server) == 0i64
+                assert wood(sim) == 2i64 * planks + 32i64
+                std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { assert st.menu_info.is_none() })
+                let _ = std.sync.Mutex.into_inner(move state)
+                marrow.sim_close(move sim)
+                if finished { break }
+            }
+            // Every tick of it was tried, to its end.
+            assert finished
+        }
+    }
 }

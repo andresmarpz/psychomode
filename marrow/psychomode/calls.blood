@@ -48,6 +48,8 @@ pub struct Calls {
     pub recipes: RecipeBook
     /// What `inventory.craft` is at.
     pub crafting: Option<Crafting> = .None
+    /// A craft that has ended and still has its screen to leave.
+    pub tidying: Option<Crafting> = .None
     /// The book that `inventory.write` is writing.
     pub writing: Option<Writing> = .None
     /// The clicks in the player's own inventory, and closing.

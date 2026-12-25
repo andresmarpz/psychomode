@@ -41,6 +41,8 @@ pub struct Crafting {
     pub opening: Vec<Reach>
     /// Whether the screen it works in was opened for it.
     pub opened: bool = false
+    /// Once it has ended: whether that screen is to be closed.
+    pub shut: bool = false
 }
 
 pub fn Crafting.new(call: u64, script: u64, move which: Wanted, move shown: str, count: u64) -> Crafting {
@@ -324,7 +326,7 @@ pub fn craft_step(mut c: Calls, mut job: Crafting) -> Option<pm_host.Value> need
     }
     if out.is_some() {
         view_done(mut c, job.call)
-        if job.opened { close_grid(mut c, mut job) }
+        job.shut = job.opened
     }
     out
 }
@@ -432,22 +434,54 @@ fn craft_phase(mut c: Calls, mut job: Crafting) -> Option<pm_host.Value> needs {
     .None
 }
 
-/// The script may not go on, or waits no longer: what is on the cursor goes back and the screen is closed, which puts
-/// the grid back into the inventory. It starts the round again if it may go on later.
+/// Whether what lies in the grid goes back into the inventory when the screen closes; what does not is thrown out.
+fn grid_fits(c: Calls, g: Grid) -> bool needs { marrow.WorldRead, marrow.Ui } {
+    let back: Map<u64, u64> = Map.new<u64, u64>()
+    for i in 1u64..1u64 + g.side * g.side {
+        let s = g.slots[i]
+        if s.hash != 0u64 { back.insert(s.hash, (back.lookup(s.hash) ?? 0u64) + s.count.to_u64()) }
+    }
+    if g.cursor.hash != 0u64 { back.insert(g.cursor.hash, (back.lookup(g.cursor.hash) ?? 0u64) + g.cursor.count.to_u64()) }
+    let empty: u64 = 0u64
+    for own in 0u64..CARRIED_SLOTS {
+        let h = held(own)
+        if h.hash == 0u64 { empty += 1u64 }
+        if h.hash != 0u64 && h.about.plain && h.count.to_u64() < item_stack(c, h.hash) {
+            if back.lookup(h.hash) is .Some(n) {
+                let room: u64 = item_stack(c, h.hash) - h.count.to_u64()
+                back.insert(h.hash, if n > room { n - room } else { 0u64 })
+            }
+        }
+    }
+    let needed: u64 = 0u64
+    back.for_each { hash, n => needed += (n + item_stack(c, hash) - 1u64) / item_stack(c, hash) }
+    needed <= empty
+}
+
+/// One step of leaving the screen: the cursor is put down, and a tick later it is closed, which puts the grid back into
+/// the inventory. A click that was made in the tick of the close would be lost. True when there is no more to do.
+fn leave_grid(mut c: Calls, mut job: Crafting, shut: bool) -> bool needs { Game } {
+    let .Some(g) = grid() else {
+        // A screen that was asked for and has not come yet is waited for, or it would be left open.
+        return !((job.phase == OPEN_OWN || job.phase == OPEN_TABLE) && c.tick <= job.since + CRAFT_OPEN_TICKS)
+    }
+    if c.tick <= c.hands.clicked_at { return false }
+    if g.cursor.hash != 0u64 && cursor_home(c, g) is .Some(at) {
+        grid_click(mut c, mut job, g, at, 0i32, marrow.MENU_CLICK_PICKUP)
+        return false
+    }
+    // What has no room left stays where it is, on the screen, rather than on the ground.
+    if shut && grid_fits(c, g) { close_grid(mut c, mut job) }
+    true
+}
+
+/// The script may not go on: the screen is left, and the round starts again if it may go on later.
 pub fn craft_halt(mut c: Calls, mut job: Crafting) needs { Game } {
     view_done(mut c, job.call)
     job.opening.clear()
-    if grid() is .Some(g) && (job.opened || job.phase == LAY || job.phase == TAKEN) {
-        if g.cursor.hash != 0u64 && cursor_home(c, g) is .Some(at) {
-            grid_click(mut c, mut job, g, at, 0i32, marrow.MENU_CLICK_PICKUP)
-            // The click is lost if the screen closes in the same tick.
-            return
-        }
-        close_grid(mut c, mut job)
-    }
-    job.phase = PREPARE
+    let shut: bool = job.opened || job.phase == LAY || job.phase == TAKEN
+    if leave_grid(mut c, mut job, shut) { job.phase = PREPARE }
 }
-
 /// `inventory.craft(item, count?)`: at least so many; says how many it made.
 pub fn craft_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Game, pm_host.Engine } fails { Wrong } {
     need_player()?
@@ -473,7 +507,11 @@ pub fn craft_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
         return .Some(craft_replaced())
     }
     let out: Option<pm_host.Value> = craft_step(mut c, mut job)
-    if out.is_none() { c.crafting = .Some(move job) }
+    if out.is_none() {
+        c.crafting = .Some(move job)
+    } else if !leave_grid(mut c, mut job, job.shut) {
+        c.tidying = .Some(move job)
+    }
     out
 }
 
@@ -489,13 +527,20 @@ pub fn craft_drop(mut c: Calls, call: u64) needs { Game } {
         c.crafting = .Some(move job)
         return
     }
-    craft_halt(mut c, mut job)
-    // A second go closes what the first left open because of the cursor.
-    if job.opened { close_grid(mut c, mut job) }
+    view_done(mut c, job.call)
+    job.opening.clear()
+    // The table it has clicked at may still open.
+    if job.phase == OPEN_TABLE { job.opened = true }
+    job.shut = job.opened || job.phase == LAY || job.phase == TAKEN
+    if !leave_grid(mut c, mut job, job.shut) { c.tidying = .Some(move job) }
 }
 
 /// While the script has lost the character nothing is crafted.
 pub fn craft_tick(mut c: Calls) needs { Game } {
+    let ended: Option<Crafting> = std.mem.replace<Option<Crafting>>(mut c.tidying, .None)
+    if ended is .Some(left) {
+        if !leave_grid(mut c, mut left, left.shut) { c.tidying = .Some(move left) }
+    }
     let held_job: Option<Crafting> = std.mem.replace<Option<Crafting>>(mut c.crafting, .None)
     let .Some(job) = held_job else { return }
     if !may_act(c, job.call) && (job.opened || job.phase != PREPARE) && c.tick >= job.due { craft_halt(mut c, mut job) }

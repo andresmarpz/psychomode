@@ -86,7 +86,7 @@ pub fn Hands.new() -> Hands { Hands { tasks: Vec.new<Task>(), clicks: Vec.new<Pr
 /// calls wait for this.
 pub fn hands_busy(c: Calls) -> bool {
     if c.hands.phase != REST || c.hands.tasks.len() > 0u64 || c.hands.select.is_some() || c.hands.closing { return true }
-    if c.writing.is_some() || c.hands.naming.is_some() { return true }
+    if c.writing.is_some() || c.hands.naming.is_some() || c.tidying.is_some() { return true }
     c.hands.closed_at > 0u64 && c.tick < c.hands.closed_at + AFTER_CLOSE_TICKS
 }
 
