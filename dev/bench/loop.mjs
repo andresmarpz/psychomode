@@ -211,7 +211,13 @@ if (player.state().dead) {
 }
 psychomodeDev.mark('act')
 await player.goTo({ x: ${at[0]}, y: ${at[1]}, z: ${at[2]} }, { within: 1 })
-await tick(40)
+// What fell lies scattered around.
+for (let i = 0; i < 20; i++) {
+  const [item] = world.entities({ type: 'item', range: 12 })
+  if (!item) break
+  await player.goTo(item, { within: 1 })
+  await tick(10)
+}
 ;({ back: inventory.count('cobblestone'), planks: inventory.count('oak_planks') })`
 
 const JOB = `// A job that takes a while.
@@ -363,7 +369,7 @@ try {
     const num = (key) => clean.map((g) => g[key]).filter(Number.isFinite)
     // While a question is open or after an end the character stands until the next action; a job whose target changes goes on.
     const idle = clean.map((g) => (g.wake === undefined ? g.after : g.wake + model + g.after))
-    all.push([name, c.calls, c.turns, c.reads, tok(c.reads), c.data, c.writes, tok(c.writes), both(num('wake')), both(num('after')), model, both(idle), both(num('redo')), ` of `])
+    all.push([name, c.calls, c.turns, c.reads, tok(c.reads), c.data, c.writes, tok(c.writes), both(num('wake')), both(num('after')), model, both(idle), both(num('redo')), `${still} of ${got.length}`])
   }
   const head = ['Situation', 'calls', 'turns', 'reads as text, chars', 'tokens', 'reads as data, chars', 'writes, chars', 'tokens', 'event to wake, ms', 'call to action, ms', 'model, ms (not measured)', 'character idle, ms', 'back where it was, ms', 'rounds with a server stall']
   console.log(`\n| ${head.join(' | ')} |\n|${head.map(() => '---').join('|')}|\n${all.map((r) => `| ${r.join(' | ')} |`).join('\n')}`)
