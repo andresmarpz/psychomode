@@ -574,10 +574,24 @@ priv fn aim_at_entity(mut c: Calls, r: Reach, me: Stance, id: u64) -> bool needs
     let box: pm_act.Aabb = box_of(e)
     let middle = pm_act.Point { x: (box.x0 + box.x1) / 2.0, y: (box.y0 + box.y1) / 2.0, z: (box.z0 + box.z1) / 2.0 }
     let blocks = blocks_between(me.dim, me.eye, middle, (0i32, -100000i32, 0i32))
-    let .Some(at) = pm_act.point_on_entity(blocks.view_of(), me.eye, box) else { return false }
-    if far_apart(me.eye, at) > (if me.creative { 5.0 } else { 3.0 }) + 3.0 { return false }
-    aim(mut c, r.call, HANDLES, at)
-    me.vitals.target_kind == marrow.TARGET_ENTITY && me.vitals.target_entity.bits == id
+    let points = pm_act.points_on_entity(blocks.view_of(), me.eye, box)
+    for at in points {
+        if !before_outlines(me.dim, me.eye, at, box) { continue }
+        if far_apart(me.eye, at) > (if me.creative { 5.0 } else { 3.0 }) + 3.0 { return false }
+        aim(mut c, r.call, HANDLES, at)
+        return me.vitals.target_kind == marrow.TARGET_ENTITY && me.vitals.target_entity.bits == id
+    }
+    false
+}
+
+/// Whether the crosshair, on the way to `at`, gets into the entity's box before it meets a block: vanilla picks an
+/// entity only when it is nearer than what of a block the crosshair stays on, plants and torches too.
+priv fn before_outlines(dim: i32, eye: pm_act.Point, at: pm_act.Point, box: pm_act.Aabb) -> bool needs { marrow.WorldRead } {
+    let .Some((t, _)) = pm_act.ray_box(eye, at, box) else { return true }
+    let far: f64 = t * far_apart(eye, at)
+    if far < 0.05 { return true }
+    let way = marrow.Vec3d { x: at.x - eye.x, y: at.y - eye.y, z: at.z - eye.z }
+    marrow.WorldRead.raycast_shapes(dim, marrow.Vec3d { x: eye.x, y: eye.y, z: eye.z }, way, far.to_f32(), marrow.RAYCAST_OUTLINE).is_none()
 }
 
 priv fn interact_step(mut c: Calls, mut r: Reach) -> Option<pm_host.Value> needs { Game } fails { Wrong } {

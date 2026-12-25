@@ -247,6 +247,14 @@ pub fn points_on(scene: Scene, eye: Point, yaw: f64, pitch: f64, reach: f64, fac
 
 /// The point of an entity to look at: near its middle, nudged towards what is visible. `.None` when blocks hide it.
 pub fn point_on_entity(blocks: [Aabb], eye: Point, box: Aabb) -> Option<Point> {
+    let all = points_on_entity(blocks, eye, box)
+    if all.len() == 0u64 { return .None }
+    .Some(all[0u64])
+}
+
+/// All those that no box hides, the best first: for a caller that knows of more that can be in the way.
+pub fn points_on_entity(blocks: [Aabb], eye: Point, box: Aabb) -> Vec<Point> {
+    let out: Vec<Point> = Vec.new<Point>()
     let (cx, cz): (f64, f64) = ((box.x0 + box.x1) / 2.0, (box.z0 + box.z1) / 2.0)
     let ups: [f64; 5] = [0.6, 0.85, 0.35, 0.95, 0.1]
     let sides: [f64; 3] = [0.0, 0.35, -0.35]
@@ -255,10 +263,10 @@ pub fn point_on_entity(blocks: [Aabb], eye: Point, box: Aabb) -> Option<Point> {
         for side in sides {
             let by = side * (box.x1 - box.x0)
             let at = Point { x: cx + fx * by, y: part(box.y0, box.y1, up), z: cz + fz * by }
-            if nearest(eye, at, blocks) is .None { return .Some(at) }
+            if nearest(eye, at, blocks) is .None { out.push(at) }
         }
     }
-    .None
+    out
 }
 
 /// What a cell is to a body that falls into it.
