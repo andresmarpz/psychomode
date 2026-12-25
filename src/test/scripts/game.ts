@@ -72,6 +72,9 @@ export class Game {
   memory: Record<string, any> = {}
   me: Pos = { x: 0.5, y: 1, z: 0.5 }
   drops: (Pos & { id: number; item: Stack })[] = []
+  /** Whether what is picked up is counted only a tick after it has left the ground, as it can be in the game. */
+  countsLate = false
+  private picked = { at: -1, items: {} as Record<string, number> }
   /** What the server put in the inventory while a menu closed: the client hears of it with the next menu. */
   unseen: Record<string, number> = {}
   log: string[] = []
@@ -235,7 +238,10 @@ export class Game {
   private collect() {
     this.drops = this.drops.filter((d) => {
       if (far(d, this.me) > 2.2) return true
-      d.item.count = this.give(d.item.id, d.item.count)
+      const before = d.item.count
+      d.item.count = this.give(d.item.id, before)
+      if (this.picked.at !== this.time) this.picked = { at: this.time, items: {} }
+      this.picked.items[d.item.id] = (this.picked.items[d.item.id] ?? 0) + before - d.item.count
       return d.item.count > 0
     })
   }
@@ -332,7 +338,7 @@ export class Game {
       inventory: {
         items: () => game.inventory.slice(0, 36).flatMap(stackOut),
         worn: () => game.inventory.flatMap((s, i) => i < 36 ? [] : stackOut(s, i)),
-        count: (id: string | string[]) => game.count(id),
+        count: (id: string | string[]) => game.count(id) - (game.countsLate && game.picked.at === game.time ? Object.entries(game.picked.items).reduce((n, [i, k]) => n + (matches(id, i) ? k : 0), 0) : 0),
         free: () => game.inventory.slice(0, 36).filter((s) => !s).length,
         about: (id: string) => { if (!stackSize(id)) throw error('Error', `no item ${id}`); return { id, stack: stackSize(id), durability: LASTS[id], tags: [], ...(/^(bread|cooked_beef|rotten_flesh)$/.test(id) && { food: 5 }), ...(/planks|_log|stone$|glass|dirt|gravel|stairs/.test(id) && { block: id }) } },
         recipes: (id: string) => RECIPES.filter((x) => id === '*' || x.id === id),
