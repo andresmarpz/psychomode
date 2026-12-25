@@ -33,7 +33,16 @@ public static class Eye {
   public static uint Front() { uint o; GetWindowThreadProcessId(GetForegroundWindow(), out o); return o; }
   public static string Clip() { Rect r; GetClipCursor(out r);
     return r.L + "," + r.T + " to " + r.R + "," + r.B + " of " + GetSystemMetrics(78) + "x" + GetSystemMetrics(79); }
-  public static bool Clipped() { Rect r; GetClipCursor(out r); return (r.R - r.L) < GetSystemMetrics(78) || (r.B - r.T) < GetSystemMetrics(79); }
+  [StructLayout(LayoutKind.Sequential)] struct Screen { public int Size; public Rect All, Work; public uint Flags; }
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromRect(ref Rect r, uint f);
+  [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref Screen s);
+  // While somebody moves or sizes any window, Windows holds the mouse on the desktop without the taskbar. A game holds it
+  // in its own window, which has that size only when it can be seen, and that ends it anyway.
+  public static bool IsDesk(int l, int t, int r, int b) {
+    var c = new Rect { L = l, T = t, R = r, B = b }; var s = new Screen(); s.Size = Marshal.SizeOf(typeof(Screen));
+    return GetMonitorInfo(MonitorFromRect(ref c, 2), ref s) && s.Work.L == l && s.Work.T == t && s.Work.R == r && s.Work.B == b; }
+  public static bool Clipped() { Rect r; GetClipCursor(out r);
+    return ((r.R - r.L) < GetSystemMetrics(78) || (r.B - r.T) < GetSystemMetrics(79)) && !IsDesk(r.L, r.T, r.R, r.B); }
 }
 '@
 if ($Close) { "asked $([Eye]::Ask([uint32]$Close))"; exit }
