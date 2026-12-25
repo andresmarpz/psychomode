@@ -7,12 +7,12 @@ whole suite has not run since.
 | What | State | Shown by, or what is missing |
 |---|---|---|
 | Walking, with bridges and pillars | works | `ways`, `edges` on `a85d99e`. `edges` now and then fails at a closed door, only right after `ways` |
-| Placing and building | works | `bundled`, `edges`; the wall once stopped at 20 of 32 at 1x |
+| Placing and building | works | `bundled`, `edges`; the wall once stopped at 20 of 32 at 1x; not over water, see F3 |
 | Chests and storing | works | `storing` on `a85d99e`; `sorting`, `chests` on `2cd5e0d` |
 | Crafting | partly | `making`, `late` on `2cd5e0d`; uses up named, enchanted, damaged and filled stacks, see F1 |
 | Smelting | partly | `smelting`, `furnaces` on `2cd5e0d`; cooks named items and burns named ones, see F2 |
 | Eating, using, attacking | works | `bundled`, `things` on `2cd5e0d` |
-| Fights (guard) | partly | won 18 of 18 test fights; at a drop with little health it is slain; spears are open |
+| Fights (guard) | partly | won 18 of 18 test fights; at a drop with little health it is slain; may stand still for ever, see F5 |
 | Taking over the controls | works | `takeover` on `2cd5e0d`; only simulated keys |
 | Things: anvil, signs, books, brewing, fishing, boats | works | `things` on `2cd5e0d`; boat, fishing and elytra fail now and then |
 | Schematics | partly | `saving` on `2cd5e0d`, `builder` (174 blocks) on `a85d99e`; a house of 1085 has not been whole at 1x (1075) |
@@ -24,11 +24,18 @@ whole suite has not run since.
 
 ## For the other version
 
+- F5: the guard may stand still for ever: a monster that can't come nearer, 4 to 5 blocks away, is too near for the bow
+  and too far to strike, and the fight holds the character. Seen in play for over 60 s, and read in `guard.ts`.
+- F4: under a ceiling, holding jump for air drowns the character, also with open water a few blocks away. Happened once
+  in play. It has to look for a cell with air above and swim there; a head pressed against planks is not breathing.
+- F3: water in the target cell was taken for a side to click on, but the crosshair goes through it when a block is held:
+  nothing is placed over water, and the walk goes to places from where nothing can be. Seen in play, 0 of 58 placed.
 - F2: smelting has the same fault as F1: it cooked named raw iron and burnt named planks as fuel. Tried on `92c4ecd`. Look
   at yours: input, fuel, and what a plan counts as there.
 - F1: laying by hand is the worse way of the two in M1. Ours picks by item alone and used up a named, an enchanted, a
   damaged and a filled stack, also with a plain one beside it. Tried on `92c4ecd` with recipes not learned. Check which
   stacks yours picks, and what it counts as enough.
+
 ## Taken over
 
 - M2: later, in work on `craft-safe` with M1. `Body` does let go at half a breath. It may also be why `gather` fails about
