@@ -92,6 +92,16 @@ async function ran(args, seconds) {
  * plays. With four the processor is still half idle, but the servers of several stand still for 2 to 4 s at the same moment.
  */
 const ROOM = { game: +(process.env.PSYCHOMODE_GAMES ?? 3), build: 1 }
+/**
+ * What has to be left of the memory that Windows can still promise, in GB, before one more game or build begins. When it
+ * ran out, Windows closed the test game and its own dwm.exe, which draws the desktop.
+ */
+const SPARE = { game: +(process.env.PSYCHOMODE_SPARE ?? 6), build: +(process.env.PSYCHOMODE_SPARE ?? 4) }
+/** What is left now. Free memory says nothing here: what programs have asked for counts, used or not. */
+const spare = () => {
+  if (!windows) return Infinity
+  try { return +execFileSync('powershell', ['-NoProfile', '-Command', '(Get-CimInstance Win32_OperatingSystem).FreeVirtualMemory'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).toString() / 1024 ** 2 } catch { return Infinity }
+}
 /** Whether the player's own game runs. Test games and Gradle are java.exe. When it can't be told, it does. */
 const playing = () => { try { return windows && /javaw\.exe/i.test(execFileSync('tasklist', ['/FI', 'IMAGENAME eq javaw.exe', '/NH'], { windowsHide: true }).toString()) } catch { return true } }
 const alive = (pid) => { try { return process.kill(pid, 0) } catch { return false } }
@@ -127,6 +137,7 @@ async function take(kind, { now = false, first = false } = {}) {
 }
 
 async function turn(kind, dir, ticket, now, first) {
+  let short = false
   for (let told = false; ; told = true) {
     if (first && me !== root && !wanted()) return false
     try { utimesSync(join(dir, ticket), new Date(), new Date()) } catch { writeFileSync(join(dir, ticket), me) }
@@ -134,7 +145,10 @@ async function turn(kind, dir, ticket, now, first) {
     const free = places(kind)
     // Two, also for one with a limit of its own: it would hold up the line while a place is free.
     if (before <= 0 && kind === 'game' && free.length > 2 && playing()) free.length = 2
-    if (before <= 0) for (const file of free) {
+    const left = before <= 0 ? spare() : Infinity
+    if (left < SPARE[kind] && !short) console.log(`waiting for memory: ${left.toFixed(1)} GB left, ${SPARE[kind]} needed`)
+    short = left < SPARE[kind]
+    if (before <= 0 && !short) for (const file of free) {
       const by = holder(file)
       if (by && by.root !== me && !alive(by.pid) && !(kind === 'game' && plays(by.root))) {
         // Looking for its game takes a second or more, and someone else may have the place by now.
