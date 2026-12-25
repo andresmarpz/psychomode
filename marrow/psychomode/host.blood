@@ -315,6 +315,7 @@ pub fn host_tick(mut h: Host) needs { Game, pm_host.Engine } {
     let jobs: u64 = since(begun) - before
     let step: pm_host.Step = pm_host.Engine.pump(false, TICK_BUDGET_US)
     let first: u64 = since(begun) - before - jobs
+    let held: Option<u64> = pm_host.Engine.held_us()
     drive(mut h.calls, move step)
     let rest: u64 = since(begun) - before - jobs - first
     // After the scripts, so that of several holds in one tick only the last is pressed.
@@ -328,7 +329,11 @@ pub fn host_tick(mut h: Host) needs { Game, pm_host.Engine } {
     let took: u64 = (marrow.Core.monotonic_ns() - begun) / 1000u64
     if took > h.worst_tick_us { h.worst_tick_us = took }
     if took > SLOW_US {
-        report("-", "slow: a tick took ${took} us: ${before} before the jobs, ${jobs} in them, ${first} of a script until its first call, ${rest} after it")
+        let split: str = match held {
+            .Some(us) => " (the engine had ${us} of it, ${if first > us { first - us } else { 0u64 }} went to taking turns with its thread)",
+            .None => "".clone(),
+        }
+        report("-", "slow: a tick took ${took} us: ${before} before the jobs, ${jobs} in them, ${first} until a script's first call${split}, ${rest} after it")
     }
     // The last script of a while ended: say what it cost.
     if alive_count(h.calls) == 0u64 {

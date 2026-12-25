@@ -102,6 +102,9 @@ pub service Engine {
     /// Runs what is due after a tick or in a frame, for at most about `budget_us`, the time the mod takes to reply
     /// included. `Done` has how many scripts are alive.
     fn pump(frame: bool, budget_us: u64) -> Step;
+    /// For an engine on a thread of its own: how long that thread had the last `pump` until its first step. What the
+    /// caller waited beyond that went to the threads taking turns.
+    fn held_us() -> Option<u64>;
     /// Replies to a `Call`.
     fn answer(answer: Answer) -> Step;
     /// Replies to a `Text`.
@@ -166,6 +169,7 @@ pub layer Engine.Scripted(state: std.sync.Mutex<Script>): Engine {
     fn stop(script: u64) -> Step { take(state, "stop ${script}") }
     fn pause(script: u64, paused: bool) { note(state, "pause ${script}") }
     fn pump(frame: bool, budget_us: u64) -> Step { take(state, "pump") }
+    fn held_us() -> Option<u64> { .None }
     fn answer(answer: Answer) -> Step {
         if answer is .Done(value) { keep(state, value) }
         take(state, match answer { .Done(_) => "answer done", .Pending => "answer pending" })

@@ -181,6 +181,9 @@ typedef struct {
     uint64_t returned;
 
     uint32_t open; /* requests without a reply, of the game thread */
+
+    /* of the engine's thread: since when it is at a pump whose first post is yet to come, and how long that took it */
+    uint64_t began, held;
 } pm_thread;
 
 /* ---------- the engine's thread ---------- */
@@ -190,6 +193,13 @@ static _Thread_local uint8_t *result;
 static _Thread_local size_t result_cap;
 
 static void serve(pm_thread *t);
+
+/* Before a post: the first one of a pump ends its time. */
+static void stop_clock(pm_thread *t) {
+    if (!t->began) return;
+    t->held = now_us() - t->began;
+    t->began = 0;
+}
 
 /* Hands the turn over until the game replies; the commands it posts meanwhile run here. */
 static void ask(pm_thread *t, uint32_t what, uint64_t script, uint64_t id, uint64_t call, uint32_t level,
@@ -201,6 +211,7 @@ static void ask(pm_thread *t, uint32_t what, uint64_t script, uint64_t id, uint6
     t->level = level;
     t->data = data;
     t->len = len;
+    stop_clock(t);
     post(&t->to_game);
     for (;;) {
         await(&t->to_engine);
@@ -256,13 +267,17 @@ static void serve(pm_thread *t) {
     case OP_START: r = lib.start(c.p[0], c.n[0], c.p[1], c.n[1], c.p[2], c.n[2]); break;
     case OP_STOP: lib.stop(c.a); break;
     case OP_PAUSE: lib.pause(c.a, (uint32_t)c.b); break;
-    case OP_PUMP: r = lib.pump((uint32_t)c.a, c.b); break;
+    case OP_PUMP:
+        t->began = now_us();
+        r = lib.pump((uint32_t)c.a, c.b);
+        break;
     case OP_RESOLVE: lib.resolve(c.a, c.p[0], c.n[0]); break;
     case OP_WANTS: r = lib.wants(c.p[0], c.n[0]); break;
     case OP_EVENT: r = lib.event(c.a, c.p[0], c.n[0], c.p[1], c.n[1]); break;
     }
     t->returned = r;
     t->asks = DONE;
+    stop_clock(t);
     post(&t->to_game);
 }
 
@@ -375,6 +390,7 @@ uint32_t pm_pump(uint32_t kind, uint64_t budget_us) {
     return mine ? command(mine, OP_PUMP, kind, budget_us, NULL, 0, NULL, 0, NULL, 0) : DONE;
 }
 uint64_t pm_returned(void) { return mine ? mine->returned : 0; }
+uint64_t pm_held(void) { return mine ? mine->held : 0; }
 
 /* Seconds since 1970: Marrow has no clock of the calendar for a mod. */
 uint64_t pm_unix_seconds(void) {

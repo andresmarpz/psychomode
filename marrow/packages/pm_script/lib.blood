@@ -331,6 +331,7 @@ pub layer Engine.Blood(state: std.sync.Mutex<State>): pm_host.Engine {
     fn pump(frame: bool, budget_us: u64) -> pm_host.Step {
         std.sync.Mutex.with(state) { mut e => run_pump(mut e, frame, budget_us) }
     }
+    fn held_us() -> Option<u64> { .None }
     fn answer(answer: pm_host.Answer) -> pm_host.Step {
         std.sync.Mutex.with(state) { mut e => run_answer(mut e, answer) }
     }

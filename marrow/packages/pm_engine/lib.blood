@@ -21,6 +21,7 @@ pub extern service Native {
     fn pause(script: u64, paused: u32) = "pm_pause"
     fn pump(kind: u32, budget_us: u64) -> u32 = "pm_pump"
     fn returned() -> u64 = "pm_returned"
+    fn held() -> u64 = "pm_held"
     fn resolve(call: u64, value: [u8]) = "pm_resolve"
     fn wants(name: [u8]) -> u32 = "pm_wants"
     fn event(script: u64, name: [u8], value: [u8]) -> u32 = "pm_event"
@@ -95,6 +96,9 @@ pub fn pause(script: u64, paused: bool) needs { Native } {
 pub fn pump(frame: bool, budget_us: u64) -> pm_host.Step needs { Native } {
     step(Native.pump(if frame { 1u32 } else { 0u32 }, budget_us))
 }
+
+/// How long the engine's thread had the last `pump` until the first thing it gave, in microseconds of the clock.
+pub fn held_us() -> u64 needs { Native } { Native.held() }
 
 /// The bytes of a value, or of an error that says why it has none: the script waits for an answer all the same.
 priv fn sendable(value: pm_host.Value) -> Vec<u8> {
@@ -259,6 +263,7 @@ pub layer Engine.Rust(library: str): pm_host.Engine needs { Native } {
     fn stop(script: u64) -> pm_host.Step { pm_engine.stop(script) }
     fn pause(script: u64, paused: bool) { pm_engine.pause(script, paused) }
     fn pump(frame: bool, budget_us: u64) -> pm_host.Step { pm_engine.pump(frame, budget_us) }
+    fn held_us() -> Option<u64> { .Some(pm_engine.held_us()) }
     fn answer(answer: pm_host.Answer) -> pm_host.Step { pm_engine.answer(answer) }
     fn answer_text(text: str) -> pm_host.Step { pm_engine.answer_text(text) }
     fn resume() -> pm_host.Step { pm_engine.resume() }
