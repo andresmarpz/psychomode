@@ -78,3 +78,26 @@ test('counts only what was smelted, and leaves sand that was not asked for', asy
   await g.run(SCRIPT, { item: 'sand', count: 8 })
   assert.deepEqual([g.result, g.count('glass'), g.count('sand')], [8, 11, 12])
 })
+
+test('ends when only named ones are left to cook, and leaves them', async () => {
+  const g = room(1, { coal: 2 })
+  g.named('raw_iron', 8)
+  await g.run(SCRIPT, { item: 'raw_iron', count: 8 })
+  assert.match(g.result, /^NoItem: only named raw_iron left/)
+  assert.deepEqual([g.count('raw_iron'), g.count('coal')], [8, 2])
+})
+
+test('cooks the plain ones and leaves the named ones', async () => {
+  const g = room(1, { raw_iron: 3, coal: 2 })
+  g.named('raw_iron', 5)
+  await g.run(SCRIPT, { item: 'raw_iron', count: 8 })
+  assert.deepEqual([g.result, g.count('iron_ingot'), g.count('raw_iron')], [3, 3, 5])
+})
+
+test('burns no named fuel, and says so', async () => {
+  const g = room(1, { sand: 8 })
+  g.named('oak_planks', 16)
+  await g.run(SCRIPT, { item: 'sand', count: 8 })
+  assert.match(g.result, /^NoItem: only named fuel .*sand/)
+  assert.deepEqual([g.count('sand'), g.count('oak_planks')], [8, 16])
+})

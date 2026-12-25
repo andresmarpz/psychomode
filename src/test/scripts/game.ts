@@ -5,7 +5,8 @@ import { registerHooks } from 'node:module'
 import type { Recipe } from '../../main/resources/psychomode/scripts/plan.ts'
 
 type Pos = { x: number; y: number; z: number }
-type Stack = { id: string; count: number; durability?: number }
+/** A named stack is somebody's: `put` by name and `craft` leave it, `count` counts it unless asked for plain ones. */
+type Stack = { id: string; count: number; durability?: number; name?: string }
 interface Box { type: string; size: number; slots: (Stack | null)[]; fire: number; heat: number }
 
 // Each run of a script gets its libraries anew, as in the game.
@@ -90,6 +91,8 @@ export class Game {
   refused = 0
   /** How many puts of a slot move the things and tell that nothing went, as when the answer comes late. */
   silent = 0
+  /** What a chest does not give up, as when another has taken it in the meantime. */
+  stays = ''
   /** What a script gave back by `result`. */
   result: any
   /** What can be got at only under water. */
@@ -135,16 +138,18 @@ export class Game {
   give(id: string, n: number) { return this.into(this.inventory, id, n, 36) }
   private into(slots: (Stack | null)[], id: string, n: number, end = slots.length) {
     const most = stackSize(id)
-    for (let i = 0; i < end && n > 0; i++) { const s = slots[i]; if (s?.id === id && s.count < most) { const k = Math.min(n, most - s.count); s.count += k; n -= k } }
+    for (let i = 0; i < end && n > 0; i++) { const s = slots[i]; if (s?.id === id && !s.name && s.count < most) { const k = Math.min(n, most - s.count); s.count += k; n -= k } }
     for (let i = 0; i < end && n > 0; i++) if (!slots[i]) { const k = Math.min(n, most); slots[i] = { id, count: k, ...(LASTS[id] && { durability: LASTS[id] }) }; n -= k }
     return n
   }
-  private outOf(slots: (Stack | null)[], id: string, n: number, end = slots.length) {
+  private outOf(slots: (Stack | null)[], id: string, n: number, end = slots.length, plain = false) {
     let got = 0
-    for (let i = 0; i < end && got < n; i++) { const s = slots[i]; if (s?.id !== id) continue; const k = Math.min(n - got, s.count); got += k; if (!(s.count -= k)) slots[i] = null }
+    for (let i = 0; i < end && got < n; i++) { const s = slots[i]; if (s?.id !== id || plain && s.name) continue; const k = Math.min(n - got, s.count); got += k; if (!(s.count -= k)) slots[i] = null }
     return got
   }
-  count(id: string | string[], slots = this.inventory.slice(0, 36)) { return slots.reduce((n, s) => n + (s && matches(id, s.id) ? s.count : 0), 0) }
+  count(id: string | string[], slots = this.inventory.slice(0, 36), plain = false) { return slots.reduce((n, s) => n + (s && matches(id, s.id) && !(plain && s.name) ? s.count : 0), 0) }
+  /** Carries a stack that somebody has named. */
+  named(id: string, n: number, name = 'mine') { this.inventory[this.inventory.findIndex((s) => !s)] = { id, count: n, name } }
   /** Everything there is, wherever it is. */
   all() {
     const out: Record<string, number> = {}
@@ -335,7 +340,7 @@ export class Game {
           return game.inventory.slice(0, 36).flatMap(stackOut).filter((s) => s.id !== gone)
         },
         worn: () => game.inventory.flatMap((s, i) => i < 36 ? [] : stackOut(s, i)),
-        count: (id: string | string[]) => game.count(id) - (game.countsLate && game.picked.at === game.time ? Object.entries(game.picked.items).reduce((n, [i, k]) => n + (matches(id, i) ? k : 0), 0) : 0),
+        count: (id: string | string[], o?: { plain?: boolean }) => game.count(id, undefined, o?.plain) - (game.countsLate && game.picked.at === game.time ? Object.entries(game.picked.items).reduce((n, [i, k]) => n + (matches(id, i) ? k : 0), 0) : 0),
         free: () => game.inventory.slice(0, 36).filter((s) => !s).length,
         about: (id: string) => { if (!stackSize(id)) throw error('Error', `no item ${id}`); return { id, stack: stackSize(id), durability: LASTS[id], tags: [], ...(/^(bread|cooked_beef|rotten_flesh)$/.test(id) && { food: 5 }), ...(/planks|_log|stone$|glass|dirt|gravel|stairs/.test(id) && { block: id }) } },
         recipes: (id: string) => RECIPES.filter((x) => id === '*' || x.id === id),
@@ -349,13 +354,14 @@ export class Game {
           const b = game.open
           if (typeof what === 'number') return game.takes(1, () => {
             const s = b.slots[what]
-            if (!s) return 0
+            if (!s || s.id === game.stays) return 0
             const k = Math.min(n, s.count), got = k - game.give(s.id, k)
             if (!(s.count -= got)) b.slots[what] = null
             return game.short > 0 && got ? (game.short--, got - 1) : got
           })
           const id = what
           return game.takes(Math.max(1, Math.ceil(Math.min(n, 6400) / 64)), () => {
+            if (id === game.stays) return 0
             const k = Math.min(n, game.count(id, b.slots)), left = k > 0 ? game.give(id, k) : 0
             return game.outOf(b.slots, id, k - left)
           })
@@ -373,13 +379,13 @@ export class Game {
           })
           const id = what
           return game.takes(Math.max(1, Math.ceil(Math.min(n, 6400) / 64)), () => {
-            const k = Math.min(n, game.count(id))
+            const k = Math.min(n, game.count(id, undefined, true))
             if (k <= 0) return 0
-            if (o.slot === undefined) { const left = game.into(b.slots, id, k); return game.outOf(game.inventory, id, k - left, 36) }
+            if (o.slot === undefined) { const left = game.into(b.slots, id, k); return game.outOf(game.inventory, id, k - left, 36, true) }
             if (game.refused > 0) { game.refused--; return Math.min(k, 64) }
             const s = b.slots[o.slot], fits = !s ? stackSize(id) : s.id === id ? stackSize(id) - s.count : 0, m = Math.min(k, fits)
             if (m > 0) { if (s) s.count += m; else b.slots[o.slot] = { id, count: m } }
-            return game.outOf(game.inventory, id, m, 36)
+            return game.outOf(game.inventory, id, m, 36, true)
           })
         },
       },
@@ -426,14 +432,14 @@ export class Game {
       const all = RECIPES.filter((x) => x.id === id && x.at !== 'furnace')
       const can = all.find((x) => {
         const left: Record<string, number> = {}
-        return x.ingredients.every((i) => { let need = i.count; for (const a of i.any) { const k = Math.min(need, this.count(a) - (left[a] ?? 0)); left[a] = (left[a] ?? 0) + k; need -= k } return need <= 0 })
+        return x.ingredients.every((i) => { let need = i.count; for (const a of i.any) { const k = Math.min(need, this.count(a, undefined, true) - (left[a] ?? 0)); left[a] = (left[a] ?? 0) + k; need -= k } return need <= 0 })
       })
       if (!can) {
         if (made) return made
         throw error(all.length ? 'NoItem' : 'NoRecipe', `not enough to craft ${id}`)
       }
       if (can.at && !this.beside('crafting_table')) throw error('NoTable')
-      for (const i of can.ingredients) { let need = i.count; for (const a of i.any) need -= this.outOf(this.inventory, a, need, 36) }
+      for (const i of can.ingredients) { let need = i.count; for (const a of i.any) need -= this.outOf(this.inventory, a, need, 36, true) }
       const left = this.give(id, can.count)
       if (left) this.drops.push({ ...whole(this.me), id: this.next++, item: { id, count: left } })
       made += can.count

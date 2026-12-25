@@ -521,7 +521,8 @@ async function cook(step: Step, there: Count, free: Pos[], all: number, have: Co
   let cooks = 0
   const failed = await visit(free, async (o) => {
     if (!parts.length || container.state()!.items.some((i) => i.slot !== 1 || i.id !== fuel)) return
-    const part = Math.min(parts.shift()!, inventory.count(id))
+    // As many as `put` by name takes, so that no fuel goes in for what stays behind.
+    const part = Math.min(parts.shift()!, inventory.count(id, { plain: true }))
     if (part <= 0) return
     const fire = await container.put(fuel, Math.ceil(part / each), { slot: 1 })
     if (!fire) return
