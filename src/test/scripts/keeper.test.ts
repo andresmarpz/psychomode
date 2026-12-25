@@ -162,6 +162,15 @@ test('leaves alone what the player got while it rested, also when that shows onl
   assert.deepEqual([g.count('emerald'), g.stored().emerald], [3, undefined], tail(g))
 })
 
+test("one reading that lacks the player's carrots does not make them its own", async () => {
+  const g = base([{ torch: 64 }, {}])
+  g.give('carrot', 5)
+  g.flicker = { id: 'carrot', when: () => g.opened >= 1 }
+  await g.run('keeper.ts', { ...OPTIONS, wishes: '1 stack torches: 2 1 0' })
+  assert.equal(g.flicker, null, 'the reading was made')
+  assert.deepEqual([g.count('carrot'), g.stored().carrot], [5, undefined], tail(g))
+})
+
 test('gets there however often it is stopped, and whoever dies', async () => {
   for (let seed = 1; seed <= +(process.env.SEEDS ?? 40); seed++) {
     const d = dice(seed), some = (n: number) => Math.floor(d() * n)
