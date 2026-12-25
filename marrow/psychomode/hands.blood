@@ -12,6 +12,8 @@ const OPEN_TICKS: u64 = 20u64
 /// Ticks after which a hotbar key is pressed again. Frames that take longer than a tick put the presses of several ticks
 /// into one, where the higher slot wins.
 const PRESS_AGAIN: u64 = 5u64
+/// The frames the game gets to take a hotbar key before it is given up: one that hitches runs ten ticks in a frame.
+const PRESS_FRAMES: u64 = 4u64
 
 const SWAP_TASK: u32 = 0u32
 const WEAR_TASK: u32 = 1u32
@@ -156,7 +158,7 @@ fn take_in_hand(mut c: Calls, slot: u64) needs { marrow.Core, marrow.InputWrite,
     } else if marrow.Ui.gui_screen_open() {
         give_up(mut c, "a menu is open")
     } else if c.hands.pressed is .Some(was) && was == slot {
-        if c.tick > c.hands.since + OPEN_TICKS {
+        if c.tick > c.hands.since + OPEN_TICKS && c.hands.frames >= c.hands.frames_then + PRESS_FRAMES {
             let shows: i32 = marrow.WorldRead.player_selected_slot(0u64).to_i32()
             give_up(mut c, "the game did not take the hotbar slot ${slot} and shows ${shows}, ${c.hands.frames - c.hands.frames_then} frames after the first press")
         } else if c.tick >= c.hands.pressed_at + PRESS_AGAIN {
