@@ -52,14 +52,16 @@ final class Surface {
 	/** One tick. Whether it has the character: then nothing else may press a key. */
 	boolean tick(LocalPlayer p, Body body) {
 		int air = p.getAirSupply(), full = p.getMaxAirSupply(), now = p.tickCount;
-		if (p != of || p.isDeadOrDying() || !p.isInWater() || way == null && air >= full) {
+		// Jumping at the rim of an opening can lift it out of the water for a moment, which is not yet a full breath.
+		boolean dry = !p.isInWater() && (way == null || p.onGround());
+		if (p != of || p.isDeadOrDying() || dry || way == null && air >= full) {
 			stop(body.camera);
 			of = p;
 			said = false;
 			stuck = 0;
 			lastTried = false;
 			looked = now - 20;
-			if (p.isDeadOrDying() || !p.isInWater()) return false;
+			if (p.isDeadOrDying() || dry) return false;
 		}
 		// Somewhere else the way may be open.
 		if (stuck > 0 && p.position().distanceTo(stuckAt) > 2) {
@@ -80,6 +82,7 @@ final class Surface {
 			}
 			if (air >= Math.max(full / 3, found.size() * PER_BLOCK + TO_SPARE)) return false;
 			if (last) lastTried = true;
+			Psychomode.LOG.info("to air: {} cells from {} to {}, with {} air", found.size(), found.getFirst().toShortString(), found.getLast().toShortString(), air);
 			way = found;
 			next = 0;
 			was = p.position();
@@ -87,6 +90,7 @@ final class Surface {
 		}
 		if (body.ownMenu(p)) Menus.close(p);
 		if (air >= full - 4) {
+			Psychomode.LOG.info("to air: breathed at {}", p.blockPosition().toShortString());
 			stop(body.camera);
 			return false;
 		}
@@ -100,6 +104,7 @@ final class Surface {
 			was = p.position();
 			since = now;
 		} else if (now - since > 30) {
+			Psychomode.LOG.info("to air: no way on at {} towards {}, with {} air", p.position(), way.get(next).toShortString(), air);
 			stuck++;
 			stuckAt = p.position();
 			stop(body.camera);

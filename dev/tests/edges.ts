@@ -33,11 +33,12 @@ await until(() => world.is(at(202, 100, 198), 'water') && player.state().onGroun
 await check('lays a deck over water from its edge', async () => {
   const deck = [199, 200, 201, 202, 203].flatMap((x) => [197, 198, 199].map((z) => ({ ...at(x, 100, z), state: 'cobblestone' })))
   const from = ticks(), left = () => deck.filter((b) => !world.is(b, 'cobblestone'))
+  let why = ''
   while (left().length && ticks() - from < 600) {
-    await player.goTo(left(), { build: true, seconds: 10 })
+    await player.goTo(left(), { build: true, seconds: 10 }).catch((e) => { why = e.message })
     await player.build(left(), { patience: 6 })
   }
-  return !left().length && hp() === 20 || [left().length, ticks() - from, here()]
+  return !left().length && hp() === 20 || [left().map((b) => `${b.x} ${b.z} ${world.block(b)}`), why, ticks() - from, here()]
 })
 command('fill 199 99 197 203 100 199 stone')
 

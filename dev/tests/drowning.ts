@@ -14,6 +14,8 @@ const works = async (x: number, z: number, hole: { x: number; z: number }) => {
   command(`tp @s ${x}.5 101 ${z}.5`)
   await tick(10)
   let low = 300, health = 20, breathed = null as null | number[]
+  // What it did on the way, for whoever looks for the cause.
+  const watch = every(10, () => { const s = player.state(), p = player.pos(); console.log(`${ticks()} ${p.x.toFixed(1)} ${p.y.toFixed(1)} ${p.z.toFixed(1)} air ${s.air} health ${s.health}`) })
   for (const from = ticks(); ticks() - from < 700 && !breathed;) {
     await player.press('sneak', 5)
     const s = player.state()
@@ -23,6 +25,7 @@ const works = async (x: number, z: number, hole: { x: number; z: number }) => {
     // It had been under, and has its breath again.
     if (low < 260 && s.air > 280) breathed = [Math.floor(player.pos().x), Math.floor(player.pos().z)]
   }
+  watch()
   return !player.state().dead && health === 20 && breathed?.join() === `${hole.x},${hole.z}` || { low, health, breathed, air: player.state().air, at: player.pos() }
 }
 
