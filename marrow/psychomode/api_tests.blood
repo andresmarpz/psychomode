@@ -510,3 +510,14 @@ test "ui.message shows as a notice, and sends nothing to the server" {
     assert toasts_at(sim, mut h, 0u64) != ""
     marrow.sim_close(move sim)
 }
+
+test "the character is told by its uuid, wherever its entity is left, and by the place without one" {
+    let far = marrow.Vec3d { x: 2.0, y: 70.0, z: 0.0 }
+    let here = marrow.Vec3d { x: 0.0, y: 64.0, z: 0.0 }
+    let me: Option<(u64, u64)> = .Some((1u64, 2u64))
+    assert is_own(me, (0.0, 64.0, 0.0), far, me)
+    assert !is_own(me, (0.0, 64.0, 0.0), here, .Some((3u64, 4u64)))
+    assert !is_own(me, (0.0, 64.0, 0.0), here, .None)
+    assert is_own(.None, (0.0, 64.0, 0.0), here, .None)
+    assert !is_own(.None, (0.0, 64.0, 0.0), far, .None)
+}
