@@ -119,6 +119,7 @@ priv fn pass(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut w: Groun
     for _ in 0u32..3u32 {
         std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.monotonic_ns += FRAME_NS })
         let before = facing(sim)
+        h.calls.hands.frames += 1u64
         provide { marrow.SimHost(sim) } { reach_frame(mut h.calls) }
         let after = facing(sim)
         let turned: f64 = std.f64.hypot(after.0 - before.0, after.1 - before.1)

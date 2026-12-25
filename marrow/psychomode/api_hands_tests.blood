@@ -56,6 +56,7 @@ priv fn until_done(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h:
     let opened: u64 = 0u64
     for _ in 0u64..200u64 {
         h.calls.tick += 1u64
+        h.calls.hands.frames += 1u64
         provide { marrow.SimHost(sim) } { hands_tick(mut h.calls) }
         let pressed: u32 = marrow.sim_action_clicks(sim)
         keys = keys | pressed
