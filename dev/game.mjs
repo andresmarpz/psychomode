@@ -440,7 +440,8 @@ async function up(options) {
     startBuilt(options.find((o) => /^fps=\d+$/.test(o))?.slice(4))
   }
   const begun = Date.now()
-  while (Date.now() - begun < 300_000) {
+  // The first start in a worktree makes the world, which has taken over 5 minutes on a full computer.
+  while (Date.now() - begun < 900_000) {
     await wait(1000)
     const said = readFileSync(log, 'utf8')
     if (/BUILD FAILED|Game crashed|has crashed|---- Minecraft Crash|Incompatible mods|Exception in thread "main"|^Error: /m.test(said)) {
