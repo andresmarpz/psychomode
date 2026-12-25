@@ -74,11 +74,13 @@ function cost() {
   })
 }
 
+/** How far the game's clock is from this program's: nothing on Windows, where both count from the start of the computer. */
+let offset = 0
 const trace = (on) => setup(`// @background\npsychomodeDev.trace(${on})`, 'trace')
 /** The marks of the game since then, as [milliseconds, what]. */
 async function marks() {
   await trace(false)
-  return readFileSync(join(run, 'trace.txt'), 'utf8').split('\n').filter(Boolean).map((l) => { const at = l.indexOf(' '); return [Number(BigInt(l.slice(0, at)) / 1000n) / 1000, l.slice(at + 1).trim()] })
+  return readFileSync(join(run, 'trace.txt'), 'utf8').split('\n').filter(Boolean).map((l) => { const at = l.indexOf(' '); return [Number(BigInt(l.slice(0, at)) / 1000n) / 1000 - offset, l.slice(at + 1).trim()] })
 }
 const when = (all, what, after = 0) => all.find(([at, w]) => w === what && at >= after)?.[0]
 
@@ -147,6 +149,7 @@ for (const at of row) {
   }
   await player.goTo(beside(at), { within: 1 })
   if (at.x === 201) psychomodeDev.mark('there')
+  if (at.x === 202) psychomodeDev.mark('past')
   await player.place(at, 'cobblestone')
   done++
   report(done)
@@ -234,25 +237,26 @@ const SITUATIONS = {
     const r = await change(c, 'row', ROW, ROW_FIX)
     if (r.data.state !== 'done') throw new Error(r.text)
     const m = await marks()
-    const event = when(m, 'there'), answered = when(m, 'answered', event), act = when(m, 'act', at), back = when(m, 'there', at) ?? act
+    const event = when(m, 'there'), answered = when(m, 'answered', event), act = when(m, 'act', at), back = when(m, 'past', at)
     return { c, wake: answered - event, after: act - at, redo: back - at }
   },
   'the target changes while it runs': async () => {
     await reset({ cobblestone: 32, oak_planks: 32 })
     const c = cost()
-    await call('run', { name: 'wall', code: WALL, wait: 0 })
+    await call('run', { name: 'fence', code: WALL, wait: 0 })
     await sleep(3000)
     await trace(true)
     c.wakes('The player: make it oak planks instead of cobblestone, from here on.')
     const at = clock()
-    const r = await change(c, 'wall', WALL, WALL_CHANGE, 0)
+    const r = await change(c, 'fence', WALL, WALL_CHANGE, 0)
     await sleep(500)
     const m = await marks(), act = when(m, 'act', at)
-    await call('stop', { script: 'wall' })
+    await call('stop', { script: 'fence' })
     return { c, after: act - at }
   },
   'a death with things left behind': async () => {
-    await reset({ cobblestone: 32, oak_planks: 8 })
+    // Where it comes back to life: beside the floor of the test.
+    await reset({ cobblestone: 32, oak_planks: 8 }, "command('spawnpoint @s 200 101 195')\nawait settled()")
     await call('run', { name: 'patrol', code: PATROL, wait: 0 })
     await sleep(2000)
     await trace(true)
@@ -309,6 +313,10 @@ try {
   // All of it: where the player is, what runs and what is saved.
   const status = await call('status')
   console.log(`once a session, in characters (tokens): tool descriptions and inputs ${plain} (${tok(plain)}), output shapes ${shapes} (${tok(shapes)}), docs ${docs} (${tok(docs)}), one status of all ${status.content[0].text.length} as text, ${JSON.stringify(status.structuredContent).length} as data\n`)
+
+  const before = clock(), there = await setup('// @background\npsychomodeDev.now()'), apart = there - (before + clock()) / 2
+  if (Math.abs(apart) > 1000) offset = apart
+  console.log(`the clocks are ${apart.toFixed(0)} ms apart\n`)
 
   // The events that wake, which the game only notes while they are on.
   await setup("// @internals\n// @background\nconst c = java.type('dev.psychomode.Config').get()\nc.wake = true\njava.type('dev.psychomode.agent.Wake').worth = 1500\ntrue")
