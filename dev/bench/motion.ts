@@ -6,23 +6,29 @@
 // @param film boolean false Keep pictures of it instead of figures, which filming would spoil
 // @background
 import { arena, command, settled } from './test/check.ts'
+import { challenge, foes, prepare } from './test/duel.ts'
 import { figures, line, parse } from './test/motion.ts'
 
 const at = (x: number, y: number, z: number) => ({ x, y, z })
-const foes = () => world.entities({ hostile: true, range: 40 })
 
 /** The guard at 9 health and too hungry to sprint, as in its tests, against some monsters. */
 const fight = (...who: string[]) => ({
   async before() {
-    await arena({ iron_sword: 1, bread: 8 })
-    command('gamerule spawn_mobs false', 'difficulty normal', 'time set midnight', 'effect give @s hunger 20 200')
-    await until(() => player.state().food <= 6, 300)
-    command('effect clear @s', 'damage @s 11')
-    await settled()
-    scripts.run('guard')
-    await tick(5)
-    command(...who.map((w) => `summon ${w}`))
-    if (!(await until(() => foes().length >= who.length, 100))) throw new Error('they did not come')
+    // A server that stands still can spoil the start: again then.
+    for (let again = 0; ; again++) {
+      try {
+        scripts.stop('guard')
+        const start = await prepare()
+        scripts.run('guard')
+        await tick(5)
+        await challenge(who)
+        return console.log(`start: ${start}`)
+      } catch (e) {
+        if (again === 4) throw e
+        console.log(`AGAIN | ${e.message}`)
+        await tick(40)
+      }
+    }
   },
   async job() {
     await until(() => !foes().length || player.state().dead, 600)
