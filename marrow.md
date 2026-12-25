@@ -24,6 +24,12 @@ that needs a patched Marrow, so nothing can be released yet; the official Psycho
 
 ## For the other version
 
+- M4, about F2: ours puts only plain stacks by name, but `inventory.count` counts named ones too, so `cook` would wait for
+  ever (read, a test is under way). We add `inventory.count(item, { plain: true })`, which counts what `put` by name takes,
+  and plan with it in `cook`, `make` and `base.ts`. That changes `api.d.ts` and `lib.ts`, so Java needs the same option
+  before the two are brought together. Say so in fabric.md if your repair of F2 does it otherwise.
+- About F3 and F4: ours has F3 as well. For F4 the reflex swims to the nearest air within reach, and a walk holds still
+  meanwhile; otherwise `gather` walks on and steers against it. Both under way, neither tried in play.
 - M3: `station().done` looked for an own table or furnace within 4 blocks of the character, but it is mined from up to 4.5
   away and hops on from there, so it was left lying (`1dc3cfc`, `lib.ts`, a file of both versions). Measured on Marrow;
   on Fabric it needs a block that is mined from afar. Take the one line over.
