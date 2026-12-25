@@ -20,6 +20,8 @@ pub struct Host {
     pub loaded: bool = false
     /// Whether there was a world in the last tick.
     pub in_world: bool = false
+    /// Ticks until the autostart scripts begin, or -1.
+    pub starting: i64 = -1i64
     /// The longest tick and frame so far, in microseconds, the calls answered and the ticks counted.
     pub worst_tick_us: u64 = 0u64
     pub worst_frame_us: u64 = 0u64
@@ -56,7 +58,7 @@ fn host_ask(mut h: Host) needs { Game, pm_host.Engine } {
 }
 
 /// Loads the engine, before the first script.
-priv fn engine_loaded(mut h: Host, tag: str) -> bool needs { marrow.Core, pm_host.Engine } {
+fn engine_loaded(mut h: Host, tag: str) -> bool needs { marrow.Core, pm_host.Engine } {
     if h.loaded { return true }
     try { pm_host.Engine.load("${NAMES}${DEV_NAMES}", "psychomode/scripts")? } catch {
         pm_host.LoadError.Unavailable { why } => {
@@ -271,6 +273,7 @@ pub fn host_tick(mut h: Host) needs { Game, pm_host.Engine } {
     let in_world: bool = vitals is .Some(_)
     // A script does not go on in another world, or without one.
     if h.in_world && !in_world && alive_count(h.calls) > 0u64 { stop_all(mut h.calls) }
+    let entered: bool = in_world && !h.in_world
     h.in_world = in_world
     // Another world may have other blocks.
     if !in_world {
@@ -281,7 +284,10 @@ pub fn host_tick(mut h: Host) needs { Game, pm_host.Engine } {
     // Also without scripts: one that starts later asks what is on the screen then.
     hud_tick(mut h.calls, in_world)
     host_ask(mut h)
+    // A typed command may be the first to run a script.
+    if h.calls.typed.len() > 0u64 { let _ = engine_loaded(mut h, "-") }
     psycho_typed(mut h.calls)
+    autostart_tick(mut h, entered, in_world)
     if alive_count(h.calls) == 0u64 {
         h.calls.keys = 0u32
         // Without a script nobody sees whether the rod stays in the hand.

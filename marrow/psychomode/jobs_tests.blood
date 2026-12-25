@@ -437,3 +437,22 @@ test "a question waits for its time, then goes on with otherwise, and a script h
     marrow.sim_close(move sim)
     spent(move state)
 }
+
+test "the scripts listed for autostart start once, a moment after the world is entered" {
+    let sim = scripted_world()
+    assert marrow.sim_mkdir_file(sim, "", 1u64)
+    assert marrow.sim_put_file(sim, "psychomode.json", "{\"autostart\":[\"quiet\",\"job\",\"quiet\",\"nope\"]}", 1u64)
+    let state = new_state()
+    let h = Host.new("")
+    provide { marrow.SimHost(sim) } {
+        for _ in 0u64..20u64 { ticked(sim, state, mut h) }
+    }
+    assert was_asked(state, "start job.ts") == 0u64
+    provide { marrow.SimHost(sim) } {
+        for _ in 0u64..5u64 { ticked(sim, state, mut h) }
+    }
+    assert was_asked(state, "start job.ts") == 1u64 && was_asked(state, "start quiet.ts") == 1u64
+    assert h.calls.toasts.len() == 1u64 && h.calls.toasts[0u64].title == "nope"
+    marrow.sim_close(move sim)
+    spent(move state)
+}

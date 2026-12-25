@@ -1,0 +1,58 @@
+// Scripts that start by themselves when a world is entered, as with the Fabric mod. The list is `autostart` in
+// `psychomode.json`, the name it has in the Fabric mod's settings, in the player's folder `config/psychomode/`: the
+// only place a mod may read. There is no panel on Marrow to change it, so the player writes the file.
+namespace psychomode
+
+const SETTINGS: str = "psychomode.json"
+const SETTINGS_BYTES: u64 = 65536u64
+/// How long one is in a world before they start, without a screen, as in Java.
+const AUTOSTART_TICKS: i64 = 20i64
+
+/// The names in the list, each once, in the order of the names. None without the file.
+fn autostart_list() -> Vec<str> needs { marrow.Core, marrow.Files } {
+    let out: Vec<str> = Vec.new<str>()
+    let bytes: Vec<u8> = Vec.filled<u8>(SETTINGS_BYTES, 0u8)
+    let got: i64 = marrow.Files.read(SETTINGS, mut bytes.view_of_mut())
+    if got == marrow.FILES_ERR_NOT_FOUND { return out }
+    let read: Option<pm_host.Value> = if got >= 0i64 && got <= SETTINGS_BYTES.to_i64() {
+        bytes.truncate(got.to_u64())
+        from_json(std.text.from_utf8_lossy(bytes.view_of()))
+    } else {
+        .None
+    }
+    let .Some(settings) = read else {
+        marrow.Core.log(.Warn, "psychomode: config/psychomode/${SETTINGS} could not be read; nothing starts by itself")
+        return out
+    }
+    let .List(names) = get(settings, "autostart") else { return out }
+    for name in names {
+        if name is .Text(s) { out.push(s.clone()) }
+    }
+    out.sort_by(|a: str, b: str| -> Ordering { std.bytes.cmp(a, b) })
+    let once: Vec<str> = Vec.new<str>()
+    for name in out {
+        if once.len() == 0u64 || once[once.len() - 1u64] != name { once.push(name.clone()) }
+    }
+    once
+}
+
+/// Once a tick. `entered` is the first tick in a world.
+pub fn autostart_tick(mut h: Host, entered: bool, in_world: bool) needs { Game, pm_host.Engine } {
+    if entered { h.starting = AUTOSTART_TICKS }
+    if !in_world { h.starting = -1i64 }
+    // Not behind "Loading terrain", where nobody reads a message and there is no ground yet.
+    if h.starting < 0i64 || marrow.Ui.gui_screen_open() { return }
+    h.starting -= 1i64
+    if h.starting >= 0i64 { return }
+    let names: Vec<str> = autostart_list()
+    if names.len() == 0u64 || !engine_loaded(mut h, "-") { return }
+    for name in names {
+        match launch(mut h.calls, name, pm_host.Value.Null, 0u64) {
+            .Ok(_) => {}
+            .Err(why) => {
+                marrow.Core.log(.Warn, "psychomode: ${name} did not start: ${why.message}")
+                toast_add(mut h.calls.toasts, name.clone(), why.message.clone())
+            }
+        }
+    }
+}

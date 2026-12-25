@@ -16,6 +16,12 @@ memory, places and store.
 - **What an agent saves**: the proxy runs outside the game and writes into that folder itself, so no script has to be
   sent through the agent and kept with `cfg_set`.
 - **For `pm_script`** (not my part): the mod hands it the source of each import as (path, text).
+## Autostart
+
+`autostart.blood`: `{"autostart": ["guard"]}` in `config/psychomode/psychomode.json` starts those scripts 20 ticks after a world
+is entered, not while a screen is open. The Fabric mod keeps the same list in `config/psychomode.json` and changes it
+in the panel; here the player writes the file.
+
 ## Memory and store
 
 - **Memory and places** (`memory.blood`): one `save_blob` of the whole memory as JSON, at most 250,000 letters as in
