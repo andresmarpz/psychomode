@@ -56,3 +56,12 @@ test "a test command the game does not have fails the test, and a stall goes on 
     }
     marrow.sim_close(move sim)
 }
+
+test "a test command of the mod's own goes to the mod, as a typed one does" {
+    let sim = marrow.sim_new()
+    let h = Host.new("")
+    assert kit_answer(sim, mut h, "psychomodeDev.command", kit_line("psycho stop guard")) == "null"
+    assert h.calls.typed.len() == 1u64 && h.calls.typed[0u64] == "stop guard"
+    assert marrow.sim_pending_chat_count(sim) == 0u64
+    marrow.sim_close(move sim)
+}

@@ -127,6 +127,11 @@ fn operator(mut c: Calls, what: pm_host.Value) -> pm_host.Answer needs { marrow.
     if std.text.starts_with(line, "dev ") && !std.text.starts_with(line, "dev stall ") {
         return fails_with("NotThere", "this game has no test command '${line}'")
     }
+    // The mod's own command never reaches the server: it goes the way of a typed one.
+    if psycho_words(line) is .Some(words) {
+        c.typed.push(words)
+        return done(pm_host.Value.Null)
+    }
     if line.len() + 1u64 > marrow.CHAT_MAX_BYTES {
         return fails_with("Refused", "too long: ${line.len() + 1u64} of ${marrow.CHAT_MAX_BYTES}: ${line}")
     }
