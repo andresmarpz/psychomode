@@ -1,7 +1,7 @@
 # Agents on Marrow
 
-A design, not built. Read from `native/mcp`, `agent/*.java` and `agent-tools.json` here (`origin/fabric` has nothing
-newer for them), Marrow at `c351fae2` and Marrow's `main` at `d4581ace` (62 commits later). Nothing was run.
+The first slice is built: it compiles (`marrow check`) and the proxy's tests pass against a stand-in. **Not run:**
+the mod's tests and a game. Design read from `native/mcp`, `agent/*.java`, `agent-tools.json` and Marrow's source.
 
 ## What Fabric does
 
@@ -40,35 +40,31 @@ No port, no JVM argument, no native code, no process started by the mod, and no 
 to a Marrow with `write_export`**.
 
 ```
-agent <-stdio-> psychomode-mcp --writes-> config/psychomode/agent/in/<client>-<n>.json  --Files.read--> mod
-                              <-reads---- exports/psychomode/agent/out/<client>-<n>.json <-write_export--
+agent <-stdio-> psychomode-mcp --writes-> config/psychomode/agent/in/<client>-<session>-<n>.json    --read--> mod
+                             <-reads---- exports/psychomode/agent/out/<client>-<session>-<n>.json <-write--
+                             <-reads---- exports/psychomode/agent/hello.json                      <-write--
 ```
 
-- **The same protocol**: a file holds the same JSON-RPC request or answer that goes over HTTP today, `events/wait`
-  included. Only the carrier differs.
-- **The mod** lists `in/` each tick while agents are on, holds what waits (`run`, `status`, `events/wait`) and writes
-  the answer when there is one. It can't delete: the proxy removes both files once it has read the answer. The mod
-  ignores requests older than its start and numbers it has seen.
-- **The proxy** writes `.tmp` and renames, and looks for the answer every 10 ms while one is open. The mod writes
-  `exports/psychomode/agent-tools.json` and `api.d.ts.txt` at start, so that tools and docs work with no game.
-- **`native/mcp` does need a change**: `src/files.rs` for this carrier, and a `--game <dir>` argument. `agent.json`
-  there means HTTP as now, otherwise files. `events.rs` stays, as it goes through `ask`.
-- **Delay**: up to one tick (50 ms) in, then what the call itself takes. Not measured.
+- **The same protocol**: a file holds the JSON-RPC that goes over HTTP on Fabric, `events/wait` included.
+- **The proxy** takes `--game <folder>`; with `psychomode/agent.json` there it speaks HTTP, otherwise files. It renames a
+  request into place, looks for the answer every 10 ms and removes both files. It answers `docs` itself.
+- **The mod** can't delete, so it remembers the names it has seen while they are listed. It lists `in/` every tick
+  after a request or with one open, else every 5th. It only starts once a proxy has made the folder.
+- **Life sign**: `hello.json` every 2 s with `on`, `off` or `closed`. Older than 8 s, nothing is sent; while an answer is
+  waited for, the game is given 30 s, and then the agent is told that its script may still run.
+- **Limits**: 256 KiB and 32 levels a request, 8 open a client, 4 new a look, 12 writes a second.
+- **Delay and the cost of listing** are not measured; the mod puts the time of a listing into `hello.json`.
 
 ### Who can use it
 
-Agents are **off** until the player types `/psycho agents on` (kept with `cfg_set`; the testkit starts with them on).
-Only the typed command does it, never a script's `player.command`. Off, the mod reads and writes nothing.
+Agents are **off** until the player types `/psycho agents on` (test games start with them on). No script can do it.
+The player sees a notice when they turn them on, and when a new client sends its first request.
 
 - No web page and nothing on the network can reach it: there is no port.
-- Another account on the computer can't write into a game folder inside the player's profile. In a folder outside it
-  (`D:\Games`), Windows often lets every account write. The mod's switch is then all there is.
-- A program that runs **as the player** can use it, as it can read Fabric's `agent.json` today, or replace the mod.
-
-**A token is left out, and that is yours to decide.** One kept in the game folder is readable by exactly those who can
-write the requests, so it stops nobody. A mod also has no secure random numbers (`rng_seed` is deterministic), so the
-proxy would have to make it and the player type it in. If you want it anyway: `/psycho agents pair <code>`, where the
-proxy shows the code and sends it with each request.
+- Another account on the computer can't write into a game folder inside the player's profile. Outside it (`D:\Games`)
+  Windows often lets every account write; the proxy says so in `status`.
+- A program that runs **as the player** can use it, as it can read Fabric's `agent.json`, or replace the mod.
+- There is no token: one kept in the game folder is readable by exactly those who can write the requests.
 
 ### What it costs
 
@@ -86,21 +82,16 @@ While idle the proxy and mod trade one small file each way every 15 s.
 
 ## First slice
 
-1. **Proof** (with the new pin): the mod writes `hello.json` with `write_export` and reads one file from `in/`. It has
-   to show that both work in a player's game, on a server too, and how long a round takes.
-2. **Mod** (`agents.blood`, the carrier in `agent_files.blood`): `run` (code or saved script, `wait`), `status`,
-   `stop`, `answer`, `events/wait` with `question`, `finished`, `failed`, `death`. Each run keeps its last log lines.
-3. **Proxy**: `files.rs`, with tests in `native/mcp/tests` against a stand-in that answers files.
-4. **Live test**: `dev/agent.mjs` through the proxy: run, log, question, answer, stop, and an event while nobody calls.
+Built: `run`, `status`, `stop`, `answer`, `docs` (without saved scripts) and `events/wait` with `question`, `finished`,
+`failed` and `death`. Protocol in `marrow/packages/pm_agent`, carrier in `marrow/psychomode/agent_files.blood`.
+`dev/marrow-agent.mjs` goes through it against a test game.
 
-Left for later: `send`, `save` (needs the type check), `screenshot` (`main` can read the frame and write `.png`),
-grouping of events, `stuck`.
+Left for later: `send`, `save` (needs the type check), `screenshot`, `stuck`.
 
 ## Not verified
 
-- That `write_export` and `Files.read` behave this way in a game; the text above is from their source.
-- Whether `ClientTick` runs while the game is paused or minimised.
-- The cost of listing `in/` each tick.
+- That `write_export` and `Files.read` behave this way in a game, also on a server.
+- Whether the mod ticks while the game is paused, minimised or at the title screen.
 - The typed `/psycho` command has not run in a game.
 - Which MCP hosts wake a model from Events (the extension is a beta).
 

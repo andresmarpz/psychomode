@@ -1,0 +1,287 @@
+// What wakes an agent when none is waiting (Java's agent/Wake, without `stuck`). Each message costs the player a turn of
+// a model, so there are few: what comes together goes out together, to one watch only, and nothing that an agent has
+// learned of meanwhile.
+namespace pm_agent
+
+@derive(Copy, Eq)
+pub enum Kind { Question, Death, Failed, Finished }
+
+pub fn kind_name(k: Kind) -> str {
+    match k {
+        .Question => "question".clone(),
+        .Death => "death".clone(),
+        .Failed => "failed".clone(),
+        .Finished => "finished".clone(),
+    }
+}
+
+fn kind_bit(k: Kind) -> u32 {
+    match k { .Question => 1u32, .Death => 2u32, .Failed => 4u32, .Finished => 8u32 }
+}
+
+/// The kinds that a watch asks for; all when it names none.
+pub fn kinds_wanted(v: pm_host.Value) -> u32 {
+    let .List(names) = v else { return 15u32 }
+    let mask: u32 = 0u32
+    for n in names {
+        if n is .Text(s) {
+            if s == "question" { mask = mask | 1u32 }
+            if s == "death" { mask = mask | 2u32 }
+            if s == "failed" { mask = mask | 4u32 }
+            if s == "finished" { mask = mask | 8u32 }
+        }
+    }
+    mask
+}
+
+/// These have places of their own among the messages, which scripts that keep failing can't take.
+fn urgent(k: Kind) -> bool { k == Kind.Question || k == Kind.Death }
+
+const MINUTE_MS: f64 = 60_000.0
+const HOUR_MS: f64 = 3_600_000.0
+/// The most messages, over all watches, and how many of them only questions and deaths get.
+const A_MINUTE: u64 = 3u64
+const AN_HOUR: u64 = 20u64
+const KEPT_A_MINUTE: u64 = 1u64
+const KEPT_AN_HOUR: u64 = 5u64
+/// So long an agent has to learn of something by itself.
+const GRACE_MS: f64 = 4_000.0
+/// A watch that asked for nothing so long is gone, and one that got something and did not come back has not got it.
+const GONE_MS: f64 = 30_000.0
+const LOST_MS: f64 = 10_000.0
+const EVENTS_KEPT: u64 = 200u64
+const AT_ONCE: u64 = 20u64
+const EVENT_TEXT: u64 = 500u64
+
+struct Event {
+    number: u64
+    at: f64
+    kind: Kind
+    script: str
+    text: str
+    /// The run or the question it is about.
+    of: u64
+    times: u64 = 1u64
+    done: bool = false
+    /// It has woken an agent.
+    sent: bool = false
+    /// The watch that has it, but did not say so yet; empty for none.
+    given: str
+    given_at: f64 = 0.0
+}
+
+struct Watch {
+    name: str
+    kinds: u32
+    after: u64
+    seen: f64
+}
+
+pub struct Wake {
+    /// Of this start of the game: the numbers begin anew with each.
+    game: str
+    events: Vec<Event>
+    watches: Vec<Watch>
+    sent: Vec<f64>
+    last: u64 = 0u64
+}
+
+pub fn Wake.new(game: str) -> Wake {
+    Wake { game: game.clone(), events: Vec.new<Event>(), watches: Vec.new<Watch>(), sent: Vec.new<f64>() }
+}
+
+/// Something happened. `worth` counts it even when the same failure has woken an agent before.
+pub fn Wake.happened(mut w: Wake, kind: Kind, script: str, told: str, of: u64, worth: bool, now: f64) {
+    let short: str = cut(told, EVENT_TEXT)
+    if kind == Kind.Failed {
+        // One that still waits to go out takes the same failure in, and one that has woken an agent stands for the next
+        // ones too, or an agent that only tries again would start others without end.
+        for i in 0u64..w.events.len() {
+            let k: u64 = w.events.len() - 1u64 - i
+            if w.events[k].kind != Kind.Failed || w.events[k].script != script { continue }
+            if w.events[k].text == short && now - w.events[k].at < HOUR_MS
+                && (!w.events[k].done || w.events[k].sent && !worth) {
+                w.events[k].times += 1u64
+                return
+            }
+            break
+        }
+    }
+    w.last += 1u64
+    if w.events.len() >= EVENTS_KEPT { let _ = w.events.try_remove(0u64) }
+    let number: u64 = w.last
+    w.events.push(Event { number: number, at: now, kind: kind, script: script.clone(), text: short, of: of,
+        given: "".clone() })
+}
+
+/// An agent knows of it, or it does not matter any more.
+pub fn Wake.known(mut w: Wake, kind: Kind, of: u64) {
+    for i in 0u64..w.events.len() {
+        let question: bool = w.events[i].kind == Kind.Question
+        if w.events[i].of == of && question == (kind == Kind.Question) { w.events[i].done = true }
+    }
+}
+
+fn Wake.cursor(w: Wake, number: u64) -> str { "${w.game}:${number}" }
+
+fn Wake.after(w: Wake, cursor: pm_host.Value) -> u64 {
+    let .Text(given) = cursor else { return w.last }
+    let parts: Vec<str> = std.text.split(given, ":")
+    // To one from an earlier start of the game all that this one has is new.
+    if parts.len() != 2u64 || parts[0u64] != w.game { return 0u64 }
+    std.num.min(number_of(parts[1u64].clone()).to_u64(), w.last)
+}
+
+fn Wake.room(mut w: Wake, now: f64, needed: bool) -> bool {
+    let kept: Vec<f64> = Vec.new<f64>()
+    let minute: u64 = 0u64
+    for t in w.sent {
+        if now - t >= HOUR_MS { continue }
+        kept.push(t)
+        if now - t < MINUTE_MS { minute += 1u64 }
+    }
+    w.sent = move kept
+    let a_minute: u64 = if needed { A_MINUTE } else { A_MINUTE - KEPT_A_MINUTE }
+    let an_hour: u64 = if needed { AN_HOUR } else { AN_HOUR - KEPT_AN_HOUR }
+    minute < a_minute && w.sent.len() < an_hour
+}
+
+/// The one that has been there longest, of those that want it.
+fn Wake.first(w: Wake, kind: Kind, number: u64) -> str {
+    for watch in w.watches {
+        if (watch.kinds & kind_bit(kind)) != 0u32 && watch.after < number { return watch.name.clone() }
+    }
+    "".clone()
+}
+
+/// What a watch gets now, `{ cursor, event? }`. What it was given before counts as received when it asks from there.
+pub fn Wake.take(mut w: Wake, name: str, kinds: u32, cursor: pm_host.Value, now: f64) -> pm_host.Value {
+    let alive: Vec<Watch> = Vec.new<Watch>()
+    let found: bool = false
+    for watch in w.watches {
+        if watch.name != name && now - watch.seen > GONE_MS { continue }
+        alive.push(Watch { name: watch.name.clone(), kinds: watch.kinds, after: watch.after, seen: watch.seen })
+    }
+    let after: u64 = w.after(cursor)
+    for i in 0u64..alive.len() {
+        if alive[i].name != name { continue }
+        alive[i].kinds = kinds
+        alive[i].after = after
+        alive[i].seen = now
+        found = true
+    }
+    if !found { alive.push(Watch { name: name.clone(), kinds: kinds, after: after, seen: now }) }
+    w.watches = move alive
+    for i in 0u64..w.events.len() {
+        if w.events[i].given == "" { continue }
+        if w.events[i].given == name {
+            if w.events[i].number <= after {
+                w.events[i].done = true
+                w.events[i].sent = true
+            }
+            w.events[i].given = "".clone()
+        } else if now - w.events[i].given_at > LOST_MS {
+            w.events[i].given = "".clone()
+        }
+    }
+    let due: Vec<u64> = Vec.new<u64>()
+    let needed: bool = false
+    for i in 0u64..w.events.len() {
+        if w.events[i].done || w.events[i].given != "" || w.events[i].number <= after { continue }
+        let age: f64 = now - w.events[i].at
+        if age < GRACE_MS || age >= HOUR_MS || w.first(w.events[i].kind, w.events[i].number) != name { continue }
+        due.push(i)
+        if urgent(w.events[i].kind) { needed = true }
+    }
+    let out = fields()
+    if due.len() > 0u64 && w.room(now, needed) {
+        w.sent.push(now)
+        for i in due {
+            w.events[i].given = name.clone()
+            w.events[i].given_at = now
+        }
+        let last: u64 = due[due.len() - 1u64]
+        put_field(mut out, "cursor", text_value(w.cursor(w.events[last].number)))
+        put_field(mut out, "event", w.message(due))
+    } else {
+        put_field(mut out, "cursor", text_value(w.cursor(after)))
+    }
+    map_of(move out)
+}
+
+/// The MCP event of the ones that are due: the oldest give way, but no question or death to anything else.
+fn Wake.message(w: Wake, due: Vec<u64>) -> pm_host.Value {
+    let drop_quiet: u64 = 0u64
+    let quiet: u64 = 0u64
+    for i in due {
+        if !urgent(w.events[i].kind) { quiet += 1u64 }
+    }
+    if due.len() > AT_ONCE { drop_quiet = std.num.min(due.len() - AT_ONCE, quiet) }
+    let drop_urgent: u64 = if due.len() - drop_quiet > AT_ONCE { due.len() - drop_quiet - AT_ONCE } else { 0u64 }
+    let list: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    let about: Vec<str> = Vec.new<str>()
+    let left: Vec<u64> = Vec.filled<u64>(4u64, 0u64)
+    for i in due {
+        let needed: bool = urgent(w.events[i].kind)
+        if !needed && drop_quiet > 0u64 || needed && drop_urgent > 0u64 {
+            if needed { drop_urgent -= 1u64 } else { drop_quiet -= 1u64 }
+            let slot: u64 = match w.events[i].kind { .Question => 0u64, .Death => 1u64, .Failed => 2u64, .Finished => 3u64 }
+            left[slot] = left[slot] + 1u64
+            continue
+        }
+        let one = fields()
+        put_field(mut one, "number", number_value(w.events[i].number.to_f64()))
+        put_field(mut one, "kind", text_value(kind_name(w.events[i].kind)))
+        put_field(mut one, "time", text_value(iso_time(w.events[i].at)))
+        if w.events[i].script != "" { put_field(mut one, "script", text_value(w.events[i].script)) }
+        put_field(mut one, "text", text_value(w.events[i].text))
+        if w.events[i].times > 1u64 { put_field(mut one, "times", number_value(w.events[i].times.to_f64())) }
+        list.push(map_of(move one))
+        // Shown to the player. Only kinds and names of scripts: a text could be anyone's.
+        let word: str = if w.events[i].script == "" {
+            kind_name(w.events[i].kind)
+        } else {
+            "${kind_name(w.events[i].kind)}: ${w.events[i].script}"
+        }
+        let there: bool = false
+        for a in about {
+            if a == word { there = true }
+        }
+        if !there { about.push(move word) }
+    }
+    let data = fields()
+    put_field(mut data, "description", text_value(std.text.join(about, ", ")))
+    put_field(mut data, "events", pm_host.Value.List(move list))
+    let out_of_room = fields()
+    let names: [str; 4] = ["question", "death", "failed", "finished"]
+    for k in 0u64..4u64 {
+        if left[k] > 0u64 { put_field(mut out_of_room, names[k], number_value(left[k].to_f64())) }
+    }
+    if out_of_room.len() > 0u64 { put_field(mut data, "left_out", map_of(move out_of_room)) }
+    let last: u64 = due[due.len() - 1u64]
+    let message = fields()
+    put_field(mut message, "eventId", text_value(w.cursor(w.events[last].number)))
+    put_field(mut message, "timestamp", text_value(iso_time(w.events[last].at)))
+    put_field(mut message, "data", map_of(move data))
+    map_of(move message)
+}
+
+fn two(n: u64) -> str { if n < 10u64 { "0${n}" } else { "${n}" } }
+
+/// A time in milliseconds since 1970 as `2026-12-25T14:03:07Z`.
+pub fn iso_time(ms: f64) -> str {
+    let seconds: u64 = (ms / 1000.0).to_u64()
+    let days: u64 = seconds / 86_400u64
+    let rest: u64 = seconds % 86_400u64
+    // Days to a date, counted from the first of March of the year 0 (Howard Hinnant's civil_from_days).
+    let z: u64 = days + 719_468u64
+    let era: u64 = z / 146_097u64
+    let doe: u64 = z - era * 146_097u64
+    let yoe: u64 = (doe - doe / 1_460u64 + doe / 36_524u64 - doe / 146_096u64) / 365u64
+    let doy: u64 = doe - (365u64 * yoe + yoe / 4u64 - yoe / 100u64)
+    let mp: u64 = (5u64 * doy + 2u64) / 153u64
+    let day: u64 = doy - (153u64 * mp + 2u64) / 5u64 + 1u64
+    let month: u64 = if mp < 10u64 { mp + 3u64 } else { mp - 9u64 }
+    let year: u64 = yoe + era * 400u64 + (if month <= 2u64 { 1u64 } else { 0u64 })
+    "${year}-${two(month)}-${two(day)}T${two(rest / 3600u64)}:${two(rest % 3600u64 / 60u64)}:${two(rest % 60u64)}Z"
+}

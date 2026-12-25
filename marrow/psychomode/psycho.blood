@@ -42,7 +42,8 @@ fn psycho_command(mut c: Calls, words: str) needs { Game, pm_host.Engine } {
         "place" => psycho_place(mut c, rest),
         "resume" => resume(mut c),
         "list" => psycho_list(mut c),
-        _ => psycho_say(mut c, "/psycho run <script> | stop [script] | list | resume | place [set|forget <name>]"),
+        "agents" => agents_command(mut c, rest),
+        _ => psycho_say(mut c, "/psycho run <script> | stop [script] | list | resume | place [set|forget <name>] | agents [on|off]"),
     }
 }
 

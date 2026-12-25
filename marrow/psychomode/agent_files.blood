@@ -1,0 +1,560 @@
+// How agents reach the game: files in its folder (docs/MARROW-AGENTS.md). What is new, what goes back and what wakes
+// is `pm_agent`'s; this lists, reads and writes, and does with scripts what a tool asks for.
+namespace psychomode
+
+/// The life sign is rewritten this often, in ticks.
+const HELLO_EVERY: u64 = 40u64
+/// Room for a listing of the requests.
+const LISTING_BYTES: u64 = 32_768u64
+/// So long a script has to run for its end to be worth a turn, in milliseconds.
+const WORTH_MS: f64 = 120_000.0
+
+/// A run that agents know of.
+pub struct AgentRun {
+    id: u64
+    started_ms: f64
+    /// An agent started it, so its end and its death are news.
+    own: bool
+}
+
+/// What a request waits for.
+enum Waits {
+    /// News of one run.
+    Run(u64),
+    /// News of any run.
+    Any,
+    Events { watch: str, kinds: u32, cursor: pm_host.Value },
+}
+
+struct Pending {
+    file: str
+    client: str
+    id: pm_host.Value
+    until: f64
+    waits: Waits
+}
+
+pub struct Agents {
+    inbox: pm_agent.Inbox
+    outbox: pm_agent.Outbox
+    logs: pm_agent.Logs
+    heard: pm_agent.Heard
+    wake: pm_agent.Wake
+    held: Vec<Pending>
+    runs: Vec<AgentRun>
+    clients: Vec<str>
+    /// Unix time in milliseconds less the game's own clock; 0 before the first tick.
+    base_ms: f64 = 0.0
+    /// A proxy has made its folder: without one nothing is written.
+    folder: bool = false
+    on: bool = false
+    said: str
+    full: bool = false
+    last_request: u64 = 0u64
+    dead: bool = false
+    look_us: u64 = 0u64
+}
+
+pub fn Agents.new() -> Agents {
+    Agents {
+        inbox: pm_agent.Inbox.new(0.0),
+        outbox: pm_agent.Outbox.new(),
+        logs: pm_agent.Logs.new(),
+        heard: pm_agent.Heard.new(),
+        wake: pm_agent.Wake.new("-"),
+        held: Vec.new<Pending>(),
+        runs: Vec.new<AgentRun>(),
+        clients: Vec.new<str>(),
+        said: "".clone(),
+    }
+}
+
+fn agents_now(c: Calls) -> f64 needs { marrow.Core } {
+    c.agents.base_ms + marrow.Core.monotonic_ns().to_f64() / 1000000.0
+}
+
+fn agents_switch() -> bool needs { marrow.Core } {
+    marrow.Core.cfg_get_str(AGENTS_KEY, if AGENTS_AT_FIRST { "1" } else { "0" }) == "1"
+}
+
+/// `/psycho agents [on|off]`, which only the player types.
+pub fn agents_command(mut c: Calls, word: str) needs { marrow.Core, marrow.Save } {
+    if word == "on" {
+        marrow.Save.cfg_set(AGENTS_KEY, "1")
+        toast_add(mut c.toasts, "Agents are on",
+            "Programs on this computer can now control your character. /psycho agents off ends it.")
+    } else if word == "off" {
+        marrow.Save.cfg_set(AGENTS_KEY, "0")
+        toast_add(mut c.toasts, "Agents are off", "No program can control your character.")
+    } else {
+        toast_add(mut c.toasts, "Psychomode", "Agents are ${if c.agents.on { "on" } else { "off" }}. /psycho agents on|off")
+    }
+}
+
+/// Whether agents are on and a proxy has been there, which is when requests are looked for. Writes the life sign.
+pub fn agents_ready(mut c: Calls) -> bool needs { marrow.Core, marrow.Files } {
+    if c.agents.base_ms == 0.0 {
+        c.agents.base_ms = c.unix.to_f64() * 1000.0 - marrow.Core.monotonic_ns().to_f64() / 1000000.0
+        c.agents.inbox = pm_agent.Inbox.new(c.unix.to_f64() * 1000.0)
+        c.agents.wake = pm_agent.Wake.new("${c.unix}")
+    }
+    if !c.agents.folder {
+        if c.tick % 100u64 != 1u64 { return false }
+        let none = Vec.new<u8>()
+        c.agents.folder = marrow.Files.list("agent", mut none) >= 0i64
+        if !c.agents.folder { return false }
+    }
+    c.agents.on = agents_switch()
+    say_hello(mut c, if c.agents.on { "on" } else { "off" }, c.tick % HELLO_EVERY == 0u64)
+    if !c.agents.on { c.agents.held = Vec.new<Pending>() }
+    c.agents.on
+}
+
+pub fn agents_tick(mut c: Calls) needs { Game, pm_host.Engine } {
+    let now: f64 = agents_now(c)
+    watch_life(mut c)
+    let open: u64 = c.agents.held.len()
+    if !c.agents.outbox.full() && pm_agent.look_now(c.tick, c.agents.last_request, open) { take_requests(mut c, now) }
+    serve_held(mut c, now)
+    send_replies(mut c, now)
+}
+
+/// The game is closing, which the proxy is told at once.
+pub fn agents_closing(mut c: Calls) needs { marrow.Core, marrow.Files } {
+    if c.agents.folder { say_hello(mut c, "closed", true) }
+}
+
+fn say_hello(mut c: Calls, state: str, due: bool) needs { marrow.Files } {
+    if !due && c.agents.said == state { return }
+    let sign: pm_host.Value = pm_agent.hello(state, c.unix.to_f64(), c.agents.full, c.agents.look_us)
+    let .Some(body) = to_json(sign) else { return }
+    let bytes: [u8] = body
+    if marrow.Files.write_export("agent/hello.json", bytes) == marrow.FILES_EXPORT_OK { c.agents.said = state.clone() }
+}
+
+fn send_replies(mut c: Calls, now: f64) needs { marrow.Core, marrow.Files } {
+    while c.agents.outbox.next(now) is .Some(reply) {
+        let bytes: [u8] = reply.body
+        let code: i32 = marrow.Files.write_export(reply.path, bytes)
+        if code == marrow.FILES_EXPORT_OK {
+            c.agents.full = false
+        } else if code == marrow.FILES_EXPORT_ERR_RATE_LIMIT {
+            c.agents.outbox.again(move reply)
+            return
+        } else {
+            if code == marrow.FILES_EXPORT_ERR_QUOTA { c.agents.full = true }
+            marrow.Core.log(.Warn, "psychomode: an answer to an agent could not be written: ${code}")
+        }
+    }
+}
+
+fn answer_file(mut c: Calls, file: str, reply: pm_host.Value) {
+    match to_json(reply) {
+        .Some(body) => c.agents.outbox.push(file, body),
+        .None => c.agents.outbox.push(file, "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32603,\"message\":\"the answer can't be written\"}}"),
+    }
+}
+
+fn refuse_file(mut c: Calls, file: str, id: pm_host.Value, why: str) {
+    answer_file(mut c, file, pm_agent.error_reply(id, -32600.0, why))
+}
+
+fn take_requests(mut c: Calls, now: f64) needs { Game, pm_host.Engine } {
+    let started: u64 = marrow.Core.monotonic_ns()
+    let buffer: Vec<u8> = Vec.filled<u8>(LISTING_BYTES, 0u8)
+    let length: i64 = marrow.Files.list("agent/in", mut buffer.view_of_mut())
+    c.agents.look_us = (marrow.Core.monotonic_ns() - started) / 1000u64
+    if length < 0i64 { return }
+    let listing: str = std.text.from_utf8_lossy(buffer[0u64..std.num.min(length.to_u64(), LISTING_BYTES)])
+    let taken: u64 = c.agents.held.len() + c.agents.outbox.queue.len()
+    let room: u64 = pm_agent.QUEUE_MOST - std.num.min(taken, pm_agent.QUEUE_MOST)
+    for fresh in c.agents.inbox.look(listing, length.to_u64() <= LISTING_BYTES, room) {
+        c.agents.last_request = c.tick
+        let file: str = fresh.name.file.clone()
+        let client: str = "${fresh.name.client}-${fresh.name.session}"
+        if fresh.large {
+            refuse_file(mut c, file, pm_host.Value.Null, "the request is too large")
+            continue
+        }
+        let body: Vec<u8> = Vec.filled<u8>(pm_agent.MAX_REQUEST_BYTES, 0u8)
+        let got: i64 = marrow.Files.read("agent/in/${file}", mut body.view_of_mut())
+        if got < 0i64 || got.to_u64() > pm_agent.MAX_REQUEST_BYTES { continue }
+        let text_of: str = std.text.from_utf8_lossy(body[0u64..got.to_u64()])
+        if pm_agent.too_deep(text_of) {
+            refuse_file(mut c, file, pm_host.Value.Null, "the request is nested too deeply")
+            continue
+        }
+        let .Some(request) = from_json(text_of) else {
+            refuse_file(mut c, file, pm_host.Value.Null, "that is not JSON")
+            continue
+        }
+        greet(mut c, fresh.name.client)
+        let id: pm_host.Value = get(request, "id")
+        let open: u64 = 0u64
+        for held in c.agents.held {
+            if held.client == client { open += 1u64 }
+        }
+        if open >= pm_agent.MAX_OPEN {
+            refuse_file(mut c, file, id, "too many requests are open; wait for their answers")
+            continue
+        }
+        do_request(mut c, file, client, id, request, now)
+    }
+}
+
+/// The player is told of each program that starts to use the game.
+fn greet(mut c: Calls, client: str) {
+    for known in c.agents.clients {
+        if known == client { return }
+    }
+    c.agents.clients.push(client.clone())
+    toast_add(mut c.toasts, "An agent has connected", "It can control your character. /psycho agents off ends it.")
+}
+
+fn seconds_of(args: pm_host.Value, otherwise: f64) -> f64 {
+    if get(args, "wait") is .Number(n) { std.num.clamp(n, 0.0, 300.0) } else { otherwise }
+}
+
+fn do_request(mut c: Calls, file: str, client: str, id: pm_host.Value, request: pm_host.Value, now: f64)
+    needs { Game, pm_host.Engine }
+{
+    let params: pm_host.Value = get(request, "params")
+    let .Text(method) = get(request, "method") else { return refuse_file(mut c, file, id, "there is no method") }
+    if method == "events/wait" {
+        let .Text(watch) = get(params, "watch") else { return refuse_file(mut c, file, id, "there is no watch") }
+        let wait_s: f64 = if get(params, "wait") is .Number(n) { std.num.clamp(n, 0.0, 60.0) } else { 0.0 }
+        let waits: Waits = Waits.Events { watch: watch.clone(), kinds: pm_agent.kinds_wanted(get(params, "kinds")),
+            cursor: get(params, "cursor") }
+        c.agents.held.push(Pending { file: file.clone(), client: client.clone(), id: id.clone(), until: now + wait_s * 1000.0,
+            waits: move waits })
+        return
+    }
+    if method != "tools/call" { return refuse_file(mut c, file, id, "no method ${method}") }
+    let args: pm_host.Value = get(params, "arguments")
+    let .Text(tool) = get(params, "name") else { return refuse_file(mut c, file, id, "there is no tool") }
+    match tool {
+        "run" => tool_run(mut c, file, client, id, args, now),
+        "status" => tool_status(mut c, file, client, id, args, now),
+        "answer" => tool_answer(mut c, file, client, id, args, now),
+        "stop" => tool_stop(mut c, file, client, id, args),
+        _ => tool_said(mut c, file, id, "There is no tool ${tool}.", true),
+    }
+}
+
+fn tool_said(mut c: Calls, file: str, id: pm_host.Value, said: str, is_error: bool) {
+    let result: pm_host.Value = pm_agent.tool_result(said, is_error, pm_host.Value.Undefined)
+    answer_file(mut c, file, pm_agent.result_reply(id, move result))
+}
+
+fn keep(mut c: Calls, file: str, client: str, id: pm_host.Value, move waits: Waits, until: f64) {
+    c.agents.held.push(Pending { file: file.clone(), client: client.clone(), id: id.clone(), until: until,
+        waits: move waits })
+}
+
+fn tool_run(mut c: Calls, file: str, client: str, id: pm_host.Value, args: pm_host.Value, now: f64)
+    needs { Game, pm_host.Engine }
+{
+    let given: pm_host.Value = get(args, "args")
+    let started: Result<u64, Refused> = if get(args, "code") is .Text(code) {
+        let name: str = if get(args, "name") is .Text(n) { n.clone() } else { "agent".clone() }
+        begin(mut c, parse_script("${name}.ts", code), code.clone(), given, 0u64, "")
+    } else if get(args, "script") is .Text(script) {
+        launch(mut c, script, given, 0u64)
+    } else {
+        return tool_said(mut c, file, id, "Give code to run, or the name of a script.", true)
+    }
+    match started {
+        .Ok(run) => {
+            let i: u64 = known_run(mut c, run, now)
+            c.agents.runs[i].own = true
+            keep(mut c, file, client, id, Waits.Run(run), now + seconds_of(args, 15.0) * 1000.0)
+        }
+        .Err(why) => tool_said(mut c, file, id, why.message, true),
+    }
+}
+
+fn tool_status(mut c: Calls, file: str, client: str, id: pm_host.Value, args: pm_host.Value, now: f64) {
+    let until: f64 = now + seconds_of(args, 0.0) * 1000.0
+    if get(args, "script") is .Text(wanted) {
+        let .Some(run) = by_name(c, wanted) else {
+            return tool_said(mut c, file, id, "No script ${wanted} has run.", true)
+        }
+        keep(mut c, file, client, id, Waits.Run(run), until)
+    } else {
+        keep(mut c, file, client, id, Waits.Any, until)
+    }
+}
+
+fn tool_stop(mut c: Calls, file: str, client: str, id: pm_host.Value, args: pm_host.Value)
+    needs { Game, pm_host.Engine }
+{
+    let .Text(wanted) = get(args, "script") else {
+        stop_all(mut c)
+        return tool_said(mut c, file, id, "All scripts are stopped.", false)
+    }
+    let run: u64 = by_name(c, wanted) ?? 0u64
+    let .Some(i) = run_at(c, run) else { return tool_said(mut c, file, id, "That script is not running.", true) }
+    if c.runs[i].state != RunState.Alive { return tool_said(mut c, file, id, "That script is not running.", true) }
+    stop_run(mut c, run)
+    reply_run(mut c, file, client, id, run, agents_now(c))
+}
+
+fn tool_answer(mut c: Calls, file: str, client: str, id: pm_host.Value, args: pm_host.Value, now: f64) {
+    let .Number(question) = get(args, "question") else {
+        return tool_said(mut c, file, id, "Give the id of the question, and the answer.", true)
+    }
+    let given: pm_host.Value = get(args, "answer")
+    if given is .Undefined { return tool_said(mut c, file, id, "Give the id of the question, and the answer.", true) }
+    for i in 0u64..c.jobs.len() {
+        if c.jobs[i].name != "agent.ask" || !(get(c.jobs[i].data, "id") is .Number(n) && n == question) { continue }
+        if get(c.jobs[i].data, "answer") is .Undefined {
+            if c.jobs[i].data is .Map(fields) {
+                let data = object()
+                for f in fields { put(mut data, f.key, f.value.clone()) }
+                put(mut data, "answer", given.clone())
+                c.jobs[i].data = record(move data)
+                let run: u64 = c.jobs[i].script
+                c.agents.wake.known(.Question, question.to_u64())
+                keep(mut c, file, client, id, Waits.Run(run), now + seconds_of(args, 0.0) * 1000.0)
+                return
+            }
+        }
+    }
+    let asked: bool = question >= 1.0 && question <= c.questions.to_f64()
+    let number: u64 = question.to_u64()
+    if asked {
+        tool_said(mut c, file, id, "question ${number} is not open any more", true)
+    } else {
+        tool_said(mut c, file, id, "there is no question ${number}", true)
+    }
+}
+
+// ---------- runs ----------
+
+fn known_run(mut c: Calls, run: u64, now: f64) -> u64 {
+    c.agents.logs.watch(run)
+    for i in 0u64..c.agents.runs.len() {
+        if c.agents.runs[i].id == run { return i }
+    }
+    if c.agents.runs.len() >= 32u64 { let _ = c.agents.runs.try_remove(0u64) }
+    c.agents.runs.push(AgentRun { id: run, started_ms: now, own: false })
+    c.agents.runs.len() - 1u64
+}
+
+fn open_questions(c: Calls, run: u64) -> Vec<pm_agent.Question> needs { marrow.Core } {
+    let out: Vec<pm_agent.Question> = Vec.new<pm_agent.Question>()
+    let now: f64 = marrow.Core.monotonic_ns().to_f64()
+    for j in c.jobs {
+        if j.name != "agent.ask" || j.script != run || !(get(j.data, "answer") is .Undefined) { continue }
+        let .Number(number) = get(j.data, "id") else { continue }
+        let left: f64 = if get(j.data, "until") is .Number(until) { (until - now) / 1000000000.0 } else { 0.0 }
+        let line: str = if get(j.data, "text") is .Text(s) { s.clone() } else { "".clone() }
+        out.push(pm_agent.Question { id: number.to_u64(), text: line, data: get(j.data, "data"),
+            seconds: std.f64.floor(std.f64.max(left, 0.0)) })
+    }
+    out
+}
+
+/// What is told of a run, and that the client knows it now.
+fn report_of(mut c: Calls, client: str, run: u64, now: f64) -> pm_agent.Report needs { marrow.Core } {
+    let at: u64 = known_run(mut c, run, now)
+    let head = object()
+    let ended_after: f64 = if c.agents.logs.at(run) is .Some(k) { c.agents.logs.all[k].seconds } else { 0.0 }
+    if run_at(c, run) is .Some(i) {
+        put(mut head, "script", text(c.runs[i].script))
+        put(mut head, "name", text(c.runs[i].title))
+        put(mut head, "state", text(state_of(c.runs[i])))
+        let seconds: f64 = if c.runs[i].state == RunState.Alive { (now - c.agents.runs[at].started_ms) / 1000.0 } else { ended_after }
+        put(mut head, "seconds", num(std.f64.floor(seconds * 10.0) / 10.0))
+        if c.runs[i].status != "" { put(mut head, "status", text(c.runs[i].status)) }
+        if c.runs[i].progress >= 0.0 { put(mut head, "progress", num(c.runs[i].progress)) }
+        if c.runs[i].state == RunState.Alive && c.paused {
+            put(mut head, "waiting", text("The player has taken the controls; scripts go on when they give them back."))
+        }
+    }
+    let open: Vec<pm_agent.Question> = open_questions(c, run)
+    for q in open { c.agents.wake.known(.Question, q.id) }
+    if c.agents.logs.at(run) is .Some(k) && c.agents.logs.all[k].ended {
+        c.agents.wake.known(.Finished, run)
+        if c.agents.logs.all[k].result != "" {
+            let key: str = if c.agents.logs.all[k].failed { "error" } else { "result" }
+            if from_json(c.agents.logs.all[k].result) is .Some(value) { put(mut head, key, value) }
+        }
+    }
+    c.agents.heard.report(client, c.agents.logs, run, move head, open)
+}
+
+fn reply_run(mut c: Calls, file: str, client: str, id: pm_host.Value, run: u64, now: f64) needs { marrow.Core } {
+    let report: pm_agent.Report = report_of(mut c, client, run, now)
+    let result: pm_host.Value = pm_agent.tool_result(report.text, false, record(report.data.clone()))
+    answer_file(mut c, file, pm_agent.result_reply(id, move result))
+}
+
+fn run_news(mut c: Calls, client: str, run: u64) -> bool needs { marrow.Core } {
+    let open: Vec<pm_agent.Question> = open_questions(c, run)
+    c.agents.heard.news(client, c.agents.logs, run, open)
+}
+
+fn run_over(c: Calls, run: u64) -> bool {
+    let .Some(i) = run_at(c, run) else { return true }
+    c.runs[i].state != RunState.Alive
+}
+
+fn reply_all(mut c: Calls, file: str, client: str, id: pm_host.Value, now: f64) needs { marrow.Core, marrow.WorldRead } {
+    let data = object()
+    let said: Vec<str> = Vec.new<str>()
+    if marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) is .Some(v) {
+        let feet: pm_host.Value = feet_now()
+        let player = object()
+        put(mut player, "dimension", text(here()))
+        put(mut player, "x", get(feet, "x"))
+        put(mut player, "y", get(feet, "y"))
+        put(mut player, "z", get(feet, "z"))
+        put(mut player, "health", num(v.health.to_f64()))
+        let place: str = shown(feet, 0u64)
+        said.push("at ${place}, health ${v.health}")
+        put(mut data, "player", record(move player))
+    } else {
+        said.push("Not in a world.")
+    }
+    put(mut data, "paused", flag(c.paused))
+    if c.paused { said.push("The player has the controls; scripts are paused.") }
+    let alive: Vec<u64> = Vec.new<u64>()
+    for r in c.runs {
+        if r.parent == 0u64 && r.state == RunState.Alive { alive.push(r.id) }
+    }
+    // Those that ended since the client last heard of them.
+    for r in c.agents.runs {
+        if run_over(c, r.id) && run_news(mut c, client, r.id) { alive.push(r.id) }
+    }
+    let scripts: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    for run in alive {
+        let report: pm_agent.Report = report_of(mut c, client, run, now)
+        said.push(report.text.clone())
+        scripts.push(record(report.data.clone()))
+    }
+    put(mut data, "scripts", pm_host.Value.List(move scripts))
+    let result: pm_host.Value = pm_agent.tool_result(std.text.join(said, "\n\n"), false, record(move data))
+    answer_file(mut c, file, pm_agent.result_reply(id, move result))
+}
+
+fn serve_held(mut c: Calls, now: f64) needs { marrow.Core, marrow.WorldRead } {
+    let i: u64 = 0u64
+    while i < c.agents.held.len() {
+        let file: str = c.agents.held[i].file.clone()
+        let client: str = c.agents.held[i].client.clone()
+        let id: pm_host.Value = c.agents.held[i].id.clone()
+        let late: bool = now >= c.agents.held[i].until
+        let done: bool = match c.agents.held[i].waits {
+            .Run(run) => {
+                if late || run_over(c, run) || run_news(mut c, client, run) {
+                    reply_run(mut c, file, client, id, run, now)
+                    true
+                } else {
+                    false
+                }
+            }
+            .Any => {
+                let news: bool = false
+                let alive: u64 = 0u64
+                for r in c.agents.runs {
+                    if !run_over(c, r.id) { alive += 1u64 }
+                    if run_news(mut c, client, r.id) { news = true }
+                }
+                if late || news || alive == 0u64 {
+                    reply_all(mut c, file, client, id, now)
+                    true
+                } else {
+                    false
+                }
+            }
+            .Events { watch, kinds, cursor } => {
+                let got: pm_host.Value = c.agents.wake.take(watch, kinds, cursor, now)
+                if late || !(get(got, "event") is .Undefined) {
+                    answer_file(mut c, file, pm_agent.result_reply(id, move got))
+                    true
+                } else {
+                    // From now on it means the now of the first look.
+                    c.agents.held[i].waits = Waits.Events { watch: watch.clone(), kinds: kinds, cursor: get(got, "cursor") }
+                    false
+                }
+            }
+        }
+        if done {
+            let _ = c.agents.held.try_remove(i)
+        } else {
+            i += 1u64
+        }
+    }
+}
+
+// ---------- what scripts do ----------
+
+/// A line that a script logged, or that it tells the agent on purpose.
+pub fn agents_logged(mut c: Calls, run: u64, level: u32, line: str, news: bool) needs { marrow.Core } {
+    if !c.agents.on { return }
+    let _ = known_run(mut c, run, agents_now(c))
+    let kind: str = if level == 0u32 { "info".clone() } else if level == 1u32 { "warning".clone() } else { "error".clone() }
+    c.agents.logs.add(run, kind, line, news)
+}
+
+/// A script asks: an agent that is not waiting for it is woken.
+pub fn agents_asked(mut c: Calls, run: u64, question: u64, line: str) needs { marrow.Core } {
+    if !c.agents.on { return }
+    let _ = known_run(mut c, run, agents_now(c))
+    let script: str = if run_at(c, run) is .Some(i) { c.runs[i].script.clone() } else { "".clone() }
+    c.agents.wake.happened(.Question, script, line, question, false, agents_now(c))
+}
+
+/// The question is over, whether anyone answered it or not.
+pub fn agents_question_over(mut c: Calls, question: u64) { c.agents.wake.known(.Question, question) }
+
+pub fn agents_ended(mut c: Calls, run: u64, result: pm_host.Value) needs { marrow.Core } {
+    if !c.agents.on { return }
+    let now: f64 = agents_now(c)
+    let at: u64 = known_run(mut c, run, now)
+    let .Some(k) = c.agents.logs.at(run) else { return }
+    let took: f64 = now - c.agents.runs[at].started_ms
+    let failed: bool = result is .Error { .. }
+    c.agents.logs.all[k].ended = true
+    c.agents.logs.all[k].seconds = took / 1000.0
+    c.agents.logs.all[k].failed = failed
+    let why: str = "".clone()
+    let stopped: bool = false
+    if result is .Error { name, message } {
+        stopped = name == "Stopped"
+        why = message.clone()
+        let error = object()
+        put(mut error, "name", text(name))
+        put(mut error, "message", text(message))
+        c.agents.logs.all[k].result = to_json(record(move error)) ?? "".clone()
+    } else if !(result is .Undefined) {
+        why = to_json(result) ?? "".clone()
+        c.agents.logs.all[k].result = why.clone()
+    }
+    if !c.agents.runs[at].own || stopped { return }
+    let script: str = if run_at(c, run) is .Some(i) { c.runs[i].script.clone() } else { "".clone() }
+    let long: bool = took >= WORTH_MS
+    if failed {
+        c.agents.wake.happened(.Failed, script, why, run, long, now)
+    } else if long {
+        let seconds: u64 = (took / 1000.0).to_u64()
+        c.agents.wake.happened(.Finished, script, "after ${seconds} s: ${why}", run, false, now)
+    }
+}
+
+/// The character died while a script of an agent had it; when the player plays, they know.
+fn watch_life(mut c: Calls) needs { marrow.Core, marrow.WorldRead } {
+    let dead: bool = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) is .Some(v)
+        && (v.flags & marrow.PLAYER_FLAG_DEAD) != 0u32
+    let just: bool = dead && !c.agents.dead
+    c.agents.dead = dead
+    if !just || c.paused { return }
+    for r in c.agents.runs {
+        if !r.own || run_over(c, r.id) { continue }
+        let script: str = if run_at(c, r.id) is .Some(i) { c.runs[i].script.clone() } else { "".clone() }
+        let place: str = shown(feet_now(), 0u64)
+        c.agents.wake.happened(.Death, script, "the character died at ${place}", r.id, false, agents_now(c))
+        return
+    }
+}

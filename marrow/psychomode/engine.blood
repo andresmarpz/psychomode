@@ -73,6 +73,7 @@ pub fn on_shutdown()
         provide { pm_engine.Engine.Rust(ENGINE) } {
             stop_all(mut lease.value.scripts.calls)
             memory_flush(mut lease.value.scripts.calls)
+            agents_closing(mut lease.value.scripts.calls)
         }
         marrow.state_release<Mod>(move lease)
     }

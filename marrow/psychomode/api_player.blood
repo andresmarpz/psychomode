@@ -245,6 +245,9 @@ fn say(mut c: Calls, what: pm_host.Value, lead: str) -> pm_host.Answer needs { m
         return fails_with("Refused", "too long: ${full.len()} of ${marrow.CHAT_MAX_BYTES}")
     }
     let own: Option<str> = if lead == "/" { psycho_words(full[1u64..full.len()].clone()) } else { .None }
+    if own is .Some(words) && std.text.starts_with(words, "agents") {
+        return fails_with("Refused", "only the player turns agents on or off, by typing /psycho agents")
+    }
     if own is .Some(words) {
         c.typed.push(words.clone())
     } else if !marrow.Ui.send_chat(full) {

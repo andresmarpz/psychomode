@@ -1,6 +1,6 @@
 // `agent.*`: how scripts speak to AI agents (Java's api/AgentApi and agent/Questions). A question is a job that ends
-// with `otherwise` when its time is over; the script host ends it with its script or when nobody waits for it. No agent
-// can hear one yet: the way to the proxy is not built.
+// with `otherwise` when its time is over; the script host ends it with its script or when nobody waits for it. Agents hear
+// them through agent_files.blood.
 namespace psychomode
 
 /// The player's switch for agents, "1" for on. Without it `ask` gives `otherwise` at once.
@@ -15,7 +15,7 @@ const MOST_OPEN: u64 = 20u64
 pub fn agent_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } {
     match name {
         "agent.ask" => .Some(ask(mut c, arg(args, 0u64), arg(args, 1u64))),
-        "agent.tell" => .Some(tell_agent(c, arg(args, 0u64), arg(args, 1u64))),
+        "agent.tell" => .Some(tell_agent(mut c, arg(args, 0u64), arg(args, 1u64))),
         _ => .None,
     }
 }
@@ -60,22 +60,35 @@ fn ask(mut c: Calls, question: pm_host.Value, options: pm_host.Value) -> pm_host
     }
     c.questions += 1u64
     report(tag_of(c, c.script), "asks (question ${c.questions}): ${said(line, get(options, "data"))}")
+    let run: u64 = c.script
+    let question_number: u64 = c.questions
+    agents_asked(mut c, run, question_number, line)
     let data = object()
+    put(mut data, "id", num(c.questions.to_f64()))
+    put(mut data, "text", text(line))
+    put(mut data, "data", get(options, "data"))
     put(mut data, "until", num(marrow.Core.monotonic_ns().to_f64() + wait_s * 1000000000.0))
     put(mut data, "otherwise", otherwise.clone())
     wait(mut c, record(move data), 0u64)
 }
 
-fn tell_agent(c: Calls, line: pm_host.Value, data: pm_host.Value) -> pm_host.Answer needs { marrow.Core } {
+fn tell_agent(mut c: Calls, line: pm_host.Value, data: pm_host.Value) -> pm_host.Answer needs { marrow.Core } {
     let .Text(told) = line else { return fails_with("TypeError", "agent.tell takes a text") }
     report(tag_of(c, c.script), "tells: ${said(told, data)}")
+    let run: u64 = c.script
+    agents_logged(mut c, run, 0u32, said(told, data), true)
     done(pm_host.Value.Undefined)
 }
 
 pub fn agent_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
     let .Number(until) = get(j.data, "until") else { return .Some(pm_host.Value.Undefined) }
+    let answer: pm_host.Value = get(j.data, "answer")
+    if !(answer is .Undefined) { return .Some(move answer) }
     if marrow.Core.monotonic_ns().to_f64() < until { return .None }
+    if get(j.data, "id") is .Number(n) { agents_question_over(mut c, n.to_u64()) }
     .Some(get(j.data, "otherwise"))
 }
 
-pub fn agent_drop(mut c: Calls, j: Job) needs { Game } {}
+pub fn agent_drop(mut c: Calls, j: Job) needs { Game } {
+    if get(j.data, "id") is .Number(n) { agents_question_over(mut c, n.to_u64()) }
+}

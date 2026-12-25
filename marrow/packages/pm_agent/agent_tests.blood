@@ -1,0 +1,172 @@
+namespace pm_agent
+
+fn line(size: u64, changed: u64, name: str) -> str { "f\t${size}\t${changed}\t${name}\n" }
+
+fn names(taken: Vec<Fresh>) -> str {
+    let out: Vec<str> = Vec.new<str>()
+    for f in taken { out.push("${f.name.client}${f.name.number}${if f.large { "!" } else { "" }}") }
+    std.text.join(out, " ")
+}
+
+test "only a request's own name is one" {
+    assert parse_name("cc-9a1-12.json") is .Some(n) && n.client == "cc" && n.session == "9a1" && n.number == 12u64
+    assert parse_name("cc-9a1-12.tmp") is .None && parse_name("cc-12.json") is .None
+    assert parse_name("CC-9a1-12.json") is .None && parse_name("cc-9a1-1x.json") is .None
+    assert parse_name("cc-9a1-.json") is .None && parse_name("-9a1-1.json") is .None
+}
+
+test "a request is taken once, while its file is listed" {
+    let b = Inbox.new(1000.0)
+    let listing: str = "${line(10u64, 2000u64, "c-s-10.json")}${line(10u64, 2000u64, "c-s-2.json")}"
+    assert names(b.look(listing, true, 8u64)) == "c2 c10"
+    assert names(b.look(listing, true, 8u64)) == ""
+    assert names(b.look(line(10u64, 2000u64, "c-s-10.json"), true, 8u64)) == ""
+    assert b.seen.len() == 1u64
+    // Gone and there again is a new one.
+    assert names(b.look("", true, 8u64)) == "" && b.seen.len() == 0u64
+    assert names(b.look(listing, true, 8u64)) == "c2 c10"
+    // A listing that was cut forgets nothing.
+    assert names(b.look("", false, 8u64)) == "" && b.seen.len() == 2u64
+}
+
+test "what is left over from before is never run, and a look takes only so many" {
+    let b = Inbox.new(5000.0)
+    assert names(b.look(line(10u64, 4999u64, "c-s-1.json"), true, 8u64)) == ""
+    let many: str = "".clone()
+    for i in 0u64..6u64 { many = "${many}${line(10u64, 6000u64, "c-s-${i}.json")}" }
+    assert names(b.look(many, true, 2u64)) == "c0 c1"
+    assert names(b.look(many, true, 8u64)) == "c2 c3 c4 c5"
+    assert names(b.look(line(300_000u64, 6000u64, "d-s-1.json"), true, 8u64)) == "d1!"
+    assert names(b.look(line(10u64, 6000u64, "e-s-1.json"), true, 0u64)) == ""
+}
+
+test "nesting is counted outside texts only" {
+    let open: str = "".clone()
+    for _ in 0u64..33u64 { open = "${open}[" }
+    assert too_deep(open)
+    assert !too_deep("{\"a\":\"${open}\"}")
+    assert !too_deep("{\"a\":\"\\\"[\",\"b\":[1,[2]]}")
+}
+
+test "a folder is looked at each tick only while something goes on" {
+    assert look_now(7u64, 0u64, 1u64) && look_now(207u64, 150u64, 0u64)
+    assert !look_now(7u64, 0u64, 0u64) && look_now(10u64, 0u64, 0u64) && !look_now(257u64, 150u64, 0u64)
+}
+
+test "no more is written in a second than Marrow takes, and the rest waits its turn" {
+    let o = Outbox.new()
+    for i in 0u64..20u64 { o.push("c-s-${i}.json", "{}") }
+    let written: u64 = 0u64
+    while o.next(100.0) is .Some(_) { written += 1u64 }
+    assert written == 12u64 && o.queue.len() == 8u64
+    assert o.next(1099.0) is .None
+    let .Some(first) = o.next(1100.0) else { assert false; return }
+    assert first.path == "agent/out/c-s-12.json"
+    o.again(move first)
+    let .Some(same) = o.next(1100.0) else { assert false; return }
+    assert same.path == "agent/out/c-s-12.json"
+    for i in 0u64..60u64 { o.push("c-s-${i}.json", "{}") }
+    assert o.full()
+}
+
+fn seen(logs: Logs, run: u64) -> u64 { logs.all[logs.at(run) ?? 0u64].lines.len() }
+
+test "a script's log is told once, and news ends a wait" {
+    let logs = Logs.new()
+    let heard = Heard.new()
+    logs.watch(1u64)
+    logs.add(1u64, "info", "one", false)
+    logs.add(2u64, "info", "of a script that nobody asked for", false)
+    assert !heard.news("c", logs, 1u64, [])
+    logs.add(1u64, "info", "found it", true)
+    assert heard.news("c", logs, 1u64, [])
+    let report: Report = heard.report("c", logs, 1u64, fields(), [])
+    assert report.text == "\none\nfound it"
+    assert !heard.news("c", logs, 1u64, []) && heard.news("other", logs, 1u64, [])
+    assert heard.report("c", logs, 1u64, fields(), []).text == ""
+    for i in 0u64..205u64 { logs.add(1u64, "info", "${i}", false) }
+    assert seen(logs, 1u64) == 200u64
+    let late: Report = heard.report("c", logs, 1u64, fields(), [])
+    assert field(map_of(late.data.clone()), "skipped") is .Number(n) && n == 5.0
+}
+
+test "a question is told as long as it is open, but wakes a wait once" {
+    let logs = Logs.new()
+    let heard = Heard.new()
+    logs.watch(1u64)
+    let open: Vec<Question> = Vec.new<Question>()
+    open.push(Question { id: 3u64, text: "Go on?".clone(), data: pm_host.Value.Undefined, seconds: 20.0 })
+    assert heard.news("c", logs, 1u64, open)
+    assert heard.report("c", logs, 1u64, fields(), open).text == "\nquestion 3 (20 s left): Go on?"
+    assert !heard.news("c", logs, 1u64, open)
+    assert heard.report("c", logs, 1u64, fields(), open).text == "\nquestion 3 (20 s left): Go on?"
+}
+
+fn kinds_of(got: pm_host.Value) -> str {
+    let events: pm_host.Value = field(field(field(got, "event"), "data"), "events")
+    let .List(all) = events else { return "".clone() }
+    let out: Vec<str> = Vec.new<str>()
+    for e in all {
+        if field(e, "kind") is .Text(k) { out.push(k.clone()) }
+    }
+    std.text.join(out, " ")
+}
+
+fn cursor_of(got: pm_host.Value) -> pm_host.Value { field(got, "cursor") }
+
+test "what happened goes to one watch, after the agent had its chance to learn of it" {
+    let w = Wake.new("g")
+    let start: pm_host.Value = cursor_of(w.take("a", 15u32, pm_host.Value.Null, 0.0))
+    let _ = w.take("b", 15u32, pm_host.Value.Null, 0.0)
+    w.happened(Kind.Question, "farm", "Which wood?", 1u64, false, 1000.0)
+    w.happened(Kind.Failed, "farm", "no axe", 7u64, false, 1000.0)
+    w.happened(Kind.Failed, "farm", "no axe", 7u64, false, 1100.0)
+    assert kinds_of(w.take("a", 15u32, start, 4999.0)) == ""
+    assert kinds_of(w.take("b", 15u32, start, 5001.0)) == ""
+    let got: pm_host.Value = w.take("a", 15u32, start, 5001.0)
+    assert kinds_of(got) == "question failed"
+    // Not given twice once the watch asks on from there.
+    assert kinds_of(w.take("a", 15u32, cursor_of(got), 5002.0)) == ""
+    assert kinds_of(w.take("b", 15u32, start, 5002.0)) == ""
+}
+
+test "what an agent knows of does not wake it, and a watch gets only its kinds" {
+    let w = Wake.new("g")
+    let start: pm_host.Value = cursor_of(w.take("a", 8u32, pm_host.Value.Null, 0.0))
+    w.happened(Kind.Question, "farm", "Which wood?", 1u64, false, 0.0)
+    w.happened(Kind.Finished, "farm", "done", 7u64, false, 0.0)
+    w.happened(Kind.Finished, "wall", "done", 8u64, false, 0.0)
+    w.known(Kind.Finished, 7u64)
+    let got: pm_host.Value = w.take("a", 8u32, start, 5000.0)
+    assert kinds_of(got) == "finished"
+    assert field(field(field(got, "event"), "data"), "description") is .Text(d) && d == "finished: wall"
+}
+
+test "few messages a minute, with room kept for questions" {
+    let w = Wake.new("g")
+    let cursor: pm_host.Value = cursor_of(w.take("a", 15u32, pm_host.Value.Null, 0.0))
+    let told: u64 = 0u64
+    for i in 0u64..4u64 {
+        let at: f64 = i.to_f64() * 5000.0
+        w.happened(Kind.Finished, "s${i}", "done", i, false, at)
+        let got: pm_host.Value = w.take("a", 15u32, cursor, at + 4000.0)
+        cursor = cursor_of(got)
+        if kinds_of(got) != "" { told += 1u64 }
+    }
+    assert told == 2u64
+    w.happened(Kind.Death, "", "died at 1 2 3", 0u64, false, 20_000.0)
+    assert kinds_of(w.take("a", 15u32, cursor, 24_000.0)) == "finished finished death"
+}
+
+test "a time is written as agents read it" {
+    assert iso_time(0.0) == "1970-01-01T00:00:00Z"
+    assert iso_time(1_798_207_387_000.0) == "2026-12-25T14:03:07Z"
+}
+
+test "a tool's result is cut, and an error says so" {
+    let long: str = "x".clone()
+    for _ in 0u64..15u64 { long = "${long}${long}" }
+    let r: pm_host.Value = tool_result(long, true, pm_host.Value.Undefined)
+    assert field(r, "isError") is .Bool(true)
+    assert field(r, "content") is .List(parts) && field(parts[0u64], "text") is .Text(t) && t.len() < 24_100u64
+}

@@ -195,6 +195,7 @@ pub fn ended(mut c: Calls, id: u64, move result: pm_host.Value) needs { Game, pm
             i += 1u64
         }
     }
+    agents_ended(mut c, id, result)
     body_forget(mut c, id)
     marks_forget(mut c, id)
     if result is .Error { .. } { close_menu_of(mut c, id) }

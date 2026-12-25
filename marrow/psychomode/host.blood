@@ -138,6 +138,7 @@ pub fn drive(mut c: Calls, move first: pm_host.Step) needs { Game, pm_host.Engin
             .Log { script, level, text } => {
                 let from: str = if run_at(c, script) is .Some(i) && c.runs[i].tag == "" { "${c.runs[i].script}: " } else { "".clone() }
                 report(tag_of(c, script), "log ${level} ${from}${text}")
+                agents_logged(mut c, script, level, text, false)
                 step = pm_host.Engine.resume()
             }
             .Exit { script, ok, value } => {
@@ -289,6 +290,8 @@ pub fn host_tick(mut h: Host) needs { Game, pm_host.Engine } {
     psycho_typed(mut h.calls)
     autostart_tick(mut h, entered, in_world)
     dev_tick(mut h.calls)
+    // An agent's `run` may be the first script too.
+    if agents_ready(mut h.calls) && engine_loaded(mut h, "-") { agents_tick(mut h.calls) }
     if alive_count(h.calls) == 0u64 {
         h.calls.keys = 0u32
         // Without a script nobody sees whether the rod stays in the hand.

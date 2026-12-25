@@ -66,6 +66,8 @@ pub struct Calls {
     pub turns: pm_act.Turns
     /// The script that moved last, which is looked after while it waits.
     pub recent: u64 = 0u64
+    /// What agents ask and are told.
+    pub agents: Agents = Agents.new()
     /// What the player typed after /psycho, run with the next tick.
     pub typed: Vec<str> = Vec.new<str>()
     /// The chest the player has open.

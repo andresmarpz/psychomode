@@ -5,6 +5,7 @@ Workspace {
         "packages/pm_engine",
         "packages/pm_nav",
         "packages/pm_act",
+        "packages/pm_agent",
         "packages/pm_text",
         "packages/pm_walk",
         "packages/pm_sim",

@@ -1,0 +1,98 @@
+// What goes back: the shapes of JSON-RPC and of a tool's result, how fast files may be written, and the life sign.
+namespace pm_agent
+
+/// Marrow takes 16 writes a second of a mod. The life sign and what else a mod writes keep the rest.
+const WRITES_A_SECOND: u64 = 12u64
+/// Answers that may wait for their write. While it is full, no request is taken.
+pub const QUEUE_MOST: u64 = 64u64
+/// The longest text of a tool's result.
+const TEXT_MOST: u64 = 24_000u64
+
+/// One answer on its way out.
+pub struct Reply {
+    pub path: str
+    pub body: str
+}
+
+pub struct Outbox {
+    pub queue: Vec<Reply>
+    /// When the last writes were, in milliseconds.
+    times: Vec<f64>
+}
+
+pub fn Outbox.new() -> Outbox { Outbox { queue: Vec.new<Reply>(), times: Vec.new<f64>() } }
+
+pub fn Outbox.full(o: Outbox) -> bool { o.queue.len() >= QUEUE_MOST }
+
+pub fn Outbox.push(mut o: Outbox, name: str, body: str) {
+    o.queue.push(Reply { path: "agent/out/${name}", body: body.clone() })
+}
+
+/// The next one to write now, or none while the budget of this second is spent.
+pub fn Outbox.next(mut o: Outbox, now_ms: f64) -> Option<Reply> {
+    let recent: Vec<f64> = Vec.new<f64>()
+    for t in o.times {
+        if now_ms - t < 1000.0 { recent.push(t) }
+    }
+    o.times = move recent
+    if o.times.len() >= WRITES_A_SECOND || o.queue.len() == 0u64 { return .None }
+    o.times.push(now_ms)
+    o.queue.try_remove(0u64)
+}
+
+/// The one that could not be written goes first again.
+pub fn Outbox.again(mut o: Outbox, move reply: Reply) {
+    let queue: Vec<Reply> = Vec.new<Reply>()
+    queue.push(move reply)
+    for r in o.queue { queue.push(Reply { path: r.path.clone(), body: r.body.clone() }) }
+    o.queue = move queue
+}
+
+pub fn result_reply(id: pm_host.Value, move result: pm_host.Value) -> pm_host.Value {
+    let out = fields()
+    put_field(mut out, "jsonrpc", text_value("2.0"))
+    put_field(mut out, "id", id.clone())
+    put_field(mut out, "result", move result)
+    map_of(move out)
+}
+
+pub fn error_reply(id: pm_host.Value, code: f64, message: str) -> pm_host.Value {
+    let error = fields()
+    put_field(mut error, "code", number_value(code))
+    put_field(mut error, "message", text_value(message))
+    let out = fields()
+    put_field(mut out, "jsonrpc", text_value("2.0"))
+    put_field(mut out, "id", id.clone())
+    put_field(mut out, "error", map_of(move error))
+    map_of(move out)
+}
+
+/// What a tool gives: text for a reader and, when there is any, data for a program.
+pub fn tool_result(body: str, is_error: bool, data: pm_host.Value) -> pm_host.Value {
+    let part = fields()
+    put_field(mut part, "type", text_value("text"))
+    let short: str = cut(body, TEXT_MOST)
+    if short.len() < body.len() {
+        put_field(mut part, "text", text_value("${short}\n... (cut; ${body.len()} bytes)"))
+    } else {
+        put_field(mut part, "text", text_value(body))
+    }
+    let parts: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    parts.push(map_of(move part))
+    let out = fields()
+    put_field(mut out, "content", pm_host.Value.List(move parts))
+    if !(data is .Undefined) { put_field(mut out, "structuredContent", data.clone()) }
+    if is_error { put_field(mut out, "isError", pm_host.Value.Bool(true)) }
+    map_of(move out)
+}
+
+/// The life sign, rewritten every few seconds: the proxy reads how old the file is. `state` is `on`, `off` or `closed`.
+pub fn hello(state: str, started_s: f64, full: bool, look_us: u64) -> pm_host.Value {
+    let out = fields()
+    put_field(mut out, "v", number_value(1.0))
+    put_field(mut out, "state", text_value(state))
+    put_field(mut out, "started", number_value(started_s))
+    put_field(mut out, "full", pm_host.Value.Bool(full))
+    put_field(mut out, "lookUs", number_value(look_us.to_f64()))
+    map_of(move out)
+}

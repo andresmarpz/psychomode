@@ -1,0 +1,191 @@
+// What a mod that agents reach through files has to get right, without anything of the game (docs/MARROW-AGENTS.md):
+// which requests are new, how much is taken at once, what goes back and how fast, and what wakes an agent.
+namespace pm_agent
+
+/// A request may be this long; a script with all it brings is far shorter.
+pub const MAX_REQUEST_BYTES: u64 = 262_144u64
+/// Lists and objects of a request may be this deep in one another.
+pub const MAX_DEPTH: u64 = 32u64
+/// Requests of one client that may wait for their answer at once.
+pub const MAX_OPEN: u64 = 8u64
+/// New requests that are taken in one look.
+pub const MAX_NEW: u64 = 4u64
+/// Names remembered, should files that nobody removes pile up.
+const MAX_SEEN: u64 = 1_024u64
+
+// ---------- values ----------
+
+pub fn field(v: pm_host.Value, key: str) -> pm_host.Value {
+    if v is .Map(fields) {
+        for f in fields {
+            if f.key == key { return f.value.clone() }
+        }
+    }
+    pm_host.Value.Undefined
+}
+
+pub fn put_field(mut fields: Vec<pm_host.Field>, key: str, move value: pm_host.Value) {
+    fields.push(pm_host.Field { key: key.clone(), value: move value })
+}
+
+pub fn fields() -> Vec<pm_host.Field> { Vec.new<pm_host.Field>() }
+pub fn map_of(move f: Vec<pm_host.Field>) -> pm_host.Value { pm_host.Value.Map(move f) }
+pub fn text_value(s: str) -> pm_host.Value { pm_host.Value.Text(s.clone()) }
+pub fn number_value(n: f64) -> pm_host.Value { pm_host.Value.Number(n) }
+
+/// The start of a text, cut between two characters.
+pub fn cut(s: str, most: u64) -> str {
+    if s.len() <= most { return s.clone() }
+    let end: u64 = most
+    while end > 0u64 && (s.byte(end) & 0xC0u8) == 0x80u8 { end -= 1u64 }
+    s[0u64..end].clone()
+}
+
+// ---------- requests ----------
+
+/// What the name of a request's file says: `<client>-<session>-<number>.json`.
+@derive(Eq)
+pub struct Name {
+    pub file: str
+    pub client: str
+    pub session: str
+    pub number: u64
+}
+
+fn is_word(s: str) -> bool {
+    if s.len() == 0u64 || s.len() > 16u64 { return false }
+    for i in 0u64..s.len() {
+        let b: u8 = s.byte(i)
+        if !(b >= 97u8 && b <= 122u8 || b >= 48u8 && b <= 57u8) { return false }
+    }
+    true
+}
+
+/// `.None` for any other file, such as one that is still being written.
+pub fn parse_name(file: str) -> Option<Name> {
+    if !std.text.ends_with(file, ".json") { return .None }
+    let parts: Vec<str> = std.text.split(file[0u64..file.len() - 5u64].clone(), "-")
+    if parts.len() != 3u64 { return .None }
+    let client: str = parts[0u64].clone()
+    let session: str = parts[1u64].clone()
+    let digits: str = parts[2u64].clone()
+    if !is_word(client) || !is_word(session) || digits.len() == 0u64 || digits.len() > 12u64 { return .None }
+    let number: u64 = 0u64
+    for i in 0u64..digits.len() {
+        let b: u8 = digits.byte(i)
+        if b < 48u8 || b > 57u8 { return .None }
+        number = number * 10u64 + (b - 48u8).to_u64()
+    }
+    .Some(Name { file: file.clone(), client: client, session: session, number: number })
+}
+
+/// Whether a JSON text nests deeper than is taken, before anything reads it.
+pub fn too_deep(json: str) -> bool {
+    let depth: u64 = 0u64
+    let quoted: bool = false
+    let escaped: bool = false
+    for i in 0u64..json.len() {
+        let b: u8 = json.byte(i)
+        if quoted {
+            if escaped {
+                escaped = false
+            } else if b == 92u8 {
+                escaped = true
+            } else if b == 34u8 {
+                quoted = false
+            }
+        } else if b == 34u8 {
+            quoted = true
+        } else if b == 91u8 || b == 123u8 {
+            depth += 1u64
+            if depth > MAX_DEPTH { return true }
+        } else if (b == 93u8 || b == 125u8) && depth > 0u64 {
+            depth -= 1u64
+        }
+    }
+    false
+}
+
+// ---------- what is new ----------
+
+/// The requests that have been taken, as long as their files are still there: a mod can't remove them.
+pub struct Inbox {
+    pub seen: Vec<str>
+    /// Files older than this are left over from before, in milliseconds since 1970.
+    pub since_ms: f64
+}
+
+pub fn Inbox.new(since_ms: f64) -> Inbox { Inbox { seen: Vec.new<str>(), since_ms: since_ms } }
+
+/// A request that has not been taken before. One that is too large is not to be read, only refused.
+pub struct Fresh {
+    pub name: Name
+    pub large: bool
+    changed_ms: f64
+}
+
+fn number_of(s: str) -> f64 {
+    let n: f64 = 0.0
+    for i in 0u64..s.len() {
+        let b: u8 = s.byte(i)
+        if b < 48u8 || b > 57u8 { return n }
+        n = n * 10.0 + (b - 48u8).to_f64()
+    }
+    n
+}
+
+fn is_among(names: Vec<str>, name: str) -> bool {
+    for n in names {
+        if n == name { return true }
+    }
+    false
+}
+
+/// What is new in a listing of `marrow.Files.list`, the oldest first, and no more than `room` of them. `whole` says that
+/// the listing has all files, without which nothing is forgotten.
+pub fn Inbox.look(mut b: Inbox, listing: str, whole: bool, room: u64) -> Vec<Fresh> {
+    let listed: Vec<str> = Vec.new<str>()
+    let new: Vec<Fresh> = Vec.new<Fresh>()
+    for line in std.text.split(listing, "\n") {
+        // <kind> <size> <changed, in ms> <name>, with tabs between.
+        let parts: Vec<str> = std.text.split(line, "\t")
+        if parts.len() != 4u64 || parts[0u64] != "f" { continue }
+        let .Some(name) = parse_name(parts[3u64].clone()) else { continue }
+        listed.push(name.file.clone())
+        if is_among(b.seen, name.file) { continue }
+        let changed: f64 = number_of(parts[2u64].clone())
+        if changed < b.since_ms {
+            if b.seen.len() < MAX_SEEN { b.seen.push(name.file.clone()) }
+            continue
+        }
+        new.push(Fresh { name: move name, large: number_of(parts[1u64].clone()) > MAX_REQUEST_BYTES.to_f64(),
+            changed_ms: changed })
+    }
+    if whole {
+        let kept: Vec<str> = Vec.new<str>()
+        for n in b.seen {
+            if is_among(listed, n) { kept.push(n.clone()) }
+        }
+        b.seen = move kept
+    }
+    new.sort_by(|a: Fresh, c: Fresh| -> Ordering {
+        if a.changed_ms < c.changed_ms { return .Less }
+        if a.changed_ms > c.changed_ms { return .Greater }
+        if a.name.number < c.name.number { return .Less }
+        if a.name.number > c.name.number { return .Greater }
+        .Equal
+    })
+    let taken: Vec<Fresh> = Vec.new<Fresh>()
+    let most: u64 = std.num.min(std.num.min(room, MAX_NEW), MAX_SEEN - std.num.min(b.seen.len(), MAX_SEEN))
+    for f in new {
+        if taken.len() >= most { break }
+        b.seen.push(f.name.file.clone())
+        taken.push(Fresh { name: f.name.clone(), large: f.large, changed_ms: f.changed_ms })
+    }
+    taken
+}
+
+/// Looking costs a listing of the folder: each tick while there is something going on, else a few times a second.
+pub fn look_now(tick: u64, last_request: u64, open: u64) -> bool {
+    open > 0u64 || (last_request > 0u64 && tick - last_request <= 100u64) || tick % 5u64 == 0u64
+}

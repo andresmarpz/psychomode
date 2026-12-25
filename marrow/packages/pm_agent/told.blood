@@ -1,0 +1,172 @@
+// What a script has logged, and what each client has been told of it, so that nothing is told or wakes twice.
+namespace pm_agent
+
+/// Lines kept of a script, and the longest of them in bytes.
+const LINES_KEPT: u64 = 200u64
+const LINE_MOST: u64 = 1_000u64
+/// Runs of which the logs are kept, and what is remembered of who was told.
+const RUNS_KEPT: u64 = 32u64
+const TOLD_KEPT: u64 = 200u64
+
+pub struct Line {
+    pub number: u64
+    /// `info`, `warning` or `error`.
+    pub level: str
+    pub text: str
+    /// Something the script tells on purpose, which ends a wait.
+    pub news: bool
+}
+
+pub struct Log {
+    pub run: u64
+    pub lines: Vec<Line>
+    last: u64 = 0u64
+    /// Of a script that has ended: what it gave as JSON, or why it failed.
+    pub ended: bool = false
+    pub failed: bool = false
+    pub result: str
+    pub seconds: f64 = 0.0
+}
+
+pub struct Logs {
+    pub all: Vec<Log>
+}
+
+pub fn Logs.new() -> Logs { Logs { all: Vec.new<Log>() } }
+
+pub fn Logs.at(l: Logs, run: u64) -> Option<u64> {
+    for i in 0u64..l.all.len() {
+        if l.all[i].run == run { return .Some(i) }
+    }
+    .None
+}
+
+/// Logs what a run says from now on.
+pub fn Logs.watch(mut l: Logs, run: u64) {
+    if l.at(run) is .Some(_) { return }
+    if l.all.len() >= RUNS_KEPT { let _ = l.all.try_remove(0u64) }
+    l.all.push(Log { run: run, lines: Vec.new<Line>(), result: "".clone() })
+}
+
+pub fn Logs.add(mut l: Logs, run: u64, level: str, line: str, news: bool) {
+    let .Some(i) = l.at(run) else { return }
+    l.all[i].last += 1u64
+    if l.all[i].lines.len() >= LINES_KEPT { let _ = l.all[i].lines.try_remove(0u64) }
+    let number: u64 = l.all[i].last
+    l.all[i].lines.push(Line { number: number, level: level.clone(), text: cut(line, LINE_MOST), news: news })
+}
+
+pub struct Told {
+    client: str
+    run: u64
+    pub line: u64 = 0u64
+    pub ended: bool = false
+    pub questions: Vec<u64>
+}
+
+pub struct Heard {
+    all: Vec<Told>
+}
+
+pub fn Heard.new() -> Heard { Heard { all: Vec.new<Told>() } }
+
+/// Where what this client knows of this run is kept.
+pub fn Heard.at(mut h: Heard, client: str, run: u64) -> u64 {
+    for i in 0u64..h.all.len() {
+        if h.all[i].run == run && h.all[i].client == client { return i }
+    }
+    if h.all.len() >= TOLD_KEPT { let _ = h.all.try_remove(0u64) }
+    h.all.push(Told { client: client.clone(), run: run, questions: Vec.new<u64>() })
+    h.all.len() - 1u64
+}
+
+pub struct Question {
+    pub id: u64
+    pub text: str
+    pub data: pm_host.Value
+    pub seconds: f64
+}
+
+fn knows(asked: Vec<u64>, id: u64) -> bool {
+    for q in asked {
+        if q == id { return true }
+    }
+    false
+}
+
+/// Whether there is something that the client does not know and wants to know at once.
+pub fn Heard.news(mut h: Heard, client: str, logs: Logs, run: u64, open: Vec<Question>) -> bool {
+    let i: u64 = h.at(client, run)
+    let .Some(k) = logs.at(run) else { return false }
+    if logs.all[k].ended { return !h.all[i].ended }
+    for line in logs.all[k].lines {
+        if line.news && line.number > h.all[i].line { return true }
+    }
+    for q in open {
+        if !knows(h.all[i].questions, q.id) { return true }
+    }
+    false
+}
+
+/// What is told of a run; `head` is its `script`, `name`, `state` and what else the game knows of it. Gives the data and
+/// the same as text, and remembers that the client has it now.
+pub struct Report {
+    pub data: Vec<pm_host.Field>
+    pub text: str
+}
+
+pub fn Heard.report(mut h: Heard, client: str, logs: Logs, run: u64, move head: Vec<pm_host.Field>, open: Vec<Question>)
+    -> Report
+{
+    let i: u64 = h.at(client, run)
+    let data = move head
+    let said: Vec<str> = Vec.new<str>()
+    let title: str = "".clone()
+    for f in data {
+        if f.value is .Text(s) && (f.key == "name" || f.key == "state" || f.key == "status" || f.key == "waiting") {
+            title = if title == "" { s.clone() } else { "${title}, ${s}" }
+        }
+    }
+    said.push(move title)
+    let lines: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    let skipped: u64 = 0u64
+    if logs.at(run) is .Some(k) {
+        let after: u64 = h.all[i].line
+        if logs.all[k].lines.len() > 0u64 {
+            let first: u64 = logs.all[k].lines[0u64].number
+            if first > after + 1u64 { skipped = first - after - 1u64 }
+        }
+        for line in logs.all[k].lines {
+            if line.number <= after { continue }
+            let one = fields()
+            put_field(mut one, "level", text_value(line.level))
+            put_field(mut one, "text", text_value(line.text))
+            if line.news { put_field(mut one, "news", pm_host.Value.Bool(true)) }
+            lines.push(map_of(move one))
+            said.push(if line.level == "info" { line.text.clone() } else { "${line.level}: ${line.text}" })
+            h.all[i].line = line.number
+        }
+        if logs.all[k].ended {
+            h.all[i].ended = true
+            if logs.all[k].result != "" {
+                said.push("${if logs.all[k].failed { "failed" } else { "result" }}: ${logs.all[k].result}")
+            }
+        }
+    }
+    put_field(mut data, "log", pm_host.Value.List(move lines))
+    if skipped > 0u64 { put_field(mut data, "skipped", number_value(skipped.to_f64())) }
+    let questions: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    for q in open {
+        if !knows(h.all[i].questions, q.id) { h.all[i].questions.push(q.id) }
+        let one = fields()
+        put_field(mut one, "id", number_value(q.id.to_f64()))
+        put_field(mut one, "seconds", number_value(q.seconds))
+        put_field(mut one, "text", text_value(q.text))
+        if !(q.data is .Undefined) { put_field(mut one, "data", q.data.clone()) }
+        questions.push(map_of(move one))
+        let left: u64 = q.seconds.to_u64()
+        said.push("question ${q.id} (${left} s left): ${q.text}")
+    }
+    put_field(mut data, "questions", pm_host.Value.List(move questions))
+    Report { data: move data, text: std.text.join(said, "\n") }
+}
