@@ -16,8 +16,13 @@ use serde_json::{Value, json};
 
 pub const OFF: &str = "Agents are off in the game. The player turns them on by typing /psycho agents on.";
 
-/// The life sign is written every 2 seconds: one this old is of a game that is gone.
+/// The life sign is written every 2 seconds: with one this old nothing is sent.
 const STALE: Duration = Duration::from_secs(8);
+/// A game that loads a world or builds something big writes none for longer. While an answer is waited for, only a
+/// life sign this old says that the game is gone.
+const HUNG: Duration = Duration::from_secs(30);
+/// Windows may refuse to read a file for a moment, as while a virus scanner looks at it.
+const PATIENT_READ: Duration = Duration::from_secs(1);
 const LOOK: Duration = Duration::from_millis(10);
 /// The longest a call of a tool waits: a script is waited for no longer than 300 seconds.
 const LONGEST: Duration = Duration::from_secs(330);
@@ -28,6 +33,17 @@ const TOOLS: [&str; 5] = ["docs", "run", "status", "answer", "stop"];
 
 const DEFINITIONS: &str = include_str!("../../../src/main/resources/psychomode/agent-tools.json");
 const DOCS: &str = include_str!("../../../src/main/resources/psychomode/api.d.ts");
+/// Goes before the documentation, which is that of the Fabric mod.
+const ON_MARROW: &str = "\
+// ON MARROW some of what follows is missing. These throw NotThere: player.wake, player.write, inventory.create,
+// world.survey, world.biome, world.players, schematic.save, and java (internals).
+// Less than described: world.time only in the overworld; item and block tags and recipes that are not unlocked may be
+// unknown; no creative inventory; ui.status is shown nowhere. Code is not type-checked before it runs.
+
+";
+/// What a part of the documentation says when it is about one of those.
+const MISSING: [&str; 9] =
+    ["wake(", "write(", "create(", "survey(", "biome(", "players(", "save(", "time(", "java."];
 
 /// Set when the program reaches its game through files.
 pub static GAME: OnceLock<Game> = OnceLock::new();
@@ -103,14 +119,14 @@ fn outside_profile(game: &Path) -> Option<String> {
 }
 
 impl Game {
-    /// The state of a game that runs, or an error that says which of the two it is not.
-    fn alive(&self) -> io::Result<Value> {
+    /// The state of a game that runs, or an error that says which of the two it is not. A life sign older than
+    /// `stale` is of a game that is gone.
+    fn alive(&self, stale: Duration) -> io::Result<Value> {
         let gone = || io::Error::new(ErrorKind::NotFound, "the game is not running");
-        if age(&self.hello).map_err(|_| gone())? > STALE {
+        if age(&self.hello).map_err(|_| gone())? > stale {
             return Err(gone());
         }
-        // It is replaced as a whole, so it can be read at any time.
-        let hello = crate::read(&self.hello).map_err(|_| gone())?;
+        let hello = read(&self.hello).map_err(|_| gone())?;
         match hello["state"].as_str() {
             Some("on") => Ok(hello),
             Some("off") => Err(io::Error::new(ErrorKind::PermissionDenied, OFF)),
@@ -123,7 +139,7 @@ impl Game {
         if tool == Some("docs") {
             return Ok(docs(&request["params"]["arguments"]));
         }
-        let hello = self.alive()?;
+        let hello = self.alive(STALE)?;
         let file = format!("{}-{}.json", self.name, self.number.fetch_add(1, Ordering::Relaxed));
         let (asked, answered) = (self.requests.join(&file), self.answers.join(&file));
         // Renamed into place, so that the game never reads half of it.
@@ -134,7 +150,12 @@ impl Game {
         let answer = self.wait(&answered, patience.unwrap_or(LONGEST));
         let _ = fs::remove_file(&asked);
         let _ = fs::remove_file(&answered);
-        let mut answer = answer?;
+        let mut answer = match answer {
+            Ok(answer) => answer,
+            // The game may well have it: an agent that only hears of a failure would start the same job again.
+            Err(error) if tool.is_some() => return Ok(lost(&error)),
+            Err(error) => return Err(error),
+        };
         if tool == Some("status")
             && let Some(parts) = answer["result"]["content"].as_array_mut()
         {
@@ -154,18 +175,42 @@ impl Game {
         let mut looked = Instant::now();
         loop {
             if answered.is_file() {
-                return crate::read(answered);
+                return read(answered);
             }
             if from.elapsed() > patience {
                 return Err(io::Error::new(ErrorKind::TimedOut, "the game runs but did not answer in time"));
             }
             if looked.elapsed() > Duration::from_secs(1) {
-                self.alive()?;
+                self.alive(HUNG)?;
                 looked = Instant::now();
             }
             thread::sleep(LOOK);
         }
     }
+}
+
+/// Reads JSON, trying again for a moment when that fails.
+fn read(file: &Path) -> io::Result<Value> {
+    let from = Instant::now();
+    loop {
+        match crate::read(file) {
+            Err(_) if from.elapsed() < PATIENT_READ => thread::sleep(LOOK),
+            other => return other,
+        }
+    }
+}
+
+/// What a tool gives when its request was sent and no answer came.
+fn lost(error: &io::Error) -> Value {
+    let why = match error.kind() {
+        ErrorKind::NotFound => format!("The game gave no sign of life for {} s, or closed.", HUNG.as_secs()),
+        _ => format!("No answer: {error}."),
+    };
+    let text = format!(
+        "{why} The request had been sent, so a script may still run in the game. Call status before you run anything \
+         again."
+    );
+    json!({ "result": { "isError": true, "content": [{ "type": "text", "text": text }] } })
 }
 
 /// The documentation is in this program, so it is there also without a game.
@@ -179,10 +224,12 @@ fn docs(arguments: &Value) -> Value {
                 if parts.is_empty() {
                     format!("Nothing about \"{word}\". Call docs without search for everything.")
                 } else {
-                    parts.join("\n\n")
+                    let found = parts.join("\n\n");
+                    let missing = MISSING.iter().any(|name| found.contains(name) || name.starts_with(&word));
+                    if missing { format!("{ON_MARROW}{found}") } else { found }
                 }
             }
-            _ => DOCS.into(),
+            _ => format!("{ON_MARROW}{DOCS}"),
         }
     };
     json!({ "result": { "content": [{ "type": "text", "text": text }] } })

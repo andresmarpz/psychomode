@@ -1,11 +1,11 @@
 //! The program with `--game`, with a stand-in for a game that is reached through files.
 
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use std::{env, fs, thread};
 
 use serde_json::{Value, json};
@@ -95,6 +95,27 @@ impl Agent {
         });
     }
 
+    /// A game that takes one request and leaves what becomes of it to `then`, which gets where the answer belongs.
+    fn takes(&self, then: impl FnOnce(PathBuf, PathBuf, Value) + Send + 'static) {
+        self.hello("on");
+        let game = self.dir.join("game");
+        thread::spawn(move || {
+            loop {
+                let all = fs::read_dir(game.join("config/psychomode/agent/in")).unwrap();
+                let asked = all.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "json"));
+                if let Some(asked) = asked {
+                    let request: Value = serde_json::from_slice(&fs::read(&asked).unwrap()).unwrap();
+                    let folder = game.join("exports/psychomode/agent");
+                    let out = folder.join("out").join(asked.file_name().unwrap());
+                    let answer = json!({ "jsonrpc": "2.0", "id": request["id"],
+                        "result": { "content": [{ "type": "text", "text": "done" }] } });
+                    return then(out, folder.join("hello.json"), answer);
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+        });
+    }
+
     fn files(&self, folder: &str) -> usize {
         fs::read_dir(self.dir.join("game").join(folder)).map_or(0, |all| all.count())
     }
@@ -133,11 +154,52 @@ fn a_call_goes_through_files_and_leaves_none() {
     assert_eq!(agent.files("exports/psychomode/agent/out"), 0);
 }
 
+/// Makes a file look as if it had been written so many seconds ago.
+fn aged(file: &Path, seconds: u64) {
+    let then = SystemTime::now() - Duration::from_secs(seconds);
+    fs::File::options().write(true).open(file).unwrap().set_modified(then).unwrap();
+}
+
+#[test]
+fn a_game_that_hangs_for_a_while_still_gets_its_answer_back() {
+    let mut agent = Agent::start("hangs", None);
+    agent.takes(|out, hello, answer| {
+        aged(&hello, 20);
+        thread::sleep(Duration::from_millis(2500));
+        fs::write(out, answer.to_string()).unwrap();
+    });
+    assert_eq!(agent.call("run", json!({ "code": "1" })), (false, "done".into()));
+}
+
+#[test]
+fn an_answer_that_can_not_be_read_at_once_is_read_again() {
+    let mut agent = Agent::start("half", None);
+    agent.takes(|out, _, answer| {
+        let whole = answer.to_string();
+        fs::write(&out, &whole[..whole.len() / 2]).unwrap();
+        thread::sleep(Duration::from_millis(300));
+        fs::write(out, whole).unwrap();
+    });
+    assert_eq!(agent.call("run", json!({ "code": "1" })), (false, "done".into()));
+}
+
+#[test]
+fn a_game_lost_after_a_request_says_that_the_script_may_still_run() {
+    let mut agent = Agent::start("lost", None);
+    agent.takes(|_, hello, _| aged(&hello, 40));
+    let (error, text) = agent.call("run", json!({ "code": "1" }));
+    assert!(error && text.contains("may still run") && text.contains("Call status"), "{text}");
+    assert_eq!(agent.files("config/psychomode/agent/in"), 0);
+}
+
 #[test]
 fn docs_and_tools_are_there_without_a_game() {
     let mut agent = Agent::start("docs", None);
     let (error, text) = agent.call("docs", json!({}));
     assert!(!error && text.contains("declare"), "{}", &text[..200.min(text.len())]);
+    assert!(text.starts_with("// ON MARROW"));
+    assert!(agent.call("docs", json!({ "search": "survey" })).1.starts_with("// ON MARROW"));
+    assert!(!agent.call("docs", json!({ "search": "sleep(" })).1.contains("ON MARROW"));
     assert!(agent.call("docs", json!({ "search": "zzzznothing" })).1.starts_with("Nothing about"));
     agent.say(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }));
     let tools = agent.hear();
