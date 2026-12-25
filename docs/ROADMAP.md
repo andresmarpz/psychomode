@@ -95,6 +95,18 @@ A newcomer wrote ten scripts and made 104 mistakes on purpose, an agent did jobs
 - `const list = []` and then `push` is refused as `never`. An import that is missing names a line of the engine's own.
 - The guard with a stone axe and no armour lost 2 of 5 fights against three zombies.
 
+### Menus with a late server
+
+Read from the code, not tried:
+
+- `Hands.Interact` clicks again 40 ticks after a click that opened no menu, and gives up after three: at 2500 ms the second
+  click goes out before the first menu is here, and a server that stands still for 6 s is a `NoMenu`. The server confirms
+  each click on a block by its number, after all that came of it (`Server.answered(Moment)`), so wait for that before
+  the next one. Try it with `delay=2500`, and with a server that stands still for 5 s.
+- `Server.answered(int)` waits for three of the server's times. Those that were on their way at the click count too, so it
+  holds only up to about 2 s there and back, and less when the game runs faster. Beyond that `put` and `take` may tell
+  something else than what moved.
+
 ### Small things
 
 - Errors for a player, not for who writes scripts: "a script may allow that with { dig: true, place: true }".

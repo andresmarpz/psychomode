@@ -89,7 +89,8 @@ busy computer; its cost to the picture was lost in the noise (`dev/bench/survey.
   about every second time on a busy computer: no way there, or drowned.
 - **Keeper and other jobs**: what the player picks up while a job carries things of its own may be put away with them.
   Keeper once lost 1 of 72 farmland, on a field with a ditch.
-- With a server 2500 ms away no menu opens for a script (0 of 24, `NoMenu`), at 1500 ms 23 of 24 do. Cause not known.
+- With a server 2500 ms away no menu opens for a script (0 of 24, `NoMenu`), at 1500 ms 23 of 24 do. A likely cause
+  is in [the roadmap](ROADMAP.md#menus-with-a-late-server).
 - A tap of the player's use button within one tick, while a script's click is still being answered, may be missed: the
   menu they opened is then closed as the script's. Read from the code, not tried.
 - `gather` once left 1 of 9 logs: the last drop lay on the last log, and the character stood at the edge of it.
