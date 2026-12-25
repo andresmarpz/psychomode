@@ -45,7 +45,7 @@
 //                                                 `test first` waits for each of its places, and keeps them to the end
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, statfsSync, utimesSync, writeFileSync } from 'node:fs'
 import { constants, setPriority, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -103,6 +103,9 @@ const spare = () => {
   if (!windows) return Infinity
   try { return +execFileSync('powershell', ['-NoProfile', '-Command', '(Get-CimInstance Win32_OperatingSystem).FreeVirtualMemory'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).toString() / 1024 ** 2 } catch { return Infinity }
 }
+/** What has to be free on the disk, in GB: the page file grows into it, and a full one breaks builds and worlds. */
+const DISK = +(process.env.PSYCHOMODE_DISK ?? 5)
+const disk = () => { try { const s = statfsSync(root); return s.bavail * s.bsize / 1024 ** 3 } catch { return Infinity } }
 /** Whether the player's own game runs. Test games and Gradle are java.exe. When it can't be told, it does. */
 const playing = () => { try { return windows && /javaw\.exe/i.test(execFileSync('tasklist', ['/FI', 'IMAGENAME eq javaw.exe', '/NH'], { windowsHide: true }).toString()) } catch { return true } }
 const alive = (pid) => { try { return process.kill(pid, 0) } catch { return false } }
@@ -146,9 +149,10 @@ async function turn(kind, dir, ticket, now, first) {
     const free = places(kind)
     // Two, also for one with a limit of its own: it would hold up the line while a place is free.
     if (before <= 0 && kind === 'game' && free.length > 2 && playing()) free.length = 2
-    const left = before <= 0 ? spare() : Infinity
-    if (left < SPARE[kind] && !short) console.log(`waiting for memory: ${left.toFixed(1)} GB left, ${SPARE[kind]} needed`)
-    short = left < SPARE[kind]
+    const left = before <= 0 ? spare() : Infinity, room = before <= 0 ? disk() : Infinity
+    const lacks = left < SPARE[kind] ? `${left.toFixed(1)} GB of memory left, ${SPARE[kind]} needed` : room < DISK ? `${room.toFixed(1)} GB of the disk free, ${DISK} needed` : ''
+    if (lacks && !short) console.log(`waiting: ${lacks}`)
+    short = !!lacks
     if (before <= 0 && !short) for (const file of free) {
       const by = holder(file)
       if (by && by.root !== me && !alive(by.pid) && !(kind === 'game' && plays(by.root))) {
