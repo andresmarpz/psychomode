@@ -1,6 +1,7 @@
 // What a line through the world meets, from the collision shapes of the blocks. Marrow's own ray takes every block
-// for a whole cube and goes through water, and it has no outline shapes: a block without a collision shape, such as a
-// torch or grass, is taken here for its whole cube by `ray`, and as nothing by sight.
+// for a whole cube and goes through water, and it has no boxes of outlines: a block without a collision shape, such as a
+// torch or grass, is taken here for its whole cube by `ray`, and as nothing by sight. What the crosshair stays on is
+// `unhidden` in reach.blood.
 namespace psychomode
 
 /// The longest line, in blocks.

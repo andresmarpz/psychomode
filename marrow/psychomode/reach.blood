@@ -261,6 +261,18 @@ fn block_scene(dim: i32, eye: pm_act.Point, x: i32, y: i32, z: i32, state: u32) 
     scene
 }
 
+/// Whether the crosshair gets to a point of the block in `cell`, or stays on something before it. The boxes of a scene
+/// are those one bumps into: of grass, crops, torches and the like, which the crosshair does stay on, Marrow tells only
+/// by such a ray.
+fn unhidden(dim: i32, eye: pm_act.Point, at: pm_act.Point, cell: (i32, i32, i32), face: u8) -> bool needs { marrow.WorldRead } {
+    let way = marrow.Vec3d { x: at.x - eye.x, y: at.y - eye.y, z: at.z - eye.z }
+    let far: f64 = far_apart(eye, at) + 0.05
+    let met = marrow.WorldRead.raycast_shapes(dim, marrow.Vec3d { x: eye.x, y: eye.y, z: eye.z }, way, far.to_f32(), marrow.RAYCAST_OUTLINE)
+    // Nothing at all: a fluid, or a plant that is smaller than it was taken for.
+    let .Some(hit) = met else { return true }
+    hit.x == cell.0 && hit.y == cell.1 && hit.z == cell.2 && (face == pm_act.ANY_FACE || hit.face == face)
+}
+
 /// The same, with the entities that are there now.
 priv fn scene_at(me: Stance, x: i32, y: i32, z: i32, state: u32) -> pm_act.Scene needs { marrow.WorldRead } {
     let scene = block_scene(me.dim, me.eye, x, y, z, state)
@@ -278,8 +290,10 @@ pub fn reach_point(dim: i32, eye: pm_act.Point, x: i32, y: i32, z: i32, creative
     if state == marrow.BLOCK_UNLOADED || air(kind_of(state)) { return .None }
     let scene = block_scene(dim, eye, x, y, z, state)
     let found = pm_act.points_on(scene, eye, 0.0, 0.0, hand_reach(creative), pm_act.ANY_FACE)
-    if found.len() == 0u64 { return .None }
-    .Some(found[0u64].point)
+    for one in found {
+        if unhidden(dim, eye, one.point, (x, y, z), pm_act.ANY_FACE) { return .Some(one.point) }
+    }
+    .None
 }
 
 // ---------- world.sees ----------
@@ -339,7 +353,7 @@ priv fn aim_at_block(mut c: Calls, mut r: Reach, me: Stance, state: u32) -> bool
             for p in r.missed {
                 if far_apart(p, found.point) < 0.15 { used = true }
             }
-            if !used {
+            if !used && unhidden(me.dim, me.eye, found.point, (r.bx, r.by, r.bz), pm_act.ANY_FACE) {
                 r.at = .Some(found.point)
                 break
             }

@@ -325,6 +325,7 @@ priv fn click_on(me: Stance, s: Spot, on: (i32, i32, i32), face: u8, have: str, 
     for found in pm_act.points_on(scene, me.eye, me.yaw, me.pitch, hand_reach(me.creative), face) {
         let t: pm_act.Touch = touching(me.eye, found.point, on, face)
         if !uses && !surely(s, have, t) { continue }
+        if !unhidden(me.dim, me.eye, found.point, on, face) { continue }
         // A gate opened from behind turns around.
         if uses && std.text.ends_with(s.id, "_fence_gate") && prop_of(state_id(state).1, "facing") == pm_act.opposite(pm_act.heading(t.yaw)) {
             continue
@@ -491,6 +492,7 @@ priv fn holds(me: Stance, plan: Plan) -> bool needs { marrow.WorldRead } {
     let state: u32 = marrow.WorldRead.get_block(me.dim, plan.on.0, plan.on.1, plan.on.2)
     if state == marrow.BLOCK_UNLOADED || state == 0u32 { return false }
     pm_act.still_seen(block_scene(me.dim, me.eye, plan.on.0, plan.on.1, plan.on.2, state), me.eye, plan.at, plan.face)
+        && unhidden(me.dim, me.eye, plan.at, plan.on, plan.face)
 }
 
 /// Where on `on` the eyes point now, when they point at its face.

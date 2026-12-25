@@ -447,6 +447,8 @@ test "no kind of air is in the way of a ray, and a plant still is for one that a
 const COBBLE: u32 = 7u32
 const FARMLAND: u32 = 8u32
 const COFFER: u32 = 9u32
+/// Ripe wheat: one walks through it, and the crosshair stays on it.
+const RIPE: u32 = 13u32
 
 /// Makes a call that places, in a game that puts cobblestone against the face that use is clicked on. Gives the
 /// answer and the cells that got a block.
@@ -464,7 +466,12 @@ priv fn building(name: str, move args: Vec<pm_host.Value>, aux: u64, below: u32)
         marrow.sim_register_block_state(game, COFFER, "minecraft:chest", true, marrow.BLOCK_ENTITY, 2.5f32, full)
         marrow.sim_register_block_state(game, 10u32, "minecraft:oak_sign", true, 0u32, 1.0f32, full)
         marrow.sim_register_block_state(game, 11u32, "minecraft:oak_wall_sign", true, 0u32, 1.0f32, full)
-        if below == COFFER {
+        let none: Vec<f32> = Vec.new<f32>()
+        marrow.sim_register_block_state(game, RIPE, "minecraft:wheat[age=7]", false, 0u32, 0.0f32, none.view_of())
+        marrow.sim_set_block_outline_boxes(game, RIPE, full)
+        if below == RIPE {
+            lay(game, mut w, 3i32, 64i32, -1i32, RIPE)
+        } else if below == COFFER {
             lay(game, mut w, 3i32, 64i32, -1i32, COFFER)
         } else if below != STONE {
             lay(game, mut w, 3i32, 63i32, -1i32, below)
@@ -510,6 +517,13 @@ test "a block is placed where it is asked for, with one click" {
     let (said, made) = building("player.place", cobble_at(3.0, 64.0, -1.0), 0u64, STONE)
     assert said == "true"
     assert made.len() == 1u64 && made[0u64].0 == 3i32 && made[0u64].1 == 64i32 && made[0u64].2 == -1i32
+}
+
+test "what grows in between is looked past, as the crosshair does not go through it" {
+    // It covers the middle of the ground there, but not the near edge.
+    let (said, made) = building("player.place", cobble_at(4.0, 64.0, -1.0), 0u64, RIPE)
+    assert said == "true"
+    assert made.len() == 1u64 && made[0u64].0 == 4i32 && made[0u64].1 == 64i32 && made[0u64].2 == -1i32
 }
 
 test "without the item, or with only a named one, nothing is clicked" {
