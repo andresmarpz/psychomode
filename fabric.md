@@ -9,8 +9,8 @@ whole suite has not run since.
 | Walking, with bridges and pillars | works | `ways`, `edges` on `a85d99e`. `edges` now and then fails at a closed door, only right after `ways` |
 | Placing and building | works | `bundled`, `edges`; the wall once stopped at 20 of 32 at 1x; not over water, see F3 |
 | Chests and storing | works | `storing` on `a85d99e`; `sorting`, `chests` on `2cd5e0d` |
-| Crafting | partly | `making`, `late` on `2cd5e0d`; uses up named, enchanted, damaged and filled stacks, see F1 |
-| Smelting | partly | `smelting`, `furnaces` on `2cd5e0d`; cooks named items and burns named ones, see F2 |
+| Crafting | works | `precious` 26 of 26, `making`, `late` on `c307153`, landed as `efe174b`; spares what is named, enchanted, damaged, filled or marked |
+| Smelting | works | `precious`, `furnaces` on `c307153`; `smelting` on `2cd5e0d`, not since: no menu while the server stood still |
 | Eating, using, attacking | works | `bundled`, `things` on `2cd5e0d` |
 | Fights (guard) | partly | won 18 of 18 test fights; at a drop with little health it is slain; may stand still for ever, see F5 |
 | Taking over the controls | works | `takeover` on `2cd5e0d`; only simulated keys |
@@ -40,5 +40,5 @@ whole suite has not run since.
 
 - M2: later, in work on `craft-safe` with M1. `Body` does let go at half a breath. It may also be why `gather` fails about
   every second time under water; not checked.
-- M1: true, tried on `92c4ecd`. The book's click leaves named, enchanted and damaged stacks alone, but used up a filled
-  chest and planks with a mark of their own. The repair is written on `craft-safe`, not tested yet.
+- M1: done, `efe174b` and `caab03f` on `fabric`. One rule, `Items.kept`, for crafting, furnaces and plans; laid by hand where the
+  book's click could take a wrong stack. `dev/tests/precious.ts` has the cases, also for F1 and F2.
