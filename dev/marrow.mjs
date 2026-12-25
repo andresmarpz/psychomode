@@ -349,8 +349,9 @@ export async function makeMod(p, log, { test = true, check, testkit = false } = 
     // A check has nothing to test without a game.
     if (check) return await run(join(out, 'marrow.exe'), ['build', check, '--sdk', ws, '--db', `${db}-build`, '-o', join(out, `${check}.bmod.dll`)], ws)
     // The packages have tests of their own, which testing the mod does not run. They are the same for both packs.
+    // Blood tests all that depends on a package with it, the stand-in engine too, so each is asked for by name.
     const own = testkit ? [] : tested(root)
-    if (test) for (const what of [...own, 'psychomode']) await run(blood.exe, ['--no-color', '--db', db, 'test', what, '--timeout', '300'], ws)
+    if (test) for (const what of [...own, 'psychomode']) await run(blood.exe, ['--no-color', '--db', db, 'test', what, '-k', `${what}.`, '--timeout', '300'], ws)
     const fuse = ['fuse', 'mods', '--compile', '--allow-host-caps', '--no-export-content', '--sdk', ws, '-o', join(out, testkit ? TEST_MOD : MOD)]
     await run(join(out, 'marrow.exe'), fuse, ws)
     checkScripts(root, readFileSync(join(out, testkit ? TEST_MOD : MOD)))
