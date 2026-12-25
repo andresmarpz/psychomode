@@ -211,7 +211,8 @@ fn finish_jobs(mut h: Host) needs { Game, pm_host.Engine } {
         while at < h.calls.jobs.len() && h.calls.jobs[at].call != call { at += 1u64 }
         if at == h.calls.jobs.len() { continue }
         let action: bool = h.calls.jobs[at].action
-        if action && !may_act(h.calls, call) { continue }
+        // Air goes first: whatever moves the body, the view or the hands holds still while it swims for it.
+        if action && (h.calls.diver.going || !may_act(h.calls, call)) { continue }
         let j: Job = Job {
             call: call,
             script: h.calls.jobs[at].script,

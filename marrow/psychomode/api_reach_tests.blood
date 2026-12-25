@@ -984,3 +984,49 @@ test "write on what is no sign is refused" {
     let (said, done, _, _) = signing("player.write", these(cell_at(3.0, 64.0, -1.0), pm_host.Value.List(Vec.new<pm_host.Value>())), false)
     assert said == "Refused: there is no sign at 3 64 -1" && !done
 }
+
+test "while the body swims for air a click holds still, and goes on afterwards" {
+    let game = carrying()
+    provide { marrow.SimHost(game) } {
+        let w = terrain()
+        standing(game, mut w)
+        let none: Vec<f32> = Vec.new<f32>()
+        marrow.sim_register_block_state(game, 12u32, "minecraft:water", true, marrow.BLOCK_REPLACEABLE | marrow.BLOCK_FLUID_WATER | marrow.BLOCK_FLUID_SOURCE, 0.0f32, none.view_of())
+        // Water to the head under a ceiling, with one hole beside.
+        for x in -1i32..5i32 {
+            for z in -5i32..0i32 {
+                lay(game, mut w, x, 64i32, z, 12u32)
+                lay(game, mut w, x, 65i32, z, 12u32)
+                if x != 3i32 || z != -3i32 { lay(game, mut w, x, 66i32, z, STONE) }
+            }
+        }
+        let vitals = marrow.player_vitals_empty()
+        vitals.health = 20.0f32
+        vitals.air = 100i32
+        vitals.flags = marrow.PLAYER_FLAG_IN_WATER
+        marrow.sim_set_player_vitals(game, marrow.LOCAL_PLAYER_ID, .Some(vitals))
+        let h = Host.new("")
+        h.calls.tick = 10u64
+        let state = calling("player.place", 5u64, these(cell_at(3.0, 64.0, -1.0), pm_host.Value.Text("cobblestone".clone())))
+        drive_scripted(state, mut h)
+        body_care(mut h.calls)
+        assert h.calls.diver.going
+        let before: u64 = h.calls.jobs[0u64].age
+        for _ in 0u32..3u32 {
+            h.calls.tick += 1u64
+            finish_scripted(state, mut h)
+            body_care(mut h.calls)
+        }
+        assert h.calls.jobs[0u64].age == before && (h.calls.keys & (1u32 << marrow.ACTION_JUMP)) != 0u32
+        vitals.air = 300i32
+        marrow.sim_set_player_vitals(game, marrow.LOCAL_PLAYER_ID, .Some(vitals))
+        h.calls.tick += 1u64
+        finish_scripted(state, mut h)
+        body_care(mut h.calls)
+        assert !h.calls.diver.going
+        finish_scripted(state, mut h)
+        assert h.calls.jobs.len() == 0u64 || h.calls.jobs[0u64].age > before
+        let _ = std.sync.Mutex.into_inner(move state)
+    }
+    marrow.sim_close(move game)
+}

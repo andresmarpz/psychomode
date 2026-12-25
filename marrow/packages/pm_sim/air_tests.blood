@@ -1,0 +1,137 @@
+// A pool with a ceiling, swum by the game's rules: whoever only holds jump drowns there, with open air a few blocks away.
+namespace pm_sim
+
+struct Dive {
+    near: pm_walk.LevelTerrain<World>,
+    body: Body,
+    diver: pm_walk.Diver,
+    camera: pm_act.Camera,
+    air: i32 = 300i32,
+    /// The least air there was, and the most the view turned in one frame.
+    least: i32 = 300i32,
+    fastest_turn: f64 = 0.0,
+    /// Times a key to the side or ahead was let go and pressed again within three ticks.
+    flickers: i32 = 0i32,
+    held: bool = false,
+    let_go: i32 = -9i32,
+    ticks: i32 = 0i32,
+}
+
+/// Water from 97 to 100 under a ceiling at 101, open only over x 0 at the given z. The body starts under it at z 0.
+fn pool(hole: i32) -> Dive {
+    let w = World.new(100i32)
+    w.fill(-3i32, 97i32, -3i32, 3i32, 100i32, 30i32, .Water)
+    w.fill(-3i32, 101i32, -3i32, 3i32, 101i32, 30i32, .Stone)
+    w.set(0i32, 101i32, hole, .Air)
+    Dive {
+        near: pm_walk.LevelTerrain.new(w),
+        body: Body.new(0.5, 98.0, 0.5),
+        diver: pm_walk.Diver.new(),
+        camera: pm_act.Camera.new(),
+    }
+}
+
+fn swim(mut d: Dive) {
+    let s = d.body.sense(d.near.blocks)
+    s.air = d.air
+    let keys: pm_walk.Keys = if d.diver.tick(mut d.near.blocks, s) is .Some(on_the_way) {
+        on_the_way
+    } else {
+        // As the reflexes do.
+        pm_walk.reflexes(mut d.near, s, pm_walk.Keys.none(), false)
+    }
+    let walks: bool = keys.forward || keys.back || keys.left || keys.right
+    if walks && !d.held && d.ticks - d.let_go < 3i32 { d.flickers += 1i32 }
+    if !walks && d.held { d.let_go = d.ticks }
+    d.held = walks
+    d.body.tick(d.near.blocks, keys)
+    if d.diver.looks(d.body.sense(d.near.blocks)) is .Some((x, y, z)) {
+        d.camera.aim(x, y, z)
+    } else {
+        d.camera.free()
+    }
+    for _ in 0i32..3i32 {
+        let now = d.body.sense(d.near.blocks)
+        let (dyaw, dpitch): (f64, f64) = d.camera.frame(now.x, now.y + now.eye, now.z, now.yaw, now.pitch, 1.0 / 60.0,
+            pm_walk.CAMERA_SPEED)
+        d.body.yaw = d.body.yaw + dyaw
+        d.body.pitch = std.f64.min(std.f64.max(d.body.pitch + dpitch, -90.0), 90.0)
+        // As the eye sees it, as the walks are measured.
+        d.fastest_turn = std.f64.max(d.fastest_turn, std.f64.hypot(dyaw * std.f64.cos(d.body.pitch / 180.0 * std.f64.PI), dpitch))
+    }
+    d.air = if d.body.head_under_water(d.near.blocks) { d.air - 1i32 } else { std.num.min(d.air + 4i32, 300i32) }
+    d.least = std.num.min(d.least, d.air)
+    d.ticks += 1i32
+}
+
+/// Swims until the lungs are full again after having been short, or for so many ticks.
+fn breathes_again(mut d: Dive, most: i32) -> bool {
+    while d.ticks < most {
+        swim(mut d)
+        if d.air == 300i32 && d.least < 200i32 { return true }
+    }
+    false
+}
+
+fn dived(d: Dive) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("dive: at ${d.body.x} ${d.body.y} ${d.body.z} air ${d.air}, least ${d.least}, ${d.ticks} ticks, ${d.flickers} flickers, turn ${d.fastest_turn}")
+}
+
+test "comes up through a hole five blocks away, with air to spare and without jerks" {
+    provide { std.sys.Host } {
+        let d = pool(5i32)
+        let well: bool = breathes_again(mut d, 600i32)
+        dived(d)
+        assert well && d.least > 30i32 && std.f64.abs(d.body.z - 5.5) < 0.5
+        assert d.flickers == 0i32 && d.fastest_turn < 13.5
+    }
+}
+
+test "sets off early enough for a long way" {
+    provide { std.sys.Host } {
+        let d = pool(16i32)
+        let well: bool = breathes_again(mut d, 900i32)
+        dived(d)
+        assert well && d.least > 0i32
+    }
+}
+
+test "leaves the body alone where jump gets the head out" {
+    let d = pool(0i32)
+    d.near.blocks.fill(-3i32, 101i32, -3i32, 3i32, 101i32, 30i32, .Air)
+    for _ in 0i32..400i32 {
+        swim(mut d)
+        assert !d.diver.going
+    }
+    assert d.least > 0i32
+}
+
+test "with only jump the same pool drowns" {
+    let d = pool(5i32)
+    for _ in 0i32..400i32 {
+        let s = d.body.sense(d.near.blocks)
+        let keys = pm_walk.Keys.none()
+        keys.jump = true
+        d.body.tick(d.near.blocks, keys)
+        d.air = if d.body.head_under_water(d.near.blocks) { d.air - 1i32 } else { std.num.min(d.air + 4i32, 300i32) }
+    }
+    assert d.air <= 0i32
+}
+
+test "a pool with no way out holds nothing" {
+    let d = pool(5i32)
+    d.near.blocks.set(0i32, 101i32, 5i32, .Stone)
+    for _ in 0i32..500i32 {
+        swim(mut d)
+        assert !d.diver.going
+    }
+}
+
+test "a way that is closed on the way lets go" {
+    let d = pool(16i32)
+    while !d.diver.going && d.ticks < 400i32 { swim(mut d) }
+    assert d.diver.going
+    d.near.blocks.set(0i32, 101i32, 16i32, .Stone)
+    for _ in 0i32..40i32 { swim(mut d) }
+    assert !d.diver.going
+}

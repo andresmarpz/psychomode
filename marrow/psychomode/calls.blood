@@ -72,6 +72,8 @@ pub struct Calls {
     questions: u64 = 0u64
     /// It has started to come up for air.
     breathing: bool = false
+    /// The way to air from under a ceiling.
+    diver: pm_walk.Diver = pm_walk.Diver.new()
     /// The blocks around a body that nothing moves.
     care: pm_walk.LevelTerrain<Cache>
     /// The walks of `player.goTo`.

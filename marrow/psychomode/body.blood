@@ -255,6 +255,8 @@ pub fn body_note(mut c: Calls) {
 /// Looks after the body between the actions of a script, as long as it lives and the player presses nothing: not over
 /// an edge, out of a waterfall, and up for air (Java's act/Body.reflexes). A walk does this for itself.
 pub fn body_care(mut c: Calls) needs { Game } {
+    // Before the walk, which holds still for it.
+    if dives_for_air(mut c) { return }
     // A walk had this tick, or still has its last steps.
     if c.paused || c.legs.ran_at == c.tick || c.legs.walker.walking || c.legs.walker.coasting != 0i32 { return }
     let alive: bool = c.turns.holder() is .Some(_)
@@ -264,7 +266,10 @@ pub fn body_care(mut c: Calls) needs { Game } {
     if !alive || marrow.Ui.gui_screen_open() || player_moves(c) { return }
     let .Some(felt) = sense() else { return }
     let s = felt
-    if s.dead { return }
+    if s.dead {
+        c.diver.rest()
+        return
+    }
     // Not at any moment out of the water: the top of a bob is out of it too.
     if s.air >= FULL_AIR || s.on_ground && !s.in_water { c.breathing = false }
     // Nothing can happen to one who stands still on dry ground.
@@ -287,6 +292,57 @@ pub fn body_care(mut c: Calls) needs { Game } {
     if c.breathing && !falls { press_keys(mut c, 1u32 << marrow.ACTION_JUMP) }
 }
 
+/// Under a ceiling jump only presses the head against it: then the body swims to where it can breathe.
+priv fn dives_for_air(mut c: Calls) -> bool needs { Game } {
+    let alive: bool = c.turns.holder() is .Some(_)
+    for r in c.runs {
+        if r.id == c.recent && r.state == RunState.Alive { alive = true }
+    }
+    // A screen and the player's own keys come before it, and then nothing is held.
+    if c.paused || !alive || marrow.Ui.gui_screen_open() || player_moves(c) {
+        c.diver.rest()
+        return false
+    }
+    let .Some(felt) = sense() else { return false }
+    let s = felt
+    let was: bool = c.diver.going
+    if s.dead || !s.in_water && !was {
+        c.diver.rest()
+        return false
+    }
+    let at = pm_walk.feet_cell(s)
+    c.care.blocks.clear(s.dim)
+    // What is over the head, and under a waterfall what it would carry the body down to.
+    c.care.blocks.need(at.x - 1i32, at.y, at.z - 1i32, at.x + 1i32, at.y + 24i32, at.z + 1i32, true)
+    c.care.blocks.need(at.x, at.y - 64i32, at.z, at.x, at.y, at.z, false)
+    if pm_walk.Blocks.block(mut c.care.blocks, at.x, (s.y + s.eye).floor().to_i64().to_i32(), at.z) is .Some(b) {
+        s.under_water = b.fluid == .Water
+    }
+    if pm_walk.in_waterfall(mut c.care, s) {
+        c.diver.rest()
+        return false
+    }
+    if !was && !s.under_water {
+        c.diver.rest()
+        return false
+    }
+    // All that lies around, only when the way is searched.
+    if c.diver.searches(s) && (was || pm_walk.head_is_covered(mut c.care.blocks, s)) {
+        c.care.blocks.need(at.x - pm_walk.AIR_ASIDE, at.y - pm_walk.AIR_DOWN, at.z - pm_walk.AIR_ASIDE,
+            at.x + pm_walk.AIR_ASIDE, at.y + pm_walk.AIR_UP, at.z + pm_walk.AIR_ASIDE, false)
+    }
+    let found: Option<pm_walk.Keys> = c.diver.tick(mut c.care.blocks, s)
+    if c.diver.looks(s) is .Some((x, y, z)) {
+        c.arms.camera.aim(x, y, z)
+    } else if was {
+        c.arms.camera.free()
+    }
+    let .Some(keys) = found else { return false }
+    let moved: u32 = WALKS | (1u32 << marrow.ACTION_JUMP) | (1u32 << marrow.ACTION_SNEAK)
+    c.keys = c.keys & (moved ^ 0xffffffffu32)
+    press_keys(mut c, bits(keys))
+    true
+}
 // ---------- the player ----------
 
 /// Whether the player is at a key that means the character is theirs.

@@ -896,7 +896,8 @@ pub fn walk_frame(mut c: Calls) needs { Game } {
         return
     }
     let walks: bool = c.legs.walker.walking && c.legs.ran_at + 1u64 >= c.tick
-    if resting || (!walks && c.legs.walker.coasting == 0i32) { return }
+    // Swimming for air the body looks where it swims.
+    if resting || c.diver.going || (!walks && c.legs.walker.coasting == 0i32) { return }
     // The player's mouse and keys come first, without waiting for the tick.
     if marrow.Ui.gui_screen_open() || hands_busy(c) || reaching_view(c) || player_moves(c) { return }
     let .Some(s) = sense() else { return }

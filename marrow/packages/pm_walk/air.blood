@@ -1,0 +1,193 @@
+// The way to air from under a ceiling, where holding jump only presses the head against it: the nearest cell with air
+// that the body can swim to, and the keys that take it there.
+namespace pm_walk
+
+/// How far the search goes, to the side, down and up.
+pub const AIR_ASIDE: i32 = 16i32
+pub const AIR_DOWN: i32 = 6i32
+pub const AIR_UP: i32 = 8i32
+
+/// Where the head goes next, where it can breathe, and how many cells that is from here.
+@derive(Copy, Eq)
+pub struct Way {
+    pub next: pm_nav.Pos,
+    pub goal: pm_nav.Pos,
+    pub steps: i32,
+}
+
+/// Nothing to collide with, and nothing that burns.
+fn passable<B: Blocks>(mut w: B, x: i32, y: i32, z: i32) -> bool {
+    match w.block(x, y, z) {
+        .Some(b) => b.top == 0.0f32 && b.fluid != .Lava,
+        .None => false,
+    }
+}
+
+/// Whether there is something solid between a cell of water and the air over it.
+fn covered<B: Blocks>(mut w: B, x: i32, y: i32, z: i32) -> bool {
+    for up in 0i32..64i32 {
+        let .Some(b) = w.block(x, y + up, z) else { return false }
+        if b.top > 0.0f32 { return true }
+        if b.fluid != .Water { return false }
+    }
+    false
+}
+
+/// Whether jump alone does not get the head out: something is over one of the columns that the body is in. Also beside
+/// a hole, where the shoulder is still under its edge.
+pub fn head_is_covered<B: Blocks>(mut w: B, s: Sense) -> bool {
+    let y: i32 = (s.y + s.eye).floor().to_i64().to_i32()
+    for x in (s.x - 0.29).floor().to_i64().to_i32()..(s.x + 0.29).floor().to_i64().to_i32() + 1i32 {
+        for z in (s.z - 0.29).floor().to_i64().to_i32()..(s.z + 0.29).floor().to_i64().to_i32() + 1i32 {
+            if covered(mut w, x, y, z) { return true }
+        }
+    }
+    false
+}
+
+/// The shortest way for the head from a cell to one with air. The body stands two cells high in water, so there has
+/// to be room under the head as well.
+pub fn way_to_air<B: Blocks>(mut w: B, x: i32, y: i32, z: i32) -> Option<Way> {
+    let start: pm_nav.Pos = pm_nav.Pos { x: x, y: y, z: z }
+    let cells: Vec<pm_nav.Pos> = []
+    // Of each, the first step that led there and how many there were.
+    let firsts: Vec<pm_nav.Pos> = []
+    let steps: Vec<i32> = []
+    let seen = Map.new<u64, bool>()
+    cells.push(start)
+    firsts.push(start)
+    steps.push(0i32)
+    let _ = seen.insert(pm_nav.block_key(x, y, z), true)
+    let at: u64 = 0u64
+    while at < cells.len() {
+        let c: pm_nav.Pos = cells[at]
+        let first: pm_nav.Pos = firsts[at]
+        let far: i32 = steps[at]
+        at += 1u64
+        if w.block(c.x, c.y, c.z) is .Some(b) && b.fluid == .None && b.top == 0.0f32 {
+            return .Some(Way { next: first, goal: c, steps: far })
+        }
+        for side in 0i32..6i32 {
+            // Up first: of two ways as long the one that rises is taken.
+            let n: pm_nav.Pos = pm_nav.Pos {
+                x: c.x + (if side == 1i32 { 1i32 } else if side == 2i32 { -1i32 } else { 0i32 }),
+                y: c.y + (if side == 0i32 { 1i32 } else if side == 5i32 { -1i32 } else { 0i32 }),
+                z: c.z + (if side == 3i32 { 1i32 } else if side == 4i32 { -1i32 } else { 0i32 }),
+            }
+            if n.x - x > AIR_ASIDE || x - n.x > AIR_ASIDE || n.z - z > AIR_ASIDE || z - n.z > AIR_ASIDE || n.y - y > AIR_UP || y - n.y > AIR_DOWN { continue }
+            let key: u64 = pm_nav.block_key(n.x, n.y, n.z)
+            if seen.contains(key) || !passable(mut w, n.x, n.y, n.z) || !passable(mut w, n.x, n.y - 1i32, n.z) { continue }
+            let _ = seen.insert(key, true)
+            cells.push(n)
+            firsts.push(if far == 0i32 { n } else { first })
+            steps.push(far + 1i32)
+        }
+    }
+    .None
+}
+
+/// The air at which it is time to go: half a breath, or more when the way is long. A block takes a swimmer ten ticks.
+pub fn air_needed(steps: i32) -> i32 { std.num.max(150i32, steps * 14i32 + 60i32) }
+
+/// The keys that swim to the middle of a cell and keep the head in it, without turning.
+pub fn swim_to(s: Sense, cell: pm_nav.Pos) -> Keys {
+    let keys: Keys = Keys.none()
+    let dx: f64 = cell.x.to_f64() + 0.5 - s.x
+    let dz: f64 = cell.z.to_f64() + 0.5 - s.z
+    if std.f64.hypot(dx, dz) > 0.15 { towards(mut keys, s.yaw, dx, dz) }
+    if cell.y < (s.y + s.eye).floor().to_i64().to_i32() {
+        keys.sneak = true
+    } else {
+        keys.jump = true
+    }
+    keys
+}
+
+/// The body's own search for air: nothing while jump gets the head out, or while there is time yet.
+pub struct Diver {
+    /// Set off, and not full of air since.
+    pub going: bool = false,
+    /// The cell of the head the way was last searched from, and what was found.
+    from: Option<pm_nav.Pos> = .None,
+    way: Option<Way> = .None,
+    /// Ticks on the way, the most it may take, and ticks for which it is not tried again after that.
+    spent: i32 = 0i32,
+    most: i32 = 0i32,
+    mute: i32 = 0i32,
+}
+
+pub fn Diver.new() -> Diver { Diver {} }
+
+fn head_of(s: Sense) -> pm_nav.Pos {
+    pm_nav.Pos { x: s.x.floor().to_i64().to_i32(), y: (s.y + s.eye).floor().to_i64().to_i32(), z: s.z.floor().to_i64().to_i32() }
+}
+
+/// Whether the next tick searches, for which the blocks as far as `AIR_ASIDE`, `AIR_DOWN` and `AIR_UP` have to be at
+/// hand.
+pub fn Diver.searches(d: Diver, s: Sense) -> bool {
+    let head: pm_nav.Pos = head_of(s)
+    !(d.from is .Some(p) && p.x == head.x && p.y == head.y && p.z == head.z)
+}
+
+pub fn Diver.rest(mut d: Diver) {
+    d.going = false
+    d.from = .None
+    d.way = .None
+    d.spent = 0i32
+}
+
+/// The keys for this tick on the way to air, or nothing to leave the body to the reflexes.
+pub fn Diver.tick<B: Blocks>(mut d: Diver, mut w: B, s: Sense) -> Option<Keys> {
+    if s.air >= 300i32 || s.on_ground && !s.in_water { d.rest() }
+    if d.mute > 0i32 {
+        d.mute -= 1i32
+        return .None
+    }
+    // What cannot be swum after all holds nobody for ever: a walk may lead out by itself.
+    if d.going {
+        d.spent += 1i32
+        if d.spent > d.most {
+            d.rest()
+            d.mute = 100i32
+            return .None
+        }
+    }
+    if !d.going {
+        if !s.under_water || !head_is_covered(mut w, s) {
+            d.from = .None
+            return .None
+        }
+    }
+    if d.searches(s) {
+        let head: pm_nav.Pos = head_of(s)
+        d.from = .Some(head)
+        d.way = way_to_air(mut w, head.x, head.y, head.z)
+    }
+    let .Some(way) = d.way else {
+        // No air within reach: whatever was held goes on.
+        d.going = false
+        d.spent = 0i32
+        return .None
+    }
+    if !d.going {
+        if s.air > air_needed(way.steps) { return .None }
+        d.going = true
+        d.spent = 0i32
+        d.most = 200i32 + way.steps * 20i32
+    }
+    .Some(swim_to(s, way.next))
+}
+
+/// Where a swimmer on this way looks: along it, never steeply. None once the air is nearly overhead, where a turn of
+/// the head would mean nothing.
+pub fn Diver.looks(d: Diver, s: Sense) -> Option<(f64, f64, f64)> {
+    if !d.going { return .None }
+    let .Some(way) = d.way else { return .None }
+    let dx: f64 = way.goal.x.to_f64() + 0.5 - s.x
+    let dz: f64 = way.goal.z.to_f64() + 0.5 - s.z
+    let far: f64 = std.f64.hypot(dx, dz)
+    if far < 1.5 { return .None }
+    let eye: f64 = s.y + s.eye
+    let up: f64 = way.goal.y.to_f64() + 0.5 - eye
+    .Some((s.x + dx, eye + std.f64.max(-far * 0.5, std.f64.min(up, far * 0.5)), s.z + dz))
+}
