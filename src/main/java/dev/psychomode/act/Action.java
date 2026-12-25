@@ -5,7 +5,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 
 /** Something the character does over several ticks, behind one awaited call of a script. */
-public abstract class Action {
+public abstract class Action implements Turns.Named {
 	/** What an action uses. Two of one script run together only when they share nothing. */
 	public static final int HANDS = 1;
 	public static final int LEGS = 2;
@@ -48,6 +48,11 @@ public abstract class Action {
 		child.age++;
 		if (done) body.camera.free(child);
 		return done;
+	}
+
+	@Override
+	public String called() {
+		return getClass().getSimpleName().toLowerCase();
 	}
 
 	/** What it is doing, in a few words, for whoever asks. */

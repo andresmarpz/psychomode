@@ -52,4 +52,26 @@ await check('gives up hopping in one place long before the time is up', async ()
   const e = await error(() => player.goTo(at(200, 105, 200), { place: 'dirt', seconds: 60 }))
   return e.startsWith('Stuck') && ticks() - from < 500 || [e, ticks() - from, player.pos()]
 })
+// What the errors say.
+await arena()
+command('fill 200 101 200 200 101 200 air')
+await check('says that there is nothing to place', async () => {
+  const e = await error(() => player.goTo(at(200, 105, 200), { place: 'dirt', seconds: 20 }))
+  return e === 'NoPath: there is no way there, and none of the blocks to place are carried' || e
+})
+
+await arena()
+await check('says where it was when the time was up', async () => {
+  const e = await error(() => player.goTo(at(200, 101, 214), { sprint: false, seconds: 1 }))
+  return /^Timeout: still not there after 1 seconds, at 200, 101, \d+$/.test(e) || e
+})
+
+await arena()
+await check('says what replaced it, and why', async () => {
+  const first = error(() => player.goTo(at(200, 101, 214)))
+  await tick(2)
+  player.goTo(at(200, 101, 186)).catch(() => {})
+  const e = await first
+  return e === 'Replaced: replaced by goTo: both need the legs' || e
+})
 done()

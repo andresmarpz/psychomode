@@ -184,7 +184,10 @@ declare const player: {
      * where something is built.
      */
     dig?: boolean | Names | At[]
-    /** May place blocks to climb or cross: true for dirt, stone and the like, or the names of the blocks. */
+    /**
+     * May place blocks to climb or cross: true for dirt, stone and the like, or the names of the blocks. With this or
+     * `dig`, goTo needs the hands too: it and an action such as `build` at the same time replace each other.
+     */
     place?: boolean | Names
     /** Not stable. Where `place` had better put none, as something else belongs there; it does so to save a long way. */
     avoid?: At[]

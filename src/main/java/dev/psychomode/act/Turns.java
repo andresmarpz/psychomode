@@ -45,6 +45,11 @@ public abstract class Turns<R, A> {
 
 	private record Taking<R>(R run, int priority, long call) {}
 
+	/** An action that says which call of a script it is, for the one whose place it takes. */
+	interface Named {
+		String called();
+	}
+
 	private Hold holder;
 	private final Deque<Hold> interrupted = new ArrayDeque<>();
 	private final List<Taking<R>> taking = new ArrayList<>();
@@ -151,11 +156,19 @@ public abstract class Turns<R, A> {
 			return Engine.PENDING;
 		}
 		for (A other : List.copyOf(holder.actions)) {
-			if ((uses(other) & uses(action)) != 0) end(other, new ScriptError("Replaced", "replaced by a newer action"));
+			if ((uses(other) & uses(action)) != 0) end(other, new ScriptError("Replaced", replaced(action, uses(other) & uses(action))));
 		}
 		holder.actions.add(action);
 		begun(action);
 		return Engine.PENDING;
+	}
+
+	private static String replaced(Object by, int both) {
+		List<String> parts = new ArrayList<>(3);
+		if ((both & Action.HANDS) != 0) parts.add("the hands");
+		if ((both & Action.LEGS) != 0) parts.add("the legs");
+		if ((both & Action.HEAD) != 0) parts.add("the head");
+		return "replaced by " + (by instanceof Named n ? n.called() : "a newer action") + ": both need " + String.join(" and ", parts);
 	}
 
 	public final void end(A action, Object result) {

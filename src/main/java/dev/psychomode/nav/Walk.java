@@ -68,6 +68,9 @@ public final class Walk extends Action {
 	private int plannedAt;
 	/** Where it last hopped about for too long. */
 	private BlockPos hopped;
+	/** Where it last got to, more than a hop from where it was before, and when. */
+	private Vec3 gotTo;
+	private int gotAt;
 	private Action child;
 	private boolean building;
 	/** Places what it goes to build as soon as it can, when it has the hands. */
@@ -88,6 +91,11 @@ public final class Walk extends Action {
 		super(order.dig != null || order.blocks != null ? HANDS | LEGS : LEGS);
 		this.order = order;
 		if (order.wants != null && (order.dig != null || order.blocks != null)) passing = new Build(order.wants, Integer.MAX_VALUE).many().anyOrder().later(b -> ahead.contains(b.asLong()));
+	}
+
+	@Override
+	public String called() {
+		return "goTo";
 	}
 
 	/** Builds while it only walks, but not into its own way. */
@@ -201,7 +209,9 @@ public final class Walk extends Action {
 		if (next == null) {
 			if (extending && at < path.size()) return;
 			if (order.entity != null && found) return;
-			throw new ScriptError("NoPath", "there is no way there" + (order.dig != null || order.blocks != null ? "" : " without digging or placing blocks; a script may allow that with { dig: true, place: true }"));
+			String why = order.blocks != null && blocksLeft(p) == 0 ? ", and none of the blocks to place are carried"
+				: order.dig != null || order.blocks != null ? "" : " without digging or placing blocks; a script may allow that with { dig: true, place: true }";
+			throw new ScriptError("NoPath", "there is no way there" + why);
 		}
 		if (extending) {
 			List<Planner.Step> longer = new ArrayList<>(path.subList(Math.min(at, path.size()), path.size()));
@@ -241,7 +251,14 @@ public final class Walk extends Action {
 
 	@Override
 	protected boolean tick(LocalPlayer p) {
-		if (age > order.seconds * 20) throw new ScriptError("Timeout", "still not there after " + Math.round(order.seconds) + " seconds");
+		if (gotTo == null || p.position().distanceTo(gotTo) > 2) {
+			gotTo = p.position();
+			gotAt = age;
+		}
+		if (age > order.seconds * 20) {
+			int stood = (age - gotAt) / 20;
+			throw new ScriptError("Timeout", "still not there after " + Math.round(order.seconds) + " seconds, at " + cell(p).toShortString() + (stood < 5 ? "" : ", where it has not got on for " + stood + " seconds"));
+		}
 		near = new LevelTerrain(p, null, null);
 		if (child != null) return work(p);
 		boolean settled = p.onGround() || p.isInWater() || p.onClimbable() || p.getAbilities().flying;
