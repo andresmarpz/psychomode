@@ -1,0 +1,48 @@
+namespace golden
+
+/// The embedder of the golden programs: it has their two library modules and no functions.
+priv layer Files: ps.Host needs { std.sys.Fs } {
+    fn call(_name: str, _args: Vec<ps.Value>) -> ps.Return { ps.Return.Value { value: ps.num(0.0) } }
+    fn decide(_d: ps.Decision) -> ps.Verdict { ps.Verdict.Allow }
+    fn derive(_d: ps.Derivation) -> ps.Derived { ps.Derived.Allow }
+    fn resolve(_ns: str, _path: Vec<str>) -> ps.Resolved {
+        ps.Resolved.Missing { failure: ps.failure("NotFound", "no namespaces") }
+    }
+    fn module(name: str) -> ps.ModuleSource {
+        let file: str = if name.contains("base.ts") { "lib/base.ts" } else { "lib/more.ts" }
+        let code: str = try { std.sys.Fs.read_text(file)? } catch {
+            std.sys.IoError { .. } => "",
+            std.Malformed { .. } => "",
+        }
+        ps.ModuleSource.Code { name: file, code }
+    }
+    fn fetch(_req: ps.FetchRequest) -> ps.FetchResponse { ps.FetchResponse.Unhandled }
+}
+
+/// `golden <file>..`, run in the folder of the programs.
+pub fn main() -> u8 {
+    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemFs, Files, ps.InternalSecrets, ps.NoCodeStore, ps.NoOs } {
+        let args: Vec<str> = std.os.args()
+        for i in 0u64..args.len() {
+            let file: str = args[i].clone()
+            let code: str = try { std.sys.Fs.read_text(file)? } catch {
+                std.sys.IoError { .. } => "",
+                std.Malformed { .. } => "",
+            }
+            let spec: ps.RunSpec = ps.run_spec_default()
+            spec.typescript = true
+            std.sys.Stdio.eprintln("=== ${file}")
+            let began: u64 = std.perf.now_ns()
+            let o: ps.Outcome = ps.run_pure(spec, ps.Script { name: file.clone(), code })
+            for line in o.logs {
+                std.sys.Stdio.eprintln(line)
+            }
+            match o.result {
+                .Done { .. } => std.sys.Stdio.eprintln("exit true"),
+                .Failed { error } => std.sys.Stdio.eprintln("exit false ${error.message}"),
+            }
+            std.sys.Stdio.eprintln("ms ${(std.perf.now_ns() - began) / 1_000_000u64}")
+        }
+        0
+    }
+}
