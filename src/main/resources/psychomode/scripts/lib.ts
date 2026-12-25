@@ -514,7 +514,8 @@ export async function station(block: string, range = 16): Promise<{ at: Pos; don
       done: async () => {
         // Without a pickaxe nothing of a furnace would be left, so it stays.
         await player.goTo(at, { touch: true })
-        await player.mine(at, { drop: true }).then(() => pickUp(block, 4), (error) => { if (error.name !== 'NoTool') throw error })
+        // It was mined from as far as the hand goes, and what drops hops on from there.
+        await player.mine(at, { drop: true }).then(() => pickUp(block), (error) => { if (error.name !== 'NoTool') throw error })
       },
     }
   }
