@@ -1,0 +1,204 @@
+// Notes what is in the chests that the player opens with their own hand, as they saw it (Java's api/ByHand and
+// Chests.note); scripts note theirs themselves. The entry is that of `noteChest` in lib.ts, which reads it.
+namespace psychomode
+
+/// The chest that the open menu came of, by the player's hand.
+pub struct HandChest {
+    dimension: str
+    /// Of a double chest the half that is not the right one, and the other.
+    at: (i32, i32, i32)
+    other: Option<(i32, i32, i32)>
+    block: str
+    size: u64
+    /// The menu's revision when `items` were read; 0 while the server has sent nothing.
+    state: i32 = 0i32
+    items: Vec<pm_host.Value>
+}
+
+/// Which menu is open, and its chest when the player opened it and has had the controls since.
+pub struct ByHand {
+    menu: Option<i32> = .None
+    chest: Option<HandChest> = .None
+}
+
+pub fn ByHand.new() -> ByHand { ByHand {} }
+
+/// Whether the character is the player's: no script has it, or the player has taken it.
+fn players_own(c: Calls) -> bool { c.paused || c.turns.holder() is .None }
+
+/// Each tick, after the menus of scripts have been told from the player's. A menu that closed is noted as it was seen
+/// last.
+pub fn by_hand_tick(mut c: Calls) needs { Game } {
+    let info: Option<marrow.MenuInfo> = open_menu()
+    let id: Option<i32> = if info is .Some(i) { .Some(i.container_id) } else { .None }
+    let same: bool = match (id, c.by_hand.menu) {
+        (.Some(a), .Some(b)) => a == b,
+        (.None, .None) => true,
+        _ => false,
+    }
+    if !same {
+        if c.by_hand.chest.take() is .Some(left) { note_chest(mut c, left) }
+        c.by_hand.menu = id
+        if info is .Some(i) && players_own(c) && !menu_is_ours(c) { c.by_hand.chest = chest_aimed_at(i) }
+    }
+    // A script that takes over while it is open moves things, and notes them itself.
+    if !players_own(c) { c.by_hand.chest = .None }
+    if info is .Some(i) { read_chest(mut c, i) }
+}
+
+fn read_chest(mut c: Calls, info: marrow.MenuInfo) needs { Game } {
+    let .Some(chest) = c.by_hand.chest.take() else { return }
+    let seen: HandChest = move chest
+    if info.state_id != 0i32 && info.state_id != seen.state {
+        load_catalog(mut c)
+        let stacks: Vec<marrow.StackHandle> = Vec.filled<marrow.StackHandle>(MOST_SLOTS, marrow.stack_handle_empty())
+        let got: u64 = marrow.Ui.menu_slots(mut stacks.view_of_mut()).to_u64()
+        let items: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+        let known: bool = try {
+            for i in 0u64..seen.size {
+                if i < got && stacks[i].amount > 0i64 { items.push(stack_value(c, stacks[i], i)?) }
+            }
+            true
+        } catch {
+            Wrong { .. } => false,
+        }
+        if known {
+            seen.items = move items
+            seen.state = info.state_id
+        }
+    }
+    c.by_hand.chest = .Some(move seen)
+}
+
+fn property(state: str, name: str) -> str {
+    // `ns:path[k=v,...]`
+    let halves: Vec<str> = std.text.split(state, "[")
+    if halves.len() != 2u64 { return "".clone() }
+    for pair in std.text.split(std.text.split(halves[1u64], "]")[0u64].clone(), ",") {
+        if std.text.starts_with(pair, "${name}=") { return pair[name.len() + 1u64..pair.len()].clone() }
+    }
+    "".clone()
+}
+
+/// The chest under the crosshair, or none when there is none or the menu can't be its own, as with a server's shop.
+fn chest_aimed_at(info: marrow.MenuInfo) -> Option<HandChest> needs { marrow.WorldRead, marrow.Ui } {
+    let .Some(v) = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) else { return .None }
+    if v.target_kind != marrow.TARGET_BLOCK { return .None }
+    let dim: i32 = marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID)
+    let x: i32 = v.target_bx
+    let y: i32 = v.target_by
+    let z: i32 = v.target_bz
+    let .Some(state) = state_name(marrow.WorldRead.get_block(dim, x, y, z)) else { return .None }
+    let block: str = shortened(state, false)
+    let menu: str = menu_name(info.menu_type_hash)
+    let chests: bool = std.text.ends_with(block, "chest") && block != "ender_chest"
+    let fits: bool = (chests || block == "barrel") && std.text.starts_with(menu, "generic_9x")
+        || std.text.ends_with(block, "shulker_box") && menu == "shulker_box"
+    if !fits { return .None }
+    let at: (i32, i32, i32) = (x, y, z)
+    let other: Option<(i32, i32, i32)> = .None
+    let kind: str = property(state, "type")
+    if chests && (kind == "left" || kind == "right") {
+        // The other half is to the right of one who faces as a left half does, to the left as a right one does.
+        let turn: i32 = if kind == "left" { 1i32 } else { -1i32 }
+        let (dx, dz): (i32, i32) = match property(state, "facing") {
+            "north" => (turn, 0i32),
+            "south" => (-turn, 0i32),
+            "east" => (0i32, turn),
+            "west" => (0i32, -turn),
+            _ => return .None,
+        }
+        let beside: (i32, i32, i32) = (x + dx, y, z + dz)
+        if kind == "right" {
+            at = beside
+            other = .Some((x, y, z))
+        } else {
+            other = .Some(beside)
+        }
+    }
+    let size: u64 = (info.slot_count - info.player_slot_count).to_u64()
+    if size != (if other is .Some(_) { 54u64 } else { 27u64 }) { return .None }
+    .Some(HandChest { dimension: dimension_name(dim), at: at, other: other, block: block, size: size, items: [] })
+}
+
+fn kept_out(m: Memory, dimension: str, at: (i32, i32, i32)) -> bool {
+    for a in areas(m) {
+        if get(a, "use") is .Text(s) && s == "keep out"
+            && in_area(a, dimension, (at.0.to_f64(), at.1.to_f64(), at.2.to_f64()), 0.0) { return true }
+    }
+    false
+}
+
+/// What a stack counts as, the same as `kind` in lib.ts.
+pub fn item_kind(item: pm_host.Value) -> str {
+    let out: str = if get(item, "id") is .Text(id) { id.clone() } else { "".clone() }
+    if get(item, "name") is .Text(name) && name != "" { out = "${out} \"${name}\"" }
+    if get(item, "potion") is .Text(potion) && potion != "" { out = "${out} ${potion}" }
+    if get(item, "contents") is .List(inside) && inside.len() > 0u64 {
+        let parts: Vec<str> = Vec.new<str>()
+        for one in inside {
+            let n: str = shown(get(one, "count"), 0u64)
+            parts.push("${n} ${item_kind(one)}")
+        }
+        parts.sort_by(|a: str, b: str| -> Ordering { std.bytes.cmp(a, b) })
+        out = "${out} with ${std.text.join(parts, ", ")}"
+    }
+    if get(item, "enchantments") is .Map(levels) {
+        let parts: Vec<str> = Vec.new<str>()
+        for e in levels { parts.push("${e.key} ${shown(e.value, 0u64)}") }
+        parts.sort_by(|a: str, b: str| -> Ordering { std.bytes.cmp(a, b) })
+        for p in parts { out = "${out} ${p}" }
+    }
+    out
+}
+
+/// Notes what was in a chest; not in an area to keep out of, and not when the memory is full of other things.
+fn note_chest(mut c: Calls, chest: HandChest) needs { Game } {
+    if chest.state == 0i32 || kept_out(c.mem, chest.dimension, chest.at) { return }
+    if chest.other is .Some(o) && kept_out(c.mem, chest.dimension, o) { return }
+    // Each kind with how many of it there are and how many slots it takes.
+    let kinds: Vec<(str, f64, u32)> = Vec.new<(str, f64, u32)>()
+    for item in chest.items {
+        let kind: str = item_kind(item)
+        let n: f64 = if get(item, "count") is .Number(x) { x } else { 0.0 }
+        let found: bool = false
+        for i in 0u64..kinds.len() {
+            if kinds[i].0 != kind { continue }
+            kinds[i].1 = kinds[i].1 + n
+            kinds[i].2 = kinds[i].2 + 1u32
+            found = true
+        }
+        if !found { kinds.push((move kind, n, 1u32)) }
+    }
+    let counts = object()
+    let odd = object()
+    let any_odd: bool = false
+    for k in kinds {
+        put(mut counts, k.0, num(k.1))
+        let words: Vec<str> = std.text.split(k.0, " ")
+        let each: f64 = match c.catalog.items.get_view(id_hash(words[0u64])) {
+            .Some(known) => std.f64.max(known.stack.to_f64(), 1.0),
+            .None => 1.0,
+        }
+        if k.2.to_f64() > std.f64.ceil(k.1 / each) {
+            put(mut odd, k.0, num(k.2.to_f64()))
+            any_odd = true
+        }
+    }
+    let entry = object()
+    put(mut entry, "x", num(chest.at.0.to_f64()))
+    put(mut entry, "y", num(chest.at.1.to_f64()))
+    put(mut entry, "z", num(chest.at.2.to_f64()))
+    put(mut entry, "block", text(chest.block))
+    put(mut entry, "size", num(chest.size.to_f64()))
+    put(mut entry, "used", num(chest.items.len().to_f64()))
+    put(mut entry, "items", record(move counts))
+    put(mut entry, "seen", num(c.unix.to_f64()))
+    if any_odd { put(mut entry, "odd", record(move odd)) }
+    let key: str = "chest ${chest.dimension} ${chest.at.0} ${chest.at.1} ${chest.at.2}"
+    try {
+        c.mem.set(key, record(move entry))?
+    } catch {
+        Wrong { message, .. } => marrow.Core.log(.Info, "psychomode: a chest is not noted: ${message}"),
+    }
+}

@@ -489,6 +489,7 @@ pub fn container_drop(mut c: Calls, j: Job) needs { Game } {
 
 pub fn container_tick(mut c: Calls) needs { Game } {
     watch_menu(mut c)
+    by_hand_tick(mut c)
     halt_tick(mut c)
     picked_tick(mut c)
     close_tick(mut c)

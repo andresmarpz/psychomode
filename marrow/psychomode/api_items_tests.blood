@@ -284,6 +284,35 @@ test "a chest is read: its own slots only" {
     marrow.sim_close(move sim)
 }
 
+test "a chest that the player opens is noted when it closes, at the half that is not the right one" {
+    let sim = carrying()
+    let right: str = "minecraft:chest[facing=north,type=right,waterlogged=false]"
+    let _ = marrow.sim_register_block_state(sim, 30u32, right, true, 0u32, 2.0f32, [0.0f32; 6])
+    provide { marrow.SimHost(sim) } {
+        let _ = marrow.WorldWrite.chunk_force(0i32, 0i32, 0i32, true)
+        let _ = marrow.WorldWrite.set_block(0i32, 1i32, 64i32, 0i32, 30u32)
+    }
+    let vitals = marrow.player_vitals_empty()
+    vitals.health = 20.0f32
+    vitals.target_kind = marrow.TARGET_BLOCK
+    vitals.target_bx = 1i32
+    vitals.target_by = 64i32
+    vitals.target_bz = 0i32
+    marrow.sim_set_player_vitals(sim, marrow.LOCAL_PLAYER_ID, .Some(vitals))
+    let slots = empty_slots(54u64)
+    slots[0u64] = stack("stone", 12i64, 0u64)
+    slots[1u64] = stack("stone", 3i64, 0u64)
+    show_menu(sim, "generic_9x6", 36u32, slots, Vec.new<i32>())
+    let h = Host.new("")
+    provide { marrow.SimHost(sim) } { container_tick(mut h.calls) }
+    marrow.sim_set_menu(sim, 0u64, 0i32, 1i32, 36u32, Vec.filled<marrow.StackHandle>(46u64, marrow.stack_handle_empty()).view_of(), marrow.stack_handle_empty(), Vec.new<i32>().view_of())
+    provide { marrow.SimHost(sim) } { container_tick(mut h.calls) }
+    let entry: str = asks(sim, mut h, "memory.get", one(text("chest overworld 0 64 0")))
+    assert std.text.contains(entry, "x:0,y:64,z:0,block:\"chest\",size:54,used:2,items:{stone:15}")
+    assert std.text.contains(entry, "odd:{stone:2}")
+    marrow.sim_close(move sim)
+}
+
 test "a furnace says how far it is" {
     let sim = carrying()
     let data = Vec.new<i32>()
