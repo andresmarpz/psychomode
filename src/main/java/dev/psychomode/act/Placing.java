@@ -243,8 +243,9 @@ public final class Placing {
 			BlockState state = p.level().getBlockState(on);
 			if (!state.canBeReplaced()) best = nearer(p, best, side(p, eye, w, on, state, d.getOpposite()));
 		}
-		// Grass, snow or water there can itself be clicked on.
-		if (best == null && !now.isAir()) for (Direction d : Direction.values()) best = nearer(p, best, side(p, eye, w, w.pos, now, d));
+		// Grass or snow there can itself be clicked on. A fluid or a bubble column can't: it has no outline, so the
+		// crosshair of whoever holds a block goes through it.
+		if (best == null && !now.getShape(p.level(), w.pos).isEmpty()) for (Direction d : Direction.values()) best = nearer(p, best, side(p, eye, w, w.pos, now, d));
 		return best;
 	}
 
