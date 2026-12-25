@@ -24,6 +24,9 @@ that needs a patched Marrow, so nothing can be released yet; the official Psycho
 
 ## For the other version
 
+- M5: `pickUp` could end one tick before the item was in the inventory, so whoever counted then had none (`lib.ts`, both
+  versions). Measured on Marrow in 3 of 20 pickups; whether Fabric has the tick between was not tried. The repair with a
+  test is on `marrow` as "count what was picked up before picking up is over"; it does nothing where there is no gap.
 - M4, about F2: ours puts only plain stacks by name, but `inventory.count` counts named ones too, so `cook` would wait for
   ever (read, a test is under way). We add `inventory.count(item, { plain: true })`, which counts what `put` by name takes,
   and plan with it in `cook`, `make` and `base.ts`. That changes `api.d.ts` and `lib.ts`, so Java needs the same option
