@@ -127,6 +127,7 @@ fn carrying() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
     items.push(made("cooked_beef", 64u32, 0u32))
     items.push(made("iron_sword", 1u32, 250u32))
     items.push(made("oak_planks", 64u32, 0u32))
+    items.push(made("iron_helmet", 1u32, 165u32))
     let hex: str = catalog_hex(items)
     std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
         st.config.insert(CATALOG_KEY.clone(), hex.clone())
@@ -170,6 +171,8 @@ test "what is known of an item is told without having one" {
     let h = Host.new("")
     assert asks(sim, mut h, "inventory.about", one(text("oak_log"))) == "{id:\"oak_log\",name:\"oak_log\",stack:64,fuel:true,block:\"oak_log\",tags:[\"logs\"]}"
     assert asks(sim, mut h, "inventory.about", one(text("minecraft:iron_pickaxe"))) == "{id:\"iron_pickaxe\",name:\"iron_pickaxe\",stack:1,durability:250,tags:[]}"
+    assert asks(sim, mut h, "inventory.about", one(text("bread"))) == "{id:\"bread\",name:\"bread\",stack:64,food:5,tags:[]}"
+    assert asks(sim, mut h, "inventory.about", one(text("iron_helmet"))) == "{id:\"iron_helmet\",name:\"iron_helmet\",stack:1,durability:165,worn:\"head\",tags:[]}"
     assert std.text.starts_with(asks(sim, mut h, "inventory.about", one(text("oak_plank"))), "TypeError: \"oak_plank\" is no item; did you mean")
     marrow.sim_close(move sim)
 }

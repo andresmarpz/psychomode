@@ -24,12 +24,28 @@ pub struct Known {
     pub name: str
 }
 
-/// The items of the game by the hash of their ids, or nothing until the game has told of them.
-pub struct Catalog {
-    pub items: Map<u64, Known>
+pub struct ItemTag {
+    pub hash: u64
+    pub name: str
 }
 
-pub fn Catalog.new() -> Catalog { Catalog { items: Map.new<u64, Known>() } }
+/// The items of the game by the hash of their ids, or nothing until the game has told of them. Beside them what
+/// item_facts.blood says, by the same hashes.
+pub struct Catalog {
+    pub items: Map<u64, Known>
+    pub blocks: Map<u64, str>
+    pub foods: Map<u64, u32>
+    pub fuels: Map<u64, bool>
+    pub worn: Map<u64, str>
+    pub tags: Vec<ItemTag>
+}
+
+pub fn Catalog.new() -> Catalog {
+    Catalog {
+        items: Map.new<u64, Known>(), blocks: Map.new<u64, str>(), foods: Map.new<u64, u32>(), fuels: Map.new<u64, bool>(),
+        worn: Map.new<u64, str>(), tags: Vec.new<ItemTag>(),
+    }
+}
 
 /// The hash of an id as Marrow has it, "minecraft:" added where it is left out.
 pub fn id_hash(id: str) -> u64 {
@@ -65,6 +81,35 @@ fn hex_le(hex: str, at: u64, len: u64) -> u64 {
     out
 }
 
+/// The lists of item_facts.blood as maps, so that a call does not go through them.
+fn read_facts(mut k: Catalog) {
+    for word in std.text.split(OTHER_BLOCKS, " ") {
+        let pair: Vec<str> = std.text.split(word, "=")
+        if pair.len() == 2u64 { k.blocks.insert(id_hash(pair[0u64]), pair[1u64].clone()) }
+    }
+    // After the others: an item that is a block of its own name is that one.
+    for id in std.text.split(OWN_BLOCKS, " ") {
+        k.blocks.insert(id_hash(id), id.clone())
+    }
+    for word in std.text.split(FOODS, " ") {
+        let pair: Vec<str> = std.text.split(word, "=")
+        if pair.len() != 2u64 { continue }
+        let n: u32 = 0u32
+        for i in 0u64..pair[1u64].len() { n = n * 10u32 + (pair[1u64].byte(i) - '0').to_u32() }
+        k.foods.insert(id_hash(pair[0u64]), n)
+    }
+    for id in std.text.split(FUELS, " ") {
+        k.fuels.insert(id_hash(id), true)
+    }
+    for word in std.text.split(WORN, " ") {
+        let pair: Vec<str> = std.text.split(word, "=")
+        if pair.len() == 2u64 { k.worn.insert(id_hash(pair[0u64]), pair[1u64].clone()) }
+    }
+    for tag in std.text.split(ITEM_TAGS, " ") {
+        k.tags.push(ItemTag { hash: id_hash(tag), name: tag.clone() })
+    }
+}
+
 /// Reads the list once; until the game has made it, each use looks again.
 pub fn load_catalog(mut c: Calls) needs { marrow.Core } {
     if c.catalog.items.len() > 0u64 { return }
@@ -72,6 +117,7 @@ pub fn load_catalog(mut c: Calls) needs { marrow.Core } {
     let size: u64 = hex.len() / 2u64
     if size < 16u64 || hex_le(hex, 0u64, 4u64).to_u32() != CATALOG_MAGIC { return }
     if hex_le(hex, 4u64, 2u64) != 1u64 || hex_le(hex, 12u64, 4u64) != size { return }
+    read_facts(mut c.catalog)
     let count: u64 = hex_le(hex, 8u64, 4u64)
     let at: u64 = 16u64
     let n: u64 = 0u64
@@ -324,22 +370,14 @@ pub fn about_item(mut c: Calls, what: pm_host.Value) -> pm_host.Value needs { ma
     put(mut out, "name", text(known.name))
     put(mut out, "stack", num(known.stack.to_f64()))
     if known.durability > 0u32 { put(mut out, "durability", num(known.durability.to_f64())) }
-    if value_of(FOODS, known.id) is .Some(food) {
-        let n: u64 = 0u64
-        for i in 0u64..food.len() { n = n * 10u64 + (food.byte(i) - '0').to_u64() }
-        put(mut out, "food", num(n.to_f64()))
-    }
-    if in_words(FUELS, known.id) { put(mut out, "fuel", pm_host.Value.Bool(true)) }
-    if in_words(OWN_BLOCKS, known.id) {
-        put(mut out, "block", text(known.id))
-    } else if value_of(OTHER_BLOCKS, known.id) is .Some(block) {
-        put(mut out, "block", text(block))
-    }
-    if value_of(WORN, known.id) is .Some(on) { put(mut out, "worn", text(on)) }
+    if c.catalog.foods.lookup(hash) is .Some(food) { put(mut out, "food", num(food.to_f64())) }
+    if c.catalog.fuels.lookup(hash) is .Some(_) { put(mut out, "fuel", pm_host.Value.Bool(true)) }
+    if c.catalog.blocks.lookup(hash) is .Some(block) { put(mut out, "block", text(block)) }
+    if c.catalog.worn.lookup(hash) is .Some(on) { put(mut out, "worn", text(on)) }
     let key = resource.key_from_bits(hash)
     let tags: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
-    for tag in std.text.split(ITEM_TAGS, " ") {
-        if marrow.Data.tag_has(id_hash(tag), key) { tags.push(text(tag)) }
+    for tag in c.catalog.tags {
+        if marrow.Data.tag_has(tag.hash, key) { tags.push(text(tag.name)) }
     }
     put(mut out, "tags", pm_host.Value.List(move tags))
     record(move out)
