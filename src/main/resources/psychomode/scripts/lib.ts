@@ -507,6 +507,7 @@ export async function station(block: string, range = 16): Promise<{ at: Pos; don
   }
   if (!inventory.count(block) && !(await make(block))) throw failure('NoItem', `no ${block} here, and nothing to make one of`)
   const { at: feet } = player.state(), never = keepOut()
+  let why = ''
   for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
     const at = { x: feet.x + dx, y: feet.y, z: feet.z + dz }
     if (never(at) || !world.is(at, ['air', 'short_grass', 'tall_grass', 'snow']) || world.is({ ...at, y: at.y - 1 }, ['air', 'water', 'lava'])) continue
@@ -515,6 +516,7 @@ export async function station(block: string, range = 16): Promise<{ at: Pos; don
     } catch (error) {
       // Where placing is not there at all, say that and not that there is no room.
       if (error.name === 'NotThere') throw error
+      why = `: ${error.message}`
       continue
     }
     return {
@@ -527,7 +529,7 @@ export async function station(block: string, range = 16): Promise<{ at: Pos; don
       },
     }
   }
-  throw failure('Refused', `no place for a ${block} here`)
+  throw failure('Refused', `no place for a ${block} here${why}`)
 }
 
 /** How many items one of a fuel cooks, the usual ones first. */
