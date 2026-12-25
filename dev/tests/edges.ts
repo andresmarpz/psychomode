@@ -25,6 +25,22 @@ for (const [x, z] of [[198, 206], [206, 206], [206, 201], [202, 206]]) {
 await check('builds in it', async () => { const r = await player.build([at(202, 116, 205), at(203, 116, 206)].map((b) => ({ ...b, state: 'cobblestone' })), { patience: 6 }); await tick(20); return r.left === 0 && player.pos().y > 115.9 || [r, here()] })
 command('fill 198 116 200 206 116 206 air')
 
+// A pool level with its rim. Only the blocks along the rim have a side to click on at first: the water itself is none.
+await arena({ cobblestone: 20 })
+command('fill 199 99 197 203 100 199 water', 'setblock 201 99 198 stone', 'setblock 201 100 198 seagrass', 'setblock 203 98 197 soul_sand', 'tp @s 201.5 101 203.5')
+await settled()
+await until(() => world.is(at(202, 100, 198), 'water') && player.state().onGround, 60)
+await check('lays a deck over water from its edge', async () => {
+  const deck = [199, 200, 201, 202, 203].flatMap((x) => [197, 198, 199].map((z) => ({ ...at(x, 100, z), state: 'cobblestone' })))
+  const from = ticks(), left = () => deck.filter((b) => !world.is(b, 'cobblestone'))
+  while (left().length && ticks() - from < 600) {
+    await player.goTo(left(), { build: true, seconds: 10 })
+    await player.build(left(), { patience: 6 })
+  }
+  return !left().length && hp() === 20 || [left().length, ticks() - from, here()]
+})
+command('fill 199 99 197 203 100 199 stone')
+
 // One column of water that falls 24 blocks, and nothing to stand on beside it.
 await arena({ dirt: 32 })
 const inFall = async () => { command('effect give @s instant_health 1 10', 'tp @s 200.5 115 200.5'); await tick(10); return player.pos().y > 105 && player.state().inWater }
