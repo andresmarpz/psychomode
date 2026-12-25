@@ -207,7 +207,7 @@ fn choice(c: Calls, name: str) -> Choice needs { marrow.Data } fails { Wrong } {
     }
     let hash: u64 = id_hash(name)
     if c.catalog.items.len() > 0u64 && c.catalog.items.get_view(hash).is_none() {
-        fail Wrong { name: "TypeError".clone(), message: "\"${name}\" is no item${hint(c, shorten(name))}" }
+        fail Wrong { name: "TypeError".clone(), message: no_item(c, name) }
     }
     Choice { kind: EXACT, hash: hash, text: name.clone() }
 }
@@ -298,6 +298,29 @@ fn nearer(a: Near, b: Near) -> bool {
     a.id < b.id
 }
 
+/// The refusal of a name that no item has, as the Fabric mod words it: for a block, with the item that places it.
+pub fn no_item(c: Calls, name: str) -> str {
+    if item_of(c, shorten(name)) is .Some(item) { return "\"${name}\" is no item but a block; its item is \"${item}\"" }
+    "\"${name}\" is no item${hint(c, shorten(name))}"
+}
+
+/// The item that places a block of another name (potatoes), or the one that also places it against a wall.
+priv fn item_of(c: Calls, block: str) -> Option<str> {
+    for word in std.text.split(OTHER_BLOCKS, " ") {
+        let pair: Vec<str> = std.text.split(word, "=")
+        if pair.len() == 2u64 && pair[1u64] == block { return .Some(pair[0u64].clone()) }
+    }
+    for kind in ["wall_torch", "wall_sign", "wall_hanging_sign", "wall_banner", "wall_head", "wall_skull", "wall_fan"] {
+        if !std.text.ends_with(block, kind) { continue }
+        let pieces: Vec<str> = std.text.split(block, "wall_")
+        if pieces.len() != 2u64 { return .None }
+        let item: str = "${pieces[0u64]}${pieces[1u64]}"
+        if c.catalog.items.get_view(id_hash(item)) is .Some(_) { return .Some(move item) }
+        return .None
+    }
+    .None
+}
+
 /// The suggestions over the names of the game's items.
 fn hint(c: Calls, wrong: str) -> str {
     let names: Vec<str> = Vec.new<str>()
@@ -364,7 +387,7 @@ pub fn about_item(mut c: Calls, what: pm_host.Value) -> pm_host.Value needs { ma
     if c.catalog.items.len() == 0u64 { fail Wrong { name: "NotThere".clone(), message: NO_NAMES.clone() } }
     let hash: u64 = id_hash(asked)
     let .Some(known) = c.catalog.items.get_view(hash) else {
-        fail Wrong { name: "TypeError".clone(), message: "\"${asked}\" is no item${hint(c, shorten(asked))}" }
+        fail Wrong { name: "TypeError".clone(), message: no_item(c, asked) }
     }
     // Only the game's own items are in the lists; of another one nothing would look like a plain no.
     if std.text.contains(known.id, ":") {

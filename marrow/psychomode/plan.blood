@@ -132,7 +132,7 @@ pub fn plan_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Value needs { m
     let counts: Vec<i64> = Vec.new<i64>()
     for f in fields {
         if c.catalog.items.get_view(id_hash(f.key)).is_none() {
-            fail bad("\"${f.key}\" is no item${hint(c, shorten(f.key))}")
+            fail bad(no_item(c, f.key))
         }
         wished.push(shorten(f.key))
         counts.push(planned_count(f.value, usage)?)

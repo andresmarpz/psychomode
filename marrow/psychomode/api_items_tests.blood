@@ -220,6 +220,18 @@ test "count takes a name, a pattern, a tag or a list, of what is carried and not
     marrow.sim_close(move sim)
 }
 
+test "a block named where an item goes says which item places it" {
+    let sim = carrying()
+    let h = Host.new("")
+    assert asks(sim, mut h, "inventory.count", one(text("potatoes")))
+        == "TypeError: \"potatoes\" is no item but a block; its item is \"potato\""
+    assert asks(sim, mut h, "inventory.about", one(text("minecraft:potatoes")))
+        == "TypeError: \"minecraft:potatoes\" is no item but a block; its item is \"potato\""
+    assert asks(sim, mut h, "inventory.count", one(text("oak_wall_sign")))
+        == "TypeError: \"oak_wall_sign\" is no item but a block; its item is \"oak_sign\""
+    marrow.sim_close(move sim)
+}
+
 /// The arguments of `inventory.count(name, { plain: true })`.
 fn plain_count(name: str) -> Vec<pm_host.Value> {
     let fields = Vec.new<pm_host.Field>()
