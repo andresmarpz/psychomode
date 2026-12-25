@@ -223,6 +223,25 @@ try {
     const one = await tool('status', { script: 'one', wait: 20 }), two = await tool('status', { script: 'two', wait: 20 })
     return !sent.error && !one.text.includes('got') && (sent.text + two.text).includes('got {"to":[1,"x",null]}') || [sent, one, two]
   })
+  await check('a part of a script is changed, not sent again, and it keeps its args', async () => {
+    const code = "// @background\nconst word = 'one'\nconsole.log(word, args.n)\nawait tick(args.wait)\nword + args.n"
+    await tool('run', { name: 'edited', code, args: { n: 7, wait: 400 }, wait: 0 })
+    const wrong = await tool('run', { name: 'edited', edit: [{ old: "const word = 'three'", new: 'x' }] })
+    const still = await tool('status', { script: 'edited' })
+    const typed = await tool('run', { name: 'edited', edit: [{ old: "'one'", new: 'nothing' }] })
+    const got = await tool('run', { name: 'edited', edit: [{ old: "'one'", new: "'two'" }, { old: 'await tick(args.wait)\n', new: '' }] })
+    const read = await tool('docs', { script: 'edited' })
+    return wrong.error && /not in the code/.test(wrong.text) && still.text.includes('running') && typed.error && /not run/.test(typed.text) && got.data.result === 'two7' && read.text.includes("const word = 'two'") || [wrong, still, typed, got, read]
+  })
+  await check('a saved script runs with a change and stays as it was', async () => {
+    await tool('save', { name: 'test/word', code: "// @description For dev/agent.mjs\n// @param word text a The word\nargs.word + '!'" })
+    const got = await tool('run', { script: 'test/word', edit: [{ old: "'!'", new: "'?'" }] }), read = await tool('docs', { script: 'test/word' })
+    return got.data?.result === 'a?' && read.text.includes("'!'") || [got, read]
+  })
+  await check('the docs name the bundled libraries, and a search finds what they export', async () => {
+    const all = (await tool('docs')).text, found = (await tool('docs', { search: 'function gather' })).text
+    return !all.includes('export async function gather') && all.includes('lib.ts') && /from '\.\/lib\.ts'[^]*export async function gather/.test(found) || [all.length, found.slice(0, 500)]
+  })
 } finally {
   child.stdin.end()
 }
