@@ -1,6 +1,81 @@
-// `agent.*`. Nothing of it is there yet.
+// `agent.*`: how scripts speak to AI agents (Java's api/AgentApi and agent/Questions). A question is a job that ends
+// with `otherwise` when its time is over; the script host ends it with its script or when nobody waits for it. No agent
+// can hear one yet: the way to the proxy is not built.
 namespace psychomode
 
-pub fn agent_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } { .None }
-pub fn agent_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } { .Some(pm_host.Value.Undefined) }
+/// The player's switch for agents, "1" for on. Without it `ask` gives `otherwise` at once.
+pub const AGENTS_KEY: str = "psychomode.agents"
+
+/// How long a question may stay open, in seconds.
+const LONGEST: f64 = 3600.0
+
+/// The most a script may have open: more is a loop that forgot to wait.
+const MOST_OPEN: u64 = 20u64
+
+pub fn agent_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } {
+    match name {
+        "agent.ask" => .Some(ask(mut c, arg(args, 0u64), arg(args, 1u64))),
+        "agent.tell" => .Some(tell_agent(c, arg(args, 0u64), arg(args, 1u64))),
+        _ => .None,
+    }
+}
+
+/// The text and, when there is any, the data behind it, as the log and an agent get it.
+fn said(line: str, data: pm_host.Value) -> str {
+    if data is .Undefined || data is .Null { return line.clone() }
+    match to_json(data) {
+        .Some(json) => "${line} ${json}",
+        .None => line.clone(),
+    }
+}
+
+fn ask(mut c: Calls, question: pm_host.Value, options: pm_host.Value) -> pm_host.Answer needs { marrow.Core } {
+    let .Text(line) = question else { return fails_with("TypeError", "agent.ask takes a question as text") }
+    if options is .Map(fields) {
+        for f in fields {
+            if f.key != "seconds" && f.key != "otherwise" && f.key != "data" {
+                return fails_with("TypeError", "agent.ask: there is no option \"${f.key}\", only seconds, otherwise, data")
+            }
+        }
+    }
+    let otherwise: pm_host.Value = get(options, "otherwise")
+    let seconds: pm_host.Value = get(options, "seconds")
+    if otherwise is .Undefined || !(seconds is .Number(_)) {
+        let needs_both: str = "agent.ask needs { seconds, otherwise }: how long it waits, and what it goes on with "
+        return fails_with("TypeError", "${needs_both}when nobody answers")
+    }
+    let on: str = marrow.Core.cfg_get_str(AGENTS_KEY, if AGENTS_AT_FIRST { "1" } else { "0" })
+    // Nobody can hear it.
+    if on != "1" { return done(otherwise.clone()) }
+    let open: u64 = 0u64
+    for j in c.jobs {
+        if j.name == "agent.ask" && j.script == c.script { open += 1u64 }
+    }
+    if open >= MOST_OPEN {
+        return fails_with("TooMany", "this script has ${MOST_OPEN} open questions; wait for their answers with await")
+    }
+    let wait_s: f64 = match seconds {
+        .Number(n) => if n >= 0.0 { std.f64.min(n, LONGEST) } else { 0.0 },
+        _ => 0.0,
+    }
+    c.questions += 1u64
+    report(tag_of(c, c.script), "asks (question ${c.questions}): ${said(line, get(options, "data"))}")
+    let data = object()
+    put(mut data, "until", num(marrow.Core.monotonic_ns().to_f64() + wait_s * 1000000000.0))
+    put(mut data, "otherwise", otherwise.clone())
+    wait(mut c, record(move data), 0u64)
+}
+
+fn tell_agent(c: Calls, line: pm_host.Value, data: pm_host.Value) -> pm_host.Answer needs { marrow.Core } {
+    let .Text(told) = line else { return fails_with("TypeError", "agent.tell takes a text") }
+    report(tag_of(c, c.script), "tells: ${said(told, data)}")
+    done(pm_host.Value.Undefined)
+}
+
+pub fn agent_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
+    let .Number(until) = get(j.data, "until") else { return .Some(pm_host.Value.Undefined) }
+    if marrow.Core.monotonic_ns().to_f64() < until { return .None }
+    .Some(get(j.data, "otherwise"))
+}
+
 pub fn agent_drop(mut c: Calls, j: Job) needs { Game } {}

@@ -6,6 +6,9 @@ pub const DEV_NAMES: str = "s psychomodeDev.command\ns psychomodeDev.use\ns psyc
 /// A test game is a world of one's own, where the Fabric mod has no limit on chat and commands either.
 pub const TALK_LIMITED: bool = false
 
+/// A test game has agents on, as the Fabric mod does, so that a question waits for its time.
+pub const AGENTS_AT_FIRST: bool = true
+
 pub fn dev_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_host.Answer> needs { Game } {
     match name {
         "psychomodeDev.command" => .Some(operator(mut c, arg(args, 0u64))),

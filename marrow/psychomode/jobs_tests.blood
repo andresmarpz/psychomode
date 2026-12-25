@@ -383,3 +383,57 @@ test "a script that waits after it has moved is brought up for air, not against 
     marrow.sim_close(move sim)
     spent(move state)
 }
+
+priv fn asking(seconds: f64, otherwise: f64) -> Vec<pm_host.Value> {
+    let options = object()
+    put(mut options, "seconds", num(seconds))
+    put(mut options, "otherwise", num(otherwise))
+    let out = words("Where to?")
+    out.push(record(move options))
+    out
+}
+
+/// The player's switch for agents. Both builds have their own of it for one who has not said, so the tests say.
+priv fn agents(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, on: str) {
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.config.insert(AGENTS_KEY.clone(), on.clone())
+    })
+}
+
+test "with agents off a question is answered with otherwise at once" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = Host.new("")
+    agents(sim, "0")
+    make_call(state, sim, mut h, 0u64, "scripts.run", 0u64, words("job"))
+    make_call(state, sim, mut h, 1u64, "agent.ask", 3u64, asking(60.0, 7.0))
+    assert last_given(state) == "7" && h.calls.jobs.len() == 0u64
+    marrow.sim_close(move sim)
+    spent(move state)
+}
+
+test "a question waits for its time, then goes on with otherwise, and a script has at most twenty" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = Host.new("")
+    agents(sim, "1")
+    marrow.sim_set_monotonic_ns(sim, 1000000000u64)
+    make_call(state, sim, mut h, 0u64, "scripts.run", 0u64, words("job"))
+    make_call(state, sim, mut h, 1u64, "agent.ask", 3u64, asking(2.0, 7.0))
+    marrow.sim_set_monotonic_ns(sim, 2900000000u64)
+    tick_scripted(state, sim, mut h)
+    assert was_asked(state, "resolve 3") == 0u64
+    marrow.sim_set_monotonic_ns(sim, 3000000000u64)
+    tick_scripted(state, sim, mut h)
+    assert was_asked(state, "resolve 3") == 1u64 && last_given(state) == "7"
+    for call in 10u64..30u64 {
+        make_call(state, sim, mut h, 1u64, "agent.ask", call, asking(60.0, 0.0))
+    }
+    assert h.calls.jobs.len() == 20u64
+    make_call(state, sim, mut h, 1u64, "agent.ask", 30u64, asking(60.0, 0.0))
+    assert std.text.starts_with(last_given(state), "TooMany: ") && h.calls.jobs.len() == 20u64
+    make_call(state, sim, mut h, 1u64, "agent.ask", 31u64, words("How long?"))
+    assert std.text.starts_with(last_given(state), "TypeError: agent.ask needs")
+    marrow.sim_close(move sim)
+    spent(move state)
+}

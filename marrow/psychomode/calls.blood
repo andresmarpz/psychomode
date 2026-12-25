@@ -66,6 +66,8 @@ pub struct Calls {
     pub typed: Vec<str> = Vec.new<str>()
     /// The chest the player has open.
     pub by_hand: ByHand = ByHand.new()
+    /// How many questions scripts have asked agents.
+    questions: u64 = 0u64
     /// It has started to come up for air.
     breathing: bool = false
     /// The blocks around a body that nothing moves.
