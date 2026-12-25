@@ -47,7 +47,10 @@ public final class Hands {
 		}
 
 		boolean aimAt(LocalPlayer p, Entity e) {
-			Vec3 at = Sight.onEntity(p, e);
+			return aimAt(p, e, Sight.onEntity(p, e));
+		}
+
+		boolean aimAt(LocalPlayer p, Entity e, Vec3 at) {
 			if (at == null || p.getEyePosition().distanceTo(at) > p.entityInteractionRange() + 3) return false;
 			body.camera.aim(this, 10, at);
 			return Sight.crosshairEntity(p) == e;
@@ -279,7 +282,8 @@ public final class Hands {
 				return true;
 			}
 			if (p.isUsingItem()) return false;
-			boolean there = aimAt(p, e);
+			Vec3 at = Sight.onEntity(p, e);
+			boolean there = aimAt(p, e, at == null ? null : Sight.level(p, e, at));
 			if (there && (!charge || p.getAttackStrengthScale(0.5f) >= 0.95f)) {
 				if (e instanceof LivingEntity l && l.hurtTime > 8) return false;
 				body.keys.clickAttack();
