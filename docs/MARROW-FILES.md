@@ -16,6 +16,7 @@ memory, places and store.
 - **What an agent saves**: the proxy runs outside the game and writes into that folder itself, so no script has to be
   sent through the agent and kept with `cfg_set`.
 - **For `pm_script`** (not my part): the mod hands it the source of each import as (path, text).
+
 ## Autostart
 
 `autostart.blood`: `{"autostart": ["guard"]}` in `config/psychomode/psychomode.json` starts those scripts 20 ticks after a world
