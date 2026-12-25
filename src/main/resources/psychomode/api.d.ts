@@ -97,6 +97,11 @@ interface Item {
   potion?: string
   /** In a shulker box or a bundle. */
   contents?: Item[]
+  /**
+   * Why crafting and furnaces leave this stack alone: it is not as such a thing comes. "marked" is anything else it
+   * carries, such as lore or a server's own data.
+   */
+  kept?: 'named' | 'enchanted' | 'damaged' | 'filled' | 'marked'
 }
 interface Entity extends Pos {
   /** For the calls below; changes when it is loaded again, unlike uuid. */
@@ -281,12 +286,14 @@ declare const inventory: {
   wear(item: Names | number): void
   /** Throws items away, or what is in a slot; all when no count is given. Returns how many. */
   drop(item: Names | number, count?: number): number
-  /** Crafts at least so many, at a crafting table within reach if it takes one. Returns how many it made. */
+  /** Crafts at least so many, at a crafting table within reach if it takes one. Returns how many it made. No stack
+   * with `kept` is used up: NoItem says why when nothing else would do. */
   craft(item: Names, count?: number): Promise<number>
   /** All recipes for an item, also ones the recipe book does not have yet. */
   recipes(item: Names): Recipe[]
   /**
-   * The steps to make items from what is in the inventory, or from `have`, through everything they are made of. They go
+   * The steps to make items from what is in the inventory, without stacks that are `kept`, or from `have`, through
+   * everything they are made of. They go
    * once what is `missing` is there too: that is what to find, such as logs for a chest. `left` is what remains in the
    * end. `at` are the blocks it may use, better ones first: crafting_table and furnace when left out.
    */
@@ -333,7 +340,7 @@ declare const container: {
    * if asked. Returns how many it moved, as `take` does. Slots: a furnace has 0 for
    * what is cooked, 1 for fuel and 2 for the result; an anvil 0 and 1, result 2; a smithing table 0 to 2, result 3; an
    * enchanting table 0 for the item, 1 for lapis; a stonecutter 0, result 1; a brewing stand 0 to 2 for bottles, 3 for
-   * the ingredient, 4 for blaze powder.
+   * the ingredient, 4 for blaze powder. By name, no stack with `kept` goes into a furnace; by its slot number it does.
    */
   put(item: Names | number, count?: number, options?: { slot?: number }): Promise<number>
   /** The name an anvil gives; take slot 2 then. */

@@ -188,14 +188,18 @@ public final class Recipes {
 	}
 
 	/**
-	 * Which item goes in each cell to make {@code sets} at once, from what the inventory has; null when it is not
-	 * enough. The item there is most of comes first.
+	 * Which item goes in each cell to make {@code sets} at once, from what of the inventory may be used up; null when it
+	 * is not enough. The item there is most of comes first.
 	 */
 	static List<Item> assign(LocalPlayer p, Recipe r, int sets) {
+		return assign(p, r, sets, false);
+	}
+
+	private static List<Item> assign(LocalPlayer p, Recipe r, int sets, boolean all) {
 		Map<Item, Integer> have = new IdentityHashMap<>();
 		for (int i = 0; i < 36; i++) {
 			ItemStack s = p.getInventory().getItem(i);
-			if (!s.isEmpty()) have.merge(s.getItem(), s.getCount(), Integer::sum);
+			if (!s.isEmpty() && (all || dev.psychomode.act.Items.kept(s) == null)) have.merge(s.getItem(), s.getCount(), Integer::sum);
 		}
 		List<Item> out = new ArrayList<>(Collections.nCopies(r.cells.size(), Items.AIR));
 		// Cells with fewer choices first, so that nobody takes what only they can use.
@@ -210,5 +214,39 @@ public final class Recipes {
 			out.set(i, best);
 		}
 		return out;
+	}
+
+	/** When there is not enough for any of these but for what is spared: which item that is, and why. Else null. */
+	static String spared(LocalPlayer p, List<Recipe> recipes) {
+		for (Recipe r : recipes) {
+			List<Item> with = assign(p, r, 1, true);
+			if (with == null) continue;
+			for (Item item : with) {
+				String why = null;
+				int usable = 0;
+				for (int i = 0; i < 36; i++) {
+					ItemStack s = p.getInventory().getItem(i);
+					if (s.getItem() != item) continue;
+					String kept = dev.psychomode.act.Items.kept(s);
+					if (kept == null) usable += s.getCount();
+					else why = kept;
+				}
+				if (why == null || usable >= Collections.frequency(with, item)) continue;
+				String id = dev.psychomode.act.Items.id(new ItemStack(item));
+				return usable == 0 ? "the only " + id + " is " + why : "not enough " + id + " beside the " + why + " one";
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Whether the recipe book's click could use up a stack that is spared: the server takes the first that is neither
+	 * damaged, enchanted nor named, also out of the grid. Then it has to be laid by hand.
+	 */
+	static boolean bookMayTake(LocalPlayer p, Recipe r) {
+		java.util.function.Predicate<ItemStack> wrong = s -> !s.isEmpty() && net.minecraft.world.entity.player.Inventory.isUsableForCrafting(s)
+			&& dev.psychomode.act.Items.kept(s) != null && r.cells.stream().anyMatch(cell -> cell.contains(s.getItem()));
+		for (int i = 0; i < 36; i++) if (wrong.test(p.getInventory().getItem(i))) return true;
+		return p.containerMenu instanceof net.minecraft.world.inventory.AbstractCraftingMenu m && m.getInputGridSlots().stream().anyMatch(s -> wrong.test(s.getItem()));
 	}
 }

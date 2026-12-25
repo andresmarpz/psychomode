@@ -525,8 +525,11 @@ const FUELS: [string, number][] = [['coal', 8], ['charcoal', 8], ['coal_block', 
  * smelt('raw_iron', 32)   smelt('sand', 64, { fuel: 'charcoal' })
  */
 export async function smelt(item: string, count: number, options: { fuel?: string; range?: number; onProgress?: (done: number) => void } = {}) {
-  const left = Math.min(count, inventory.count(item))
-  if (!left) throw failure('NoItem', `no ${item} to cook`)
+  const left = Math.min(count, usable(item))
+  if (!left) {
+    const why = inventory.items().find((i) => i.id === item)?.kept
+    throw failure('NoItem', why ? `the only ${item} is ${why}` : `no ${item} to cook`)
+  }
   const near = (await workplaces('furnace', options.range)).slice(0, Math.ceil(left / 16))
   const own = near.length ? null : await station('furnace', options.range)
   try {
@@ -535,6 +538,9 @@ export async function smelt(item: string, count: number, options: { fuel?: strin
     await own?.done()
   }
 }
+
+/** How many may be used up: a furnace gets no stack that is `kept`. */
+const usable = (names: string) => inventory.items().reduce((n, i) => n + (!i.kept && matches(names, i.id) ? i.count : 0), 0)
 
 async function cook(item: string, count: number, furnaces: Pos[], options: { fuel?: string; onProgress?: (done: number) => void } = {}) {
   const fuels = FUELS.filter(([id]) => (options.fuel ? id === options.fuel : !matches(id, item)))
@@ -546,12 +552,12 @@ async function cook(item: string, count: number, furnaces: Pos[], options: { fue
   let result = ''
   const done = () => result ? Math.max(0, change(result)) : 0
   /** What is still to go into a furnace. */
-  const waiting = () => Math.max(0, Math.min(inventory.count(item), count + change(item)))
+  const waiting = () => Math.max(0, Math.min(usable(item), count + change(item)))
   /** What each holds of it, cooked or not, as it was seen last. */
   const due = new Map<Pos, number>(furnaces.map((f) => [f, 0]))
   const slot = (n: number) => container.state()?.items.find((i) => i.slot === n)
   const held = () => (slot(0)?.id === item ? slot(0)!.count : 0) + (slot(2)?.count ?? 0)
-  const fuel = () => fuels.find(([id]) => inventory.count(id) > 0)
+  const fuel = () => fuels.find(([id]) => usable(id) > 0)
   let burning = false, tried = false
   /** One turn at a furnace: takes what is ready, and gives it what it lacks. Things of others stay in it. */
   const tend = async (at: Pos) => {
@@ -649,7 +655,7 @@ export async function make(item: string, count = 1, options: { range?: number } 
       const left = goal - inventory.count(item)
       if (left <= 0) return true
       const have: Record<string, number> = {}
-      for (const s of inventory.items()) if (s.id !== item) have[s.id] = (have[s.id] ?? 0) + s.count
+      for (const s of inventory.items()) if (s.id !== item && !s.kept) have[s.id] = (have[s.id] ?? 0) + s.count
       // Planned again after each step, as a table or furnace on the way takes something too.
       const { steps: [step], missing } = inventory.plan({ [item]: left }, { have })
       if (Object.keys(missing).length || !step) return false

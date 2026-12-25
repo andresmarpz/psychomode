@@ -4,6 +4,8 @@ import dev.psychomode.engine.ScriptError;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponentType;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.tags.TagKey;
 import net.minecraft.core.registries.Registries;
@@ -12,17 +14,40 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Predicate;
 
 /** Finding items in the inventory and holding them. */
 public final class Items {
 	private Items() {}
+
+	/** Components that only say which of a kind a thing is, and that recipes are there to take or to copy. */
+	private static final Set<DataComponentType<?>> ORDINARY = Set.of(DataComponents.POTION_CONTENTS, DataComponents.FIREWORKS,
+		DataComponents.FIREWORK_EXPLOSION, DataComponents.DYED_COLOR, DataComponents.BASE_COLOR, DataComponents.BANNER_PATTERNS,
+		DataComponents.MAP_ID, DataComponents.WRITTEN_BOOK_CONTENT);
+
+	/**
+	 * Why crafting and furnaces leave this stack alone, or null when it may be used up. All that uses items up asks here.
+	 * The game's recipe book only spares damaged, enchanted and named ones.
+	 */
+	public static String kept(ItemStack s) {
+		if (s.has(DataComponents.CUSTOM_NAME)) return "named";
+		if (s.isEnchanted() || !s.getOrDefault(DataComponents.STORED_ENCHANTMENTS, ItemEnchantments.EMPTY).isEmpty()) return "enchanted";
+		if (s.isDamaged()) return "damaged";
+		var box = s.get(DataComponents.CONTAINER);
+		var bundle = s.get(DataComponents.BUNDLE_CONTENTS);
+		if (box != null && box.nonEmptyItemCopyStream().findAny().isPresent() || bundle != null && !bundle.isEmpty()) return "filled";
+		// Lore, a server's own data and the like. What the item has by itself is not in the patch.
+		if (!s.getComponentsPatch().forget(ORDINARY::contains).isEmpty()) return "marked";
+		return null;
+	}
 
 	public static String id(ItemStack s) {
 		return shorten(BuiltInRegistries.ITEM.getKey(s.getItem()));

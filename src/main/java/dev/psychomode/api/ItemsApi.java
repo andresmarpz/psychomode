@@ -271,6 +271,8 @@ final class ItemsApi {
 		var bundle = s.get(DataComponents.BUNDLE_CONTENTS);
 		if (box != null && s.getMaxStackSize() == 1) out.put("contents", box.nonEmptyItemCopyStream().map(ItemsApi::item).toList());
 		else if (bundle != null) out.put("contents", bundle.itemCopies().map(ItemsApi::item).toList());
+		String kept = Items.kept(s);
+		if (kept != null) out.put("kept", kept);
 		return out;
 	}
 
@@ -349,7 +351,7 @@ final class ItemsApi {
 		} else {
 			for (int i = 0; i < 36; i++) {
 				ItemStack s = p.getInventory().getItem(i);
-				if (!s.isEmpty()) have.merge(Items.id(s), s.getCount(), Integer::sum);
+				if (!s.isEmpty() && Items.kept(s) == null) have.merge(Items.id(s), s.getCount(), Integer::sum);
 			}
 		}
 		if (!(a.get(0) instanceof Map<?, ?> wanted)) throw a.bad(0, "items with their counts, such as { torch: 16 }");

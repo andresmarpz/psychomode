@@ -5,6 +5,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.protocol.game.ServerboundSelectTradePacket;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.AbstractFurnaceMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.CraftingMenu;
 import net.minecraft.world.inventory.MerchantMenu;
@@ -135,8 +136,11 @@ public final class Menus {
 			if (has != expected) unsure = true;
 			if (unsure) return settle();
 			if (left <= 0 || !menu.getCarried().isEmpty()) return finish(p);
+			// What goes into a furnace by name is used up there. A slot by its number is the script's own choice.
+			boolean burns = !take && from < 0 && menu instanceof AbstractFurnaceMenu;
 			for (Slot slot : menu.slots) {
 				if (own(p, slot) == take || !slot.hasItem() || !slot.mayPickup(p) || !what.test(slot.getItem()) || slot.index == into || from >= 0 && slot.index != from) continue;
+				if (burns && Items.kept(slot.getItem()) != null) continue;
 				int had = slot.getItem().getCount();
 				int went = had <= left && into < 0 ? whole(p, slot, had) : part(p, slot, had);
 				if (went <= 0) continue;
@@ -273,7 +277,10 @@ public final class Menus {
 			List<Recipes.Recipe> all = Recipes.find(p, what).stream().filter(r -> r.at() == null || r.at().equals("crafting_table")).toList();
 			recipe = all.stream().filter(r -> Recipes.assign(p, r, 1) != null)
 				.min(java.util.Comparator.<Recipes.Recipe>comparingInt(r -> r.at() == null ? 0 : 1).thenComparingInt(r -> r.known() == null ? 1 : 0)).orElse(null);
-			if (recipe == null) throw all.isEmpty() ? new ScriptError("NoRecipe", name + " can't be crafted") : new ScriptError("NoItem", "not enough to craft " + name);
+			if (recipe != null) return;
+			if (all.isEmpty()) throw new ScriptError("NoRecipe", name + " can't be crafted");
+			String spared = Recipes.spared(p, all);
+			throw new ScriptError("NoItem", spared != null ? spared : "not enough to craft " + name);
 		}
 
 		@Override
@@ -334,7 +341,7 @@ public final class Menus {
 				sets = Math.min(Math.min(16, recipe.result().getMaxStackSize() / per), (count - made + per - 1) / per);
 				while (Recipes.assign(p, recipe, sets) == null) sets--;
 				expected = made + sets * per;
-				if (recipe.known() != null) {
+				if (recipe.known() != null && !Recipes.bookMayTake(p, recipe)) {
 					for (int i = 0; i < sets; i++) MC.gameMode.handlePlaceRecipe(p.containerMenu.containerId, recipe.known().id(), false);
 				} else {
 					laid = Recipes.assign(p, recipe, sets);
@@ -385,7 +392,8 @@ public final class Menus {
 			int left = sets;
 			for (Slot from : p.containerMenu.slots) {
 				if (left == 0) return;
-				if (!own(p, from) || from.getItem().getItem() != item) continue;
+				// Only what was counted: not what is worn or in the other hand.
+				if (!own(p, from) || from.getContainerSlot() >= 36 || from.getItem().getItem() != item || Items.kept(from.getItem()) != null) continue;
 				click(p, from.index, 0, ContainerInput.PICKUP);
 				for (; left > 0 && !p.containerMenu.getCarried().isEmpty(); left--) click(p, to, 1, ContainerInput.PICKUP);
 				if (!p.containerMenu.getCarried().isEmpty()) click(p, from.index, 0, ContainerInput.PICKUP);
