@@ -6,7 +6,7 @@
 // tokens are characters / 4, an estimate that is the same before and after. A result comes as text, or as data to who
 // calls the tools from code, such as OpenCode's Code Mode; a model is given one of the two, so they are counted apart. The times are those of the game's
 // clock, which on Windows is the same as this program's. `model` is not measured: THINK for each turn, and what it
-// writes at WRITES tokens a second.
+// writes at WRITES tokens a second. Rounds in which the server of the game stood still are left out of the times.
 import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync, copyFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -76,7 +76,20 @@ function cost() {
 
 /** How far the game's clock is from this program's: nothing on Windows, where both count from the start of the computer. */
 let offset = 0
-const trace = (on) => setup(`// @background\npsychomodeDev.trace(${on})`, 'trace')
+/** The stretch that was measured last, by the clock of the day. */
+let stretch = []
+const trace = (on) => {
+  stretch = on ? [Date.now()] : [stretch[0], Date.now()]
+  return setup(`// @background\npsychomodeDev.trace(${on})`, 'trace')
+}
+/** How often the server of the game stood still in that stretch: its log says when each stall ended, to the second. */
+function stalls([from, to]) {
+  const day = new Date(from).setHours(0, 0, 0, 0)
+  return [...readFileSync(join(run, 'client.log'), 'utf8').matchAll(/^\[(\d\d):(\d\d):(\d\d)\].*the server stood still for (\d+) ms/gm)].filter(([, h, m, s, ms]) => {
+    const end = day + ((+h * 60 + +m) * 60 + +s) * 1000
+    return end + 1000 >= from && end - ms <= to
+  }).length
+}
 /** The marks of the game since then, as [milliseconds, what]. */
 async function marks() {
   await trace(false)
@@ -331,7 +344,10 @@ try {
       // Three wakes a minute are the most, and two of them for what is not urgent.
       if (i && /death|long job/.test(name)) await sleep(31_000)
       try {
-        got.push(await play())
+        const one = await play()
+        // The log is a moment behind.
+        await sleep(1500)
+        got.push({ ...one, stalls: stalls(stretch) })
       } catch (e) {
         bad++
         console.log(`FAIL ${name}: ${e.stack}`)
@@ -342,12 +358,14 @@ try {
     if (!got.length) continue
     const { c } = got[got.length - 1]
     const model = c.turns * THINK + Math.round((tok(c.writes) / WRITES) * 1000)
-    const num = (key) => got.map((g) => g[key]).filter(Number.isFinite)
+    // Times of rounds in which the server stood still say nothing; when all are such they are given, and marked.
+    const still = got.filter((g) => g.stalls).length, clean = still < got.length ? got.filter((g) => !g.stalls) : got
+    const num = (key) => clean.map((g) => g[key]).filter(Number.isFinite)
     // While a question is open or after an end the character stands until the next action; a job whose target changes goes on.
-    const idle = got.map((g) => (g.wake === undefined ? g.after : g.wake + model + g.after))
-    all.push([name, c.calls, c.turns, c.reads, tok(c.reads), c.data, c.writes, tok(c.writes), both(num('wake')), both(num('after')), model, both(idle), both(num('redo'))])
+    const idle = clean.map((g) => (g.wake === undefined ? g.after : g.wake + model + g.after))
+    all.push([name, c.calls, c.turns, c.reads, tok(c.reads), c.data, c.writes, tok(c.writes), both(num('wake')), both(num('after')), model, both(idle), both(num('redo')), ` of `])
   }
-  const head = ['Situation', 'calls', 'turns', 'reads as text, chars', 'tokens', 'reads as data, chars', 'writes, chars', 'tokens', 'event to wake, ms', 'call to action, ms', 'model, ms (not measured)', 'character idle, ms', 'back where it was, ms']
+  const head = ['Situation', 'calls', 'turns', 'reads as text, chars', 'tokens', 'reads as data, chars', 'writes, chars', 'tokens', 'event to wake, ms', 'call to action, ms', 'model, ms (not measured)', 'character idle, ms', 'back where it was, ms', 'rounds with a server stall']
   console.log(`\n| ${head.join(' | ')} |\n|${head.map(() => '---').join('|')}|\n${all.map((r) => `| ${r.join(' | ')} |`).join('\n')}`)
 } catch (e) {
   bad++
