@@ -302,7 +302,10 @@ declare const inventory: {
   about(item: string): { id: string; name: string; stack: number; durability?: number; food?: number; fuel?: true; block?: string; worn?: string; tags: string[] }
   /** The text of a book in a slot; null when there is none. */
   read(slot: number): { title: string | null; author: string | null; pages: string[] } | null
-  /** Writes a book and quill in the hotbar, and signs it when there is a title. */
+  /**
+   * Writes a book and quill in the hotbar, and signs it when there is a title. With Marrow it returns before the book is
+   * closed, and a page has to fit the page of the book, 14 lines, or it is left as it was.
+   */
   write(slot: number, pages: string[], title?: string): void
   /** Only in creative mode: puts any item in a slot, or empties it. */
   create(slot: number, item?: string, count?: number): void
@@ -323,7 +326,10 @@ declare const container: {
     fuel?: number
     /** Of an anvil, in levels. */
     cost?: number
-    /** For container.button: what a stonecutter makes, or the levels an enchantment costs and the one it shows. */
+    /**
+     * For container.button: what a stonecutter makes, or the levels an enchantment costs and the one it shows. With
+     * Marrow on a server, a stonecutter's are left out.
+     */
     choices?: string[] | { cost: number; enchantment: string | null; level: number }[]
   } | null
   /**

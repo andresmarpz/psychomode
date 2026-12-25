@@ -75,7 +75,7 @@ test "a sold out trade is made no times, and a trade that is not there is an err
     let sim = at_trader(stacks(), true)
     assert trades_with(sim, 5u64, one(num(0.0))) == "0"
     let h = Host.new("")
-    assert asks(sim, mut h, "container.rename", one(text("Pick"))) == "NotThere: container.rename: Marrow can't type into an anvil yet"
+    assert asks(sim, mut h, "container.rename", one(text("Pick"))) == "NoMenu: no anvil is open"
     let state = calling("container.trade", 5u64, one(num(3.0)))
     provide { marrow.SimHost(sim) } { drive_scripted(state, mut h) }
     let after = std.sync.Mutex.into_inner(move state)

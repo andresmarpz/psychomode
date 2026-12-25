@@ -50,6 +50,8 @@ pub fn inventory_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<
             "inventory.about" => .Some(done(about_item(mut c, arg(args, 0u64))?)),
             "inventory.craft" => .Some(craft_call(mut c, args)?),
             "inventory.plan" => .Some(done(plan_call(mut c, args)?)),
+            "inventory.read" => .Some(done(read_call(args)?)),
+            "inventory.write" => .Some(done(write_call(mut c, args)?)),
             "inventory.recipes" => .Some(done(recipes_call(mut c, arg(args, 0u64))?)),
             _ => .None,
         }
@@ -94,4 +96,7 @@ fn empty(c: Calls) -> u64 needs { marrow.WorldRead } fails { Wrong } {
 
 pub fn inventory_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } { craft_job(mut c, j) }
 pub fn inventory_drop(mut c: Calls, j: Job) needs { Game } { craft_drop(mut c, j.call) }
-pub fn inventory_tick(mut c: Calls) needs { Game } { craft_tick(mut c) }
+pub fn inventory_tick(mut c: Calls) needs { Game } {
+    craft_tick(mut c)
+    write_tick(mut c)
+}

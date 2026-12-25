@@ -72,6 +72,9 @@ pub struct Hands {
     /// The slot that a script's `container.click` picked from, and which script that was.
     pub picked: Option<u64> = .None
     pub clicker: u64 = 0u64
+    /// The name that the anvil was given and does not show yet, and since when.
+    pub naming: Option<str> = .None
+    pub named_at: u64 = 0u64
 }
 
 pub fn Hands.new() -> Hands { Hands { tasks: Vec.new<Task>(), clicks: Vec.new<Press>(), view: Vec.new<Held>() } }
@@ -80,6 +83,7 @@ pub fn Hands.new() -> Hands { Hands { tasks: Vec.new<Task>(), clicks: Vec.new<Pr
 /// calls wait for this.
 pub fn hands_busy(c: Calls) -> bool {
     if c.hands.phase != REST || c.hands.tasks.len() > 0u64 || c.hands.select.is_some() || c.hands.closing { return true }
+    if c.writing.is_some() || c.hands.naming.is_some() { return true }
     c.hands.closed_at > 0u64 && c.tick < c.hands.closed_at + AFTER_CLOSE_TICKS
 }
 

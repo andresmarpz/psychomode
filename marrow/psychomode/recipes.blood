@@ -44,9 +44,11 @@ pub struct RecipeBook {
     pub all: Vec<Rec>
     /// Indices of `all` in the order of the recipes' names, which is the order the Fabric mod has them in.
     pub order: Vec<u64>
+    /// How many at the front of `order` are in the list of names, and so where the game has them.
+    pub named: u64
 }
 
-pub fn RecipeBook.new() -> RecipeBook { RecipeBook { seen: 0u64, from: 0u64, all: Vec.new<Rec>(), order: Vec.new<u64>() } }
+pub fn RecipeBook.new() -> RecipeBook { RecipeBook { seen: 0u64, from: 0u64, all: Vec.new<Rec>(), order: Vec.new<u64>(), named: 0u64 } }
 
 /// Reads the recipes again if the game has others than before.
 pub fn load_recipes(mut c: Calls) needs { marrow.Core, marrow.Ui } {
@@ -129,6 +131,7 @@ fn read_graph(mut book: RecipeBook, hex: str) -> bool {
             placed[i] = true
         }
     }
+    book.named = book.order.len()
     for i in 0u64..count {
         if !placed[i] { book.order.push(i) }
     }

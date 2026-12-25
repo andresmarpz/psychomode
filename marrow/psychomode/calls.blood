@@ -48,6 +48,8 @@ pub struct Calls {
     pub recipes: RecipeBook
     /// What `inventory.craft` is at.
     pub crafting: Option<Crafting> = .None
+    /// The book that `inventory.write` is writing.
+    pub writing: Option<Writing> = .None
     /// The clicks in the player's own inventory, and closing.
     pub hands: Hands
     /// Looking and mining, and the view that follows them.
@@ -275,7 +277,7 @@ pub fn answer(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Gam
 /// The calls that move the character and answer at once. Those that are awaited go through `act`.
 fn acts_at_once(name: str) -> bool {
     name == "player.hold" || name == "inventory.swap" || name == "inventory.wear" || name == "inventory.drop" || name == "container.click"
-        || name == "container.button" || name == "container.close"
+        || name == "container.button" || name == "container.close" || name == "container.rename" || name == "inventory.write"
 }
 
 fn answer_now(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer needs { Game, pm_host.Engine } {

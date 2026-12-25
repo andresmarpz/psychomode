@@ -1,0 +1,155 @@
+// `inventory.read` and `inventory.write`. A book is written as a player does: taken in the hand, opened by using it,
+// filled in the game's own editor and closed there. Using an item on a block or a mob does something else with it (a
+// lectern would take the book), so the view goes up into the open first.
+namespace psychomode
+
+const WRITE_HOLD: u32 = 0u32
+const WRITE_OPEN: u32 = 1u32
+const WRITE_FILL: u32 = 2u32
+/// The editor should be open, or the view in the open, long before this.
+const WRITE_TICKS: u64 = 60u64
+/// As many pages are queued in one tick.
+const PAGES_A_TICK: u64 = 8u64
+const MOST_PAGES: u64 = 100u64
+const PAGE_BYTES: u64 = 4096u64
+/// Owns the view while a book is opened; no call has this number.
+const BOOK_VIEW: u64 = 0xFFFFFFFFFFFFFFF0u64
+
+pub struct Writing {
+    pub script: u64
+    pub slot: u64
+    pub pages: Vec<str>
+    pub title: str
+    pub phase: u32 = WRITE_HOLD
+    pub since: u64 = 0u64
+    /// The next page to set, and how many there are to set: old ones too, which are emptied.
+    pub next: u64 = 0u64
+    pub total: u64 = 0u64
+}
+
+fn book_bytes(s: str) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(s.len())
+    for i in 0u64..s.len() { out.push(s.byte(i)) }
+    out
+}
+
+fn book_text(slot: u64, kind: u8, page: u64) -> str needs { marrow.WorldRead } {
+    let bytes: Vec<u8> = Vec.filled<u8>(PAGE_BYTES, 0u8)
+    let n: u64 = marrow.WorldRead.player_item_text(marrow.LOCAL_PLAYER_ID, slot.to_u16(), kind, page.to_u32(), mut bytes.view_of_mut()).to_u64()
+    utf8(bytes, if n < PAGE_BYTES { n } else { PAGE_BYTES })
+}
+
+fn book_pages(slot: u64) -> u64 needs { marrow.WorldRead } {
+    if marrow.WorldRead.player_item_details(marrow.LOCAL_PLAYER_ID, slot.to_u16()) is .Some(d) { return d.book_pages.to_u64() }
+    0u64
+}
+
+/// `inventory.read(slot)`: the text of a book, or null.
+pub fn read_call(args: [pm_host.Value]) -> pm_host.Value needs { marrow.WorldRead } fails { Wrong } {
+    need_player()?
+    let .Some(slot) = whole(arg(args, 0u64), ALL_SLOTS) else { fail bad("expected a slot from 0 to 40") }
+    let hash: u64 = held(slot).hash
+    let written: bool = hash == id_hash("written_book")
+    if !written && hash != id_hash("writable_book") { return pm_host.Value.Null }
+    let pages: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    for i in 0u64..book_pages(slot) { pages.push(pm_host.Value.Text(book_text(slot, marrow.ITEM_TEXT_BOOK_PAGE, i))) }
+    let out: Vec<pm_host.Field> = object()
+    if written {
+        put(mut out, "title", pm_host.Value.Text(book_text(slot, marrow.ITEM_TEXT_BOOK_TITLE, 0u64)))
+        put(mut out, "author", pm_host.Value.Text(book_text(slot, marrow.ITEM_TEXT_BOOK_AUTHOR, 0u64)))
+    } else {
+        put(mut out, "title", pm_host.Value.Null)
+        put(mut out, "author", pm_host.Value.Null)
+    }
+    put(mut out, "pages", pm_host.Value.List(move pages))
+    record(move out)
+}
+
+/// `inventory.write(slot, pages, title?)`: returns at once, and calls that come next wait until the book is closed.
+pub fn write_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Value needs { marrow.Ui, marrow.WorldRead } fails { Wrong } {
+    need_player()?
+    let .Some(slot) = whole(arg(args, 0u64), ALL_SLOTS) else { fail bad("expected a slot from 0 to 40") }
+    if held(slot).hash != id_hash("writable_book") {
+        fail Wrong { name: "NoItem".clone(), message: "there is no book and quill in slot ${slot}" }
+    }
+    if slot > 8u64 { fail Wrong { name: "NotThere".clone(), message: "on Marrow a book is written in the hotbar only".clone() } }
+    let usage: str = "expected at most 100 pages of 1024 letters".clone()
+    let .List(given) = arg(args, 1u64) else { fail bad(usage) }
+    if given.len() > MOST_PAGES { fail bad(usage) }
+    let pages: Vec<str> = Vec.new<str>()
+    for one in given {
+        let .Text(page) = one else { fail bad(usage) }
+        if !marrow.book_page_valid(book_bytes(page).view_of()) { fail bad("a page does not take that text") }
+        pages.push(page.clone())
+    }
+    let title: str = match arg(args, 2u64) {
+        .Text(s) => s.clone(),
+        .Undefined => "".clone(),
+        .Null => "".clone(),
+        _ => fail bad("the title is a text"),
+    }
+    if title != "" && !marrow.book_title_valid(book_bytes(title).view_of()) { fail bad("a book can't have that title") }
+    if marrow.Ui.gui_screen_open() { fail Wrong { name: "Refused".clone(), message: "a menu is open".clone() } }
+    let old: u64 = book_pages(slot)
+    let total: u64 = if old > pages.len() { old } else { pages.len() }
+    c.writing = .Some(Writing { script: c.script, slot: slot, pages: move pages, title: move title, since: c.tick, total: total })
+    c.hands.select = .Some(slot)
+    pm_host.Value.Undefined
+}
+
+/// One tick of the writing; true when there is no more to do.
+fn write_step(mut c: Calls, mut w: Writing) -> bool needs { Game } {
+    if !may_move(c, w.script) {
+        if w.phase == WRITE_FILL && marrow.Ui.book_editor() { let _ = marrow.Ui.close_local_screen() }
+        return true
+    }
+    let .Some(v) = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) else { return true }
+    if w.phase == WRITE_HOLD {
+        if c.hands.select.is_some() { return false }
+        if expected_slot(c) != w.slot || held(w.slot).hash != id_hash("writable_book") {
+            marrow.Core.log(marrow.LogLevel.Warn, "psychomode: book: it did not get into the hand")
+            return true
+        }
+        w.phase = WRITE_OPEN
+        w.since = c.tick
+    } else if w.phase == WRITE_OPEN {
+        if marrow.Ui.book_editor() {
+            view_done(mut c, BOOK_VIEW)
+            w.phase = WRITE_FILL
+        } else if c.tick > w.since + WRITE_TICKS {
+            marrow.Core.log(marrow.LogLevel.Warn, "psychomode: book: it did not open")
+            return true
+        } else if v.target_kind == marrow.TARGET_BLOCK || v.target_kind == marrow.TARGET_ENTITY {
+            let .Some(pose) = marrow.WorldRead.player_pose(marrow.LOCAL_PLAYER_ID) else { return true }
+            aim(mut c, BOOK_VIEW, LOOKS, pm_act.Point { x: pose.0.x + 0.2, y: pose.0.y + 6.0, z: pose.0.z + 0.2 })
+        } else if c.tick >= w.since + 2u64 && (c.tick - w.since) % 10u64 == 2u64 {
+            marrow.InputWrite.action_click(marrow.ACTION_USE)
+        }
+    } else if marrow.Ui.book_editor() {
+        for _ in 0u64..PAGES_A_TICK {
+            if w.next >= w.total { break }
+            let page: str = if w.next < w.pages.len() { w.pages[w.next].clone() } else { "".clone() }
+            if !marrow.InputWrite.book_set_page(w.next.to_u32(), page) { return false }
+            w.next += 1u64
+        }
+        if w.next >= w.total && marrow.InputWrite.book_done(w.title) {
+            // The calls that wait go on once the editor is gone.
+            c.hands.closed_at = c.tick
+            return true
+        }
+    } else {
+        marrow.Core.log(marrow.LogLevel.Warn, "psychomode: book: it was closed before it was written")
+        return true
+    }
+    false
+}
+
+pub fn write_tick(mut c: Calls) needs { Game } {
+    let writing: Option<Writing> = std.mem.replace<Option<Writing>>(mut c.writing, .None)
+    let .Some(w) = writing else { return }
+    if write_step(mut c, mut w) {
+        view_done(mut c, BOOK_VIEW)
+    } else {
+        c.writing = .Some(move w)
+    }
+}

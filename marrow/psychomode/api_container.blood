@@ -103,7 +103,7 @@ pub fn container_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<
             "container.button" => .Some(button_call(args)?),
             "container.close" => .Some(close_call(mut c)?),
             "container.trade" => .Some(trade_call(mut c, args)?),
-            "container.rename" => .Some(fails_with("NotThere", "container.rename: Marrow can't type into an anvil yet")),
+            "container.rename" => .Some(rename_call(mut c, arg(args, 0u64))?),
             _ => .None,
         }
     } catch {
@@ -261,6 +261,34 @@ fn button_call(args: [pm_host.Value]) -> pm_host.Answer needs { Game } fails { W
     done(pm_host.Value.Null)
 }
 
+/// Longer than this and the anvil has given what it gives: nothing, when the name is the old one or costs too much.
+const NAMING_TICKS: u64 = 40u64
+
+/// Types the name into the anvil. Returns at once; calls that come next wait until the result shows it.
+fn rename_call(mut c: Calls, name: pm_host.Value) -> pm_host.Answer needs { Game } fails { Wrong } {
+    let now: Option<marrow.MenuInfo> = open_menu()
+    let .Some(info) = now else { fail no_menu() }
+    if menu_name(info.menu_type_hash) != "anvil" { fail Wrong { name: "NoMenu".clone(), message: "no anvil is open".clone() } }
+    let .Text(given) = name else { fail bad("expected a name") }
+    if !marrow.MenuWrite.menu_rename(info.container_id, given) {
+        fail Wrong { name: "Refused".clone(), message: "the anvil takes no name now: is there something in slot 0, and are it at most 50 letters?".clone() }
+    }
+    c.hands.naming = .Some(given.clone())
+    c.hands.named_at = c.tick
+    done(pm_host.Value.Undefined)
+}
+
+fn naming_tick(mut c: Calls) needs { marrow.Ui } {
+    let .Some(name) = c.hands.naming else { return }
+    let now: Option<View> = view()
+    let shows: bool = if now is .Some(v) {
+        v.slots.len() > 2u64 && v.slots[2u64].hash != 0u64 && menu_about(2u64).name == name
+    } else {
+        true
+    }
+    if shows || c.tick > c.hands.named_at + NAMING_TICKS { c.hands.naming = .None }
+}
+
 fn stack_value(c: Calls, s: marrow.StackHandle, slot: u64) -> pm_host.Value needs { marrow.Ui } fails { Wrong } {
     if s.amount <= 0i64 { return pm_host.Value.Null }
     item_value(c, s.key.bits, s.amount.to_u32(), menu_about(slot), .Some(slot))?
@@ -293,14 +321,48 @@ fn menu_state(mut c: Calls) -> pm_host.Answer needs { Game } {
         put(mut out, "items", pm_host.Value.List(move items))
         numbers(mut out, type_name)
         if type_name == "merchant" { put(mut out, "trades", trades(c)?) }
+        if type_name == "stonecutter" {
+            let input: u64 = if got > 0u64 && stacks[0u64].amount > 0i64 { stacks[0u64].key.bits } else { 0u64 }
+            if cuts(mut c, input) is .Some(results) { put(mut out, "choices", results) }
+        }
         done(record(move out))
     } catch {
         Wrong { name, message } => fails_with(name, message),
     }
 }
 
+/// What a stonecutter offers for this, in the order of its buttons: that of the recipes' names, which only the whole
+/// graph has. Nothing when that can't be told.
+fn cuts(mut c: Calls, input: u64) -> Option<pm_host.Value> needs { Game } {
+    load_recipes(mut c)
+    if c.recipes.from % 2u64 == 0u64 { return .None }
+    let out: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    for at in 0u64..c.recipes.order.len() {
+        let i: u64 = c.recipes.order[at]
+        if c.recipes.all[i].kind != STONECUTTING || c.recipes.all[i].cells.len() == 0u64 { continue }
+        if !c.recipes.all[i].cells[0u64].contains(input) { continue }
+        // A recipe that the list of names lacks, of a datapack: where it stands among the buttons is not known.
+        if at >= c.recipes.named { return .None }
+        let .Some(known) = c.catalog.items.get_view(c.recipes.all[i].result) else { return .None }
+        out.push(text(known.id))
+    }
+    .Some(pm_host.Value.List(move out))
+}
+
+/// The id of an enchantment by its number in the world's list.
+fn enchantment_at(number: i32) -> Option<str> needs { marrow.Data } {
+    if number < 0i32 { return .None }
+    let bytes: Vec<u8> = Vec.filled<u8>(16384u64, 0u8)
+    let n: i64 = marrow.Data.registry_ids(id_hash("enchantment"), mut bytes.view_of_mut())
+    if n <= 0i64 || n.to_u64() > bytes.len() { return .None }
+    let ids: Vec<str> = std.text.split(utf8(bytes, n.to_u64()), "\n")
+    let at: u64 = number.to_u32().to_u64()
+    if at >= ids.len() || ids[at] == "" { return .None }
+    .Some(shorten(ids[at]))
+}
+
 /// What a furnace, a brewing stand, an anvil or an enchanting table counts, in the order the game adds the numbers.
-fn numbers(mut out: Vec<pm_host.Field>, type_name: str) needs { marrow.Ui } {
+fn numbers(mut out: Vec<pm_host.Field>, type_name: str) needs { marrow.Data, marrow.Ui } {
     let data: Vec<i32> = Vec.filled<i32>(MOST_NUMBERS, 0i32)
     let n: u32 = marrow.Ui.menu_data(mut data.view_of_mut())
     if (type_name == "furnace" || type_name == "blast_furnace" || type_name == "smoker") && n >= 4u32 {
@@ -315,14 +377,19 @@ fn numbers(mut out: Vec<pm_host.Field>, type_name: str) needs { marrow.Ui } {
     } else if type_name == "anvil" && n >= 1u32 {
         put(mut out, "cost", num(data[0u64].to_f64()))
     } else if type_name == "enchantment" && n >= 10u32 {
-        // Three costs, a seed, three enchantments by numbers that say nothing here, three levels.
+        // Three costs, a seed, three enchantments by their numbers, three levels.
         let choices: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
         for i in 0u64..3u64 {
             let one = object()
             put(mut one, "cost", num(data[i].to_f64()))
             let level: i32 = data[7u64 + i]
             put(mut one, "level", num(if level > 0i32 { level.to_f64() } else { 0.0 }))
-            if data[i] <= 0i32 { put(mut one, "enchantment", pm_host.Value.Null) }
+            let clue: Option<str> = if data[i] > 0i32 { enchantment_at(data[4u64 + i]) } else { .None }
+            if clue is .Some(id) {
+                put(mut one, "enchantment", text(id))
+            } else {
+                put(mut one, "enchantment", pm_host.Value.Null)
+            }
             choices.push(record(move one))
         }
         put(mut out, "choices", pm_host.Value.List(move choices))
@@ -411,6 +478,7 @@ pub fn container_tick(mut c: Calls) needs { Game } {
     halt_tick(mut c)
     picked_tick(mut c)
     close_tick(mut c)
+    naming_tick(mut c)
 }
 
 /// A move or a trade whose script has lost the character: the one move under way is finished or undone, a menu that
