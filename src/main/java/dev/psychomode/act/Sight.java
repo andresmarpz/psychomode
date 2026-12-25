@@ -242,6 +242,19 @@ public final class Sight {
 		return null;
 	}
 
+	/**
+	 * The point at the height the view has now, while that is well on the body; else {@code at}. One that was struck hops,
+	 * and a view that followed it would nod.
+	 */
+	static Vec3 level(LocalPlayer p, Entity e, Vec3 at) {
+		Vec3 eye = p.getEyePosition();
+		AABB box = e.getBoundingBox();
+		double y = eye.y - Math.tan(Math.toRadians(p.getXRot())) * Math.hypot(at.x - eye.x, at.z - eye.z);
+		if (y < box.minY + 0.3 * box.getYsize() || y > box.minY + 0.85 * box.getYsize()) return at;
+		Vec3 level = new Vec3(at.x, y, at.z);
+		return p.level().clip(new ClipContext(eye, level, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, p)).getType() == HitResult.Type.MISS ? level : at;
+	}
+
 	/** Whether nothing solid is between the player's eyes and an entity. */
 	public static boolean clear(LocalPlayer p, Entity e) {
 		return onEntity(p, e) != null;
