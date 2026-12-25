@@ -32,6 +32,9 @@ pub fn Camera.stop(mut c: Camera) {
     Wrist.stop(mut c.wrist)
 }
 
+/// Nothing aimed at and the view at rest: a frame turns by nothing.
+pub fn Camera.idle(c: Camera) -> bool { !c.aims && Wrist.speed(c.wrist) == 0.0 }
+
 /// The same angle between -180 and 180.
 pub fn wrap(degrees: f64) -> f64 { degrees - 360.0 * ((degrees + 180.0) / 360.0).floor() }
 

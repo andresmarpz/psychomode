@@ -110,6 +110,8 @@ pub fn reach_frame(mut c: Calls) needs { Game } {
     let since: u64 = now - c.arms.last_frame
     let resting: bool = c.arms.last_frame == 0u64 || since > STOPPED_NS
     c.arms.last_frame = now
+    // Most frames: the hand has nothing to do, so the game is asked nothing.
+    if c.arms.owner == 0u64 && c.arms.camera.idle() { return }
     // The player's own mouse, a menu and a stall all take the speed out of the hand.
     // `inventory.write` keeps the hands busy and turns the view itself, to where nothing is in the way of the book.
     let booking: bool = c.arms.owner == BOOK_VIEW
