@@ -436,7 +436,17 @@ export const stopScripts = (dir, tag) => ask(dir, '/config', { key: 'psychomode.
 export async function followScript(dir, tag, since, seconds, show) {
   const mark = `psychomode: ${tag} `, until = Date.now() + seconds * 1000
   while (true) {
-    const { entries, next_seq } = await ask(dir, `/logs?since=${since}`)
+    // One connection that a busy computer drops is not the end of the script; a game that is gone answers none of them.
+    let said
+    for (let tries = 0; !said; tries++) {
+      try {
+        said = await ask(dir, `/logs?since=${since}`)
+      } catch (error) {
+        if (tries === 5) throw error
+        await new Promise((done) => setTimeout(done, 1000))
+      }
+    }
+    const { entries, next_seq } = said
     since = next_seq
     for (const { msg } of entries) {
       if (!msg.startsWith(mark)) continue
