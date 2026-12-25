@@ -80,8 +80,71 @@ pub fn cast(dim: i32, from: (f64, f64, f64), to: (f64, f64, f64), sight: bool, f
     cast_past(others, dim, from, to, sight, fluids)
 }
 
+/// The states of a box of blocks, fetched in one call for rays that run through much the same ones.
+pub struct Around {
+    x: i32 = 0i32
+    y: i32 = 0i32
+    z: i32 = 0i32
+    size_x: u32 = 0u32
+    size_y: u32 = 0u32
+    size_z: u32 = 0u32
+    /// `x` fastest, then `z`, then `y`.
+    states: Vec<u32>
+}
+
+/// The widest and the most that one box may be.
+const AROUND_WIDE: f64 = 64.0
+const AROUND_MOST: u32 = 32768u32
+
+/// No blocks: every one is asked for by itself.
+pub fn Around.none() -> Around { Around { states: Vec.new<u32>() } }
+
+/// The box with the blocks that two points are in and all between, or none when that is too much to fetch.
+pub fn Around.between(dim: i32, low: (f64, f64, f64), high: (f64, f64, f64)) -> Around needs { marrow.WorldRead } {
+    let x: f64 = std.f64.floor(low.0)
+    let y: f64 = std.f64.floor(low.1)
+    let z: f64 = std.f64.floor(low.2)
+    let wide: f64 = std.f64.floor(high.0) - x + 1.0
+    let tall: f64 = std.f64.floor(high.1) - y + 1.0
+    let deep: f64 = std.f64.floor(high.2) - z + 1.0
+    if !(wide >= 1.0 && tall >= 1.0 && deep >= 1.0) || wide > AROUND_WIDE || tall > AROUND_WIDE || deep > AROUND_WIDE {
+        return Around.none()
+    }
+    let size_x: u32 = wide.to_i32().to_u32()
+    let size_y: u32 = tall.to_i32().to_u32()
+    let size_z: u32 = deep.to_i32().to_u32()
+    let count: u32 = size_x * size_y * size_z
+    if count > AROUND_MOST { return Around.none() }
+    let states: Vec<u32> = Vec.filled<u32>(count.to_u64(), 0u32)
+    let got: u32 = marrow.WorldRead.get_blocks(dim, x.to_i32(), y.to_i32(), z.to_i32(), size_x, size_y, size_z, mut states.view_of_mut())
+    if got != count { return Around.none() }
+    Around { x: x.to_i32(), y: y.to_i32(), z: z.to_i32(), size_x: size_x, size_y: size_y, size_z: size_z, states: states }
+}
+
+/// `state_at`, out of the box where it has the block.
+fn around_state(around: Around, dim: i32, x: i32, y: i32, z: i32) -> u32 needs { marrow.WorldRead } {
+    let dx: i32 = x - around.x
+    let dy: i32 = y - around.y
+    let dz: i32 = z - around.z
+    if dx >= 0i32 && dy >= 0i32 && dz >= 0i32 && dx.to_u32() < around.size_x && dy.to_u32() < around.size_y
+        && dz.to_u32() < around.size_z
+    {
+        return around.states[((dy.to_u32() * around.size_z + dz.to_u32()) * around.size_x + dx.to_u32()).to_u64()]
+    }
+    state_at(dim, x, y, z)
+}
+
 /// `cast` for many rays in a row, which look the air up once and hand it in.
 pub fn cast_past(others: Airs, dim: i32, from: (f64, f64, f64), to: (f64, f64, f64), sight: bool, fluids: bool) -> Cast
+    needs { marrow.WorldRead }
+{
+    cast_in(Around.none(), others, dim, from, to, sight, fluids)
+}
+
+/// `cast_past` with blocks that were fetched before.
+pub fn cast_in(
+    around: Around, others: Airs, dim: i32, from: (f64, f64, f64), to: (f64, f64, f64), sight: bool, fluids: bool,
+) -> Cast
     needs { marrow.WorldRead }
 {
     let a = pm_act.Point { x: from.0, y: from.1, z: from.2 }
@@ -92,7 +155,7 @@ pub fn cast_past(others: Airs, dim: i32, from: (f64, f64, f64), to: (f64, f64, f
     let line = pm_act.Cells.new(a, b)
     while line.following() is .Some(cell) {
         let (x, y, z) = cell
-        let state: u32 = state_at(dim, x, y, z)
+        let state: u32 = around_state(around, dim, x, y, z)
         if state == marrow.BLOCK_UNLOADED {
             if !marrow.WorldRead.is_loaded(dim, x >> 4i32, z >> 4i32) { return .Unloaded }
             // Above or below the world there is nothing.

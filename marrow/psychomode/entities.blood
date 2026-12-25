@@ -151,11 +151,19 @@ pub fn entity_in_sight(others: Airs, dim: i32, e: marrow.EntityInfo) -> bool nee
     let az: f64 = e.pos.x - eye.0
     let length: f64 = std.f64.sqrt(ax * ax + az * az)
     let wide: f64 = e.bb_max.x - e.bb_min.x
+    let around: Around = Around.none()
     for u in 0u64..5u64 {
         for s in 0u64..3u64 {
             let off: f64 = if length > 0.0 { sides[s] * wide / length } else { 0.0 }
             let at: (f64, f64, f64) = (e.pos.x + ax * off, e.bb_min.y + (e.bb_max.y - e.bb_min.y) * ups[u], e.pos.z + az * off)
-            if cast_past(others, dim, eye, at, false, false) is .Clear { return true }
+            if cast_in(around, others, dim, eye, at, false, false) is .Clear { return true }
+            // Out of sight at first: the other rays run through much the same blocks, so those are fetched at once.
+            if u == 0u64 && s == 0u64 {
+                let reach: f64 = 0.35 * wide
+                around = Around.between(dim,
+                    (std.f64.min(eye.0, e.pos.x - reach), std.f64.min(eye.1, e.bb_min.y), std.f64.min(eye.2, e.pos.z - reach)),
+                    (std.f64.max(eye.0, e.pos.x + reach), std.f64.max(eye.1, e.bb_max.y), std.f64.max(eye.2, e.pos.z + reach)))
+            }
         }
     }
     false

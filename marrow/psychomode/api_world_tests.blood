@@ -531,3 +531,65 @@ test "a pattern is right when a block without an item has its property" {
     }
     marrow.sim_close(move sim)
 }
+
+/// Numbers that look like chance and are the same every time.
+priv fn chance(mut seed: u64, below: u64) -> u64 {
+    seed = (seed * 48271u64) % 2147483647u64
+    seed % below
+}
+
+priv fn somewhere(mut seed: u64) -> (f64, f64, f64) {
+    let x: f64 = chance(mut seed, 2000u64).to_f64() / 100.0 - 2.0
+    let y: f64 = chance(mut seed, 1400u64).to_f64() / 100.0 + 59.0
+    let z: f64 = chance(mut seed, 2000u64).to_f64() / 100.0 - 2.0
+    (x, y, z)
+}
+
+priv fn met(cast: Cast) -> str {
+    match cast {
+        .Clear => "clear".clone(),
+        .Unloaded => "unloaded".clone(),
+        .Hit(h) => "${h.x} ${h.y} ${h.z} ${h.state} ${h.face} ${h.px} ${h.py} ${h.pz}",
+    }
+}
+
+test "rays that read a fetched box meet what rays that ask for each block meet" {
+    let sim = small_world()
+    provide { marrow.SimHost(sim) } {
+        some_blocks(sim)
+        let _ = marrow.sim_register_block_state(sim, 30u32, "minecraft:stone_slab[type=bottom]", true, 0u32, 2.0f32,
+            [0.0f32, 0.0, 0.0, 1.0, 0.5, 1.0])
+        let _ = marrow.sim_register_block_state(sim, 31u32, "minecraft:glass", true, 0u32, 0.3f32,
+            [0.0f32, 0.0, 0.0, 1.0, 1.0, 1.0])
+        let seed: u64 = 7u64
+        for x in 0i32..16i32 {
+            for y in 60i32..72i32 {
+                for z in 0i32..16i32 {
+                    let what: u64 = chance(mut seed, 30u64)
+                    if what == 0u64 { put_state(x, y, z, 1u32) }
+                    if what == 1u64 { put_state(x, y, z, 30u32) }
+                    if what == 2u64 { put_state(x, y, z, 31u32) }
+                }
+            }
+        }
+        let others: Airs = airs()
+        let hits: u64 = 0u64
+        let clears: u64 = 0u64
+        let unloaded: u64 = 0u64
+        for i in 0u64..600u64 {
+            let from: (f64, f64, f64) = somewhere(mut seed)
+            let to: (f64, f64, f64) = somewhere(mut seed)
+            // Every third box is of other points, so that some of the line is in it and some is not.
+            let one: (f64, f64, f64) = if i % 3u64 == 0u64 { somewhere(mut seed) } else { from }
+            let around: Around = Around.between(0i32,
+                (std.f64.min(one.0, to.0), std.f64.min(one.1, to.1), std.f64.min(one.2, to.2)),
+                (std.f64.max(one.0, to.0), std.f64.max(one.1, to.1), std.f64.max(one.2, to.2)))
+            let sight: bool = i % 2u64 == 0u64
+            let slow: str = met(cast_past(others, 0i32, from, to, sight, false))
+            assert met(cast_in(around, others, 0i32, from, to, sight, false)) == slow
+            if slow == "clear" { clears += 1u64 } else if slow == "unloaded" { unloaded += 1u64 } else { hits += 1u64 }
+        }
+        assert hits > 50u64 && clears > 50u64 && unloaded > 0u64
+    }
+    marrow.sim_close(move sim)
+}
