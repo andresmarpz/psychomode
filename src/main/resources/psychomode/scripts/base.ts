@@ -214,7 +214,10 @@ export async function putKind(k: string, count: number) {
   let left = count
   while (left > 0) {
     const i = inventory.items().filter((i) => kind(i) === k).sort((a, b) => a.count - b.count)[0]
-    const n = i ? await container.put(i.slot, Math.min(left, i.count)) : 0
+    if (!i) break
+    const most = Math.min(left, i.count), had = carried()[k] ?? 0, told = await container.put(i.slot, most)
+    // A server that answers late can have it tell less than went: to go on by that would put in the player's own.
+    const n = Math.min(most, Math.max(told, had - (carried()[k] ?? 0)))
     if (!n) break
     left -= n
   }

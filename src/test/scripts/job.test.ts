@@ -50,3 +50,15 @@ test('nothing of the player is written off while a menu is open', async () => {
   await wait(60)
   assert.deepEqual(job.own(), { carrot: 0 })
 })
+
+test("a put that tells less than it moved does not go on with the player's things", async () => {
+  const g = new Game()
+  g.box(1, 1, 0, 'chest[type=single]')
+  g.give('carrot', 15)
+  g.silent = 1
+  Object.assign(globalThis, (g as any).globals({}))
+  const { putKind, kind } = await import('../../main/resources/psychomode/scripts/base.ts')
+  await (globalThis as any).player.interact({ x: 1, y: 1, z: 0 })
+  assert.equal(await putKind(kind({ id: 'carrot', count: 1 } as any), 10), 10)
+  assert.equal(g.count('carrot'), 5)
+})

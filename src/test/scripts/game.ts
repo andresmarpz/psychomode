@@ -88,6 +88,8 @@ export class Game {
   /** How many takes out of a slot tell one less than the server moved, and how many puts into one it undoes. */
   short = 0
   refused = 0
+  /** How many puts of a slot move the things and tell that nothing went, as when the answer comes late. */
+  silent = 0
   /** What a script gave back by `result`. */
   result: any
   /** What can be got at only under water. */
@@ -377,6 +379,7 @@ export class Game {
             if (!s) return 0
             const k = Math.min(n, s.count), got = k - game.into(b.slots, s.id, k, b.slots.length, { ...(s.name && { name: s.name }), ...(s.kept && { kept: s.kept }) })
             if (!(s.count -= got)) game.inventory[what] = null
+            if (game.silent > 0 && got) { game.silent--; return 0 }
             return got
           })
           const id = what
