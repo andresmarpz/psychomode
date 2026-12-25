@@ -18,6 +18,7 @@ and the builder's last words changed: `ways`, `edges`, `builder` and `storing` p
 | The view turns as a hand does: no jumps in the walk and the wall, 720 degrees a second at most at the usual camera speed of 24 | `dev/bench/motion.ts`, 3 runs each; [the numbers](BENCHMARKS.md#how-it-moves) |
 | Guard, gather, wall, librarian roller | Live `bundled`, `gather`, `disturbed`. The guard won 18 of 18 test fights. Gather that gets nothing fails and says why |
 | Crafting, smelting, menus, signs, books | Live `making`, `smelting`, `furnaces`, `menus`, `things`. Crafting goes on when a table opens a second time: `late` |
+| Crafting and furnaces leave named, enchanted, damaged and filled stacks alone, and those with lore or a server's own data | Live `precious`, 26 of 26. A filled shulker box or bundle isn't dyed either, though that would keep what is in it |
 | Nothing left behind with a late server: `world.settled()`, `pickUp` | Live `left`, `late`; unit tests |
 | Misspelt names of blocks and items are errors that say what was meant | Live `names` |
 | Internals, plugins, `scripts.call` | Live `internals`, `plugin`, `calls` |
