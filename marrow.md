@@ -57,3 +57,10 @@ that needs a patched Marrow, so nothing can be released yet; the official Psycho
 - Also from us in shared files: c3e76d8 (own items never become a job's after one short reading) and d1d829c (putKind
   does not go on with the player's things), base.ts.
 - Score on Marrow: 7 of 27. `left` does not count: `dev stall` did nothing there until 894363a, so it ran without lag.
+
+## Placing in passing (ae859da on marrow-nav, not run in a game yet)
+
+- By reading: Java's `Build.choose` weighs only the turn from the current view, with no limit against the way, so a walk
+  can look back at a block while it goes on. Marrow takes clicks up to 80 degrees off the way, 60 while sprinting.
+- `wall.ts` could place in passing with `goTo(rest(), { build: true, place: [] })`. On Fabric the wall should come out
+  the same, the way there may differ. Not changed: shared file, and it waits for a game run on both.
