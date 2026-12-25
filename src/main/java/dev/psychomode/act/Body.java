@@ -66,6 +66,7 @@ public final class Body {
 			Body.this.letGo();
 		}
 	};
+	private final Surface surface = new Surface();
 	private boolean paused;
 	private boolean blocked;
 	/** Ticks in which a sign a script has placed may ask for its text; it stays empty. */
@@ -94,6 +95,7 @@ public final class Body {
 	public void pause(boolean paused) {
 		this.paused = paused;
 		if (!paused) return;
+		surface.stop(camera);
 		letGo();
 		// The mouse is theirs at once.
 		camera.stop();
@@ -160,6 +162,12 @@ public final class Body {
 		// One in the background only borrows the character: in between it is the player's.
 		if (!holder.background) recent = holder;
 		keys.clear();
+		// Short of air under a ceiling: what runs stands still until it has breathed.
+		if (p != null && surface.tick(p, this)) {
+			keys.apply();
+			turns.settle();
+			return;
+		}
 		for (Action a : turns.actions()) {
 			// One before it may have ended it.
 			if (!turns.runs(a)) continue;
@@ -285,7 +293,8 @@ public final class Body {
 		boolean before = reflex;
 		reflex = false;
 		keys.clear();
-		if (p != null && !theirs && (coasting > 1 || waits)) reflex = reflexes(p, true);
+		if (p != null && !theirs && (coasting > 1 || waits)) reflex = surface.tick(p, this) || reflexes(p, true);
+		else surface.stop(camera);
 		if (coasting > 0 || before || reflex) keys.apply();
 		if (coasting > 0) coasting--;
 	}

@@ -63,7 +63,9 @@ apart, so `Keys.playerMoves` sees theirs only. `Scripts.takeOver` pauses every s
 `Body.pause` lets go of keys and view at once. `H`, `/psycho resume` or starting a script gives it back. Scripts and
 agents can't.
 
-Between actions `Body` still sneaks at edges and swims up for air, as long as the player presses nothing.
+Between actions `Body` still sneaks at edges and swims up for air, as long as the player presses nothing. When going
+straight up is not enough, `act/Surface.java` takes the character from whatever runs while there is still air for the
+way, swims to the nearest water with air above it, and gives it back with full lungs.
 
 ## What it does
 
