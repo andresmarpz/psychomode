@@ -447,3 +447,59 @@ test "the menu of a second click that comes late is closed again, and holds up n
     }
     marrow.sim_close(move sim)
 }
+
+/// Takes or puts a stack of 20 on a server that refuses the click and says so `late` ticks after it, by sending the
+/// menu as it was. Gives what the call said it moved, and what is still where it was once that has come.
+priv fn turned_down(take: bool, late: u64) -> (str, str) {
+    let chest = stacks()
+    let own = stacks()
+    if take { chest.push(stack_of("stone", 20i64)) } else { own.push(stack_of("stone", 20i64)) }
+    let sim = at_chest(chest, own)
+    let from: u64 = if take { 0u64 } else { 27u64 }
+    let before = std.sync.Shared.with_mutex<marrow.SimState, Vec<marrow.StackHandle>>(sim,
+        |mut st: marrow.SimState| -> Vec<marrow.StackHandle> {
+            let out = Vec.new<marrow.StackHandle>()
+            for s in st.menu_slots { out.push(s) }
+            out
+        })
+    let state = calling(if take { "container.take" } else { "container.put" }, 5u64, one(text("stone")))
+    let h = Host.new("")
+    provide { marrow.SimHost(sim) } { drive_scripted(state, mut h) }
+    let _ = play(sim)
+    for k in 1u64..200u64 {
+        if h.calls.jobs.len() == 0u64 && k > late { break }
+        h.calls.tick += 1u64
+        if k == late {
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                for i in 0u64..before.len() { st.menu_slots[i] = before[i] }
+            })
+            // With nothing clicked this only tells the inventory.
+            let _ = play(sim)
+        }
+        provide { marrow.SimHost(sim) } { finish_scripted(state, mut h) }
+        let _ = play(sim)
+    }
+    assert h.calls.jobs.len() == 0u64
+    let after = std.sync.Mutex.into_inner(move state)
+    let said: str = shown(after.given[after.given.len() - 1u64], 0u64)
+    let still: str = in_menu(sim, from)
+    marrow.sim_close(move sim)
+    (said, still)
+}
+
+test "a refusal that comes within half a second is counted" {
+    for take in [true, false] {
+        let (said, still) = turned_down(take, 5u64)
+        assert said == "0" && still == "20"
+    }
+}
+
+// A known fault, pinned until Marrow tells a mod when the server has answered: then these say "0".
+test "a refusal that comes later than that is still counted as moved" {
+    for take in [true, false] {
+        for late in [20u64, 40u64] {
+            let (said, still) = turned_down(take, late)
+            assert said == "20" && still == "20"
+        }
+    }
+}
