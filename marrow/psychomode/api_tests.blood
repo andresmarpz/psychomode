@@ -482,6 +482,38 @@ test "ui.highlight outlines each block with twelve lines until its time is up or
     marrow.sim_close(move sim)
 }
 
+/// The flags of the lines of one frame, one for all of them.
+priv fn line_flags(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host) -> u16 {
+    marrow.sim_advance_frame(sim)
+    provide { marrow.SimHost(sim) } { marks_draw(mut h.calls) }
+    std.sync.Shared.with_mutex<marrow.SimState, u16>(sim, |mut st: marrow.SimState| {
+        let flags: u16 = 0u16
+        for d in st.beam_draws {
+            for s in d.segments { flags = flags | s.uv_flags[0u64] }
+        }
+        st.beam_draws.clear()
+        flags
+    })
+}
+
+test "ui.highlight dashes what is behind something, unless through is false" {
+    let sim = marrow.sim_new()
+    let h = Host.new("")
+    let plain: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    plain.push(a_place(1.0, 2.0, 3.0))
+    assert ui_said(sim, mut h, "ui.highlight", move plain) == "null"
+    assert line_flags(sim, mut h) == (marrow.BEAM_PIXEL_WIDTH | marrow.BEAM_XRAY_DASH)
+    assert ui_said(sim, mut h, "ui.clear", Vec.new<pm_host.Value>()) == "null"
+    let args: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    args.push(a_place(1.0, 2.0, 3.0))
+    let options = object()
+    put(mut options, "through", flag(false))
+    args.push(record(move options))
+    assert ui_said(sim, mut h, "ui.highlight", move args) == "null"
+    assert line_flags(sim, mut h) == marrow.BEAM_PIXEL_WIDTH
+    marrow.sim_close(move sim)
+}
+
 test "ui.highlight refuses what is no position, color or option" {
     let sim = marrow.sim_new()
     let h = Host.new("")

@@ -558,7 +558,7 @@ declare const ui: {
   toast(title: string, text?: string): void
   /** A line in the chat only the player sees. With Marrow it shows as a notice, like toast's. */
   message(text: string): void
-  /** Outlines blocks or an entity in the world. With Marrow walls hide them, and there is no label. */
+  /** Outlines blocks or an entity in the world. With Marrow what is behind a wall is dashed, and there is no label. */
   highlight(what: At | At[] | Entity, options?: { color?: string; seconds?: number; label?: string; through?: boolean }): void
   /** Removes this script's highlights. */
   clear(): void

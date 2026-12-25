@@ -176,7 +176,7 @@ smelting plan with it. Not verified with named stacks, and counting them: `stash
 | `ui.status` | 9 | `Ui.surface`, `Ui.glyph_run` in Hud2d | engine | N |
 | `ui.toast` | 5 | `Ui.surface`, `Ui.glyph_run` in Hud2d | engine | N |
 | `ui.message` | 0 | a notice as `ui.toast` shows it: Marrow has no chat line that only the player sees | such a line (vanilla `ChatComponent.addClientSystemMessage`) | engine | N |
-| `ui.highlight` | 1 | outlines with `Gpu.line_draw`; a wall hides them, `through` or not; no fill and no label | lines without a depth test (`BEAM_XRAY_DASH`: drawn on Marrow `main` since #468, not at the pin); text in the world, or the view and projection matrices | engine; entity boxes | N E |
+| `ui.highlight` | 1 | outlines with `Gpu.line_draw`; with `through` dashed behind things; no fill and no label | text in the world, or the view and projection matrices | engine; entity boxes | N E |
 | `ui.clear` | 0 | the mod's own | engine | N |
 | `ui.hud` | 21 | - | no title, actionbar, bossbar, sidebar | T |
 | `ui.ask` | 6 | `Ui.sense`, `Ui.text_edit`, `Ui.capture_mouse` (a screen of its own not verified) | engine | N |

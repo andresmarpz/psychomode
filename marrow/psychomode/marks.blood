@@ -1,8 +1,7 @@
 // `ui.highlight` and `ui.clear`: outlines around blocks or an entity, drawn with Marrow's lines every frame.
 //
-// As the Fabric mod's: 2 pixels wide, ten seconds, a script's own marks go with it. A wall hides them, also with
-// `through`: the pinned Marrow declares a flag for dashed lines behind things but does not draw it; its `main` does.
-// No fill and no label either.
+// As the Fabric mod's: 2 pixels wide, ten seconds, a script's own marks go with it. With `through`, the default, what
+// is behind something is drawn dashed; without it, it is hidden. No fill and no label.
 namespace psychomode
 
 /// How far away blocks are still outlined.
@@ -11,9 +10,8 @@ const MARK_WIDE: f32 = 2.0f32
 /// The most blocks of one mark, and the most outlines in one frame.
 const MARK_BLOCKS: u64 = 4096u64
 const MARK_BOXES: u64 = 4096u64
-/// The game's line shader draws every line a hair nearer to the eye by this, so that the edges of a box do not flicker
-/// into the faces of the block: `VIEW_SHRINK` in `rendertype_lines.vsh`. The Fabric mod's boxes have it from there.
-const MARK_NEARER: f64 = 1.0 - 1.0 / 256.0
+/// One dash and the gap after it, in pixels.
+const MARK_DASH: f32 = 16.0f32
 
 pub struct Mark {
     script: u64,
@@ -22,6 +20,8 @@ pub struct Mark {
     entity: Option<u64> = .None,
     /// Red in the lowest byte, as the lines take it.
     color: u32,
+    /// Whether it shows behind things.
+    through: bool = true,
     /// The tick at which it goes.
     until: u64,
     /// The entity's box, lowest and highest corner, at the tick `seen` and the one before.
@@ -97,8 +97,9 @@ fn mark_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Answer {
         return fails_with("TypeError",
             "ui.highlight: argument 1 must be a position such as { x: 1, y: 64, z: 1 }, or a list of them")
     }
+    let through: bool = !(get(options, "through") is .Bool(false))
     c.marks.push(Mark {
-        script: c.script, blocks: blocks, entity: entity, color: color,
+        script: c.script, blocks: blocks, entity: entity, color: color, through: through,
         until: c.tick + std.f64.ceil(seconds * 20.0).to_i64().to_u64()
     })
     done(pm_host.Value.Null)
@@ -126,36 +127,37 @@ fn mark_between(mut m: Mark, tick: u64, at: [f64; 6], part: f64) -> [f64; 6] {
 
 /// The twelve edges of a box, seen from the camera.
 fn mark_box(mut out: Vec<marrow.BeamSegment>, cam: (f64, f64, f64), low: (f64, f64, f64), high: (f64, f64, f64),
-    color: u32)
+    color: u32, through: bool)
 {
     let x: (f32, f32) = (mark_near(low.0, cam.0), mark_near(high.0, cam.0))
     let y: (f32, f32) = (mark_near(low.1, cam.1), mark_near(high.1, cam.1))
     let z: (f32, f32) = (mark_near(low.2, cam.2), mark_near(high.2, cam.2))
     for y1 in [y.0, y.1] {
-        mark_line(mut out, [x.0, y1, z.0], [x.1, y1, z.0], color)
-        mark_line(mut out, [x.1, y1, z.0], [x.1, y1, z.1], color)
-        mark_line(mut out, [x.1, y1, z.1], [x.0, y1, z.1], color)
-        mark_line(mut out, [x.0, y1, z.1], [x.0, y1, z.0], color)
+        mark_line(mut out, [x.0, y1, z.0], [x.1, y1, z.0], color, through)
+        mark_line(mut out, [x.1, y1, z.0], [x.1, y1, z.1], color, through)
+        mark_line(mut out, [x.1, y1, z.1], [x.0, y1, z.1], color, through)
+        mark_line(mut out, [x.0, y1, z.1], [x.0, y1, z.0], color, through)
     }
     for x1 in [x.0, x.1] {
         for z1 in [z.0, z.1] {
-            mark_line(mut out, [x1, y.0, z1], [x1, y.1, z1], color)
+            mark_line(mut out, [x1, y.0, z1], [x1, y.1, z1], color, through)
         }
     }
 }
 
-/// A coordinate as the lines take it: from the camera, and a hair nearer to it.
-fn mark_near(at: f64, cam: f64) -> f32 { ((at - cam) * MARK_NEARER).to_f32() }
+/// A coordinate as the lines take it, from the camera. Marrow itself pulls a line a hair nearer, out of the faces of
+/// the block it lies on.
+fn mark_near(at: f64, cam: f64) -> f32 { (at - cam).to_f32() }
 
-fn mark_line(mut out: Vec<marrow.BeamSegment>, from: [f32; 3], to: [f32; 3], color: u32) {
+fn mark_line(mut out: Vec<marrow.BeamSegment>, from: [f32; 3], to: [f32; 3], color: u32, through: bool) {
     out.push(marrow.BeamSegment {
         rel_start: from
         width: MARK_WIDE
         rel_end: to
-        glow_or_dash: 0.0f32
+        glow_or_dash: MARK_DASH
         rgba_start: color
         rgba_end: color
-        uv_flags: [marrow.BEAM_PIXEL_WIDTH, 0u16, 0u16, 0u16]
+        uv_flags: [marrow.BEAM_PIXEL_WIDTH | (if through { marrow.BEAM_XRAY_DASH } else { 0u16 }), 0u16, 0u16, 0u16]
     })
 }
 
@@ -173,7 +175,8 @@ pub fn marks_draw(mut c: Calls) needs { marrow.Gpu, marrow.WorldRead } {
             if marrow.WorldRead.entity_get(ai.EntityId { bits: id }) is .Some(e) {
                 let at: [f64; 6] = [e.bb_min.x, e.bb_min.y, e.bb_min.z, e.bb_max.x, e.bb_max.y, e.bb_max.z]
                 let b: [f64; 6] = mark_between(mut c.marks[k], now, at, pose.partial_tick.to_f64())
-                mark_box(mut lines, cam, (b[0u64], b[1u64], b[2u64]), (b[3u64], b[4u64], b[5u64]), c.marks[k].color)
+                mark_box(mut lines, cam, (b[0u64], b[1u64], b[2u64]), (b[3u64], b[4u64], b[5u64]), c.marks[k].color,
+                    c.marks[k].through)
                 boxes += 1u64
             }
         }
@@ -183,7 +186,7 @@ pub fn marks_draw(mut c: Calls) needs { marrow.Gpu, marrow.WorldRead } {
             let dy: f64 = b.1 + 0.5 - cam.1
             let dz: f64 = b.2 + 0.5 - cam.2
             if dx * dx + dy * dy + dz * dz > MARK_FAR * MARK_FAR || boxes >= MARK_BOXES { continue }
-            mark_box(mut lines, cam, b, (b.0 + 1.0, b.1 + 1.0, b.2 + 1.0), m.color)
+            mark_box(mut lines, cam, b, (b.0 + 1.0, b.1 + 1.0, b.2 + 1.0), m.color, m.through)
             boxes += 1u64
         }
     }
