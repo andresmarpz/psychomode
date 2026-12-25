@@ -25,7 +25,7 @@ them.
 
 Some commits were measured before they were rebased, and have another name on `main`: `7040e6b` and `530b993` landed as
 `cba7135`, `665a5cc` as `766da64`, `ffe1c3c` as `a6abada`, `1cb5531` as `7042e0a`, `db2ac05` as `e411e60`, `9f952e5` as
-`6efd0c1`.
+`6efd0c1`, `73334de` as `2e15105`, `12888a0` as `ddfff1e`, `6097eb3` as `b5f27d2`.
 
 ## A long build again and again
 
