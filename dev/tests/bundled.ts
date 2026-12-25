@@ -34,7 +34,14 @@ await check('a high wall, with scaffolding that goes away', async () => {
 await arena({ iron_axe: 1 })
 command('fill 205 101 205 205 105 205 oak_log', 'fill 195 101 208 195 104 208 oak_log', 'setblock 205 106 205 oak_leaves[distance=1]')
 await tick(5)
-await check('gathers wood', async () => { const n = await scripts.call('gather', { count: 9, range: 14 }); return n === 9 && inventory.count('oak_log') === 9 || [n, inventory.count('oak_log')] })
+await check('gathers wood', async () => {
+  const n = await scripts.call('gather', { count: 9, range: 14 })
+  if (n === 9 && inventory.count('oak_log') === 9) return true
+  // Which of two it was: a log that was left standing, or one that was mined and whose drop lies somewhere.
+  const stand = await world.find('oak_log', { range: 20, limit: 20 })
+  const lie = world.entities({ type: 'item', range: 24 })
+  return [n, inventory.count('oak_log'), 'standing', stand.map((b) => [b.x, b.y, b.z]), 'lying', lie.map((e) => [e.item!.id, +e.x.toFixed(1), +e.y.toFixed(1), +e.z.toFixed(1)]), player.pos()]
+})
 
 await arena({ iron_axe: 1 })
 command('fill 203 101 203 203 103 203 oak_log', 'fill 206 101 203 206 103 203 oak_log', 'fill 203 104 203 206 104 203 oak_planks', 'fill 192 101 208 192 104 208 oak_log')

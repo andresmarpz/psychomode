@@ -176,7 +176,8 @@ export type Short = 'nothing found' | 'no way there' | 'looks built' | 'inventor
  * there are.
  * gather('*_log', 16)   gather('stone', 64)   gather('gravel', 8, { item: 'flint' })
  *
- * `onShort` hears why, when it ends with fewer and was not stopped.
+ * `onShort` hears why, when it ends with fewer and was not stopped. `onSnag` hears of each thing that went wrong: a
+ * block that was left and why, from where, or a drop that was not picked up.
  *
  * What lies open under the sky comes first, then what a cave leaves open, and buried blocks only with `dig`. What can be
  * got at only under water comes last, with a breath in between.
@@ -184,8 +185,12 @@ export type Short = 'nothing found' | 'no way there' | 'looks built' | 'inventor
  * In areas for gathering it takes all, in others nothing. Elsewhere it leaves what looks built, unless `builds` is true
  * or a function that says so; that one is asked once, when there is nothing else, with how many blocks it is about.
  */
-export async function gather(blocks: Names, count: number, options: { item?: Names; range?: number; dig?: boolean; builds?: boolean | ((blocks: number) => unknown); onProgress?: (have: number, doing?: string) => void; onShort?: (why: Short) => void; stop?: () => boolean } = {}) {
+export async function gather(blocks: Names, count: number, options: { item?: Names; range?: number; dig?: boolean; builds?: boolean | ((blocks: number) => unknown); onProgress?: (have: number, doing?: string) => void; onShort?: (why: Short) => void; onSnag?: (what: string) => void; stop?: () => boolean } = {}) {
   const item = options.item ?? gives(blocks)
+  const snag = (b: Pos, why: string) => {
+    const me = player.pos()
+    options.onSnag?.(`the block at ${b.x} ${b.y} ${b.z}: ${why}, from ${me.x.toFixed(1)} ${me.y.toFixed(1)} ${me.z.toFixed(1)}`)
+  }
   const skip = new Set<string>()
   const key = (p: Pos) => `${p.x} ${p.y} ${p.z}`
   const looks = new Map<string, boolean>()
@@ -272,6 +277,7 @@ export async function gather(blocks: Names, count: number, options: { item?: Nam
     } catch (error) {
       if (options.stop?.()) break
       if (!['NoPath', 'Stuck', 'Unsafe', 'Unreachable', 'Timeout'].includes(error.name)) throw error
+      snag(found[0], error.message)
       // Something on the way did not go as planned: from here there may be another one.
       if (error.name !== 'NoPath' && ++trouble % 3) { await tick(5); continue }
       found.forEach((b) => skip.add(key(b)))
@@ -282,7 +288,7 @@ export async function gather(blocks: Names, count: number, options: { item?: Nam
     // Everything within reach from here, nearest first.
     const eye = { ...player.pos(), y: player.pos().y + 1.6 }
     const had = inventory.count(item)
-    let mined = 0
+    let mined = 0, said = false
     for (const b of found.filter((b) => distance({ x: b.x + 0.5, y: b.y + 0.5, z: b.z + 0.5 }, eye) < 4.6)) {
       if (inventory.count(item) + mined >= count || options.stop?.()) break
       // Half of the air is for the way up.
@@ -296,10 +302,16 @@ export async function gather(blocks: Names, count: number, options: { item?: Nam
         if (options.stop?.()) break
         if (error.name === 'NoTool') throw error
         if (!['Unreachable', 'Unsafe'].includes(error.name)) throw error
+        snag(b, error.message)
+        said = true
       }
     }
     if (mined) nowhere = trouble = 0
-    else skip.add(key(found[0]))
+    else {
+      const first = found[0], far = distance({ x: first.x + 0.5, y: first.y + 0.5, z: first.z + 0.5 }, eye)
+      if (!said) snag(first, far >= 4.6 ? `${far.toFixed(1)} blocks from the eyes` : !world.sees(first) ? 'not in sight' : 'not tried')
+      skip.add(key(first))
+    }
     await tick(4)
     await pickUp('*', 6, given)
     // What it mines here gets lost, down a cliff or in water: on to another place.
@@ -312,7 +324,11 @@ export async function gather(blocks: Names, count: number, options: { item?: Nam
     // More would only lie around.
     if (mined && !inventory.free() && inventory.count(item) <= had) { why = 'inventory full'; break }
   }
-  if (inventory.count(item) < count && !options.stop?.()) options.onShort?.(why)
+  if (inventory.count(item) < count && !options.stop?.()) {
+    const left = world.entities({ type: 'item', range: 24 }).find((e) => matches(item, e.item!.id))
+    if (left) options.onSnag?.(`${left.item!.id} still lies at ${left.x.toFixed(1)} ${left.y.toFixed(1)} ${left.z.toFixed(1)}`)
+    options.onShort?.(why)
+  }
   return inventory.count(item)
 }
 

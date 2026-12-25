@@ -17,7 +17,7 @@ function nothing(name: string) {
   return failure('NoItem', `found no ${name} to take${args.dig ? '' : ' in the open'} within ${args.range} blocks; try again where there is some`)
 }
 
-let got = 0, all = 0, why: Short = 'nothing found'
+let got = 0, all = 0, why: Short = 'nothing found', snag = ''
 // Each order starts anew: what looks built, what the player said about it and what can't be reached were about other blocks.
 do {
   const to = order.take()
@@ -29,7 +29,7 @@ do {
   const name = args.block.replaceAll('*', '').replaceAll('_', ' ').trim()
   const builds = args.builds === 'yes' || args.builds === 'ask' && (async (n: number) => (await ui.ask(`All ${name} left here looks built: ${n} blocks. Take it?`, ['Take it', 'Leave it'])) === 'Take it')
   try {
-    show(await gather(args.block, args.count, { item, range: args.range, dig: args.dig, builds, onProgress: show, onShort: (short) => { why = short }, stop: order.changed }))
+    show(await gather(args.block, args.count, { item, range: args.range, dig: args.dig, builds, onProgress: show, onShort: (short) => { why = short }, onSnag: (what) => { snag = what }, stop: order.changed }))
   } catch (error) {
     if (!order.changed()) throw error
   }
@@ -39,5 +39,6 @@ do {
   // With nothing at all it has failed; some of them is still something.
   if (!all) throw nothing(name || 'block')
   ui.toast('Gather', `Nothing more in reach; got ${got}`)
+  if (snag) console.log(`Gather: ${snag}`)
 } while (order.changed())
 got
