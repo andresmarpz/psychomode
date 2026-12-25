@@ -48,7 +48,8 @@ async function build() {
     const before = rest().length, all = built + blocks.length
     ui.status(`${all - before} of ${all}`, 1 - before / all)
     if (await go()) {
-      out = (await player.build(rest(), { patience: 4, anyOrder: true })).missing
+      // In the order of the plan: with the smallest turn first it picked here and there, and the view bobbed.
+      out = (await player.build(rest(), { patience: 4 })).missing
       if (out.length) break
     }
     idle = rest().length < before ? 0 : idle + 1
