@@ -21,9 +21,12 @@ priv struct Ground {
     /// The hunger bar, and an entity the crosshair can be on.
     food: u32 = 0u32
     foe: Option<(u64, pm_act.Aabb)> = .None
+    /// Plants that broke at one blow, and the one the client hears of only a tick later.
+    broken: Vec<(i32, i32, i32)>
+    late: Option<(i32, i32, i32)> = .None
 }
 
-priv fn terrain() -> Ground { Ground { cells: Vec.new<(i32, i32, i32, u32)>(), on: (0i32, 0i32, 0i32), hit: Vec.new<(i32, i32, i32)>() } }
+priv fn terrain() -> Ground { Ground { cells: Vec.new<(i32, i32, i32, u32)>(), on: (0i32, 0i32, 0i32), hit: Vec.new<(i32, i32, i32)>(), broken: Vec.new<(i32, i32, i32)>() } }
 
 /// The character at 1.5 64 -2.5, looking south, on a floor of stone.
 priv fn standing(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut w: Ground) needs { marrow.WorldWrite } {
@@ -52,6 +55,13 @@ priv fn lay(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut w: Ground
         }
     }
     if state != AIR { w.cells.push((x, y, z, state)) }
+}
+
+priv fn state_in(w: Ground, at: (i32, i32, i32)) -> u32 {
+    for c in w.cells {
+        if c.0 == at.0 && c.1 == at.1 && c.2 == at.2 { return c.3 }
+    }
+    AIR
 }
 
 priv fn facing(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> (f64, f64) {
@@ -120,9 +130,24 @@ priv fn pass(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut w: Groun
         finish_scripted(state, mut h)
     }
     w.held = marrow.sim_mod_held_actions(sim)
+    if w.late is .Some(gone) {
+        lay(sim, mut w, gone.0, gone.1, gone.2, AIR)
+        w.late = .None
+        see(sim, w)
+    }
     let vitals: Option<marrow.PlayerVitals> = std.sync.Shared.with_mutex<marrow.SimState, Option<marrow.PlayerVitals>>(sim,
         |mut st: marrow.SimState| -> Option<marrow.PlayerVitals> { st.local_player_vitals })
     let attacks: bool = (w.held & (1u32 << marrow.ACTION_ATTACK)) != 0u32
+    let clicks: bool = (marrow.sim_action_clicks(sim) & (1u32 << marrow.ACTION_ATTACK)) != 0u32
+    if (attacks || clicks) && vitals is .Some(v) && v.target_kind == marrow.TARGET_BLOCK {
+        let on = (v.target_bx, v.target_by, v.target_bz)
+        if state_in(w, on) == RIPE {
+            w.broken.push(on)
+            w.late = .Some(on)
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { st.action_clicks = 0u32 })
+            return
+        }
+    }
     if attacks && vitals is .Some(v) && v.target_kind == marrow.TARGET_BLOCK {
         let on = (v.target_bx, v.target_by, v.target_bz)
         if on.0 != w.on.0 || on.1 != w.on.1 || on.2 != w.on.2 { progress = 0u32 }
@@ -205,6 +230,24 @@ test "a block is mined by looking at it and holding attack, and nothing else is 
         assert w.hit.len() > 0u64
         for on in w.hit { assert on.0 == 4i32 && on.1 == 65i32 && on.2 == -3i32 }
         assert w.fastest < 12.0
+    }
+    marrow.sim_close(move game)
+}
+
+test "a plant is broken with one blow, and the one behind it is left" {
+    let game = carrying()
+    provide { marrow.SimHost(game) } {
+        let w = terrain()
+        standing(game, mut w)
+        ripe(game)
+        lay(game, mut w, 3i32, 64i32, -3i32, RIPE)
+        lay(game, mut w, 4i32, 64i32, -3i32, RIPE)
+        let h = Host.new("")
+        {
+            let said = does(game, mut w, mut h, "player.mine", these(cell_at(3.0, 64.0, -3.0), without_tools()))
+            assert said == "wheat"
+        }
+        assert w.broken.len() == 1u64 && w.broken[0u64].0 == 3i32
     }
     marrow.sim_close(move game)
 }
@@ -450,6 +493,13 @@ const COFFER: u32 = 9u32
 /// Ripe wheat: one walks through it, and the crosshair stays on it.
 const RIPE: u32 = 13u32
 
+priv fn ripe(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
+    let none: Vec<f32> = Vec.new<f32>()
+    let full: [f32; 6] = [0.0f32, 0.0f32, 0.0f32, 1.0f32, 1.0f32, 1.0f32]
+    marrow.sim_register_block_state(sim, RIPE, "minecraft:wheat[age=7]", false, 0u32, 0.0f32, none.view_of())
+    marrow.sim_set_block_outline_boxes(sim, RIPE, full)
+}
+
 /// Makes a call that places, in a game that puts cobblestone against the face that use is clicked on. Gives the
 /// answer and the cells that got a block.
 priv fn building(name: str, move args: Vec<pm_host.Value>, aux: u64, below: u32) -> (str, Vec<(i32, i32, i32)>) {
@@ -466,9 +516,7 @@ priv fn building(name: str, move args: Vec<pm_host.Value>, aux: u64, below: u32)
         marrow.sim_register_block_state(game, COFFER, "minecraft:chest", true, marrow.BLOCK_ENTITY, 2.5f32, full)
         marrow.sim_register_block_state(game, 10u32, "minecraft:oak_sign", true, 0u32, 1.0f32, full)
         marrow.sim_register_block_state(game, 11u32, "minecraft:oak_wall_sign", true, 0u32, 1.0f32, full)
-        let none: Vec<f32> = Vec.new<f32>()
-        marrow.sim_register_block_state(game, RIPE, "minecraft:wheat[age=7]", false, 0u32, 0.0f32, none.view_of())
-        marrow.sim_set_block_outline_boxes(game, RIPE, full)
+        ripe(game)
         if below == RIPE {
             lay(game, mut w, 3i32, 64i32, -1i32, RIPE)
         } else if below == COFFER {

@@ -16,6 +16,8 @@ const LOOKS: u32 = 5u32
 const HANDLES: u32 = 10u32
 /// Ticks `interact` waits for a menu before it clicks again: longer than a slow server takes, or two would open.
 const AGAIN: u64 = 40u64
+/// Ticks after which a blow that did not break a plant is repeated.
+const BLOW_AGAIN: u64 = 10u64
 
 const EYE_STANDING: f64 = 1.62
 const EYE_SNEAKS: f64 = 1.27
@@ -511,6 +513,20 @@ priv fn mine_step(mut c: Calls, mut r: Reach) -> Option<pm_host.Value> needs { G
     let chosen: bool = r.tool is .Bool(true)
     if chosen && f.hardness > 0.0f32 && !me.creative && about_to_break(marrow.WorldRead.player_selected_slot(0u64).to_u64()) {
         fail Wrong { name: "NoTool".clone(), message: "the tool in hand is about to break, and ${here} is left".clone() }
+    }
+    // What breaks at one blow gets a click, with the view at rest on it. That it is gone is known only a tick later: a
+    // button still held then breaks the plant behind it.
+    let blow: i32 = break_ticks(marrow.WorldRead.player_selected_slot(0u64).to_u64(), state)
+    if me.creative || blow == 0i32 || blow == 1i32 {
+        let astray: bool = r.at.is_some() && c.arms.owner == r.call
+            && c.arms.camera.error(me.eye.x, me.eye.y, me.eye.z, me.yaw, me.pitch) > 1.0
+        if !astray && (!r.clicked || r.age >= r.clicked_at + BLOW_AGAIN) {
+            marrow.InputWrite.action_click(marrow.ACTION_ATTACK)
+            r.clicked = true
+            r.clicked_at = r.age
+        }
+        if r.age > 1200u64 { fail Wrong { name: "Timeout".clone(), message: "breaking ${here} took over a minute" } }
+        return .None
     }
     press_keys(mut c, 1u32 << marrow.ACTION_ATTACK)
     if !r.clicked {
