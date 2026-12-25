@@ -57,3 +57,8 @@ test "a half slab is made whole from its open side" {
     assert places("repeater", "delay", "3", touch(UP, 1.0, 0.0, 0.0))
     assert opens("chest") == false && opens("crafting_table") && opens("oak_door") && !opens("stone")
 }
+
+test "what grows on a field is not solid, and what looks like it by its name is" {
+    for plant in ["wheat", "carrots", "potatoes", "beetroots", "nether_wart", "pumpkin_stem", "poppy", "red_tulip"] { assert !solid(plant) }
+    for block in ["stone", "crimson_stem", "mushroom_stem", "mangrove_roots", "dried_kelp_block", "red_mushroom_block", "cactus"] { assert solid(block) }
+}
