@@ -1,0 +1,128 @@
+// The files that agents reach the game through, against the simulated game, and that no script turns agents on.
+namespace psychomode
+
+/// The game's clock in the tests, in seconds since 1970.
+const AGENT_UNIX: u64 = 1_800_000_000u64
+
+/// One tick of the mod's side of the files.
+priv fn agent_step(
+    state: std.sync.Mutex<pm_host.Script>, sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mut h: Host, tick: u64,
+) {
+    h.calls.tick = tick
+    provide { marrow.SimHost(sim) } {
+        provide { pm_host.Engine.Scripted(state) } {
+            if agents_ready(mut h.calls) { agents_tick(mut h.calls) }
+        }
+    }
+}
+
+priv fn asked_by_file(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, number: u64, body: [u8], seconds: u64) {
+    assert marrow.sim_put_file(sim, "agent/in/p-s-${number}.json", body, seconds * 1000u64 + 500u64)
+}
+
+/// What the mod wrote to this path, or "none".
+priv fn exported(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, path: str) -> str {
+    std.sync.Shared.with_mutex<marrow.SimState, str>(sim, |mut st: marrow.SimState| -> str {
+        let found: str = "none".clone()
+        for e in st.media_extras.exports {
+            if e.rel_path == path { found = std.text.from_utf8_lossy(e.bytes.view_of()) }
+        }
+        found
+    })
+}
+
+priv fn answer_to(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, number: u64) -> str {
+    exported(sim, "agent/out/p-s-${number}.json")
+}
+
+const RUN_REQUEST: str = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"run\",\"arguments\":{\"code\":\"1\"}}}"
+
+test "a request that is too large or no JSON is refused, and nothing is run" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = Host.new("")
+    h.calls.unix = AGENT_UNIX
+    agents(sim, "1")
+    let large: Vec<u8> = Vec.filled<u8>(pm_agent.MAX_REQUEST_BYTES + 1u64, 32u8)
+    asked_by_file(sim, 1u64, large.view_of(), AGENT_UNIX)
+    asked_by_file(sim, 2u64, "{nope", AGENT_UNIX)
+    agent_step(state, sim, mut h, 1u64)
+    agent_step(state, sim, mut h, 5u64)
+    assert std.text.contains(answer_to(sim, 1u64), "the request is too large")
+    assert std.text.contains(answer_to(sim, 2u64), "that is not JSON")
+    assert was_asked(state, "start agent.ts") == 0u64
+    marrow.sim_close(move sim)
+    spent(move state)
+}
+
+test "with agents off nothing is read or run, and what was written meanwhile never is" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = Host.new("")
+    h.calls.unix = AGENT_UNIX
+    agents(sim, "0")
+    asked_by_file(sim, 1u64, RUN_REQUEST, AGENT_UNIX)
+    agent_step(state, sim, mut h, 1u64)
+    agent_step(state, sim, mut h, 5u64)
+    agent_step(state, sim, mut h, 10u64)
+    assert h.calls.agents.inbox.seen.len() == 0u64 && answer_to(sim, 1u64) == "none"
+    assert std.text.contains(exported(sim, "agent/hello.json"), "\"off\"")
+    assert was_asked(state, "start agent.ts") == 0u64
+    // Turned on a minute later: the old file stays unrun, a new one runs.
+    h.calls.unix = AGENT_UNIX + 60u64
+    agents(sim, "1")
+    asked_by_file(sim, 2u64, RUN_REQUEST, AGENT_UNIX + 61u64)
+    agent_step(state, sim, mut h, 15u64)
+    assert was_asked(state, "start agent.ts") == 1u64 && answer_to(sim, 1u64) == "none"
+    marrow.sim_close(move sim)
+    spent(move state)
+}
+
+test "a client has no more requests open than it may" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = Host.new("")
+    h.calls.unix = AGENT_UNIX
+    agents(sim, "1")
+    for n in 1u64..pm_agent.MAX_OPEN + 2u64 {
+        asked_by_file(sim, n, "{\"jsonrpc\":\"2.0\",\"id\":${n},\"method\":\"events/wait\",\"params\":{\"watch\":\"w${n}\",\"wait\":30}}", AGENT_UNIX)
+    }
+    agent_step(state, sim, mut h, 1u64)
+    for tick in 5u64..10u64 { agent_step(state, sim, mut h, tick) }
+    assert h.calls.agents.held.len() == pm_agent.MAX_OPEN
+    assert answer_to(sim, 1u64) == "none"
+    assert std.text.contains(answer_to(sim, pm_agent.MAX_OPEN + 1u64), "too many requests are open")
+    marrow.sim_close(move sim)
+    spent(move state)
+}
+
+/// Whether the last thing a script was given is the refusal.
+priv fn was_refused(state: std.sync.Mutex<pm_host.Script>) -> bool {
+    std.sync.Mutex.with(state) { mut s =>
+        if s.given.len() == 0u64 {
+            false
+        } else if s.given[s.given.len() - 1u64] is .Error { name, .. } {
+            name == "Refused"
+        } else {
+            false
+        }
+    }
+}
+
+test "no script turns agents on, however it spaces and leads the line" {
+    let sim = scripted_world()
+    let state = new_state()
+    let h = Host.new("")
+    let lines: [str; 5] = [
+        "psycho agents on", "psycho  agents on", "/psycho agents on", "//psycho agents on", "/psycho   agents off",
+    ]
+    for i in 0u64..5u64 {
+        make_call(state, sim, mut h, 0u64, "player.command", i, words(lines[i]))
+        assert was_refused(state)
+    }
+    assert h.calls.typed.len() == 0u64 && marrow.sim_pending_chat_count(sim) == 0u64
+    make_call(state, sim, mut h, 0u64, "player.command", 5u64, words("psycho  list"))
+    assert !was_refused(state) && h.calls.typed.len() == 1u64
+    marrow.sim_close(move sim)
+    spent(move state)
+}

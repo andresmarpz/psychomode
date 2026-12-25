@@ -104,7 +104,10 @@ pub fn agents_ready(mut c: Calls) -> bool needs { marrow.Core, marrow.Files } {
         c.agents.folder = marrow.Files.list("agent", mut none) >= 0i64
         if !c.agents.folder { return false }
     }
+    let was: bool = c.agents.on
     c.agents.on = agents_switch()
+    // What was written while they were off is never run.
+    if c.agents.on && !was { c.agents.inbox.since_ms = c.unix.to_f64() * 1000.0 }
     say_hello(mut c, if c.agents.on { "on" } else { "off" }, c.tick % HELLO_EVERY == 0u64)
     if !c.agents.on { c.agents.held = Vec.new<Pending>() }
     c.agents.on

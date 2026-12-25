@@ -57,7 +57,8 @@ agent <-stdio-> psychomode-mcp --writes-> config/psychomode/agent/in/<client>-<s
 
 ### Who can use it
 
-Agents are **off** until the player types `/psycho agents on` (test games start with them on). No script can do it.
+Agents are **off** until the player types `/psycho agents on` (test games start with them on). No script can do it,
+and a request written while they were off is never run.
 The player sees a notice when they turn them on, and when a new client sends its first request.
 
 - No web page and nothing on the network can reach it: there is no port.

@@ -17,6 +17,19 @@ pub fn psycho_typed(mut c: Calls) needs { Game, pm_host.Engine } {
     for words in typed { psycho_command(mut c, words) }
 }
 
+/// The verb that turns agents on and off. Only a line of the player's own may reach it.
+const SWITCH_VERB: str = "agents"
+
+/// Whether a line that a script wants run is meant for that switch, however it is spaced and led. It splits as the
+/// command itself does.
+pub fn psycho_switches(line: str) -> bool {
+    let from: u64 = 0u64
+    while from < line.len() && (line.byte(from) == '/' || line.byte(from) == ' ') { from += 1u64 }
+    let .Some(words) = psycho_words(line[from..line.len()].clone()) else { return false }
+    let (verb, _) = psycho_split(words)
+    verb == SWITCH_VERB
+}
+
 /// The first word and the rest.
 fn psycho_split(words: str) -> (str, str) {
     let parts: Vec<str> = std.text.split(words, " ")
@@ -36,13 +49,13 @@ fn psycho_say(mut c: Calls, line: str) needs { marrow.Core } {
 /// What the player typed after `/psycho`.
 fn psycho_command(mut c: Calls, words: str) needs { Game, pm_host.Engine } {
     let (verb, rest) = psycho_split(words)
+    if verb == SWITCH_VERB { return agents_command(mut c, rest) }
     match verb {
         "run" => psycho_run(mut c, rest),
         "stop" => psycho_stop(mut c, rest),
         "place" => psycho_place(mut c, rest),
         "resume" => resume(mut c),
         "list" => psycho_list(mut c),
-        "agents" => agents_command(mut c, rest),
         _ => psycho_say(mut c, "/psycho run <script> | stop [script] | list | resume | place [set|forget <name>] | agents [on|off]"),
     }
 }
