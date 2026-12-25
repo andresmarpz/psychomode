@@ -16,6 +16,8 @@ const LOOKS: u32 = 5u32
 const HANDLES: u32 = 10u32
 /// Ticks `interact` waits for a menu before it clicks again: longer than a slow server takes, or two would open.
 const AGAIN: u64 = 40u64
+/// Ticks `interact` waits for a server that has not confirmed its click, before it gives up.
+const UNCONFIRMED: u64 = 600u64
 /// Ticks after which a blow that did not break a plant is repeated.
 const BLOW_AGAIN: u64 = 10u64
 
@@ -49,6 +51,8 @@ pub struct Reach {
     /// Ticks without the crosshair on the block.
     since: u64 = 0u64
     clicked: bool = false
+    /// The number the block action before the click of `interact` had.
+    sent: u32 = 0u32
     /// Of `interact`: whether a menu is waited for, when the click was, how often it was repeated, and since when the
     /// menu is open.
     menu: bool = false
@@ -574,6 +578,15 @@ priv fn interact_step(mut c: Calls, mut r: Reach) -> Option<pm_host.Value> needs
         r.age += 1u64
         let waited: u64 = r.age - r.clicked_at
         if !r.menu { return if waited > 1u64 { .Some(pm_host.Value.Bool(true)) } else { .None } }
+        // A server that lags has not seen the click yet: another would open a second menu, which then comes while the
+        // script is at the next chest, and a menu that shows now is from an earlier click. The server sends a menu and
+        // what is in it before it confirms the click. An entity's click has no number, and none is waited for.
+        let (sent, confirmed): (u32, u32) = marrow.WorldRead.block_acks()
+        if sent > r.sent && confirmed <= r.sent {
+            if waited >= UNCONFIRMED { fail Wrong { name: "NoMenu".clone(), message: "no menu opened".clone() } }
+            menu_still_asked(mut c)
+            return .None
+        }
         if marrow.Ui.menu_info().is_some() {
             // The server fills a menu just after it opens it.
             if r.filled is .None { r.filled = .Some(r.age) }
@@ -603,6 +616,8 @@ priv fn interact_step(mut c: Calls, mut r: Reach) -> Option<pm_host.Value> needs
     }
     r.age += 1u64
     if there {
+        let (sent, _): (u32, u32) = marrow.WorldRead.block_acks()
+        r.sent = sent
         marrow.InputWrite.action_click(marrow.ACTION_USE)
         r.clicked = true
         r.clicked_at = r.age

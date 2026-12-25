@@ -43,6 +43,11 @@ pub fn menu_asked_by(mut c: Calls, script: u64, wanted: bool) {
     remember(mut c, "container.clicks", num(if wanted { before + 1.0 } else { 1.0 }))
 }
 
+/// The click is still on its way to the server: its menu is the script's however late it comes.
+pub fn menu_still_asked(mut c: Calls) {
+    if clicks_open(c) > 0.0 { remember(mut c, "container.asked", num(c.tick.to_f64())) }
+}
+
 /// How many clicks of scripts may still get a menu.
 fn clicks_open(c: Calls) -> f64 {
     if recall(c, "container.clicks") is .Number(n) && recall(c, "container.asked") is .Number(at) && c.tick.to_f64() - at <= OPENS_WITHIN { return n }

@@ -434,6 +434,68 @@ test "a menu that does not come is asked for three times, and then it fails" {
     let (said, clicks) = opens(wanting_a_menu())
     assert said == "NoMenu: no menu opened" && clicks == 3u64
 }
+/// A chest's menu, as the server opens it.
+priv fn show_chest(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
+    let slots = Vec.new<marrow.StackHandle>()
+    for _ in 0u64..63u64 { slots.push(marrow.stack_handle_empty()) }
+    marrow.sim_set_menu(sim, 1u64, 5i32, 1i32, 36u32, slots.view_of(), marrow.stack_handle_empty(), Vec.new<i32>().view_of())
+}
+
+/// Clicks a chest on a server that lags: the click gets its number at once, its confirmation and the menu only after
+/// `after` ticks, or never. `early` is a menu from an earlier click, shown from the tenth tick on. Gives what the call
+/// answered, the clicks, and the ticks from the click to the answer.
+priv fn late(after: u64, early: bool) -> (str, u64, u64) {
+    let game = carrying()
+    let said: str = "".clone()
+    let clicks: u64 = 0u64
+    let since: u64 = 0u64
+    provide { marrow.SimHost(game) } {
+        let w = terrain()
+        standing(game, mut w)
+        lay(game, mut w, 4i32, 65i32, -3i32, STONE)
+        let h = Host.new("")
+        h.calls.tick = 10u64
+        let state = calling("player.interact", 5u64, these(cell_at(4.0, 65.0, -3.0), wanting_a_menu()))
+        drive_scripted(state, mut h)
+        let progress: u32 = 0u32
+        for _ in 0u32..900u32 {
+            if h.calls.jobs.len() == 0u64 { break }
+            pass(game, mut w, state, mut h, mut progress)
+            if clicks > 0u64 { since += 1u64 }
+            if (marrow.sim_action_clicks(game) & (1u32 << marrow.ACTION_USE)) != 0u32 {
+                clicks += 1u64
+                marrow.sim_set_block_acks(game, clicks.to_u32(), 0u32)
+                std.sync.Shared.with_mutex<marrow.SimState, ()>(game, |mut st: marrow.SimState| { st.action_clicks = 0u32 })
+            }
+            if early && since == 10u64 { show_chest(game) }
+            if since == after {
+                show_chest(game)
+                marrow.sim_set_block_acks(game, clicks.to_u32(), clicks.to_u32())
+            }
+        }
+        assert h.calls.jobs.len() == 0u64
+        let after_all = std.sync.Mutex.into_inner(move state)
+        said = shown(after_all.given[after_all.given.len() - 1u64], 0u64)
+    }
+    marrow.sim_close(move game)
+    (said, clicks, since)
+}
+
+test "a chest that opens after 14 seconds is waited for, with one click" {
+    let (said, clicks, since) = late(280u64, false)
+    assert said == "true" && clicks == 1u64 && since >= 280u64 && since <= 284u64
+}
+
+test "a menu from before the click is confirmed is not taken for this chest" {
+    let (said, _, since) = late(100u64, true)
+    assert said == "true" && since >= 100u64
+}
+
+test "a server that never confirms the click ends it after 30 seconds" {
+    let (said, clicks, since) = late(10000u64, false)
+    assert said == "NoMenu: no menu opened" && clicks == 1u64 && since >= 595u64 && since <= 605u64
+}
+
 /// Mines a stone with these pickaxes, each a slot and its damage; gives the answer, the hotbar keys and the ticks hit.
 priv fn mined_with(move tools: Vec<(u64, u64)>) -> (str, u32, u64) {
     let game = carrying()

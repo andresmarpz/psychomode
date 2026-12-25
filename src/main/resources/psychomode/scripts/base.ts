@@ -129,6 +129,7 @@ export async function visit<T extends Pos>(places: T[], act: (at: T) => unknown)
     } catch (error) {
       if (!LOST.includes(error.name)) throw error
       failed.push(...left)
+      console.log(`no way to ${[...left].map(key).join(', ')}: ${error.name}: ${error.message}`)
       break
     }
     // All that can be reached from here, from one side to the other.
@@ -146,7 +147,11 @@ export async function visit<T extends Pos>(places: T[], act: (at: T) => unknown)
         if (!LOST.includes(error.name)) throw error
         const n = (tries.get(p) ?? 0) + 1
         tries.set(p, n)
-        if (n > 1) { failed.push(p); left.delete(p) }
+        if (n > 1) {
+          failed.push(p)
+          left.delete(p)
+          console.log(`could not open ${key(p)}: ${error.name}: ${error.message}`)
+        }
         continue
       }
       left.delete(p)
