@@ -57,19 +57,22 @@ function thrownDown(x: number, y: number, z: number, angle: number) {
 }
 
 /** What is in the columns around, looked up once in a while, as it is asked for many of them. */
-let columns = new Map<string, Column>(), columnsAt = -100, columnsY = 0
-function column(x: number, z: number): Column {
-  const y = Math.floor(player.pos().y + 0.5)
-  if (ticks() - columnsAt > 40 || y !== columnsY) {
+let columns = new Map<string, Column>(), lookedAt = -100, columnsY = 0
+function columnsAt(height: number) {
+  const y = Math.floor(height + 0.5)
+  if (ticks() - lookedAt > 40 || y !== columnsY) {
     columns = new Map()
-    columnsAt = ticks()
+    lookedAt = ticks()
     columnsY = y
   }
-  const key = `${x} ${z}`, known = columns.get(key)
-  if (known) return known
-  const is: Column = ground(x, y, z, [0, 1, -1]) !== undefined ? 'floor' : !world.is({ x, y, z }, FREE) ? 'wall' : [1, 2, 3, 4].every((down) => world.is({ x, y: y - down, z }, FALLS)) ? 'hole' : 'low'
-  columns.set(key, is)
-  return is
+  // Where it stands and the time are asked once, above: a search for a safe place reads hundreds of columns.
+  return (x: number, z: number): Column => {
+    const key = `${x} ${z}`, known = columns.get(key)
+    if (known) return known
+    const is: Column = ground(x, y, z, [0, 1, -1]) !== undefined ? 'floor' : !world.is({ x, y, z }, FREE) ? 'wall' : [1, 2, 3, 4].every((down) => world.is({ x, y: y - down, z }, FALLS)) ? 'hole' : 'low'
+    columns.set(key, is)
+    return is
+  }
 }
 
 /** The keys for a step away from them without turning around, where there is ground to step on and to be thrown to. */
@@ -165,7 +168,7 @@ async function fight() {
       continue
     }
     // A hit throws it, and with a drop behind it that is the end: first of all it gets away from there.
-    const inwards = me.onGround ? safer(me, all, column) : null
+    const inwards = me.onGround ? safer(me, all, columnsAt(me.y)) : null
     if (me.health <= args.retreat && !inwards && !all.some((e) => shoots(e))) {
       if (me.food < 20 && ticks() >= nothing && nearest() >= QUIET) {
         await eat()
