@@ -84,6 +84,12 @@ pub fn hud_tick(mut c: Calls, in_world: bool) needs { marrow.Ui } {
         let _ = marrow.Ui.client_message_next(m.seq - 1u64, mut bytes)
         let shown: str = std.text.from_utf8_lossy(bytes[0u64..bytes.len()])
         if m.kind == marrow.MSG_KIND_ACTIONBAR {
+            // Events are only handed on while a script runs, so without one they would pile up.
+            if alive_count(c) > 0u64 {
+                let out = object()
+                put(mut out, "text", text(shown.clone()))
+                emit(mut c, "actionbar", record(move out))
+            }
             c.hud.bar = move shown
             c.hud.bar_until = c.tick + BAR_TICKS
         } else if m.kind == marrow.MSG_KIND_TITLE {
