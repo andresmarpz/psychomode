@@ -1,0 +1,9 @@
+Package {
+    name: "linkspike"
+    version: "0.1.0"
+    entry: "linkspike.main"
+    deps: [
+        Dep { name: "psychoscript", caps: [] },
+    ]
+    caps: [.Clock, .Env, .Fs, .Stdio]
+}

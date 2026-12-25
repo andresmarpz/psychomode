@@ -1,0 +1,575 @@
+namespace linkspike
+
+/// One module as the engine gets it: its path from the scripts folder and its source.
+priv struct Mod {
+    name: str
+    code: str
+}
+
+/// The host as a resumable run sees it: every call suspends the run, and modules come out of `mods`.
+priv layer Served(mods: Vec<Mod>): ps.OsAbi {
+    // 6000 is a call that answers at once, everything else suspends.
+    fn invoke(fp: u64, _ud: u64, _cid: u64, _p: [u8], _a: [u8], _l: [u8], _lk: u32, mut out: [u8]) -> i64 {
+        if fp != 6000u64 { return -100i64 }
+        let reply: Vec<u8> = std.bytes.of_str("{\"n\":1}")
+        for i in 0u64..reply.len() {
+            out[i] = reply[i]
+        }
+        reply.len().to_i64()
+    }
+    fn ns_keys(_fp: u64, _ud: u64, _p: [u8], mut _out: [u8]) -> i64 { -3i64 }
+    fn label_decide(_fp: u64, _ud: u64, _j: [u8], mut _out: [u8]) -> i64 { 0i64 }
+    fn label_derive(_fp: u64, _ud: u64, _j: [u8], mut _out: [u8]) -> i64 { 0i64 }
+    fn fetch_hook(_fp: u64, _ud: u64, _r: [u8], mut _out: [u8]) -> i64 { -1i64 }
+    fn module_hook(_fp: u64, _ud: u64, n: [u8], mut out: [u8]) -> i64 {
+        let want: str = std.text.from_utf8_lossy(n)
+        for m in mods {
+            if m.name != want { continue }
+            let bytes: Vec<u8> = std.bytes.of_str(m.code)
+            if bytes.len() <= out.len() {
+                for i in 0u64..bytes.len() {
+                    out[i] = bytes[i]
+                }
+            }
+            return bytes.len().to_i64()
+        }
+        -3i64
+    }
+    fn reply_len() -> i64 { 0i64 }
+    fn take_reply(mut _out: [u8]) -> i64 { 0i64 }
+    fn sys_random(mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_env_get(_name: [u8], mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_fs_read_bounded(_path: [u8], _max: u64, mut _out: [u8]) -> i64 { -1013i64 }
+    fn sys_fs_write_atomic(_path: [u8], _data: [u8], _mode: i32) -> i64 { 13i64 }
+    fn sys_fs_stat(_path: [u8], mut _out: [u8]) -> i64 { -1013i64 }
+    fn sys_fs_list(_path: [u8], mut _out: [u8]) -> i64 { -1013i64 }
+    fn sys_fs_remove(_path: [u8], _rec: i32) -> i64 { -1013i64 }
+    fn sys_proc_exec(_ab: [u8], _ac: u32, _eb: [u8], _ec: u32, _c: [u8], _sb: [u8], _hs: i32, _tm: u64, _cb: u64, _lb: u64, mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_dns_resolve(_host: [u8], mut _out: [u8]) -> i64 { -1i64 }
+    fn sys_http_exchange(_ip: [u8], _port: u32, _v6: i32, _req: [u8], _tm: u32, _mr: u64, mut _out: [u8]) -> i64 { -1i64 }
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => "",
+        std.Malformed { .. } => "",
+    }
+}
+
+/// `spec` as seen from the file `from`, as a path from the scripts folder.
+priv fn resolve(from: str, spec: str) -> str {
+    let parts: Vec<str> = []
+    for p in from.split("/") {
+        parts.push(p.clone())
+    }
+    if parts.len() > 0u64 { parts.truncate(parts.len() - 1u64) }
+    for p in spec.split("/") {
+        if p == "." { continue }
+        if p == ".." {
+            if parts.len() > 0u64 { parts.truncate(parts.len() - 1u64) }
+            continue
+        }
+        parts.push(p.clone())
+    }
+    let out: str = "".clone()
+    for p in parts {
+        if out.len() > 0u64 { out.push("/") }
+        out.push(p)
+    }
+    out
+}
+
+priv fn has(mods: Vec<Mod>, name: str) -> bool {
+    for m in mods {
+        if m.name == name { return true }
+    }
+    false
+}
+
+/// Lowers `name` and what it imports with the engine's own lowering. The result is "" or what is wrong.
+priv fn link(root: str, name: str, globals: str, mut mods: Vec<Mod>, mut open: Vec<str>) -> str needs { std.sys.Fs } {
+    if has(mods, name) { return "".clone() }
+    for o in open {
+        if o == name { return "${name}: an import cycle" }
+    }
+    let source: str = read("${root}/${name}")
+    if source.len() == 0u64 { return "${name}: not found or empty" }
+    let low: ps.EsmLowered = ps.ps_lower_esm_to_cjs(source, true, 1_000_000u64)
+    if !low.ok { return "${name}: ${low.error}" }
+    let code: str = low.code.clone()
+    let flag: str = "exports.__esModule = true;\n"
+    if code.starts_with(flag) {
+        code = "exports.__esModule = true; ${code[flag.len()..code.len()]}"
+    }
+    open.push(name.clone())
+    let map: str = "".clone()
+    for d in low.deps {
+        let target: str = resolve(name, d.specifier)
+        map.push("\"${d.specifier}\": \"${target}\", ")
+        let wrong: str = link(root, target, globals, mut mods, mut open)
+        if wrong.len() > 0u64 { return wrong }
+    }
+    open.truncate(open.len() - 1u64)
+    // Everything stays on the first line of the file, so that its lines keep their numbers.
+    let head: str = "const {${globals}} = __ps_module(\"pm\"); const exports = {}; const require = (n) => __ps_module(({${map}})[n]); "
+    let top: bool = open.len() == 0u64
+    let body: str = if top {
+        "return (async () => { ${head}return (async () => { ${code}\n})() })()"
+    } else {
+        "return (() => { ${head};(() => { ${code}\n})()\nreturn exports })()"
+    }
+    mods.push(Mod { name: name.clone(), code: body })
+    "".clone()
+}
+
+/// Whether `word` is on the command line.
+priv fn said_word(word: str) -> bool needs { std.sys.Env } {
+    for a in std.os.args() {
+        if a == word { return true }
+    }
+    false
+}
+
+priv fn runtime() -> ps.Runtime needs { std.sys.Clock, std.sys.Env } {
+    let rt: ps.Runtime = ps.rt_new()
+    let lim: ps.VmLimits = ps.diag_limits_default()
+    if said_word("budget") {
+        lim.has_max_heap_bytes = true
+        lim.max_heap_bytes = 536870912u64
+    }
+    // The switches of a scratch engine, in the low bits of a limit no run here reaches: `nocollect` and `nob`.
+    let off: u64 = (if said_word("nocollect") { 1u64 } else { 0u64 }) + (if said_word("nob") { 2u64 } else { 0u64 })
+    if off != 0u64 {
+        lim.has_max_output_bytes = true
+        lim.max_output_bytes = 1000000000u64 + off
+    }
+    let _ = ps.rt_set_limits(mut rt, lim)
+    ps.rt_register_host_fn(mut rt, "hostcall", 1u32, ps.HOST_FLAG_ASYNC, 5000u64, 0u64)
+    ps.rt_register_host_fn(mut rt, "block", 1u32, 0u32, 6000u64, 0u64)
+    ps.abi_set_module_hook(mut rt, 5000u64, 0u64)
+    rt
+}
+
+priv fn waits_for(rt: ps.Runtime) -> u64 {
+    let pending: str = ps.rt_pending_call_json(rt)
+    if pending.len() == 0u64 { return 0u64 }
+    let bytes: Vec<u8> = std.bytes.of_str(pending)
+    let id: u64 = try { std.json.Cursor.new(bytes).field("call_id")?.as_u64()? } catch {
+        std.json.Bad { .. } => 0u64,
+    }
+    id
+}
+
+priv fn outcome(o: ps.OutcomeData) -> str {
+    if o.ok { "ok value=${o.value_json}" } else { "failed: ${o.error.message}" }
+}
+
+priv fn us(from: u64) -> u64 { (std.perf.now_ns() - from) / 1000u64 }
+
+/// Starts the program and answers calls with 1 until it ends, `most` were answered, or a restore fails.
+priv fn drive(program: str, most: u64, restore: bool) needs { std.sys.Env, ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock, std.sys.Stdio } {
+    let rt: ps.Runtime = runtime()
+    let began: u64 = std.perf.now_ns()
+    let out: ps.OutcomeData = ps.rt_eval_resumable_batch(mut rt, program)
+    std.sys.Stdio.eprintln("  started in ${us(began)} us")
+    let n: u64 = 0u64
+    let saved: u64 = 0u64
+    loop {
+        let id: u64 = waits_for(rt)
+        if id == 0u64 { break }
+        if n == 0u64 {
+            std.sys.Stdio.eprintln("  first pending: ${ps.rt_pending_call_json(rt)}")
+            for line in out.logs {
+                std.sys.Stdio.eprintln("  log ${line}")
+            }
+        }
+        if n >= most { break }
+        if restore {
+            match ps.rt_snapshot_to_bytes(rt) {
+                .Ok(bytes) => {
+                    saved = bytes.len()
+                    let next: ps.Runtime = runtime()
+                    if ps.rt_snapshot_from_bytes(mut next, bytes) is .Some(msg) {
+                        std.sys.Stdio.eprintln("  not restored after ${n} calls: ${msg}")
+                        return
+                    }
+                    rt = next
+                },
+                .Err(e) => {
+                    std.sys.Stdio.eprintln("  not saved after ${n} calls: ${e}")
+                    return
+                },
+            }
+        }
+        out = ps.rt_resume_call(mut rt, id, false, "", "1")
+        n += 1u64
+    }
+    for line in out.logs {
+        std.sys.Stdio.eprintln("  log at the end ${line}")
+    }
+    std.sys.Stdio.eprintln("  ${n} calls answered in ${us(began)} us, saved ${saved} bytes, ${outcome(out)}")
+}
+
+/// Lowering and first run of `entry`, `times` times, in a new runtime each.
+priv fn timing(root: str, entry: str, globals: str, stubs: str, times: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, ps.Host, ps.Secrets, ps.CodeStore } {
+    let lower: u64 = 0u64
+    let run: u64 = 0u64
+    let empty: u64 = 0u64
+    for _ in 0u64..times {
+        let mods: Vec<Mod> = []
+        mods.push(Mod { name: "pm".clone(), code: stubs.clone() })
+        let open: Vec<str> = []
+        let t0: u64 = std.perf.now_ns()
+        let _ = link(root, entry, globals, mut mods, mut open)
+        lower += us(t0)
+        provide { Served(mods) } {
+            let t1: u64 = std.perf.now_ns()
+            let rt: ps.Runtime = runtime()
+            let _ = ps.rt_eval_resumable_batch(mut rt, "return await __ps_module(\"${entry}\")")
+            run += us(t1)
+            let t2: u64 = std.perf.now_ns()
+            let none: ps.Runtime = runtime()
+            let _ = ps.rt_eval_resumable_batch(mut none, "return 1")
+            empty += us(t2)
+        }
+    }
+    std.sys.Stdio.eprintln("  ${times} times, average: lowering ${lower / times} us, start and load ${run / times} us, empty script ${empty / times} us")
+}
+
+/// The embedder of a one-shot run: modules out of `mods`, no functions.
+priv layer Modules(mods: Vec<Mod>): ps.Host {
+    fn call(_name: str, _args: Vec<ps.Value>) -> ps.Return { ps.Return.Value { value: ps.num(0.0) } }
+    fn decide(_d: ps.Decision) -> ps.Verdict { ps.Verdict.Allow }
+    fn derive(_d: ps.Derivation) -> ps.Derived { ps.Derived.Allow }
+    fn resolve(_ns: str, _path: Vec<str>) -> ps.Resolved {
+        ps.Resolved.Missing { failure: ps.failure("NotFound", "no namespaces") }
+    }
+    fn module(name: str) -> ps.ModuleSource {
+        let code: str = "".clone()
+        for m in mods {
+            if m.name == name { code = m.code.clone() }
+        }
+        ps.ModuleSource.Code { name: name.clone(), code }
+    }
+    fn fetch(_req: ps.FetchRequest) -> ps.FetchResponse { ps.FetchResponse.Unhandled }
+}
+
+priv fn one_shot(entry: str) -> str needs { ps.Host, ps.Secrets, ps.CodeStore, std.sys.Clock } {
+    let spec: ps.RunSpec = ps.run_spec_default()
+    let o: ps.Outcome = ps.run_pure_cached(spec, ps.Script { name: "start.js", code: "return await __ps_module(\"${entry}\")" })
+    match o.result {
+        .Done { .. } => "ok",
+        .Failed { error } => error.message.clone(),
+    }
+}
+
+/// Ten starts, one after another, with whatever code store is provided.
+priv fn starts(what: str, entry: str) needs { ps.Host, ps.Secrets, ps.CodeStore, std.sys.Clock, std.sys.Stdio } {
+    let first: u64 = 0u64
+    let rest: u64 = 0u64
+    let said: str = "".clone()
+    for i in 0u64..11u64 {
+        let t: u64 = std.perf.now_ns()
+        said = one_shot(entry)
+        if i == 0u64 { first = us(t) } else { rest += us(t) }
+    }
+    std.sys.Stdio.eprintln("  ${what}: first start ${first} us, later ones ${rest / 10u64} us, ${said}")
+}
+
+/// Their clock, which jumps far ahead once `deadline` has passed: their `sliceMs`, set far out of reach, then ends the
+/// run. Given anew around each resume, it limits one stretch and not the run.
+priv layer Watch(deadline: u64): std.sys.Clock {
+    fn now() -> u64 {
+        let t: u64 = std.perf.now_ns()
+        if t > deadline { t + 1000000000000000000u64 } else { t }
+    }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0i64 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0i64 }
+    fn sleep(_d: std.time.Duration) {}
+}
+
+priv fn said(o: ps.OutcomeData) -> str {
+    if o.ok { "ok value=${o.value_json}" } else { "failed kind ${o.error.kind}, has line ${o.error.has_loc}, ${o.error.line}:${o.error.col}: ${o.error.message}" }
+}
+
+/// Runs `program`, answering every call with 1. `limit_ms` is their `sliceMs` over the whole run, or with
+/// `per_stretch` a limit for each stretch by [[Watch]].
+priv fn limited(what: str, program: str, limit_ms: u64, per_stretch: bool) needs { std.sys.Env, ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock, std.sys.Stdio } {
+    let rt: ps.Runtime = ps.rt_new()
+    let lim: ps.VmLimits = ps.diag_limits_default()
+    lim.has_slice_ms = true
+    lim.slice_ms = if per_stretch { 1000000000u64 } else { limit_ms }
+    if ps.rt_set_limits(mut rt, lim) is .Some(msg) {
+        std.sys.Stdio.eprintln("  ${what}: limits refused: ${msg}")
+        return
+    }
+    ps.rt_register_host_fn(mut rt, "hostcall", 1u32, ps.HOST_FLAG_ASYNC, 5000u64, 0u64)
+    let t: u64 = std.perf.now_ns()
+    let longest: u64 = 0u64
+    let out: ps.OutcomeData = ps.rt_eval_resumable_batch(mut rt, "return 0")
+    provide { Watch(std.perf.now_ns() + limit_ms * 1000000u64) } {
+        out = ps.rt_eval_resumable_batch(mut rt, program)
+    }
+    let n: u64 = 0u64
+    loop {
+        let id: u64 = waits_for(rt)
+        if id == 0u64 { break }
+        let s: u64 = std.perf.now_ns()
+        if per_stretch {
+            provide { Watch(std.perf.now_ns() + limit_ms * 1000000u64) } {
+                out = ps.rt_resume_call(mut rt, id, false, "", "1")
+            }
+        } else {
+            out = ps.rt_resume_call(mut rt, id, false, "", "1")
+        }
+        if us(s) > longest { longest = us(s) }
+        n += 1u64
+    }
+    std.sys.Stdio.eprintln("  ${what}: ${n} calls in ${us(t) / 1000u64} ms, longest stretch ${longest / 1000u64} ms, ${said(out)}")
+}
+
+priv fn limits() needs { std.sys.Env, ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock, std.sys.Stdio } {
+    let work: str = "function work() { let s = 0\n for (let i = 0; i < 100000; i++) s += i\n return s }\nfor (let k = 0; k < 40; k++) {\n await hostcall(k)\n work() }\nreturn 'all stretches done'"
+    limited("short stretches, their sliceMs 50", work, 50u64, false)
+    limited("short stretches, per stretch 50", work, 50u64, true)
+    limited("endless loop", "await hostcall(1)\nlet s = 0\nwhile (true) {\n  s++\n}", 50u64, true)
+    limited("endless loop in try", "await hostcall(1)\ntry {\n  while (true) {}\n} catch (e) {\n  return 'caught'\n}", 50u64, true)
+    limited("endless loop in map", "await hostcall(1)\nreturn [1].map((x) => {\n  while (true) {}\n})", 50u64, true)
+    limited("endless loop in sort", "await hostcall(1)\nreturn [2, 1].sort((a, b) => {\n  while (true) {}\n})", 50u64, true)
+    limited("endless await of nothing", "await hostcall(1)\nwhile (true) {\n  await null\n}", 50u64, true)
+    limited("one big built-in", "await hostcall(1)\nreturn new Array(3000000).fill(1).map((x) => x + 1).length", 50u64, true)
+}
+
+/// Runs the job in `root` against its stand-in game and times every stretch: what runs from one answered call to the
+/// next point where the program waits.
+priv fn job(root: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, ps.Host, ps.Secrets, ps.CodeStore } {
+    let entry: str = read("${root}/entry.txt")
+    let globals: str = read("${root}/names.txt")
+    let low: ps.EsmLowered = ps.ps_lower_esm_to_cjs(read("${root}/standin.ts"), true, 1_000_000u64)
+    if !low.ok {
+        std.sys.Stdio.eprintln("  stand-in: ${low.error}")
+        return
+    }
+    let mods: Vec<Mod> = []
+    mods.push(Mod { name: "pm".clone(), code: "return (() => { const exports = {}; ;(() => { ${low.code}\n})()\nreturn exports.globals })()" })
+    let open: Vec<str> = []
+    let wrong: str = link(root, entry.clone(), globals, mut mods, mut open)
+    if wrong.len() > 0u64 {
+        std.sys.Stdio.eprintln("  not linked: ${wrong}")
+        return
+    }
+    provide { Served(mods) } {
+        let rt: ps.Runtime = runtime()
+        let began: u64 = std.perf.now_ns()
+        let out: ps.OutcomeData = ps.rt_eval_resumable_batch(mut rt, "return await __ps_module(\"${entry}\")")
+        let start: u64 = us(began)
+        let n: u64 = 0u64
+        let longest: u64 = 0u64
+        let asks: bool = said_word("heap")
+        // `job <folder> x <seconds>`: how long the job may run; 90 without it.
+        let words: Vec<str> = std.os.args()
+        let seconds: u64 = if words.len() >= 4u64 { std.text.parse_u64(words[3u64]) ?? 90u64 } else { 90u64 }
+        let mark: u64 = 0u64
+        let since: u64 = 0u64
+        let worst: u64 = 0u64
+        let over4: u64 = 0u64
+        let over16: u64 = 0u64
+        let over50: u64 = 0u64
+        let total: u64 = 0u64
+        let shown: u64 = 0u64
+        loop {
+            let id: u64 = waits_for(rt)
+            if id == 0u64 || n >= 200000u64 || us(began) > seconds * 1000000u64 { break }
+            let t: u64 = std.perf.now_ns()
+            out = ps.rt_resume_call(mut rt, id, false, "", "1")
+            if asks { let _ = ps.abi_heap_bytes(rt) }
+            let took: u64 = us(t)
+            n += 1u64
+            total += took
+            since += took
+            if took > worst { worst = took }
+            // How the last calls went, for every 500 and for the two calls the report names.
+            if n % 500u64 == 0u64 || n == 1700u64 || n == 4900u64 {
+                std.sys.Stdio.eprintln("  at call ${n}: ${since / (n - mark)} us a call since call ${mark}, longest ${worst} us, ${us(began) / 1000u64} ms in")
+                mark = n
+                since = 0u64
+                worst = 0u64
+            }
+            if took > 4000u64 { over4 += 1u64 }
+            if took > 16000u64 { over16 += 1u64 }
+            if took > 50000u64 { over50 += 1u64 }
+            // Each new longest one over 4 ms, and every one over 16 ms, with what the script waits for next.
+            if (took > longest && took > 4000u64) || (took > 16000u64 && shown < 25u64) {
+                std.sys.Stdio.eprintln("  ${took / 1000u64} ms after ${n} calls, then ${ps.rt_pending_call_json(rt)}")
+                shown += 1u64
+            }
+            if took > longest { longest = took }
+        }
+        std.sys.Stdio.eprintln("  start ${start / 1000u64} ms; ${n} stretches, ${total / 1000u64} ms together, longest ${longest} us, over 4 ms ${over4}, over 16 ms ${over16}, over 50 ms ${over50}; ${said(out)}")
+    }
+}
+
+/// Many awaits with the same work between each two: how long the stretches take and how large the heap is, for every
+/// 500 of them, and at the end what one collection costs. Ends after `seconds` or `most` rounds.
+priv fn grow(what: str, program: str, most: u64, seconds: u64) needs { std.sys.Env, ps.Host, ps.Secrets, ps.OsAbi, ps.CodeStore, std.sys.Clock, std.sys.Stdio } {
+    let rt: ps.Runtime = runtime()
+    let began: u64 = std.perf.now_ns()
+    let out: ps.OutcomeData = ps.rt_eval_resumable_batch(mut rt, program)
+    std.sys.Stdio.eprintln("  ${what}: started in ${us(began) / 1000u64} ms, heap ${ps.abi_heap_bytes(rt) / 1024u64} KB")
+    let n: u64 = 0u64
+    let asks: bool = said_word("heap")
+    let took: Vec<u64> = []
+    let resumed: u64 = std.perf.now_ns()
+    loop {
+        let id: u64 = waits_for(rt)
+        if id == 0u64 || n >= most || us(resumed) > seconds * 1000000u64 { break }
+        let t: u64 = std.perf.now_ns()
+        out = ps.rt_resume_call(mut rt, id, false, "", "1")
+        if asks { let _ = ps.abi_heap_bytes(rt) }
+        let d: u64 = us(t)
+        // Kept in order, so that the middle one is the median.
+        took.push(d)
+        let i: u64 = took.len() - 1u64
+        while i > 0u64 && took[i - 1u64] > d {
+            took[i] = took[i - 1u64]
+            i -= 1u64
+        }
+        took[i] = d
+        n += 1u64
+        if took.len() == 500u64 {
+            std.sys.Stdio.eprintln("    up to ${n}: fastest ${took[0u64]} us, median ${took[250u64]} us, slowest ${took[499u64]} us, heap ${ps.abi_heap_bytes(rt) / 1024u64} KB, ${us(resumed) / 1000u64} ms in")
+            took.truncate(0u64)
+        }
+    }
+    if took.len() > 0u64 {
+        std.sys.Stdio.eprintln("    up to ${n}: fastest ${took[0u64]} us, median ${took[took.len() / 2u64]} us, slowest ${took[took.len() - 1u64]} us")
+    }
+    if waits_for(rt) == 0u64 {
+        std.sys.Stdio.eprintln("    ended: ${outcome(out)}")
+        return
+    }
+    let before: u64 = ps.abi_heap_bytes(rt)
+    let t: u64 = std.perf.now_ns()
+    let _ = ps.abi_gc_collect(mut rt)
+    std.sys.Stdio.eprintln("    ${n} rounds in ${us(resumed) / 1000u64} ms; one collection then: ${us(t)} us, heap ${before / 1024u64} KB to ${ps.abi_heap_bytes(rt) / 1024u64} KB")
+}
+
+priv fn rounds(setup: str, work: str) -> str {
+    "${setup}\nlet s = 0\nfor (let k = 0; k < 100000; k++) {\n await hostcall(k)\n ${work}\n}\nreturn s"
+}
+
+/// The same loop as a module that has imported `base.ts`, in the job folder `root`.
+priv fn grow_with_base(root: str, work: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, ps.Host, ps.Secrets, ps.CodeStore } {
+    let globals: str = read("${root}/names.txt")
+    let low: ps.EsmLowered = ps.ps_lower_esm_to_cjs(read("${root}/standin.ts"), true, 1_000_000u64)
+    if !low.ok {
+        std.sys.Stdio.eprintln("  stand-in: ${low.error}")
+        return
+    }
+    let mods: Vec<Mod> = []
+    mods.push(Mod { name: "pm".clone(), code: "return (() => { const exports = {}; ;(() => { ${low.code}\n})()\nreturn exports.globals })()" })
+    let open: Vec<str> = []
+    let wrong: str = link(root, "grow.ts", globals, mut mods, mut open)
+    if wrong.len() > 0u64 {
+        std.sys.Stdio.eprintln("  not linked: ${wrong}")
+        return
+    }
+    provide { Served(mods) } {
+        grow("base.ts loaded, ${work}", "return await __ps_module(\"grow.ts\")", 20000u64, 30u64)
+    }
+}
+/// `linkspike <run|loop|restore|time> <folder> <entry.ts>`; the folder holds `pm.js` (the stand-ins for the host's
+/// globals, which it returns) and `names.txt` (their names, comma separated).
+pub fn main() -> u8 {
+    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemFs, ps.NoHost, ps.InternalSecrets, ps.NoCodeStore } {
+        let args: Vec<str> = std.os.args()
+        if args.len() < 3u64 { return 2u8 }
+        let root: str = args[1u64].clone()
+        let entry: str = args[2u64].clone()
+        let globals: str = read("${root}/names.txt")
+        let stubs: str = read("${root}/pm.js")
+        std.sys.Stdio.eprintln("=== ${args[0u64]} ${entry}")
+        if args[0u64] == "cache" {
+            let linked: Vec<Mod> = []
+            linked.push(Mod { name: "pm".clone(), code: stubs.clone() })
+            let chain: Vec<str> = []
+            let _ = link(root, entry.clone(), globals, mut linked, mut chain)
+            for m in linked {
+                let spent: u64 = 0u64
+                for _ in 0u64..10u64 {
+                    let t: u64 = std.perf.now_ns()
+                    let made: Result<ps.Compiled, ps.RunError> = ps.compile_module(m.name.clone(), m.code.clone(), false, .None)
+                    spent += us(t)
+                    if made is .Err(e) { std.sys.Stdio.eprintln("  ${m.name}: ${e.message}") }
+                }
+                std.sys.Stdio.eprintln("  parse and compile ${m.name}: ${spent / 10u64} us, ${m.code.len()} bytes")
+            }
+            provide { Modules(linked) } {
+                provide { ps.NoCodeStore } { starts("without a code store", entry) }
+                provide { ps.CodeStoreMem } { starts("with a code store", entry) }
+            }
+            return 0u8
+        }
+        if args[0u64] == "grow" {
+            let plain: str = "for (let i = 0; i < 2000; i++) s += i"
+            provide { Served([]) } {
+                grow("small program", rounds("", plain), 20000u64, 30u64)
+                grow("small program, 50000 live objects", rounds("const keep = []\nfor (let i = 0; i < 50000; i++) keep.push({ i })", plain), 20000u64, 30u64)
+                grow("small program, each round leaves 200 objects", rounds("", "const a = []\n for (let i = 0; i < 200; i++) a.push({ i, t: 'x' + i })\n s += a.length"), 20000u64, 30u64)
+            }
+            grow_with_base(root, "plain work")
+            return 0u8
+        }
+        // `prog <folder> <file> <rounds> <seconds>`: any loop of `await hostcall(k)` from a file, without a build.
+        if args[0u64] == "prog" && args.len() >= 5u64 {
+            let most: u64 = std.text.parse_u64(args[3u64]) ?? 20000u64
+            let seconds: u64 = std.text.parse_u64(args[4u64]) ?? 30u64
+            provide { Served([]) } {
+                grow(entry, read("${root}/${entry}"), most, seconds)
+            }
+            return 0u8
+        }
+        if args[0u64] == "job" {
+            job(root)
+            return 0u8
+        }
+        if args[0u64] == "limit" {
+            provide { Served([]) } {
+                limits()
+            }
+            return 0u8
+        }
+        if args[0u64] == "time" {
+            timing(root, entry, globals, stubs, 30u64)
+            return 0u8
+        }
+        // `raw`: the entry is the program as it is and `m.js` its one module, nothing lowered.
+        if args[0u64] == "raw" {
+            let only: Vec<Mod> = []
+            only.push(Mod { name: "m".clone(), code: read("${root}/m.js") })
+            provide { Served(only) } {
+                drive(read("${root}/${entry}"), 1000u64, true)
+            }
+            return 0u8
+        }
+        let mods: Vec<Mod> = []
+        mods.push(Mod { name: "pm".clone(), code: stubs })
+        let open: Vec<str> = []
+        let wrong: str = link(root, entry.clone(), globals, mut mods, mut open)
+        if wrong.len() > 0u64 {
+            std.sys.Stdio.eprintln("  not linked: ${wrong}")
+            return 1u8
+        }
+        let names: str = "".clone()
+        for m in mods {
+            names.push("${m.name} ")
+        }
+        std.sys.Stdio.eprintln("  modules: ${names}")
+        let most: u64 = if args[0u64] == "run" { 0u64 } else { 1000u64 }
+        let restore: bool = args[0u64] == "restore"
+        provide { Served(mods) } {
+            drive("return await __ps_module(\"${entry}\")", most, restore)
+        }
+        0u8
+    }
+}
