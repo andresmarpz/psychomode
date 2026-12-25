@@ -95,6 +95,10 @@ pub struct Calls {
     pub asks: Vec<Question>
     /// What `ui.highlight` outlines.
     pub marks: Vec<Mark>
+    /// The patterns with properties that `block_names` has looked at, by the hash of their text.
+    pub names_seen: Map<u64, bool>
+    /// Every block of the game, once a name had to be refused.
+    pub blocks: Vec<KnownBlock>
     /// Calls that wait for the hands, the oldest first.
     pub later: Vec<Later>
     /// The schematics that scripts have open.
@@ -132,6 +136,8 @@ pub fn Calls.new() -> Calls {
         toasts: Vec.new<Toast>(),
         asks: Vec.new<Question>(),
         marks: Vec.new<Mark>(),
+        names_seen: Map.new<u64, bool>(),
+        blocks: Vec.new<KnownBlock>(),
         legs: Legs.new(),
         later: Vec.new<Later>(),
         shelf: Shelf.new(),

@@ -422,6 +422,7 @@ fn go_to(mut c: Calls, to: pm_host.Value, options: pm_host.Value) -> pm_host.Ans
                     if trip.dig_at.len() > 0u64 { trip.dig = .Bool(true) }
                 } else if dig is .Text(_) || dig is .List(_) {
                     // Read now, so that a name that is no block is refused at once.
+                    try { block_names(mut c, dig)? } catch { w => return as_failure(w), }
                     let _wish: BlockWish = try { block_wish(dig.clone())? } catch { w => return as_failure(w), }
                     trip.dig = dig.clone()
                 } else {

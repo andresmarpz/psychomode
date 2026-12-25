@@ -98,18 +98,17 @@ fn block_name(text: str) -> BlockName needs { marrow.Data, marrow.WorldRead } fa
     }
     if std.text.contains(id, "*") { return BlockName { name: shorten(id), with: move with } }
     let full: str = if std.text.contains(id, ":") { id.clone() } else { "minecraft:${id}" }
-    let .Some(state) = marrow.WorldRead.block_state_id(full) else { fail type_wrong("\"${shortened(id, true)}\" is no block") }
+    let .Some(state) = marrow.WorldRead.block_state_id(full) else { fail type_wrong("\"${id}\" is no block") }
     let name: str = shortened(full, true)
     for p in with {
-        check(name, state, p)?
+        check(name, id, state, p)?
     }
     BlockName { name: move name, with: move with }
 }
 
-/// Whether a state of the block `name`, whose default is `state`, has the property with that value.
-fn check(name: str, state: u32, p: Property) -> () needs { marrow.WorldRead } fails { Wrong } {
-    let keys: Vec<str> = Vec.new<str>()
-    let values: Vec<str> = Vec.new<str>()
+/// The keys and values that the states of the block `name`, whose default is `state`, have, and whether one of them has
+/// the property with that value.
+fn gather(name: str, state: u32, p: Property, mut keys: Vec<str>, mut values: Vec<str>) -> bool needs { marrow.WorldRead } {
     let found: bool = false
     // The first state of the block, then all of them in the game's order.
     let first: u32 = state
@@ -129,12 +128,145 @@ fn check(name: str, state: u32, p: Property) -> () needs { marrow.WorldRead } fa
         }
         at += 1u32
     }
-    if found { return }
+    found
+}
+
+fn no_such(name: str, p: Property, keys: Vec<str>, values: Vec<str>) -> Wrong {
     if values.len() == 0u64 {
         let tail: str = if keys.len() == 0u64 { "".clone() } else { "; it has ${together(keys)}" }
-        fail type_wrong("\"${name}\" has no property \"${p.key}\"${tail}")
+        return type_wrong("\"${name}\" has no property \"${p.key}\"${tail}")
     }
-    fail type_wrong("\"${p.key}\" of \"${name}\" is never \"${p.value}\" but ${together(values)}")
+    type_wrong("\"${p.key}\" of \"${name}\" is never \"${p.value}\" but ${together(values)}")
+}
+
+/// Whether a state of the block `name`, whose default is `state`, has the property with that value.
+fn check(name: str, id: str, state: u32, p: Property) -> () needs { marrow.WorldRead } fails { Wrong } {
+    let keys: Vec<str> = Vec.new<str>()
+    let values: Vec<str> = Vec.new<str>()
+    if !gather(name, state, p, mut keys, mut values) { fail no_such(id, p, keys, values) }
+}
+
+/// A block of the game and the first of its states.
+pub struct KnownBlock {
+    /// Without "minecraft:".
+    pub name: str
+    pub state: u32
+}
+
+/// So many numbers in a row without a name end the game's states.
+const STATES_GAP: u32 = 4096u32
+const MOST_STATES: u32 = 1048576u32
+
+/// Every block of the game, found by going over the numbers of the states, as Marrow has no list of blocks. It takes
+/// tens of thousands of calls, so it is only done before a name is refused, and kept while the world lasts.
+fn load_blocks(mut c: Calls) needs { marrow.Core, marrow.WorldRead } {
+    if c.blocks.len() > 0u64 { return }
+    let begun: u64 = marrow.Core.monotonic_ns()
+    let state: u32 = 0u32
+    let unknown: u32 = 0u32
+    let last: str = "".clone()
+    while unknown < STATES_GAP && state < MOST_STATES {
+        if state_name(state) is .Some(full) {
+            unknown = 0u32
+            let name: str = shortened(block_id(full), true)
+            if name != last {
+                c.blocks.push(KnownBlock { name: name.clone(), state: state })
+                last = move name
+            }
+        } else {
+            unknown += 1u32
+        }
+        state += 1u32
+    }
+    let took: u64 = (marrow.Core.monotonic_ns() - begun) / 1000u64
+    report("-", "read ${c.blocks.len()} blocks from ${state - unknown} states in ${took} us")
+}
+
+/// The refusal of a name that no block has, as the Fabric mod words it.
+pub fn no_block(mut c: Calls, id: str) -> Wrong needs { marrow.Core, marrow.WorldRead } {
+    load_blocks(mut c)
+    let names: Vec<str> = Vec.new<str>()
+    for one in c.blocks { names.push(one.name.clone()) }
+    type_wrong("\"${id}\" is no block${near_names(names, id)}")
+}
+
+/// Refuses a property of a `*` pattern that none of these blocks has with that value. Nothing is said of no blocks.
+fn check_all(id: str, blocks: Vec<str>, states: Vec<u32>, with: Vec<Property>) -> ()
+    needs { marrow.WorldRead } fails { Wrong }
+{
+    if blocks.len() == 0u64 { return }
+    for p in with {
+        let keys: Vec<str> = Vec.new<str>()
+        let values: Vec<str> = Vec.new<str>()
+        let found: bool = false
+        for i in 0u64..blocks.len() {
+            if gather(blocks[i], states[i], p, mut keys, mut values) { found = true }
+        }
+        if !found { fail no_such(id, p, keys, values) }
+    }
+}
+
+/// Whether the blocks that have an item already show every property of a pattern, which most often spares the search
+/// over all states.
+fn items_have(mut c: Calls, pattern: str, with: Vec<Property>) -> bool needs { marrow.Core, marrow.WorldRead } {
+    load_catalog(mut c)
+    let blocks: Vec<str> = Vec.new<str>()
+    let states: Vec<u32> = Vec.new<u32>()
+    for hash in c.catalog.items.keys_view() {
+        let .Some(known) = c.catalog.items.get_view(hash) else { continue }
+        if !fits(known.id, pattern) { continue }
+        let full: str = if std.text.contains(known.id, ":") { known.id.clone() } else { "minecraft:${known.id}" }
+        if marrow.WorldRead.block_state_id(full) is .Some(state) {
+            blocks.push(known.id.clone())
+            states.push(state)
+        }
+    }
+    if blocks.len() == 0u64 { return false }
+    try { check_all(pattern, blocks, states, with)? } catch { Wrong { .. } => return false, }
+    true
+}
+
+/// What `block_wish` can't tell, as Marrow has no list of blocks: which name was meant by one that no block has, and
+/// whether any block of a `*` pattern has a property. It refuses only after it has seen every block of the game.
+pub fn block_names(mut c: Calls, what: pm_host.Value) -> ()
+    needs { marrow.Core, marrow.WorldRead } fails { Wrong }
+{
+    let texts: Vec<str> = Vec.new<str>()
+    match what {
+        .Text(s) => { texts.push(s.clone()) }
+        .List(items) => {
+            for item in items {
+                if item is .Text(s) { texts.push(s.clone()) }
+            }
+        }
+        _ => {}
+    }
+    for text in texts {
+        let id: str = block_id(text)
+        if std.text.starts_with(id, "#") || c.names_seen.lookup(id_hash(text)) is .Some(_) { continue }
+        let .Some(with) = properties(text) else { continue }
+        if !std.text.contains(id, "*") {
+            let full: str = if std.text.contains(id, ":") { id.clone() } else { "minecraft:${id}" }
+            if marrow.WorldRead.block_state_id(full) is .None { fail no_block(mut c, id) }
+            continue
+        }
+        if with.len() == 0u64 { continue }
+        let pattern: str = shortened(id, true)
+        if !items_have(mut c, pattern, with) {
+            load_blocks(mut c)
+            let blocks: Vec<str> = Vec.new<str>()
+            let states: Vec<u32> = Vec.new<u32>()
+            for one in c.blocks {
+                if fits(one.name, pattern) {
+                    blocks.push(one.name.clone())
+                    states.push(one.state)
+                }
+            }
+            check_all(id, blocks, states, with)?
+        }
+        // Asked again and again by a script that looks, and this takes long.
+        c.names_seen.insert(id_hash(text), true)
+    }
 }
 
 fn is_of(state: u32, name: str) -> bool needs { marrow.WorldRead } {

@@ -96,10 +96,7 @@ priv fn check_state(mut c: Calls, state: str) needs { Game } fails { Wrong } {
     if std.text.starts_with(id, "#") || std.text.contains(id, "*") {
         fail Wrong { name: "TypeError".clone(), message: "a block to place is one block, not \"${state}\"".clone() }
     }
-    if marrow.WorldRead.block_state_id("minecraft:${id}") is .None {
-        load_catalog(mut c)
-        fail Wrong { name: "TypeError".clone(), message: "\"${id}\" is no block${hint(c, id)}".clone() }
-    }
+    if marrow.WorldRead.block_state_id("minecraft:${id}") is .None { fail no_block(mut c, block_id(state)) }
     // Refuses a property or a value that the block does not have.
     let _ = block_wish(pm_host.Value.Text(state.clone()))?
 }

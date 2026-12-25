@@ -6,7 +6,7 @@ pub fn world_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_h
     match name {
         "world.block" => .Some(block(arg(args, 0u64), name, false)),
         "world.state" => .Some(block(arg(args, 0u64), name, true)),
-        "world.is" => .Some(is_block(arg(args, 0u64), arg(args, 1u64))),
+        "world.is" => .Some(is_block(mut c, arg(args, 0u64), arg(args, 1u64))),
         "world.find" => .Some(find(mut c, arg(args, 0u64), arg(args, 1u64))),
         "world.__region" => .Some(box_of_blocks(args)),
         "world.ray" => .Some(ray(arg(args, 0u64), arg(args, 1u64), arg(args, 2u64))),
@@ -44,7 +44,10 @@ pub fn world_drop(mut c: Calls, j: Job) needs { Game } {
 
 fn as_failure(w: Wrong) -> pm_host.Answer { fails_with(w.name, w.message) }
 
-fn find(mut c: Calls, what: pm_host.Value, options: pm_host.Value) -> pm_host.Answer needs { marrow.Data, marrow.WorldRead } {
+fn find(mut c: Calls, what: pm_host.Value, options: pm_host.Value) -> pm_host.Answer
+    needs { marrow.Core, marrow.Data, marrow.WorldRead }
+{
+    try { block_names(mut c, what)? } catch { w => return as_failure(w), }
     let started: Find = try { new_find(c.call, what, options)? } catch { w => return as_failure(w), }
     c.finds.push(move started)
     wait(mut c, pm_host.Value.Null, c.tick)
@@ -190,8 +193,11 @@ fn shortened(name: str, whole: bool) -> str {
 
 /// Whether the block there is one of `wanted`: a name, "#tag" or pattern with `*`, each also with `[property=value]`,
 /// or a list of them. A name the game has no block of is an error.
-fn is_block(at: pm_host.Value, wanted: pm_host.Value) -> pm_host.Answer needs { marrow.Data, marrow.WorldRead } {
+fn is_block(mut c: Calls, at: pm_host.Value, wanted: pm_host.Value) -> pm_host.Answer
+    needs { marrow.Core, marrow.Data, marrow.WorldRead }
+{
     let .Some((bx, by, bz)) = cell(at) else { return fails_with("TypeError", "world.is takes a position") }
+    try { block_names(mut c, wanted)? } catch { w => return as_failure(w), }
     let wish: BlockWish = try { block_wish(wanted)? } catch { w => return as_failure(w), }
     if !is_there(bx, bz) { return done(flag(false)) }
     let .Some(state) = state_text(state_at(own_dim(), bx, by, bz)) else { return done(flag(false)) }

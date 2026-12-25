@@ -298,19 +298,27 @@ fn nearer(a: Near, b: Near) -> bool {
     a.id < b.id
 }
 
-/// `; did you mean "oak_log"?`, to go after the error, or nothing when no name is like it.
+/// The suggestions over the names of the game's items.
 fn hint(c: Calls, wrong: str) -> str {
+    let names: Vec<str> = Vec.new<str>()
+    for hash in c.catalog.items.keys_view() {
+        if c.catalog.items.get_view(hash) is .Some(known) { names.push(known.id.clone()) }
+    }
+    near_names(names, wrong)
+}
+
+/// `; did you mean "oak_log"?`, to go after the error, or nothing when no name is like it.
+pub fn near_names(names: Vec<str>, wrong: str) -> str {
     let third: u64 = wrong.len() / 3u64
     let limit: u64 = if third < 1u64 { 1u64 } else if third > 3u64 { 3u64 } else { third }
     // The three best so far.
     let near: Vec<Near> = Vec.new<Near>()
-    for hash in c.catalog.items.keys_view() {
-        let .Some(known) = c.catalog.items.get_view(hash) else { continue }
-        let far: u64 = distance(wrong, known.id, limit)
+    for id in names {
+        let far: u64 = distance(wrong, id, limit)
         // "plank" is meant to be "oak_planks", which many letters are missing to.
-        let part: bool = wrong.len() > 2u64 && std.text.contains(known.id, wrong)
+        let part: bool = wrong.len() > 2u64 && std.text.contains(id, wrong)
         if far > limit && !part { continue }
-        let found = Near { far: if far > limit { limit + 1u64 } else { far }, id: known.id.clone() }
+        let found = Near { far: if far > limit { limit + 1u64 } else { far }, id: id.clone() }
         let ordered: Vec<Near> = Vec.new<Near>()
         let placed: bool = false
         for n in near {

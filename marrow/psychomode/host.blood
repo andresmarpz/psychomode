@@ -271,6 +271,11 @@ pub fn host_tick(mut h: Host) needs { Game, pm_host.Engine } {
     // A script does not go on in another world, or without one.
     if h.in_world && !in_world && alive_count(h.calls) > 0u64 { stop_all(mut h.calls) }
     h.in_world = in_world
+    // Another world may have other blocks.
+    if !in_world {
+        h.calls.blocks.clear()
+        h.calls.names_seen = Map.new<u64, bool>()
+    }
     memory_tick(mut h.calls, in_world)
     // Also without scripts: one that starts later asks what is on the screen then.
     hud_tick(mut h.calls, in_world)

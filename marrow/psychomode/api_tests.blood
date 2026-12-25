@@ -176,7 +176,7 @@ test "world.is knows names, patterns and properties, and says when a name is no 
     assert log_is("*_log") == "true"
     assert log_is("oak_log[axis=x]") == "false"
     assert log_is("*_planks") == "false"
-    assert log_is("oak_logg") == "TypeError: \"oak_logg\" is no block"
+    assert log_is("oak_logg") == "TypeError: \"oak_logg\" is no block; did you mean \"oak_log\"?"
 }
 
 /// What `ui.hud` says after a tick at `tick`.

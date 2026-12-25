@@ -224,7 +224,8 @@ test "find says which name, property or value no block has" {
     let sim = small_world()
     provide { marrow.SimHost(sim) } {
         some_blocks(sim)
-        assert awaited("world.find", only(text("oak_lg"))) == "TypeError: \"oak_lg\" is no block"
+        assert awaited("world.find", only(text("oak_lg")))
+            == "TypeError: \"oak_lg\" is no block; did you mean \"oak_log\"?"
         assert awaited("world.find", only(text("oak_log[age=1]")))
             == "TypeError: \"oak_log\" has no property \"age\"; it has axis"
         assert awaited("world.find", only(text("oak_log[axis=w]")))
@@ -378,6 +379,141 @@ test "settled waits for the number of a block action, not for a time" {
         assert asked("world.settled", only(num(0.0))) == "false"
         marrow.sim_set_block_acks(sim, 5u32, 5u32)
         assert asked("world.settled", only(num(0.0))) == "true"
+    }
+    marrow.sim_close(move sim)
+}
+
+test "with the game's items, a name that nothing has says which one was meant" {
+    let sim = small_world()
+    let items: Vec<Made> = Vec.new<Made>()
+    items.push(made("stone", 64u32, 0u32))
+    items.push(made("oak_log", 64u32, 0u32))
+    items.push(made("zombie_spawn_egg", 64u32, 0u32))
+    let hex: str = catalog_hex(items)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.config.insert(CATALOG_KEY.clone(), hex.clone())
+    })
+    provide { marrow.SimHost(sim) } {
+        some_blocks(sim)
+        assert awaited("world.find", only(text("oak_lg")))
+            == "TypeError: \"oak_lg\" is no block; did you mean \"oak_log\"?"
+        assert awaited("world.find", only(text("*_log[age=1]")))
+            == "TypeError: \"*_log\" has no property \"age\"; it has axis"
+        assert awaited("world.entities", option("type", text("zombi")))
+            == "TypeError: \"zombi\" is no entity; did you mean \"zombie\"?"
+    }
+    marrow.sim_close(move sim)
+}
+
+// Every entity type of 26.4.1 (`EntityTypeIds`), and which of them an item or a spawn egg is named after.
+priv fn all_types() -> Vec<str> {
+    words_of_lines([
+        "acacia_boat acacia_chest_boat allay area_effect_cloud armadillo armor_stand arrow axolotl bamboo_chest_raft",
+        "bamboo_raft bat bee birch_boat birch_chest_boat blaze block_display bogged breeze breeze_wind_charge camel",
+        "camel_husk cat cave_spider cherry_boat cherry_chest_boat chest_minecart chicken cod copper_golem",
+        "command_block_minecart cow creaking creeper cushion dark_oak_boat dark_oak_chest_boat dolphin donkey",
+        "dragon_fireball drowned egg elder_guardian enderman endermite ender_dragon ender_pearl end_crystal evoker",
+        "evoker_fangs experience_bottle experience_orb eye_of_ender falling_block fireball firework_rocket fox frog",
+        "frostbite furnace_minecart ghast happy_ghast giant glow_item_frame glow_squid goat guardian hoglin",
+        "hopper_minecart horse husk ice_ball illusioner interaction iron_golem item item_display item_frame",
+        "jungle_boat jungle_chest_boat leash_knot lightning_bolt llama llama_spit magma_cube mangrove_boat",
+        "mangrove_chest_boat mannequin marker minecart mooshroom mule nautilus oak_boat oak_chest_boat ocelot",
+        "ominous_item_spawner painting pale_oak_boat pale_oak_chest_boat panda parched parrot phantom pig piglin",
+        "piglin_brute pillager polar_bear poplar_boat poplar_chest_boat splash_potion lingering_potion pufferfish",
+        "rabbit ravager salmon sheep shulker shulker_bullet silverfish skeleton skeleton_horse slime small_fireball",
+        "sniffer snowball snow_golem spawner_minecart spectral_arrow spider spruce_boat spruce_chest_boat squid stray",
+        "strider sulfur_cube tadpole text_display tnt tnt_minecart trader_llama trident tropical_fish turtle vex",
+        "villager vindicator wandering_trader warden wind_charge witch wither wither_skeleton wither_skull wolf",
+        "zoglin zombie zombie_horse zombie_nautilus zombie_villager zombified_piglin player fishing_bobber"
+    ])
+}
+
+priv fn types_with_item() -> Vec<str> {
+    words_of_lines([
+        "acacia_boat acacia_chest_boat armor_stand arrow bamboo_chest_raft bamboo_raft birch_boat birch_chest_boat",
+        "cherry_boat cherry_chest_boat chest_minecart chicken cod command_block_minecart dark_oak_boat",
+        "dark_oak_chest_boat egg ender_pearl end_crystal experience_bottle firework_rocket furnace_minecart",
+        "glow_item_frame hopper_minecart ice_ball item_frame jungle_boat jungle_chest_boat mangrove_boat",
+        "mangrove_chest_boat minecart oak_boat oak_chest_boat painting pale_oak_boat pale_oak_chest_boat poplar_boat",
+        "poplar_chest_boat splash_potion lingering_potion pufferfish rabbit salmon snowball spectral_arrow",
+        "spruce_boat spruce_chest_boat tnt tnt_minecart trident tropical_fish wind_charge"
+    ])
+}
+
+priv fn types_with_egg() -> Vec<str> {
+    words_of_lines([
+        "allay armadillo axolotl bat bee blaze bogged breeze camel camel_husk cat cave_spider chicken cod",
+        "copper_golem cow creaking creeper dolphin donkey drowned elder_guardian enderman endermite ender_dragon",
+        "evoker fox frog frostbite ghast happy_ghast glow_squid goat guardian hoglin horse husk iron_golem llama",
+        "magma_cube mooshroom mule nautilus ocelot panda parched parrot phantom pig piglin piglin_brute pillager",
+        "polar_bear pufferfish rabbit ravager salmon sheep shulker silverfish skeleton skeleton_horse slime sniffer",
+        "snow_golem spider squid stray strider sulfur_cube tadpole trader_llama tropical_fish turtle vex villager",
+        "vindicator wandering_trader warden witch wither wither_skeleton wolf zoglin zombie zombie_horse",
+        "zombie_nautilus zombie_villager zombified_piglin"
+    ])
+}
+
+priv fn words_of_lines(lines: [str]) -> Vec<str> {
+    let out: Vec<str> = Vec.new<str>()
+    for line in lines {
+        for word in std.text.split(line, " ") {
+            if word != "" { out.push(word.clone()) }
+        }
+    }
+    out
+}
+
+test "no entity type of the game is refused" {
+    let sim = small_world()
+    let items: Vec<Made> = Vec.new<Made>()
+    for name in types_with_item() { items.push(made(name, 64u32, 0u32)) }
+    for name in types_with_egg() { items.push(made("${name}_spawn_egg", 64u32, 0u32)) }
+    let hex: str = catalog_hex(items)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.config.insert(CATALOG_KEY.clone(), hex.clone())
+    })
+    provide { marrow.SimHost(sim) } {
+        for name in all_types() {
+            let said: str = awaited("world.entities", option("type", text(name)))
+            assert !has(said, "TypeError")
+        }
+    }
+    marrow.sim_close(move sim)
+}
+
+/// Signs and torches: only the ones on walls face anywhere, and they have no item.
+priv fn signs_and_torches(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) needs { marrow.WorldWrite } {
+    some_blocks(sim)
+    let states: [str; 5] = ["minecraft:oak_sign[rotation=0]", "minecraft:oak_wall_sign[facing=north]",
+        "minecraft:oak_wall_sign[facing=south]", "minecraft:torch", "minecraft:wall_torch[facing=north]"]
+    for i in 0u64..5u64 {
+        let _ = marrow.sim_register_block_state(sim, 20u32 + i.to_u32(), states[i], true, 0u32, 1.0f32, [0.0f32; 6])
+    }
+    let items: Vec<Made> = Vec.new<Made>()
+    items.push(made("oak_sign", 64u32, 0u32))
+    items.push(made("torch", 64u32, 0u32))
+    items.push(made("oak_log", 64u32, 0u32))
+    let hex: str = catalog_hex(items)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.config.insert(CATALOG_KEY.clone(), hex.clone())
+    })
+}
+
+test "a pattern is right when a block without an item has its property" {
+    let sim = small_world()
+    provide { marrow.SimHost(sim) } {
+        signs_and_torches(sim)
+        assert !has(awaited("world.find", only(text("*_sign[facing=north]"))), "Error")
+        assert !has(awaited("world.find", only(text("*torch[facing=north]"))), "Error")
+        assert awaited("world.find", only(text("*_log[age=1]")))
+            == "TypeError: \"*_log\" has no property \"age\"; it has axis"
+        assert awaited("world.find", only(text("*_sign[facing=up]")))
+            == "TypeError: \"facing\" of \"*_sign\" is never \"up\" but north, south"
+        assert awaited("world.find", only(text("oak_lg")))
+            == "TypeError: \"oak_lg\" is no block; did you mean \"oak_log\"?"
+        assert awaited("world.find", only(text("wall_torh")))
+            == "TypeError: \"wall_torh\" is no block; did you mean \"wall_torch\"?"
+        assert awaited("world.find", only(text("somemod:press"))) == "TypeError: \"somemod:press\" is no block"
     }
     marrow.sim_close(move sim)
 }

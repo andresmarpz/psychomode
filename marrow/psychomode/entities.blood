@@ -213,6 +213,17 @@ pub fn entities(mut c: Calls, options: pm_host.Value) -> pm_host.Answer needs { 
     let .Some(me) = own_feet() else { return fails_with("NoWorld", "not in a world") }
     load_types(mut c)
     load_catalog(mut c)
+    // Without the game's items the list of types is only a part, and nothing can be said to be none.
+    if c.catalog.items.len() > 0u64 {
+        for pattern in asked.types {
+            if std.text.contains(pattern, "*") || c.types.names.lookup(id_hash(pattern)) is .Some(_) { continue }
+            let names: Vec<str> = Vec.new<str>()
+            for hash in c.types.names.keys_view() {
+                if type_name(c.types, hash) is .Some(name) { names.push(move name) }
+            }
+            return fails_with("TypeError", "\"${pattern}\" is no entity${near_names(names, pattern)}")
+        }
+    }
     let dim: i32 = marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID)
     let r: f64 = asked.range
     let found: Vec<ai.EntityId> = Vec.filled<ai.EntityId>(MOST_ENTITIES, ai.EntityId { bits: 0u64 })

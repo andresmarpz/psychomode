@@ -4,7 +4,7 @@
 namespace psychomode
 
 /// Types that no item is named after, so these have to be written down.
-const NO_ITEM: str = "player item experience_orb falling_block lightning_bolt area_effect_cloud fireball small_fireball dragon_fireball wither_skull fishing_bobber eye_of_ender shulker_bullet llama_spit evoker_fangs leash_knot interaction marker block_display item_display text_display ominous_item_spawner giant illusioner wither ender_dragon"
+const NO_ITEM: str = "player item experience_orb falling_block lightning_bolt area_effect_cloud fireball small_fireball dragon_fireball wither_skull fishing_bobber eye_of_ender shulker_bullet llama_spit evoker_fangs leash_knot interaction marker block_display item_display text_display ominous_item_spawner giant illusioner wither ender_dragon spawner_minecart breeze_wind_charge mannequin cushion"
 
 /// The entity types that have a name, by the hash of their ids.
 pub struct TypeNames {
