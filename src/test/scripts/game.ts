@@ -74,6 +74,9 @@ export class Game {
   drops: (Pos & { id: number; item: Stack })[] = []
   /** Whether what is picked up is counted only a tick after it has left the ground, as it can be in the game. */
   countsLate = false
+  /** Once, the first time `when` holds, the inventory is read without this item: a reading that lags behind. */
+  flicker: { id: string; when: () => boolean } | null = null
+  private timers: { every: number; from: number; fn: () => unknown }[] = []
   private picked = { at: -1, items: {} as Record<string, number> }
   /** What the server put in the inventory while a menu closed: the client hears of it with the next menu. */
   unseen: Record<string, number> = {}
@@ -157,6 +160,7 @@ export class Game {
   private pass(ticks: number) {
     for (let i = 0; i < ticks; i++) {
       this.time++
+      for (const t of this.timers) if ((this.time - t.from) % t.every === 0) t.fn()
       for (const b of this.boxes.values()) if (b.type === 'furnace') this.cook(b)
       if (this.time >= this.dies) this.die()
       if (this.order?.when()) {
@@ -250,6 +254,7 @@ export class Game {
       args,
       result: (value: any) => { game.result = value },
       ticks: () => game.time,
+      every: (n: number, fn: () => unknown) => { const t = { every: n, from: game.time, fn }; game.timers.push(t); return () => { game.timers = game.timers.filter((x) => x !== t) } },
       tick: (n = 1) => game.takes(n, () => { if (!game.dead) game.collect(); return game.time }, true),
       until: async (test: () => any, n = Infinity) => { const from = game.time; while (true) { const v = await test(); if (v) return v; if (game.time - from >= n) return null; await game.takes(1, () => 0, true) } },
       on: (event: string, f: (value: any) => void) => { if (event === 'death') game.mourners.push(f); if (event === 'retarget') game.listeners.push(f); return () => {} },
@@ -322,7 +327,11 @@ export class Game {
         eat: () => game.takes(1, () => false),
       },
       inventory: {
-        items: () => game.inventory.slice(0, 36).flatMap(stackOut),
+        items: () => {
+          const gone = game.flicker?.when() ? game.flicker.id : ''
+          if (gone) game.flicker = null
+          return game.inventory.slice(0, 36).flatMap(stackOut).filter((s) => s.id !== gone)
+        },
         worn: () => game.inventory.flatMap((s, i) => i < 36 ? [] : stackOut(s, i)),
         count: (id: string | string[]) => game.count(id) - (game.countsLate && game.picked.at === game.time ? Object.entries(game.picked.items).reduce((n, [i, k]) => n + (matches(id, i) ? k : 0), 0) : 0),
         free: () => game.inventory.slice(0, 36).filter((s) => !s).length,
@@ -433,6 +442,7 @@ export class Game {
   async run(script: string, args: Record<string, any>, ticks = Infinity) {
     this.open = null
     this.mourners = []
+    this.timers = []
     this.cut = this.time + ticks
     this.walls = this.time + 40_000
     this.log.push(`------ ${script}`)

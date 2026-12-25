@@ -983,6 +983,8 @@ export class Job {
   readonly script: string
   private record: JobRecord
   private saved = 0
+  /** What of the player's is gone for now: the most that was seen of it, and since when. */
+  private short: Record<string, { most: number; since: number }> = {}
   /** Whether it goes on with one that was stopped, with the same options. */
   readonly resumed: boolean
 
@@ -999,6 +1001,31 @@ export class Job {
       this.record.died = { ...at, dimension: player.state().dimension }
       if (this.saved) this.save()
     })
+    every(10, () => this.watch(carried()))
+  }
+
+  /**
+   * What the player ate, or the job used up of theirs, is no longer theirs once it has stayed gone for 2 s with no menu
+   * open. A reading can lag behind for a moment, and what is once taken off theirs is the job's to plant or store.
+   */
+  private watch(have: Count) {
+    if (this.dead()) { this.short = {}; return }
+    const { own } = this.record, menu = !!container.state()
+    for (const id in own) {
+      const now = have[id] ?? 0
+      if (menu || now >= own[id]) { delete this.short[id]; continue }
+      const short = this.short[id] ??= { most: now, since: ticks() }
+      short.most = Math.max(short.most, now)
+      if (ticks() - short.since < 40) continue
+      own[id] = short.most
+      delete this.short[id]
+    }
+  }
+
+  /** What is carried beyond the player's own is theirs too now. Nothing is taken off theirs: see `watch`. */
+  private claim() {
+    const have = carried(), { own } = this.record
+    for (const id in have) if (have[id] > (own[id] ?? 0)) own[id] = have[id]
   }
 
   private wears = () => inventory.worn().map((i) => ({ slot: i.slot, kind: kind(i), count: i.count }))
@@ -1027,21 +1054,18 @@ export class Job {
 
   /** What the job has got and carries now. */
   goods() {
-    const have = carried(), { own } = this.record
-    // What the player ate or the job used up of theirs is gone.
-    if (!this.dead()) {
-      for (const id in own) if ((have[id] ?? 0) < own[id]) own[id] = have[id] ?? 0
-      this.record.worn = this.wears()
-    }
-    return minus(have, own)
+    const have = carried()
+    this.watch(have)
+    if (!this.dead()) this.record.worn = this.wears()
+    return minus(have, this.record.own)
   }
 
   own = () => this.record.own
   /** All that is carried now is the player's. */
-  leave() { if (!this.dead()) this.record.own = carried() }
+  leave() { if (!this.dead()) this.claim() }
   /** While it rests the player goes on, and what they pick up is theirs. */
   rests(yes: boolean) {
-    this.record.own = carried()
+    this.claim()
     this.record.rests = yes
     this.save()
   }
