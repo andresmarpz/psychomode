@@ -1,6 +1,8 @@
+// @internals
 // Under a deck over water it gets to the open water in time, whatever the job does meanwhile.
 import { arena, check, command, done, settled } from './test/check.ts'
 
+const server = java.type('net.minecraft.client.Minecraft').getInstance().getSingleplayerServer()
 await arena()
 /** Water four deep under planks that it touches, with one opening in them. */
 const deck = async (hole: { x: number; z: number }, ...more: string[]) => {
@@ -15,7 +17,7 @@ const works = async (x: number, z: number, hole: { x: number; z: number }) => {
   await tick(10)
   let low = 300, health = 20, breathed = null as null | number[]
   // What it did on the way, for whoever looks for the cause.
-  const watch = every(10, () => { const s = player.state(), p = player.pos(); console.log(`${ticks()} ${p.x.toFixed(1)} ${p.y.toFixed(1)} ${p.z.toFixed(1)} air ${s.air} health ${s.health}`) })
+  const watch = every(5, () => { const s = player.state(), p = player.pos(); console.log(`${ticks()} server ${server.getTickCount()} ${p.x.toFixed(1)} ${p.y.toFixed(1)} ${p.z.toFixed(1)} air ${s.air} health ${s.health}`) })
   for (const from = ticks(); ticks() - from < 700 && !breathed;) {
     await player.press('sneak', 5)
     const s = player.state()

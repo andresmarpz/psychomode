@@ -70,7 +70,7 @@ final class Surface {
 		}
 		if (way == null) {
 			boolean last = stuck > 2 && !lastTried && air < full / 6;
-			if (!p.isUnderWater() || air >= full * 3 / 4 || stuck > 2 && !last || now - looked < 20) return false;
+			if (!p.isUnderWater() || air >= full * 9 / 10 || stuck > 2 && !last || now - looked < 20) return false;
 			looked = now;
 			List<BlockPos> found = search(p);
 			if (found == null) {

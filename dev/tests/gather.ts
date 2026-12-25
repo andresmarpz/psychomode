@@ -43,7 +43,9 @@ await settled()
 await check('lets go of the jump key under a lid', async () => {
   // An action, as a script that only waits looks after nothing.
   await player.look({ x: 201, y: 102, z: 200.5 })
-  const rose = await until(() => player.pos().y > 103.5, 400)
+  // By its air, not by the clock: a server that stands still takes none.
+  await until(() => player.state().air < 150, 2000)
+  const rose = await until(() => player.pos().y > 103.5, 100)
   const sank = await until(() => player.pos().y < 102.5, 140)
   return !!rose && !!sank || [!!rose, !!sank, player.pos().y, player.state().air]
 })

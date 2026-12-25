@@ -38,7 +38,14 @@ await check('lays a deck over water from its edge', async () => {
     await player.goTo(left(), { build: true, seconds: 10 }).catch((e) => { why = e.message })
     await player.build(left(), { patience: 6 })
   }
-  return !left().length && hp() === 20 || [left().map((b) => `${b.x} ${b.z} ${world.block(b)}`), why, ticks() - from, here()]
+  const rest = left().map((b) => `${b.x} ${b.z} ${world.block(b)}`), took = ticks() - from, was = here()
+  // Each of those left by itself, to tell the ones that can't be placed at all from those that were only not found.
+  for (const b of left()) {
+    const way = await player.goTo([b], { build: true, seconds: 10 }).then(() => JSON.stringify(player.pos()), (e) => e.message)
+    const r = await player.build([b], { patience: 6 })
+    console.log(`left ${b.x} ${b.z}: from ${JSON.stringify(was[0])}, alone it stands at ${way} and places ${r.placed}`)
+  }
+  return !rest.length && hp() === 20 || [rest, why, took, was]
 })
 command('fill 199 99 197 203 100 199 stone')
 
