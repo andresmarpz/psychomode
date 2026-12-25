@@ -841,3 +841,30 @@ test "a hit is one click, after the weapon had its time" {
     let (gone, none, _) = hitting("iron_sword", true, false)
     assert gone == "false" && none == 0u64
 }
+
+test "a block that comes into the world just after its walk ended still counts as scaffolding" {
+    let game = carrying()
+    provide { marrow.SimHost(game) } {
+        let w = terrain()
+        standing(game, mut w)
+        let h = Host.new("")
+        h.calls.tick = 50u64
+        h.calls.script = 7u64
+        let soon = pm_nav.Pos { x: 3i32, y: 64i32, z: -3i32 }
+        let never = pm_nav.Pos { x: 3i32, y: 65i32, z: -3i32 }
+        h.calls.legs.trips.push(Trip { call: 5u64, script: 7u64, targets: [soon], wanted: [soon, never] })
+        walk_drop(mut h.calls, 5u64)
+        walk_coast(mut h.calls)
+        assert shown(scaffolding(h.calls), 0u64) == "[]"
+        h.calls.tick = 52u64
+        lay(game, mut w, 3i32, 64i32, -3i32, STONE)
+        walk_coast(mut h.calls)
+        // What comes much later is not of that walk.
+        h.calls.tick = 80u64
+        walk_coast(mut h.calls)
+        lay(game, mut w, 3i32, 65i32, -3i32, STONE)
+        walk_coast(mut h.calls)
+        assert h.calls.legs.scaffold.len() == 1u64 && h.calls.legs.scaffold[0u64].1.y == 64i32
+    }
+    marrow.sim_close(move game)
+}

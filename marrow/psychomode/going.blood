@@ -27,6 +27,8 @@ const PAUSE_NS: u64 = 250000000u64
 const OURS: u32 = 0x17Fu32
 /// Ticks after which everything near is read again, not only what is next to the feet.
 const STALE: i32 = 10i32
+/// Ticks in which the last block of a walk that has ended may still come into the world.
+const LATE: u64 = 10u64
 /// How often a walk begins again because the character was moved, before it gives up.
 const MOST_MOVES: i32 = 5i32
 const NOWHERE: str = "there is no place from which it can be seen and reached"
@@ -34,6 +36,7 @@ const NOWHERE: str = "there is no place from which it can be seen and reached"
 /// What one call of `goTo` asked for.
 pub struct Trip {
     pub call: u64
+    script: u64 = 0u64
     /// The blocks to end at; of a column, its x and z.
     pub targets: Vec<pm_nav.Pos>
     /// At any height.
@@ -292,6 +295,8 @@ pub struct Legs {
     pillar: Option<pm_nav.Pos> = .None
     /// What walks have put, by the run of the script: `player.scaffolding`.
     scaffold: Vec<(u64, pm_nav.Pos)> = []
+    /// What a walk that has ended had asked for and not seen yet: the script, the place, and until when to look.
+    late: Vec<(u64, pm_nav.Pos, u64)> = []
     dim: i32 = 0i32
     last_frame: u64 = 0u64
     trace: bool = false
@@ -591,6 +596,22 @@ fn take_note(mut c: Calls, i: u64, dim: i32, script: u64) needs { marrow.WorldRe
     }
 }
 
+/// The same for walks that have ended: a block left out here would stay standing.
+fn note_late(mut c: Calls) needs { marrow.WorldRead } {
+    let k: u64 = 0u64
+    while k < c.legs.late.len() {
+        let (script, p, until): (u64, pm_nav.Pos, u64) = c.legs.late[k]
+        let state: u32 = marrow.WorldRead.get_block(c.legs.dim, p.x, p.y, p.z)
+        let there: bool = state != marrow.BLOCK_UNLOADED && (facts_of(state).flags & marrow.BLOCK_REPLACEABLE) == 0u32
+        if there { c.legs.scaffold.push((script, p)) }
+        if there || c.tick >= until {
+            let _ = c.legs.late.try_remove(k)
+        } else {
+            k += 1u64
+        }
+    }
+}
+
 /// `player.scaffolding`: what the walks of this run have put.
 pub fn scaffolding(c: Calls) -> pm_host.Value {
     let out = Vec.new<pm_host.Value>()
@@ -684,6 +705,7 @@ pub fn walk_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
         return .None
     }
     c.legs.trips[i].waited = 0u64
+    c.legs.trips[i].script = j.script
     let .Some(s) = sense() else { return walk_error("NoWorld", "not in a world") }
     let settled: bool = s.on_ground || s.in_water || s.flying
     if c.legs.trips[i].entity is .Some(id) {
@@ -810,6 +832,8 @@ pub fn walk_drop(mut c: Calls, call: u64) {
     let i: u64 = 0u64
     while i < c.legs.trips.len() {
         if c.legs.trips[i].call == call {
+            // The click for the last block may have come in this very tick.
+            for p in c.legs.trips[i].wanted.clone() { c.legs.late.push((c.legs.trips[i].script, p, c.tick + LATE)) }
             let _ = c.legs.trips.try_remove(i)
         } else {
             i += 1u64
@@ -825,6 +849,7 @@ pub fn walk_drop(mut c: Calls, call: u64) {
 /// After the jobs of a tick: for some ticks after a walk it still sneaks where its last steps would carry it over an
 /// edge, also when the script has ended.
 pub fn walk_coast(mut c: Calls) needs { Game } {
+    note_late(mut c)
     if c.legs.walker.coasting == 0i32 { return }
     if c.paused {
         c.legs.walker.coasting = 0i32
