@@ -330,3 +330,36 @@ test "a craft that is stopped at any tick, with the inventory full, throws nothi
         }
     }
 }
+
+test "a craft ends only once Marrow has told of the stack it made, which may be after the stack is there" {
+    let sim = workbench()
+    give(sim, 9u64, stack("oak_log", 1i64, 0u64))
+    let args = one(text("oak_planks"))
+    args.push(num(4.0))
+    let state = calling("inventory.craft", 5u64, move args)
+    let h = Host.new("")
+    h.calls.tick = 10u64
+    provide { marrow.SimHost(sim) } { drive_scripted(state, mut h) }
+    // Ticks for which the planks have been carried and nothing has been told of them.
+    let untold: u64 = 0u64
+    for _ in 0u64..300u64 {
+        if h.calls.jobs.len() == 0u64 { break }
+        h.calls.tick += 1u64
+        provide { marrow.SimHost(sim) } { finish_scripted(state, mut h) }
+        let _ = bench_tick(sim)
+        if carried_of(sim, "oak_planks") > 0i64 && untold < 20u64 {
+            untold += 1u64
+            for slot in 0u64..36u64 {
+                let planks: bool = std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut st: marrow.SimState| -> bool {
+                    st.players[0u64].inv[slot].key.bits == id_hash("oak_planks")
+                })
+                if planks { marrow.sim_clear_player_item_details(sim, marrow.LOCAL_PLAYER_ID, slot.to_u16()) }
+            }
+        }
+    }
+    // It did not end while the planks were untold.
+    assert untold == 20u64 && h.calls.jobs.len() == 0u64
+    let after = std.sync.Mutex.into_inner(move state)
+    assert shown(after.given[after.given.len() - 1u64], 0u64) == "4"
+    marrow.sim_close(move sim)
+}

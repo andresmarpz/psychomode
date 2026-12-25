@@ -32,6 +32,8 @@ pub struct Crafting {
     /// How many there were at first, and how many there will be when the round under way is done.
     pub first: Option<u64> = .None
     pub expected: u64 = 0u64
+    /// The tick in which the round's result was in the inventory, told of or not; 0 before.
+    pub arrived: u64 = 0u64
     /// The recipe of the round and how often it is made in it.
     pub width: u64 = 1u64
     pub sets: u64 = 0u64
@@ -103,6 +105,16 @@ fn crafted_so_far(c: Calls, job: Crafting) -> u64 needs { marrow.Data, marrow.Wo
         if matches(c, job.which, h.hash) { n += h.count.to_u64() }
     }
     n
+}
+
+/// Whether Marrow has told of every stack of what is asked for. It tells what lies in a slot before it tells what kind
+/// of stack that is, and until then nothing takes it for a plain one: a block just crafted could not be placed.
+fn told_of(c: Calls, job: Crafting) -> bool needs { marrow.Data, marrow.WorldRead } {
+    for slot in 0u64..ALL_SLOTS {
+        let h = held(slot)
+        if matches(c, job.which, h.hash) && h.about.damage is .None { return false }
+    }
+    true
 }
 
 fn item_stack(c: Calls, hash: u64) -> u64 {
@@ -402,7 +414,8 @@ fn craft_phase(mut c: Calls, mut job: Crafting) -> Option<pm_host.Value> needs {
     }
     let .Some(g) = open else {
         // Closed under its hands: the grid is back in the inventory, and it starts again.
-        if job.phase == TAKEN && crafted_so_far(c, job) - (job.first ?? 0u64) < job.expected && c.tick <= job.since + CRAFT_LATE { return .None }
+        let waits: bool = crafted_so_far(c, job) - (job.first ?? 0u64) < job.expected || !told_of(c, job)
+        if job.phase == TAKEN && waits && c.tick <= job.since + CRAFT_LATE { return .None }
         job.opened = false
         job.phase = PREPARE
         return .None
@@ -423,12 +436,16 @@ fn craft_phase(mut c: Calls, mut job: Crafting) -> Option<pm_host.Value> needs {
         return .None
     }
     let made: u64 = crafted_so_far(c, job) - (job.first ?? 0u64)
-    if made >= job.expected {
+    let told: bool = told_of(c, job)
+    if made >= job.expected && job.arrived == 0u64 { job.arrived = c.tick }
+    if made >= job.expected && told {
+        if c.tick > job.arrived { marrow.Core.log(.Info, "psychomode: ${job.shown} was told of ${c.tick - job.arrived} ticks after it was in the inventory") }
+        job.arrived = 0u64
         job.phase = PREPARE
         job.due = c.tick + CRAFT_CLICK_TICKS
     } else if c.tick > job.since + CRAFT_LATE {
         fail Wrong { name: "Timeout".clone(), message: "the server has not answered for a minute, asked to craft ${job.shown}" }
-    } else if made > 0u64 && c.tick > job.since + RESULT_TICKS {
+    } else if made > 0u64 && told && c.tick > job.since + RESULT_TICKS {
         job.phase = PREPARE
     }
     .None
