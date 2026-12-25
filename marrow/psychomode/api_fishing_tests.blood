@@ -1,0 +1,68 @@
+// `player.state().fishing` against a simulated game.
+namespace psychomode
+
+/// A cast with `player.use()`, then floats that appear three blocks ahead. Gives what `fishing` is: after the cast, with
+/// the float at rest, after a small dip, after a pull, a while later, and after another slot was taken.
+priv fn angling(floats: u64) -> Vec<str> {
+    let game = carrying()
+    let seen: Vec<str> = Vec.new<str>()
+    provide { marrow.SimHost(game) } {
+        let w = terrain()
+        standing(game, mut w)
+        give(game, 0u64, stack("fishing_rod", 1i64, 0u64))
+        tell(game)
+        let none: Vec<f32> = Vec.new<f32>()
+        marrow.sim_register_block_state(game, 21u32, "minecraft:water", true,
+            marrow.BLOCK_REPLACEABLE | marrow.BLOCK_FLUID_WATER | marrow.BLOCK_FLUID_SOURCE, 0.0f32, none.view_of())
+        lay(game, mut w, 1i32, 64i32, 0i32, 21u32)
+        lay(game, mut w, 1i32, 63i32, 0i32, 21u32)
+        see(game, w)
+        let h = Host.new("")
+        h.calls.tick = 10u64
+        let state = calling("player.use", 5u64, Vec.new<pm_host.Value>())
+        drive_scripted(state, mut h)
+        let progress: u32 = 0u32
+        for _ in 0u64..100u64 {
+            if h.calls.jobs.len() == 0u64 { break }
+            pass(game, mut w, state, mut h, mut progress)
+        }
+        assert h.calls.jobs.len() == 0u64
+        let _ = std.sync.Mutex.into_inner(move state)
+        let thrown: Vec<u64> = Vec.new<u64>()
+        for i in 0u64..floats { thrown.push(spawn(game, 8u32, "fishing_bobber", 1.2 + 0.5 * i.to_f64())) }
+        for _ in 0u64..12u64 {
+            h.calls.tick += 1u64
+            fishing_tick(mut h.calls)
+        }
+        seen.push(shown(fishing_value(h.calls), 0u64))
+        // Down by so much in one tick, and then still for some.
+        let heights: [(f64, u64)] = [(64.0, 5u64), (63.95, 1u64), (63.6, 1u64), (63.6, 25u64)]
+        for step in heights {
+            let _ = marrow.WorldWrite.entity_set_pose(ai.EntityId { bits: thrown[0u64] }, 1.2, step.0, 0.5, 0.0f32, 0.0f32)
+            for _ in 0u64..step.1 {
+                h.calls.tick += 1u64
+                fishing_tick(mut h.calls)
+            }
+            seen.push(shown(fishing_value(h.calls), 0u64))
+        }
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(game, |mut st: marrow.SimState| { st.players[0u64].selected_slot = 1u32 })
+        h.calls.tick += 1u64
+        fishing_tick(mut h.calls)
+        seen.push(shown(fishing_value(h.calls), 0u64))
+    }
+    marrow.sim_close(move game)
+    seen
+}
+
+test "the float of a script's cast is told, and a pull at it is a bite for a while" {
+    let seen = angling(1u64)
+    for i in 0u64..2u64 { assert std.text.ends_with(seen[i], "bite:false,water:true}") }
+    assert std.text.ends_with(seen[2u64], "bite:false,water:true}")
+    assert std.text.ends_with(seen[3u64], "bite:true,water:true}")
+    assert std.text.ends_with(seen[4u64], "bite:false,water:true}")
+    assert seen[5u64] == "null"
+}
+
+test "of two floats that could be the cast's neither is told" {
+    assert angling(2u64)[0u64] == "null"
+}

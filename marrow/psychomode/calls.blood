@@ -56,6 +56,8 @@ pub struct Calls {
     pub hands: Hands
     /// Looking and mining, and the view that follows them.
     pub arms: Arms
+    /// The float that a script threw.
+    pub angling: Option<Angling> = .None
     /// The scripts that run, and the last run of those that did.
     pub runs: Vec<Run>
     /// What the sources say at their tops, once they have been read.
@@ -387,6 +389,7 @@ pub fn drop_job(mut c: Calls, j: Job) needs { Game } {
 
 /// Every tick in a world, while scripts run: each part may look at the game and `emit` events.
 pub fn watch(mut c: Calls) needs { Game } {
+    fishing_tick(mut c)
     player_tick(mut c)
     world_tick(mut c)
     inventory_tick(mut c)

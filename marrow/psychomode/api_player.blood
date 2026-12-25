@@ -203,6 +203,7 @@ fn state(mut c: Calls) -> pm_host.Answer needs { Game } {
     if name != "" { put(mut out, "name", text(name)) }
     put(mut out, "effects", effects())
     put(mut out, "riding", ridden(mut c, v.vehicle, feet))
+    put(mut out, "fishing", fishing_value(c))
     if self_seen is .Some(e) {
         put(mut out, "onFire", flag((e.flags & marrow.ENTITY_FLAG_ON_FIRE) != 0u32))
         // Marrow has no flag for gliding. A body 0.6 high in the air, which neither swims nor sleeps, under an elytra,

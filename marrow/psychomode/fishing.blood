@@ -1,0 +1,119 @@
+// `player.state().fishing`. Marrow tells neither whose a float is nor whether a fish bites, so only a float that a
+// script's own cast threw is told, and the bite is read from how it moves.
+namespace psychomode
+
+/// Ticks in which the float of a cast has to appear. A second one that fits in that time means that neither is told.
+const CAST_TICKS: u64 = 10u64
+/// The most floats looked at.
+const MOST_FLOATS: u64 = 64u64
+
+/// From the click of a cast until its float is gone.
+pub struct Angling {
+    slot: u64
+    dim: i32
+    clicked: u64
+    eye: pm_act.Point
+    yaw: f64
+    /// Floats that were there before the click.
+    others: Vec<u64>
+    /// Those that have appeared since and fit.
+    fitting: Vec<u64>
+    float: Option<u64> = .None
+    dip: pm_act.Dip
+}
+
+priv fn floats(dim: i32, eye: pm_act.Point) -> Vec<(u64, marrow.EntityInfo)> needs { marrow.WorldRead } {
+    let found: Vec<ai.EntityId> = Vec.filled<ai.EntityId>(MOST_FLOATS, ai.EntityId { bits: 0u64 })
+    let n: u64 = marrow.WorldRead.entity_query_box(
+        dim,
+        marrow.Vec3d { x: eye.x - 8.0, y: eye.y - 8.0, z: eye.z - 8.0 },
+        marrow.Vec3d { x: eye.x + 8.0, y: eye.y + 8.0, z: eye.z + 8.0 },
+        mut found[0u64..MOST_FLOATS],
+    ).to_u64()
+    let out: Vec<(u64, marrow.EntityInfo)> = Vec.new<(u64, marrow.EntityInfo)>()
+    for i in 0u64..std.num.min(n, MOST_FLOATS) {
+        let .Some(e) = marrow.WorldRead.entity_get(found[i]) else { continue }
+        if e.type_hash == id_hash("fishing_bobber") && (e.flags & marrow.ENTITY_FLAG_DEAD) == 0u32 { out.push((found[i].bits, e)) }
+    }
+    out
+}
+
+priv fn in_water(dim: i32, at: marrow.Vec3d) -> bool needs { marrow.WorldRead } {
+    let state: u32 = marrow.WorldRead.get_block(dim, std.f64.floor(at.x).to_i32(), std.f64.floor(at.y).to_i32(), std.f64.floor(at.z).to_i32())
+    state != marrow.BLOCK_UNLOADED && (facts_of(state).flags & marrow.BLOCK_FLUID_WATER) != 0u32
+}
+
+/// The float, while the rod that threw it is in the hand of a living body in that world.
+priv fn own_float(a: Angling) -> Option<marrow.EntityInfo> needs { marrow.WorldRead } {
+    let .Some(id) = a.float else { return .None }
+    if !still_holds(a) { return .None }
+    let .Some(e) = marrow.WorldRead.entity_get(ai.EntityId { bits: id }) else { return .None }
+    if (e.flags & marrow.ENTITY_FLAG_DEAD) != 0u32 { return .None }
+    .Some(e)
+}
+
+priv fn still_holds(a: Angling) -> bool needs { marrow.WorldRead } {
+    let .Some(v) = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) else { return false }
+    (v.flags & marrow.PLAYER_FLAG_DEAD) == 0u32
+        && marrow.WorldRead.player_selected_slot(0u64).to_u64() == a.slot
+        && marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID) == a.dim
+}
+
+/// A script is about to click the use button. With a rod in the hand that throws the float, or takes it in again.
+pub fn fishing_click(mut c: Calls, me: Stance) needs { marrow.WorldRead } {
+    let slot: u64 = marrow.WorldRead.player_selected_slot(0u64).to_u64()
+    if held(slot).hash != id_hash("fishing_rod") { return }
+    let before: Option<Angling> = std.mem.replace<Option<Angling>>(mut c.angling, .None)
+    if before is .Some(a) {
+        // With a float out the click takes it in, told or not.
+        if own_float(a) is .Some(_) {
+            c.angling = .Some(move a)
+            return
+        }
+        if a.float is .None && still_holds(a) { return }
+    }
+    let others: Vec<u64> = Vec.new<u64>()
+    for f in floats(me.dim, me.eye) { others.push(f.0) }
+    c.angling = .Some(Angling {
+        slot: slot, dim: me.dim, clicked: c.tick, eye: me.eye, yaw: me.yaw, others: move others,
+        fitting: Vec.new<u64>(), dip: pm_act.Dip.new(0.0, 0u64),
+    })
+}
+
+/// Once a tick: finds the float of a cast, and follows it.
+pub fn fishing_tick(mut c: Calls) needs { marrow.WorldRead } {
+    let now: Option<Angling> = std.mem.replace<Option<Angling>>(mut c.angling, .None)
+    let .Some(a) = move now else { return }
+    if !still_holds(a) { return }
+    if a.float is .Some(_) {
+        let .Some(e) = own_float(a) else { return }
+        pm_act.float_seen(mut a.dip, e.pos.y, c.tick, in_water(a.dim, e.pos))
+    } else {
+        for f in floats(a.dim, a.eye) {
+            if a.others.contains(f.0) || a.fitting.contains(f.0) { continue }
+            if pm_act.thrown_from(a.eye, a.yaw, pm_act.Point { x: f.1.pos.x, y: f.1.pos.y, z: f.1.pos.z }) { a.fitting.push(f.0) }
+        }
+        if c.tick >= a.clicked + CAST_TICKS {
+            if a.fitting.len() != 1u64 { return }
+            let id: u64 = a.fitting[0u64]
+            let .Some(e) = marrow.WorldRead.entity_get(ai.EntityId { bits: id }) else { return }
+            a.float = .Some(id)
+            a.dip = pm_act.Dip.new(e.pos.y, c.tick)
+        }
+    }
+    c.angling = .Some(move a)
+}
+
+/// `player.state().fishing`.
+pub fn fishing_value(c: Calls) -> pm_host.Value needs { marrow.WorldRead } {
+    if c.angling is .Some(a) && own_float(a) is .Some(e) {
+        let out = object()
+        put(mut out, "x", num(e.pos.x))
+        put(mut out, "y", num(e.pos.y))
+        put(mut out, "z", num(e.pos.z))
+        put(mut out, "bite", flag(pm_act.biting(a.dip, c.tick)))
+        put(mut out, "water", flag(in_water(a.dim, e.pos)))
+        return record(move out)
+    }
+    pm_host.Value.Null
+}

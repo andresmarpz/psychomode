@@ -56,6 +56,7 @@ priv fn use_step(mut c: Calls, mut r: Reach) -> Option<pm_host.Value> needs { Ga
             return .None
         }
         r.mark = used_mark()
+        fishing_click(mut c, me)
         marrow.InputWrite.action_click(marrow.ACTION_USE)
         menu_asked_by(mut c, r.script, false)
         if r.ticks == 0i64 { return .Some(pm_host.Value.Bool(true)) }

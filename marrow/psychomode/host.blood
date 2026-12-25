@@ -284,6 +284,8 @@ pub fn host_tick(mut h: Host) needs { Game, pm_host.Engine } {
     psycho_typed(mut h.calls)
     if alive_count(h.calls) == 0u64 {
         h.calls.keys = 0u32
+        // Without a script nobody sees whether the rod stays in the hand.
+        h.calls.angling = .None
         walk_coast(mut h.calls)
         apply_keys(mut h.calls)
         // What a script left the hands at is finished, so that no screen stays open.

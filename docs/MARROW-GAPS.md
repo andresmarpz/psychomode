@@ -10,7 +10,9 @@ vanilla container (#209). Those groups are gone. In review: the key actions (#22
 At the pinned Marrow these fields of `api.d.ts` are not in the object at all, so a script reads `undefined`:
 
 - `using`: nothing tells whether the player is using an item.
-- `fishing`: the float can be found among the entities, but neither whose it is nor whether a fish bites.
+- `fishing`: Marrow tells neither whose a float is nor whether a fish bites. Only the float of a script's own cast is
+  told: the one that appears by the eyes, the way they look, and none when two do. One cast by hand is not told. The bite
+  is read from the float's motion. Upstream it would need the float's owner and its biting flag.
 - `attack`: the charge of the weapon is not told.
 - `gliding`, `onFire`: absent while the player is not among the mirrored entities. There is no flag for gliding:
   it is worked out from a body 0.6 high in the air under an elytra.

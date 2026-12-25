@@ -1,0 +1,51 @@
+// What can be told of a fishing float from where it is: which one a cast threw, and when a fish pulls at it.
+namespace pm_act
+
+/// Blocks a tick. Measured in a game of 26.4.1: all of 10 bites pulled the float down by 0.357 in their first tick, and
+/// the largest dip of a float that nothing bit, over 1217 ticks with rain and a boat beside it, was 0.046.
+const AT_REST: f64 = 0.06
+const PULLED: f64 = 0.15
+/// Ticks for which a bite is told: as long as vanilla's shortest nibble.
+const BITE_TICKS: u64 = 20u64
+/// How far from the eyes a float is first seen at most.
+const CAST_REACH: f64 = 6.0
+
+/// The float's height over the ticks.
+pub struct Dip {
+    y: f64
+    at: u64
+    /// It has floated still, so that what comes down now is no throw.
+    rested: bool = false
+    until: u64 = 0u64
+}
+
+pub fn Dip.new(y: f64, tick: u64) -> Dip { Dip { y: y, at: tick } }
+
+/// The float is at this height in this tick, in water or not.
+pub fn float_seen(mut d: Dip, y: f64, tick: u64, wet: bool) {
+    if tick <= d.at { return }
+    let speed: f64 = (y - d.y) / (tick - d.at).to_f64()
+    d.y = y
+    d.at = tick
+    if d.rested && wet && speed < -PULLED {
+        d.until = tick + BITE_TICKS
+        d.rested = false
+    } else if wet && std.f64.abs(speed) < AT_REST {
+        d.rested = true
+    }
+}
+
+pub fn biting(d: Dip, tick: u64) -> bool { tick < d.until }
+
+/// Whether a float that has just appeared there can be the one thrown from `eye` with this yaw, in degrees.
+pub fn thrown_from(eye: Point, yaw: f64, at: Point) -> bool {
+    let dx: f64 = at.x - eye.x
+    let dy: f64 = at.y - eye.y
+    let dz: f64 = at.z - eye.z
+    if dx * dx + dy * dy + dz * dz > CAST_REACH * CAST_REACH { return false }
+    let flat: f64 = std.f64.hypot(dx, dz)
+    // Thrown steeply it is still right over or under the eyes.
+    if flat < 0.5 { return true }
+    let turn: f64 = yaw * std.f64.PI / 180.0
+    (dz * std.f64.cos(turn) - dx * std.f64.sin(turn)) / flat > 0.7
+}
