@@ -544,8 +544,8 @@ priv fn pointed(me: Stance, on: (i32, i32, i32), face: u8, yaw: f64, pitch: f64)
     .None
 }
 
-/// Whether a click right now does what was planned.
-priv fn ready(l: Laying, me: Stance, plan: Plan, i: u64) -> bool needs { marrow.WorldRead } {
+/// Whether a click right now does what was planned. `ahead` are the views the game may click with.
+priv fn ready(l: Laying, me: Stance, plan: Plan, i: u64, ahead: Vec<(f64, f64)>) -> bool needs { marrow.WorldRead } {
     if l.age < l.next_click { return false }
     let sneaking: bool = (me.flags & marrow.PLAYER_FLAG_SNEAKING) != 0u32
     if plan.sneak && !sneaking || plan.uses && sneaking { return false }
@@ -556,7 +556,11 @@ priv fn ready(l: Laying, me: Stance, plan: Plan, i: u64) -> bool needs { marrow.
     if v.target_face != plan.face { return false }
     let state: u32 = marrow.WorldRead.get_block(me.dim, l.left[i].x, l.left[i].y, l.left[i].z)
     let have: str = if l.left[i].way is .Some(_) { prop_of(state_id(state).1, "type") } else { "".clone() }
-    for (yaw, pitch) in [(me.yaw, me.pitch), (l.was_yaw, l.was_pitch)] {
+    let views: Vec<(f64, f64)> = ahead.clone()
+    views.push((me.yaw, me.pitch))
+    views.push((l.was_yaw, l.was_pitch))
+    // A side and the top of a block give a log or a stair something else: the face has to stay under the crosshair.
+    for (yaw, pitch) in views {
         let .Some(t) = pointed(me, plan.on, plan.face, yaw, pitch) else { return false }
         if !gives(l.left[i], have, hinged(me.dim, l.left[i], t)) { return false }
     }
@@ -630,7 +634,7 @@ priv fn lay_step(mut c: Calls, mut l: Laying) -> Option<pm_host.Value> needs { G
     }
     if plan.sneak { press_keys(mut c, 1u32 << marrow.ACTION_SNEAK) }
     aim(mut c, l.call, HANDLES, plan.at)
-    let clicks: bool = ready(l, me, plan, at)
+    let clicks: bool = ready(l, me, plan, at, view_ahead(c, me.eye, me.yaw, me.pitch))
     l.was_yaw = me.yaw
     l.was_pitch = me.pitch
     if !clicks { return .None }

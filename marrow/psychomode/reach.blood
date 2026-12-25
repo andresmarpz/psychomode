@@ -132,6 +132,22 @@ pub fn reach_frame(mut c: Calls) needs { Game } {
     if dyaw != 0.0 || dpitch != 0.0 { marrow.InputWrite.turn_view(dyaw.to_f32(), dpitch.to_f32()) }
 }
 
+/// Where the view will be over the next frames, as the camera goes on. The game handles a click at its next tick, and
+/// with the speed it has the view may have left the face it is on by then.
+fn view_ahead(c: Calls, eye: pm_act.Point, yaw: f64, pitch: f64) -> Vec<(f64, f64)> {
+    let camera: pm_act.Camera = c.arms.camera
+    let out: Vec<(f64, f64)> = Vec.new<(f64, f64)>()
+    let y: f64 = yaw
+    let p: f64 = pitch
+    for _ in 0u32..4u32 {
+        let (dy, dp): (f64, f64) = camera.frame(eye.x, eye.y, eye.z, y, p, 1.0 / 60.0, HAND_SPEED)
+        y += dy
+        p += dp
+        out.push((y, p))
+    }
+    out
+}
+
 /// The character as the client has it now.
 struct Stance {
     feet: pm_act.Point

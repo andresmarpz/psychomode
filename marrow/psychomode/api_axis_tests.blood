@@ -1,0 +1,78 @@
+// The click as the game handles it: at its next tick, after the view has turned on for some frames.
+namespace psychomode
+
+const LOG_X: u32 = 30u32
+const LOG_Y: u32 = 31u32
+const LOG_Z: u32 = 32u32
+
+/// Builds logs of all axes, turned from one to the next, with the view at `yaw` at first. Gives how many came out with
+/// another axis than was asked for, and how many were made.
+priv fn logs_from(yaw: f64) -> (u64, u64) {
+    let game = carrying()
+    let wrong: u64 = 0u64
+    let made: u64 = 0u64
+    provide { marrow.SimHost(game) } {
+        let w = terrain()
+        standing(game, mut w)
+        let full: [f32; 6] = [0.0f32, 0.0f32, 0.0f32, 1.0f32, 1.0f32, 1.0f32]
+        marrow.sim_register_block_state(game, LOG_X, "minecraft:oak_log[axis=x]", false, 0u32, 2.0f32, full)
+        marrow.sim_register_block_state(game, LOG_Y, "minecraft:oak_log[axis=y]", true, 0u32, 2.0f32, full)
+        marrow.sim_register_block_state(game, LOG_Z, "minecraft:oak_log[axis=z]", false, 0u32, 2.0f32, full)
+        // What gives a side to click: east of the first and the fourth, south of the second and the fifth.
+        for at in [(4i32, -1i32), (-3i32, -2i32), (0i32, 1i32), (3i32, 1i32)] { lay(game, mut w, at.0, 64i32, at.1, STONE) }
+        give(game, 0u64, stack("oak_log", 64i64, 0u64))
+        tell(game)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(game, |mut st: marrow.SimState| { st.yaw = yaw.to_f32() })
+        see(game, w)
+        let spots: [(i32, i32, u32)] = [(3i32, -1i32, LOG_X), (0i32, 0i32, LOG_Z), (3i32, -4i32, LOG_Y), (-2i32, -2i32, LOG_X), (3i32, 0i32, LOG_Z)]
+        let blocks = Vec.new<pm_host.Value>()
+        for s in spots {
+            let fields = Vec.new<pm_host.Field>()
+            put(mut fields, "x", num(s.0.to_f64()))
+            put(mut fields, "y", num(64.0))
+            put(mut fields, "z", num(s.1.to_f64()))
+            let axis: str = if s.2 == LOG_X { "x" } else if s.2 == LOG_Y { "y" } else { "z" }
+            put(mut fields, "state", text("oak_log[axis=${axis}]"))
+            blocks.push(record(move fields))
+        }
+        let h = Host.new("")
+        h.calls.tick = 10u64
+        let state = calling("player.build", 5u64, one(pm_host.Value.List(move blocks)))
+        drive_scripted(state, mut h)
+        let progress: u32 = 0u32
+        for _ in 0u32..600u32 {
+            if h.calls.jobs.len() == 0u64 { break }
+            pass(game, mut w, state, mut h, mut progress)
+            if (marrow.sim_action_clicks(game) & (1u32 << marrow.ACTION_USE)) == 0u32 { continue }
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(game, |mut st: marrow.SimState| { st.action_clicks = 0u32 })
+            for _ in 0u32..3u32 {
+                std.sync.Shared.with_mutex<marrow.SimState, ()>(game, |mut st: marrow.SimState| { st.monotonic_ns += FRAME_NS })
+                reach_frame(mut h.calls)
+            }
+            see(game, w)
+            let seen = std.sync.Shared.with_mutex<marrow.SimState, Option<marrow.PlayerVitals>>(game,
+                |mut st: marrow.SimState| -> Option<marrow.PlayerVitals> { st.local_player_vitals })
+            if seen is .Some(v) && v.target_kind == marrow.TARGET_BLOCK {
+                let (x, y, z) = cell_next(v.target_bx, v.target_by, v.target_bz, v.target_face)
+                let got: u32 = if v.target_face < 2u8 { LOG_Y } else if v.target_face < 4u8 { LOG_Z } else { LOG_X }
+                for s in spots {
+                    if s.0 == x && y == 64i32 && s.1 == z && s.2 != got { wrong += 1u64 }
+                }
+                lay(game, mut w, x, y, z, got)
+                made += 1u64
+                see(game, w)
+            }
+        }
+        let _ = std.sync.Mutex.into_inner(move state)
+    }
+    marrow.sim_close(move game)
+    (wrong, made)
+}
+
+test "logs keep their axis though the game clicks some frames later" {
+    let yaws: [f64; 5] = [0.0, 70.0, 150.0, -80.0, -170.0]
+    for yaw in yaws {
+        let (wrong, made) = logs_from(yaw)
+        assert wrong == 0u64 && made == 5u64
+    }
+}
