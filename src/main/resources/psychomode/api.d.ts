@@ -277,9 +277,9 @@ declare const inventory: {
   free(): number
   /** Swaps a slot with a hotbar slot, or with 40, the other hand. */
   swap(slot: number, hotbar: number): void
-  /** Puts on armor, or an item from a slot, in place of what is worn there. */
+  /** Puts on armor, or an item from a slot, in place of what is worn there. With Marrow, by name only as for `put`. */
   wear(item: Names | number): void
-  /** Throws items away, or what is in a slot; all when no count is given. Returns how many. */
+  /** Throws items away, or what is in a slot; all when no count is given. Returns how many. With Marrow, by name as `put`. */
   drop(item: Names | number, count?: number): number
   /** Crafts at least so many, at a crafting table within reach if it takes one. Returns how many it made. */
   craft(item: Names, count?: number): Promise<number>
@@ -334,7 +334,7 @@ declare const container: {
   } | null
   /**
    * Moves items out of it, or what is in one of its slots; all when no count is given. Returns how many it moved: fewer,
-   * or 0, when there are no more or no room is left.
+   * or 0, when there are no more or no room is left. With Marrow, by name as `put`.
    */
   take(item: Names | number, count?: number): Promise<number>
   /**
@@ -343,6 +343,8 @@ declare const container: {
    * what is cooked, 1 for fuel and 2 for the result; an anvil 0 and 1, result 2; a smithing table 0 to 2, result 3; an
    * enchanting table 0 for the item, 1 for lapis; a stonecutter 0, result 1; a brewing stand 0 to 2 for bottles, 3 for
    * the ingredient, 4 for blaze powder.
+   * With Marrow, by name only a stack with no name, enchantments, damage or contents of its own moves (0 when there is
+   * no other): say such a one by its slot.
    */
   put(item: Names | number, count?: number, options?: { slot?: number }): Promise<number>
   /** The name an anvil gives; take slot 2 then. */

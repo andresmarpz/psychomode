@@ -25,7 +25,7 @@ await check('names a sword in an anvil', async () => {
 })
 await check('enchants it', async () => {
   await player.interact({ x: 202, y: 101, z: 202 }, { menu: true })
-  await container.put('iron_sword', 1, { slot: 0 })
+  await container.put(item('iron_sword')!.slot, 1, { slot: 0 })
   await container.put('lapis_lazuli', 3, { slot: 1 })
   await until(() => (container.state()!.choices![0] as any).cost > 0, 20)
   const choice = container.state()!.choices![0] as any

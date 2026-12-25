@@ -331,24 +331,38 @@ fn menu_state(mut c: Calls) -> pm_host.Answer needs { Game } {
     }
 }
 
-/// What a stonecutter offers for this, in the order of its buttons: that of the recipes' names, which only the whole
-/// graph has. Nothing when that can't be told.
+/// What a stonecutter offers for this, in the order of its buttons: the game has them by their recipes' names, letter by
+/// letter, which is not the order of `recipes`. Only the whole graph has them all. Nothing when that can't be told.
 fn cuts(mut c: Calls, input: u64) -> Option<pm_host.Value> needs { Game } {
     load_recipes(mut c)
     if c.recipes.from % 2u64 == 0u64 { return .None }
-    let out: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
-    for at in 0u64..c.recipes.order.len() {
-        let i: u64 = c.recipes.order[at]
+    let names: Vec<str> = Vec.new<str>()
+    let results: Vec<u64> = Vec.new<u64>()
+    for i in 0u64..c.recipes.all.len() {
         if c.recipes.all[i].kind != STONECUTTING || c.recipes.all[i].cells.len() == 0u64 { continue }
         if !c.recipes.all[i].cells[0u64].contains(input) { continue }
         // A recipe that the list of names lacks, of a datapack: where it stands among the buttons is not known.
-        if at >= c.recipes.named { return .None }
-        let .Some(known) = c.catalog.items.get_view(c.recipes.all[i].result) else { return .None }
+        if c.recipes.all[i].name == "" { return .None }
+        let at: u64 = 0u64
+        while at < names.len() && sorts_before(names[at], c.recipes.all[i].name) { at += 1u64 }
+        let _ = try names.insert(at, c.recipes.all[i].name.clone())
+        let _ = try results.insert(at, c.recipes.all[i].result)
+    }
+    let out: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    for result in results {
+        let .Some(known) = c.catalog.items.get_view(result) else { return .None }
         out.push(text(known.id))
     }
     .Some(pm_host.Value.List(move out))
 }
 
+fn sorts_before(a: str, b: str) -> bool {
+    for i in 0u64..a.len() {
+        if i >= b.len() { return false }
+        if a.byte(i) != b.byte(i) { return a.byte(i) < b.byte(i) }
+    }
+    a.len() < b.len()
+}
 /// The id of an enchantment by its number in the world's list.
 fn enchantment_at(number: i32) -> Option<str> needs { marrow.Data } {
     if number < 0i32 { return .None }

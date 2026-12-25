@@ -100,6 +100,7 @@ pub fn write_call(mut c: Calls, args: [pm_host.Value]) -> pm_host.Value needs { 
 /// One tick of the writing; true when there is no more to do.
 fn write_step(mut c: Calls, mut w: Writing) -> bool needs { Game } {
     if !may_move(c, w.script) {
+        marrow.Core.log(marrow.LogLevel.Warn, "psychomode: book: the character was taken before it was written")
         if w.phase == WRITE_FILL && marrow.Ui.book_editor() { let _ = marrow.Ui.close_local_screen() }
         return true
     }
