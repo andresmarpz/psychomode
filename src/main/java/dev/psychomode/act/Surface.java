@@ -80,7 +80,10 @@ final class Surface {
 				}
 				return false;
 			}
-			if (air >= Math.max(full / 3, found.size() * PER_BLOCK + TO_SPARE)) return false;
+			// Straight up, holding jump does it from half a breath on: it steps in only late, so that work goes on.
+			BlockPos first = found.getFirst();
+			boolean straight = found.stream().allMatch(c -> c.getX() == first.getX() && c.getZ() == first.getZ());
+			if (air >= Math.max(full / 3, found.size() * PER_BLOCK + (straight ? 0 : TO_SPARE))) return false;
 			if (last) lastTried = true;
 			Psychomode.LOG.info("to air: {} cells from {} to {}, with {} air", found.size(), found.getFirst().toShortString(), found.getLast().toShortString(), air);
 			way = found;

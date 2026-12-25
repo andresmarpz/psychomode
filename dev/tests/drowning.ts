@@ -6,7 +6,7 @@ const server = java.type('net.minecraft.client.Minecraft').getInstance().getSing
 await arena()
 /** Water four deep under planks that it touches, with one opening in them. */
 const deck = async (hole: { x: number; z: number }, ...more: string[]) => {
-  command('tp @s 200.5 110 190.5', 'effect give @s instant_health 1 10', 'fill 196 100 196 214 105 214 stone', 'fill 197 101 197 213 104 213 water',
+  command('tp @s 200.5 101 190.5', 'effect give @s instant_health 1 10', 'fill 196 100 196 214 105 214 stone', 'fill 197 101 197 213 104 213 water',
     'fill 197 105 197 213 105 213 oak_planks', `setblock ${hole.x} 105 ${hole.z} air`, ...more)
   await settled()
   await tick(20)
@@ -18,7 +18,8 @@ const works = async (x: number, z: number, hole: { x: number; z: number }) => {
   let low = 300, health = 20, breathed = null as null | number[]
   // What it did on the way, for whoever looks for the cause.
   const watch = every(5, () => { const s = player.state(), p = player.pos(); console.log(`${ticks()} server ${server.getTickCount()} ${p.x.toFixed(1)} ${p.y.toFixed(1)} ${p.z.toFixed(1)} air ${s.air} health ${s.health}`) })
-  for (const from = ticks(); ticks() - from < 700 && !breathed;) {
+  // By the server's ticks: while it stands still no air is counted.
+  for (const from = server.getTickCount(); server.getTickCount() - from < 700 && !breathed;) {
     await player.press('sneak', 5)
     const s = player.state()
     low = Math.min(low, s.air)

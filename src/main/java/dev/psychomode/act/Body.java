@@ -314,7 +314,7 @@ public final class Body {
 			else keys.sneak();
 			return true;
 		}
-		boolean slides = stands && Sight.slidesOff(p), breath = breathes(p, stands && !keys.sneaks());
+		boolean slides = stands && Sight.slidesOff(p), breath = breathes(p);
 		if (slides) keys.sneak();
 		if (breath) keys.jump();
 		return slides || breath;
@@ -322,40 +322,28 @@ public final class Body {
 
 	/** Under a ceiling it rises no further: so many ticks of that, and it lets go. */
 	private static final int HELD_UNDER = 40;
-	/** Whether it is on the way up for air, which lasts until the lungs are full. */
-	private boolean breathing;
-	/** How high it has come with its head under water, and when that was. */
+	/** How high it has come with its head under water, and when that was; -1 while it is not on the way up. */
 	private double rose;
-	private int roseAt;
+	private int roseAt = -1;
 	/** Where there was no air above; null when nowhere. */
 	private Vec3 ceiling;
 
-	/**
-	 * Whether to hold jump for air: from half a breath on, and on to a full one while nothing else moves it. Else the bob
-	 * of the water decides whether it floats or sinks. A walk or a sneak may dive again with more than half.
-	 */
-	private boolean breathes(LocalPlayer p, boolean idle) {
-		boolean under = p.isUnderWater(), low = under && p.getAirSupply() < p.getMaxAirSupply() / 2;
-		if (!p.isInWater() || p.getAirSupply() >= p.getMaxAirSupply()) {
-			breathing = false;
-			ceiling = null;
+	/** Whether to hold jump for air: with less than half a breath, unless that only presses it against a ceiling. */
+	private boolean breathes(LocalPlayer p) {
+		if (!p.isInWater() || p.getAirSupply() >= p.getMaxAirSupply()) ceiling = null;
+		if (ceiling != null && Math.hypot(p.getX() - ceiling.x, p.getZ() - ceiling.z) > 1) ceiling = null;
+		if (!p.isUnderWater() || p.getAirSupply() >= p.getMaxAirSupply() / 2 || ceiling != null) {
+			roseAt = -1;
 			return false;
 		}
-		if (ceiling != null && Math.hypot(p.getX() - ceiling.x, p.getZ() - ceiling.z) > 1) ceiling = null;
-		if (low && !breathing) {
-			breathing = true;
-			rose = p.getY();
-			roseAt = p.tickCount;
-		}
-		if (!breathing || ceiling != null) return false;
-		if (!under || p.getY() > rose + 0.05) {
+		if (roseAt < 0 || p.getY() > rose + 0.05) {
 			rose = p.getY();
 			roseAt = p.tickCount;
 		} else if (p.tickCount - roseAt > HELD_UNDER) {
 			ceiling = p.position();
 			return false;
 		}
-		return low || idle;
+		return true;
 	}
 
 	public void frame(LocalPlayer p, float partial, double dt) {
