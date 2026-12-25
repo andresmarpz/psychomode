@@ -5,6 +5,8 @@ namespace psychomode
 const AIR: u32 = 0u32
 const STONE: u32 = 1u32
 const BEDROCK: u32 = 2u32
+/// Nothing to bump into, but the crosshair stays on it up to 0.9 of its cell.
+const TALL_PLANT: u32 = 22u32
 const FRAME_NS: u64 = 16666667u64
 /// Ticks the simulated game takes to break a block.
 const BREAKS_IN: u32 = 8u32
@@ -92,7 +94,7 @@ priv fn see(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, w: Ground) {
     for c in w.cells {
         let box = pm_act.Aabb {
             x0: c.0.to_f64(), y0: c.1.to_f64(), z0: c.2.to_f64(),
-            x1: c.0.to_f64() + 1.0, y1: c.1.to_f64() + 1.0, z1: c.2.to_f64() + 1.0,
+            x1: c.0.to_f64() + 1.0, y1: c.1.to_f64() + (if c.3 == TALL_PLANT { 0.9 } else { 1.0 }), z1: c.2.to_f64() + 1.0,
         }
         if pm_act.ray_box(eye, end, box) is .Some((t, face)) && t < best {
             best = t
@@ -882,6 +884,37 @@ priv fn hitting(weapon: str, charge: bool, there: bool) -> (str, u64, u64) {
     }
     marrow.sim_close(move game)
     (said, clicks, first)
+}
+
+test "a pig behind a plant is hit where the crosshair gets past it" {
+    let game = carrying()
+    provide { marrow.SimHost(game) } {
+        let w = terrain()
+        standing(game, mut w)
+        give(game, 0u64, stack("iron_sword", 1i64, 0u64))
+        tell(game)
+        let none: Vec<f32> = Vec.new<f32>()
+        let outline: [f32; 6] = [0.0f32, 0.0f32, 0.0f32, 1.0f32, 0.9f32, 1.0f32]
+        marrow.sim_register_block_state(game, TALL_PLANT, "minecraft:tall_grass", false, 0u32, 0.0f32, none.view_of())
+        marrow.sim_set_block_outline_boxes(game, TALL_PLANT, outline)
+        lay(game, mut w, 1i32, 64i32, -1i32, TALL_PLANT)
+        let pig: u64 = spawn(game, 7u32, "pig", 1.5)
+        let e = marrow.WorldRead.entity_get(ai.EntityId { bits: pig })
+        if e is .Some(found) { w.foe = .Some((pig, box_of(found))) }
+        see(game, w)
+        let h = Host.new("")
+        h.calls.tick = 10u64
+        let state = calling("player.attack", 5u64, these(num(pig.to_f64()), pm_host.Value.Undefined))
+        drive_scripted(state, mut h)
+        let progress: u32 = 0u32
+        for _ in 0u64..300u64 {
+            if h.calls.jobs.len() == 0u64 { break }
+            pass(game, mut w, state, mut h, mut progress)
+        }
+        let after = std.sync.Mutex.into_inner(move state)
+        assert shown(after.given[after.given.len() - 1u64], 0u64) == "true"
+    }
+    marrow.sim_close(move game)
 }
 
 test "a hit is one click, after the weapon had its time" {
