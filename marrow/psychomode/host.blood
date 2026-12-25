@@ -288,6 +288,7 @@ pub fn host_tick(mut h: Host) needs { Game, pm_host.Engine } {
     if h.calls.typed.len() > 0u64 { let _ = engine_loaded(mut h, "-") }
     psycho_typed(mut h.calls)
     autostart_tick(mut h, entered, in_world)
+    dev_tick(mut h.calls)
     if alive_count(h.calls) == 0u64 {
         h.calls.keys = 0u32
         // Without a script nobody sees whether the rod stays in the hand.

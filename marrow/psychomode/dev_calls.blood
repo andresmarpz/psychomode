@@ -18,6 +18,9 @@ pub fn player_pressed_hand(c: Calls) -> bool needs { marrow.Input } { marrow.Inp
 /// The mod has set the keys that it holds.
 pub fn keys_applied(mut c: Calls) needs { marrow.InputWrite } {}
 
+/// Once in every tick of the mod.
+pub fn dev_tick(mut c: Calls) needs { Game } {}
+
 /// Whether agents are on for one who has not said. Off: what a script asks them then is what it goes on with.
 pub const AGENTS_AT_FIRST: bool = false
 

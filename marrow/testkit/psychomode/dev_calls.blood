@@ -1,7 +1,7 @@
 // Only in test games, never in the released mod: what the live tests in `dev/tests` need beside `api.d.ts`.
 namespace psychomode
 
-pub const DEV_NAMES: str = "s psychomodeDev.command\ns psychomodeDev.use\ns psychomodeDev.useOn\ns psychomodeDev.closeMenu\ns psychomodeDev.above\ns psychomodeDev.fail\na psychomodeDev.slow\na psychomodeDev.never\ns psychomodeDev.cancelled\ns psychomodeDev.reach\ns psychomodeDev.way\n"
+pub const DEV_NAMES: str = "s psychomodeDev.command\ns psychomodeDev.use\ns psychomodeDev.useOn\ns psychomodeDev.closeMenu\ns psychomodeDev.above\ns psychomodeDev.fail\na psychomodeDev.slow\na psychomodeDev.never\ns psychomodeDev.cancelled\ns psychomodeDev.reach\ns psychomodeDev.way\ns psychomodeDev.files\n"
 
 /// A test game is a world of one's own, where the Fabric mod has no limit on chat and commands either.
 pub const TALK_LIMITED: bool = false
@@ -15,6 +15,7 @@ pub fn dev_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_hos
         "player.command" => test_command(mut c, arg(args, 0u64)),
         "psychomodeDev.command" => .Some(operator(mut c, arg(args, 0u64))),
         "psychomodeDev.use" => .Some(use_key(arg(args, 0u64))),
+        "psychomodeDev.files" => .Some(files_probe_for(mut c, arg(args, 0u64))),
         "psychomodeDev.useOn" => .Some(use_on(arg(args, 0u64))),
         "psychomodeDev.closeMenu" => .Some(close_menu()),
         "psychomodeDev.above" => .Some(above(args)),
@@ -251,4 +252,69 @@ fn reach_report(block: pm_host.Value) -> pm_host.Answer needs { marrow.Data, mar
     }
     put(mut out, "five", pm_host.Value.List(move five))
     done(record(move out))
+}
+
+// ---------- the probe of the Files service ----------
+
+// What agents on Marrow are to use (docs/MARROW-AGENTS.md): a .json out with `Files.write_export`, a file of
+// config/psychomode in with `Files.list` and `Files.read`. It runs in the mod's own tick, so that it goes on without a
+// script; each round is a line in latest.log. A round with a long `gap` says that `ClientTick` stood still before it.
+
+const PROBE_IN: str = "agent/in"
+const PROBE_OUT: str = "agent/out/probe.json"
+
+/// `psychomodeDev.files(seconds)`: a round now, and one every second for that many seconds of ticks.
+fn files_probe_for(mut c: Calls, seconds: pm_host.Value) -> pm_host.Answer needs { marrow.Core, marrow.Files, marrow.Ui } {
+    let s: f64 = if seconds is .Number(n) { std.num.clamp(n, 0.0, 600.0) } else { 0.0 }
+    remember(mut c, "dev.files", num(c.tick.to_f64() + std.f64.floor(s * 20.0)))
+    remember(mut c, "dev.files.ms", num((marrow.Core.monotonic_ns() / 1000000u64).to_f64()))
+    let line: str = files_round(c.tick, 0u64)
+    marrow.Core.log(.Info, line)
+    done(text(line))
+}
+
+pub fn dev_tick(mut c: Calls) needs { marrow.Core, marrow.Files, marrow.Ui } {
+    let until: f64 = match recall(c, "dev.files") {
+        .Number(n) => n,
+        _ => return,
+    }
+    if c.tick.to_f64() > until { return }
+    let now: u64 = marrow.Core.monotonic_ns() / 1000000u64
+    let gap: u64 = match recall(c, "dev.files.ms") {
+        .Number(n) => now - std.num.min(now, n.to_u64()),
+        _ => 0u64,
+    }
+    remember(mut c, "dev.files.ms", num(now.to_f64()))
+    if c.tick % 20u64 == 0u64 || gap >= 500u64 { marrow.Core.log(.Info, files_round(c.tick, gap)) }
+}
+
+/// One write, one list and one read, each with its time in microseconds and what the service answered.
+fn files_round(tick: u64, gap: u64) -> str needs { marrow.Core, marrow.Files, marrow.Ui } {
+    let json: std.bytes.Bytes = std.bytes.Bytes.new()
+    json.push_str("{\"tick\":${tick}}")
+    let begun: u64 = marrow.Core.monotonic_ns()
+    let wrote: i32 = marrow.Files.write_export(PROBE_OUT, json.view_of())
+    let written: u64 = marrow.Core.monotonic_ns()
+
+    let listing = [0u8; 2048]
+    let listed: i64 = marrow.Files.list(PROBE_IN, mut listing)
+    let looked: u64 = marrow.Core.monotonic_ns()
+
+    // The first file of the folder.
+    let name: str = ""
+    if listed > 0i64 && listed <= 2048i64 {
+        for line in std.text.lines(std.text.from_utf8_lossy(listing[0u64..listed.to_u64()])) {
+            let parts: Vec<str> = std.text.split(line, "\t")
+            if parts.len() == 4u64 && parts[0u64] == "f" {
+                name = parts[3u64].clone()
+                break
+            }
+        }
+    }
+    let content = [0u8; 2048]
+    let asked: u64 = marrow.Core.monotonic_ns()
+    let read: i64 = if name.len() > 0u64 { marrow.Files.read("${PROBE_IN}/${name}", mut content) } else { -1i64 }
+    let got: u64 = marrow.Core.monotonic_ns()
+
+    "psychomode: files probe: tick ${tick} gap ${gap} ms screen ${marrow.Ui.gui_screen_open()} id ${marrow.Ui.gui_screen_id()}; write ${wrote} in ${(written - begun) / 1000u64} us; list ${listed} in ${(looked - written) / 1000u64} us; read '${name}' ${read} in ${(got - asked) / 1000u64} us"
 }

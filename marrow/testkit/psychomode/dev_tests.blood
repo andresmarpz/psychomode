@@ -65,3 +65,14 @@ test "a test command of the mod's own goes to the mod, as a typed one does" {
     assert marrow.sim_pending_chat_count(sim) == 0u64
     marrow.sim_close(move sim)
 }
+
+test "a round of the files probe writes, lists and reads the first file of agent/in" {
+    let sim = marrow.sim_new()
+    let h = Host.new("")
+    let file: std.bytes.Bytes = std.bytes.Bytes.new()
+    file.push_str("{}")
+    assert marrow.sim_put_file(sim, "agent/in/a.json", file.view_of(), 1u64)
+    let line: str = provide { marrow.SimHost(sim) } { files_round(20u64, 0u64) }
+    assert line.contains("write 0 in") && line.contains("read 'a.json' 2 in")
+    marrow.sim_close(move sim)
+}
