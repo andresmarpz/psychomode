@@ -1,7 +1,7 @@
 // @library
 // What the jobs share: the areas the player allows, what is in the chests, trips, furnaces, getting things, and a runner
 // that can be stopped and started again at any point. See docs/AUTOPILOT.md.
-import { allowed, areas, arrived, chestKey, distance, FILLERS, inside, keepOut, kind, landed, noteChest, pickUp, stackOf, type Area, type Chest } from './lib.ts'
+import { allowed, areas, arrived, chestKey, distance, FILLERS, inside, keepOut, kind, landed, noteChest, pickUp, stackOf, usable, type Area, type Chest } from './lib.ts'
 import { FUELS, load, plan, slots, stops, total, type Count, type Plan, type Recipe, type Sources, type Step } from './plan.ts'
 
 export { allowed, areas, inside, kind, stackOf, type Area, type Chest }
@@ -513,7 +513,8 @@ async function cook(step: Step, there: Count, free: Pos[], all: number, have: Co
   let cooks = 0
   const failed = await visit(free, async (o) => {
     if (!parts.length || container.state()!.items.some((i) => i.slot !== 1 || i.id !== fuel)) return
-    const part = Math.min(parts.shift()!, inventory.count(id))
+    // What the furnace takes: with more, the fuel would go in for nothing.
+    const part = Math.min(parts.shift()!, usable(id))
     if (part <= 0) return
     const fire = await container.put(fuel, Math.ceil(part / each), { slot: 1 })
     if (!fire) return

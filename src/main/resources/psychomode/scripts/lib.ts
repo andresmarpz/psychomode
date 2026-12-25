@@ -366,7 +366,9 @@ export interface Chest extends Pos { block: string; size: number; used: number; 
 
 /** What a stack counts as: "enchanted_book mending 1", or just the id. */
 export function kind(i: Item): string {
-  const special = [i.name && `"${i.name}"`, i.potion, i.contents?.length && `with ${i.contents.map((c) => `${c.count} ${kind(c)}`).sort().join(', ')}`, ...Object.entries(i.enchantments ?? {}).sort().map(([e, l]) => `${e} ${l}`)].filter(Boolean)
+  // Without this, jobs would count a marked stack as material, and crafting then refuses it.
+  const marked = i.kept === 'marked' || i.kept === 'filled' && !i.contents?.length
+  const special = [marked && i.kept, i.name && `"${i.name}"`, i.potion, i.contents?.length && `with ${i.contents.map((c) => `${c.count} ${kind(c)}`).sort().join(', ')}`, ...Object.entries(i.enchantments ?? {}).sort().map(([e, l]) => `${e} ${l}`)].filter(Boolean)
   return special.length ? `${i.id} ${special.join(' ')}` : i.id
 }
 
@@ -540,7 +542,7 @@ export async function smelt(item: string, count: number, options: { fuel?: strin
 }
 
 /** How many may be used up: a furnace gets no stack that is `kept`. */
-const usable = (names: string) => inventory.items().reduce((n, i) => n + (!i.kept && matches(names, i.id) ? i.count : 0), 0)
+export const usable = (names: string) => inventory.items().reduce((n, i) => n + (!i.kept && matches(names, i.id) ? i.count : 0), 0)
 
 async function cook(item: string, count: number, furnaces: Pos[], options: { fuel?: string; onProgress?: (done: number) => void } = {}) {
   const fuels = FUELS.filter(([id]) => (options.fuel ? id === options.fuel : !matches(id, item)))

@@ -62,6 +62,23 @@ test('ends when nothing can be crafted at all', async () => {
   clean(g)
 })
 
+test('leaves a marked stack where it is, and takes the plain one beside it', async () => {
+  for (const plain of [true, false]) {
+    const g = base([{ coal: 12, ...(plain && { oak_planks: 32, raw_iron: 8 }) }, {}, {}])
+    const chest = g.boxes.get('0 1 0')!
+    chest.slots[10] = { id: 'oak_planks', count: 40, kept: 'marked' }
+    chest.slots[11] = { id: 'raw_iron', count: 40, kept: 'marked' }
+    await g.run('materials.ts', { ...OPTIONS, items: '8 oak_stairs, 8 iron_ingot' })
+    assert.deepEqual(chest.slots.filter((s) => s?.kept).map((s) => `${s!.count} ${s!.id}`).sort(), ['40 oak_planks', '40 raw_iron'], tail(g))
+    const s = g.stored()
+    // The planks can be had from the trees; the iron only from the plain stack, and else it says so.
+    assert.ok(s.oak_stairs >= 8, tail(g))
+    if (plain) assert.ok(s.iron_ingot >= 8, tail(g))
+    else assert.ok(g.log.some((l) => /Bring this for the rest: 8 iron ingot/.test(l)), tail(g))
+    clean(g)
+  }
+})
+
 test('without a table, a pickaxe or coal it makes them', async () => {
   const g = base([{ oak_log: 30, raw_iron: 20 }, {}, {}], { table: false })
   await g.run('materials.ts', { ...OPTIONS, items: '3 hopper, 100 stone' })
