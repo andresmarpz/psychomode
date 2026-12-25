@@ -75,14 +75,20 @@ fn player_at(players: Vec<u32>, pos: marrow.Vec3d) -> Option<u32> needs { marrow
     .None
 }
 
-/// An `Entity` of `api.d.ts`.
-fn entity_value(c: Calls, players: Vec<u32>, id: u64, e: marrow.EntityInfo, me: marrow.Vec3d) -> pm_host.Value
+/// What always points somewhere. Of the rest only what is ridden tells its `yaw`, as for the Java version.
+fn is_vehicle(kind: str) -> bool {
+    std.text.ends_with(kind, "boat") || std.text.ends_with(kind, "raft") || std.text.ends_with(kind, "minecart")
+}
+
+/// An `Entity` of `api.d.ts`; `mounted` is the one that the player rides.
+fn entity_value(c: Calls, players: Vec<u32>, id: u64, e: marrow.EntityInfo, me: marrow.Vec3d, mounted: bool) -> pm_host.Value
     needs { marrow.WorldRead } fails { Wrong }
 {
     let out = object()
     put(mut out, "id", num(id.to_f64()))
     let kind: str = if type_name(c.types, e.type_hash) is .Some(name) { name } else { "unknown".clone() }
     let is_player: bool = e.type_hash == id_hash("player")
+    if mounted || is_vehicle(kind) { put(mut out, "yaw", num(wrapped(e.yaw.to_f64()))) }
     put(mut out, "type", text(kind))
     put(mut out, "x", num(e.pos.x))
     put(mut out, "y", num(e.pos.y))
@@ -278,7 +284,7 @@ pub fn entities(mut c: Calls, options: pm_host.Value) -> pm_host.Answer needs { 
         if best == dists.len() { break }
         dists[best] = -1.0
         if asked.visible && !entity_in_sight(others, dim, infos[best]) { continue }
-        let value: pm_host.Value = try { entity_value(c, players, ids[best], infos[best], me)? } catch { Wrong { name, message } => return fails_with(name, message), }
+        let value: pm_host.Value = try { entity_value(c, players, ids[best], infos[best], me, false)? } catch { Wrong { name, message } => return fails_with(name, message), }
         out.push(move value)
     }
     done(pm_host.Value.List(move out))
@@ -291,7 +297,7 @@ pub fn ridden(mut c: Calls, id: ai.EntityId, me: marrow.Vec3d) -> pm_host.Value 
     load_types(mut c)
     load_catalog(mut c)
     let players: Vec<u32> = player_ids()
-    try { entity_value(c, players, id.bits, e, me)? } catch { Wrong { .. } => pm_host.Value.Null, }
+    try { entity_value(c, players, id.bits, e, me, true)? } catch { Wrong { .. } => pm_host.Value.Null, }
 }
 /// `world.entity`: the one of an `Entity` or its id, or null when it is gone.
 pub fn entity(mut c: Calls, which: pm_host.Value) -> pm_host.Answer needs { marrow.Core, marrow.WorldRead } {
@@ -307,5 +313,5 @@ pub fn entity(mut c: Calls, which: pm_host.Value) -> pm_host.Answer needs { marr
     load_types(mut c)
     let players: Vec<u32> = player_ids()
     load_catalog(mut c)
-    try { done(entity_value(c, players, id, e, me)?) } catch { Wrong { name, message } => fails_with(name, message), }
+    try { done(entity_value(c, players, id, e, me, false)?) } catch { Wrong { name, message } => fails_with(name, message), }
 }

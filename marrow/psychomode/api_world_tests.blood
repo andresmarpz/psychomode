@@ -134,6 +134,18 @@ test "an entity is told of as it is now, and one that is gone is null" {
     marrow.sim_close(move sim)
 }
 
+test "a boat tells which way it points, from -180 to 180, and a pig does not" {
+    let sim = small_world()
+    provide { marrow.SimHost(sim) } {
+        let boat = spawn(sim, 7u32, "oak_boat", 3.5)
+        let pig = spawn(sim, 8u32, "pig", 5.5)
+        let _ = marrow.WorldWrite.entity_set_pose(ai.EntityId { bits: boat }, 3.5, 64.0, 0.5, 270.0f32, 0.0f32)
+        assert has(asked("world.entity", only(num(boat.to_f64()))), "yaw:-90,")
+        assert !has(asked("world.entity", only(num(pig.to_f64()))), "yaw:")
+    }
+    marrow.sim_close(move sim)
+}
+
 test "the catalog's spawn egg names the type, once the game has told of its items" {
     let c = Calls.new()
     let items = Vec.new<Made>()
