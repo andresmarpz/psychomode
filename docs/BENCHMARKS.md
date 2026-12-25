@@ -60,6 +60,22 @@ frame of 4 ms after a hitch of 33 ms counts as a jump that nobody sees: look at 
 | 2026-12-23 | `aea811c` | Organise 6 chests | 3 | 18.0 to 18.5 | 1344 | 39 to 44 | 17, 17, 17 | 0, 0, 0 | 0 % | 7, 8, 6 of 37 | 0, 0, 0 |
 | 2026-12-23 | `aea811c` | Guard, two zombies, 9 health | 6 | 5.5 to 5.8 | 857 | 20 to 26 | 3, 2, 2, 1, 7, 3 | 9, 8, 9, 12, 7, 11 | 0 to 8 % | all of 2 to 4 | 1, 1, 1, 2, 1, 3 |
 | 2026-12-23 | `aea811c` | Guard, a skeleton, 9 health | 3 | 3.6 to 5.8 | 134 | 4 | 0, 0, 0 | 5, 3, 5 | 0 to 2 % | 1 of 5, 2 of 9, none | 1, 2, 1 |
+| 2026-12-25 | `92c4ecd`, before | Guard, two zombies, 9 health | 6 | 5.7 to 8.3 | 540 to 595 | 10 to 13 | all 0 | 5 to 10 | 0 to 11 % | all of 2 to 8 | 0 to 3 |
+| 2026-12-25 | `6097eb3`, the view keeps its height | Guard, two zombies, 9 health | 12 | 5.6 to 8.6 | 333 to 675 | 9 to 16 | all 0 | 1 to 4 | 0 to 12 % | all of 1 to 12 | 1 to 4 |
+| 2026-12-25 | `92c4ecd`, before | Guard, a skeleton, 9 health | 11 | 3.3 to 6.6 | 119 to 274 | 4 to 9 | all 0 | 3 to 6 | 1 to 19 % | 0 to 3 of 0 to 7 | 0 to 3 |
+| 2026-12-25 | `6097eb3`, the view keeps its height | Guard, a skeleton, 9 health | 12 | 3.3 to 5.2 | 136 to 258 | 4 to 10 | all 0 | 0 to 2 | 0 to 15 % | 0 to 2 of 0 to 10 | 1 to 2 |
+| 2026-12-25 | `92c4ecd`, before | Wall, 8 by 4 | 6 | 13.9 to 14.6 | 717 to 734 | 10 to 24 | 0 to 1 | 17 to 21 | 0 % | 7 to 11 of 27 to 29 | 4 to 5 |
+| 2026-12-25 | `12888a0`, row by row | Wall, 8 by 4 | 6 | 12.7 to 13.7 | 715 to 717 | 9 to 14 | all 0 | 14 to 20 | 0 % | 6 to 10 of 19 to 30 | 3 to 4 |
+
+The rows of 2026-12-25 come from one game, old and new in turns, with the processor full. Runs under 50 frames a second
+and fights that were lost are left out.
+
+Tried on the same day and taken out again, as no difference showed (`Back` within the spread of the runs): `guard`
+looking at 0.6 of a monster's height while it waits, and staying with one monster until another is clearly nearer. The
+nodding came from the strike itself, which followed each hop of a struck monster.
+
+Who wins, by `dev/bench/fights.ts` at 1x, 10 fights of each kind for the guard of `92c4ecd` and that of `73334de` with
+the view of `6097eb3`, in turns: 38 of 40 both. Old: one zombie 10, two 9, skeleton 9, creeper 10. New: 10, 9, 10, 9.
 
 ## How fast an agent controls the game
 
