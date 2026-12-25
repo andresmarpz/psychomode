@@ -166,6 +166,14 @@ pub fn eat_call(mut c: Calls, what: pm_host.Value) -> pm_host.Answer needs { Gam
 
 // ---------- attack ----------
 
+/// How charged the weapon in a slot is, from 0 to 1, as `player.state().attack`. The game tells no mod, so this is
+/// reckoned from the last click of a script's attack and the item's attack speed: a hit by hand is not seen.
+pub fn charge(c: Calls, slot: u64) -> f64 needs { marrow.WorldRead } {
+    if c.arms.swung == 0u64 || c.arms.swung_slot != slot { return 1.0 }
+    let item: str = if c.catalog.items.get_view(held(slot).hash) is .Some(known) { known.id.clone() } else { "".clone() }
+    std.f64.min((c.tick - c.arms.swung).to_f64() / pm_act.swing_ticks(item).to_f64(), 1.0)
+}
+
 /// Looks at an entity and clicks attack once the crosshair is on it and the weapon is charged.
 priv fn attack_step(mut c: Calls, mut r: Reach) -> Option<pm_host.Value> needs { Game } fails { Wrong } {
     let .Some(me) = body_now() else { fail Wrong { name: "NoWorld".clone(), message: "there is no world".clone() } }

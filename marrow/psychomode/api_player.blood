@@ -194,6 +194,7 @@ fn state(mut c: Calls) -> pm_host.Answer needs { Game } {
     put(mut out, "dimension", text(here()))
     let slot: u64 = expected_slot(c)
     put(mut out, "slot", num(slot.to_f64()))
+    put(mut out, "attack", num(charge(c, slot)))
     let in_hand: pm_host.Value = try { slot_item(mut c, slot)? } catch { Wrong { name, message } => return fails_with(name, message), }
     put(mut out, "held", move in_hand)
     let in_other: pm_host.Value = try { slot_item(mut c, OFFHAND_SLOT)? } catch { Wrong { name, message } => return fails_with(name, message), }

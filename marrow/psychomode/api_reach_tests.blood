@@ -1079,3 +1079,22 @@ test "water with nothing solid beside it is nothing to place against, as air is 
     assert none.len() == 0u64 && also_none.len() == 0u64 && over_water != "true"
     assert over_water == in_air
 }
+
+test "the weapon charges again after a script's hit" {
+    let sim = player_world()
+    provide { marrow.SimHost(sim) } {
+        let h = Host.new("")
+        h.calls.tick = 100u64
+        assert charge(h.calls, 0u64) == 1.0
+        h.calls.arms.swung = 100u64
+        h.calls.arms.swung_slot = 0u64
+        assert charge(h.calls, 0u64) == 0.0
+        // The hand takes 10 ticks.
+        h.calls.tick = 105u64
+        assert charge(h.calls, 0u64) == 0.5
+        assert charge(h.calls, 1u64) == 1.0
+        h.calls.tick = 200u64
+        assert charge(h.calls, 0u64) == 1.0
+    }
+    marrow.sim_close(move sim)
+}

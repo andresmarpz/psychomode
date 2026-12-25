@@ -13,9 +13,14 @@ At the pinned Marrow these fields of `api.d.ts` are not in the object at all, so
 - `fishing`: Marrow tells neither whose a float is nor whether a fish bites. Only the float of a script's own cast is
   told: the one that appears by the eyes, the way they look, and none when two do. One cast by hand is not told. The bite
   is read from the float's motion. Upstream it would need the float's owner and its biting flag.
-- `attack`: the charge of the weapon is not told.
 - `gliding`, `onFire`: absent while the player is not among the mirrored entities. There is no flag for gliding:
   it is worked out from a body 0.6 high in the air under an elytra.
+## `player.state().attack` is reckoned
+
+Nothing tells how charged the weapon is. It is worked out from the last click of a script's `player.attack` and the
+item's attack speed: a hit by hand, haste and mining fatigue are not seen, and a weapon just taken in hand counts as
+charged. A test that reads it measures whether a script leaves unused what the mod takes to be charged.
+
 ## `world.settled` is partly a guess
 
 The server confirms what is done to blocks by number (`WorldRead.block_acks`), so a mined or placed block is settled
