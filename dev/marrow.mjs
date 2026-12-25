@@ -330,6 +330,12 @@ export async function checkMod(p, log, { testkit = false, what = 'psychomode' } 
   }
 }
 
+/** The packages of ours that have tests. */
+export function tested(root) {
+  const all = join(root, 'marrow', 'packages')
+  return readdirSync(all).filter((name) => existsSync(join(all, name, 'package.blood')) && readdirSync(join(all, name)).some((f) => f.endsWith('.blood') && /^test /m.test(readFileSync(join(all, name, f), 'utf8'))))
+}
+
 /** Tests the mod against Marrow's simulated host, unless not asked to, and fuses it into run/marrow/out. */
 export async function makeMod(p, log, { test = true, check, testkit = false } = {}) {
   const { root, at, src, out, blood } = p, ws = join(at, 'modws'), db = join(at, 'blooddb-mod')
@@ -338,8 +344,9 @@ export async function makeMod(p, log, { test = true, check, testkit = false } = 
   try {
     // A check has nothing to test without a game.
     if (check) return await run(join(out, 'marrow.exe'), ['build', check, '--sdk', ws, '--db', `${db}-build`, '-o', join(out, `${check}.bmod.dll`)], ws)
-    // The package that reads schematics has its own tests: the mod's reach only the calls.
-    if (test) for (const what of ['pm_schematic', 'psychomode']) await run(blood.exe, ['--no-color', '--db', db, 'test', what, '--timeout', '300'], ws)
+    // The packages have tests of their own, which testing the mod does not run. They are the same for both packs.
+    const own = testkit ? [] : tested(root)
+    if (test) for (const what of [...own, 'psychomode']) await run(blood.exe, ['--no-color', '--db', db, 'test', what, '--timeout', '300'], ws)
     const fuse = ['fuse', 'mods', '--compile', '--allow-host-caps', '--no-export-content', '--sdk', ws, '-o', join(out, testkit ? TEST_MOD : MOD)]
     await run(join(out, 'marrow.exe'), fuse, ws)
     checkScripts(root, readFileSync(join(out, testkit ? TEST_MOD : MOD)))
