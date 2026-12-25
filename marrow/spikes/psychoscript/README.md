@@ -16,6 +16,7 @@ in place of theirs.
 | `blood/probeu` | Calls that are not awaited |
 | `blood/speed` | Time of a planner-like loop and of starting a script |
 | `blood/golden` | How many of our golden programs (`marrow/golden/script`) say the same there |
+| `modules-by-hand/` | `golden/script/modules.ts` in the lowered form, run with `blood/golden` (`docs/PSYCHOSCRIPT-MODULES.md`) |
 | `mods/` | Can a Marrow mod link it |
 | `unawaited/` | The cases of `probeu` on their Rust crate and their TypeScript package |
 
