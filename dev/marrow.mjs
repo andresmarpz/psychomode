@@ -265,7 +265,8 @@ export function stageMod(root, src, ws, check, { testkit = false } = {}) {
   moved(join(ws, 'mods', 'psychomode'), 'psychomode', 'mods/psychomode')
   stageAssets(root, join(ws, 'mods', 'psychomode', 'assets', 'psychomode'))
   // Where the tests of a package look for what the Java original made of its cases.
-  cpSync(join(root, 'marrow', 'golden', 'schematic.txt'), join(ws, 'golden', 'schematic.txt'))
+  const golden = join(root, 'marrow', 'golden')
+  for (const f of readdirSync(golden)) if (f.endsWith('.txt')) cpSync(join(golden, f), join(ws, 'golden', f))
   // Files of the testkit take the place of the mod's own of the same name.
   if (testkit) cpSync(join(root, 'marrow', 'testkit', 'psychomode'), join(ws, 'mods', 'psychomode'), { recursive: true })
   if (check) cpSync(join(root, 'marrow', check), join(ws, check), { recursive: true })
@@ -330,10 +331,13 @@ export async function checkMod(p, log, { testkit = false, what = 'psychomode' } 
   }
 }
 
-/** The packages of ours that have tests. */
+// The engine for test games until the official one can pause: frozen, and its tests need its own native library.
+const STAND_INS = ['pm_engine', 'pm_script', 'pm_text']
+
+/** The packages of ours that have tests, without the stand-ins. */
 export function tested(root) {
   const all = join(root, 'marrow', 'packages')
-  return readdirSync(all).filter((name) => existsSync(join(all, name, 'package.blood')) && readdirSync(join(all, name)).some((f) => f.endsWith('.blood') && /^test /m.test(readFileSync(join(all, name, f), 'utf8'))))
+  return readdirSync(all).filter((name) => !STAND_INS.includes(name) && existsSync(join(all, name, 'package.blood')) && readdirSync(join(all, name)).some((f) => f.endsWith('.blood') && /^test /m.test(readFileSync(join(all, name, f), 'utf8'))))
 }
 
 /** Tests the mod against Marrow's simulated host, unless not asked to, and fuses it into run/marrow/out. */
