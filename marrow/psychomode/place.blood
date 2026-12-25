@@ -294,6 +294,36 @@ priv fn touching(eye: pm_act.Point, at: pm_act.Point, on: (i32, i32, i32), face:
     pm_act.Touch { face: face, x: at.x - on.0.to_f64(), y: at.y - on.1.to_f64(), z: at.z - on.2.to_f64(), yaw: yaw, pitch: pitch }
 }
 
+/// The click with what the neighbours of the spot make of a door's hinge, which goes before where it is clicked.
+priv fn hinged(dim: i32, s: Spot, t: pm_act.Touch) -> pm_act.Touch needs { marrow.WorldRead } {
+    if !std.text.ends_with(s.id, "_door") { return t }
+    let (left, right) = pm_act.door_sides(t.yaw)
+    let full_left: u32 = 0u32
+    let full_right: u32 = 0u32
+    let door_left: bool = false
+    let door_right: bool = false
+    for up in 0i32..2i32 {
+        let l: u32 = marrow.WorldRead.get_block(dim, s.x + left.0, s.y + up, s.z + left.1)
+        let r: u32 = marrow.WorldRead.get_block(dim, s.x + right.0, s.y + up, s.z + right.1)
+        if l != marrow.BLOCK_UNLOADED && is_cube(facts_of(l)) { full_left += 1u32 }
+        if r != marrow.BLOCK_UNLOADED && is_cube(facts_of(r)) { full_right += 1u32 }
+        if up == 0i32 {
+            door_left = lower_door(l)
+            door_right = lower_door(r)
+        }
+    }
+    pm_act.Touch {
+        face: t.face, x: t.x, y: t.y, z: t.z, yaw: t.yaw, pitch: t.pitch,
+        hinge: pm_act.forced_hinge(full_left, full_right, door_left, door_right),
+    }
+}
+
+priv fn lower_door(state: u32) -> bool needs { marrow.WorldRead } {
+    if state == 0u32 || state == marrow.BLOCK_UNLOADED || !std.text.ends_with(kind_of(state), "_door") { return false }
+    let (_, with) = state_id(state)
+    prop_of(with, "half") == "lower"
+}
+
 /// Whether a click so gives what the spot wants. `have` is the half of a slab that is there already.
 priv fn gives(s: Spot, have: str, t: pm_act.Touch) -> bool {
     if s.id == "" || s.id == "water" || s.id == "lava" { return true }
@@ -306,8 +336,8 @@ priv fn surely(s: Spot, have: str, t: pm_act.Touch) -> bool {
     if !gives(s, have, t) { return false }
     if !pm_act.looks_matter(s.want.view_of()) { return true }
     for off in [-EDGE, EDGE] {
-        let turned = pm_act.Touch { face: t.face, x: t.x, y: t.y, z: t.z, yaw: t.yaw + off, pitch: t.pitch }
-        let tipped = pm_act.Touch { face: t.face, x: t.x, y: t.y, z: t.z, yaw: t.yaw, pitch: t.pitch + off }
+        let turned = pm_act.Touch { face: t.face, x: t.x, y: t.y, z: t.z, yaw: t.yaw + off, pitch: t.pitch, hinge: t.hinge }
+        let tipped = pm_act.Touch { face: t.face, x: t.x, y: t.y, z: t.z, yaw: t.yaw, pitch: t.pitch + off, hinge: t.hinge }
         if !gives(s, have, turned) || !gives(s, have, tipped) { return false }
     }
     true
@@ -324,7 +354,7 @@ priv fn click_on(me: Stance, s: Spot, on: (i32, i32, i32), face: u8, have: str, 
     let scene = block_scene(me.dim, me.eye, on.0, on.1, on.2, state)
     scene.entities = entities_near(me, 6.0)
     for found in pm_act.points_on(scene, me.eye, me.yaw, me.pitch, hand_reach(me.creative), face) {
-        let t: pm_act.Touch = touching(me.eye, found.point, on, face)
+        let t: pm_act.Touch = hinged(me.dim, s, touching(me.eye, found.point, on, face))
         if !uses && !surely(s, have, t) { continue }
         if !unhidden(me.dim, me.eye, found.point, on, face) { continue }
         // A gate opened from behind turns around.
@@ -536,7 +566,7 @@ priv fn ready(l: Laying, me: Stance, plan: Plan, i: u64) -> bool needs { marrow.
     let have: str = if l.left[i].way is .Some(_) { prop_of(state_id(state).1, "type") } else { "".clone() }
     for (yaw, pitch) in [(me.yaw, me.pitch), (l.was_yaw, l.was_pitch)] {
         let .Some(t) = pointed(me, plan.on, plan.face, yaw, pitch) else { return false }
-        if !gives(l.left[i], have, t) { return false }
+        if !gives(l.left[i], have, hinged(me.dim, l.left[i], t)) { return false }
     }
     true
 }
