@@ -1,9 +1,15 @@
 # What Psychomode lacks on Marrow
 
-Marrow at `ad37ec95`, read from its source, nothing run. It is about a client mod on a vanilla server.
+It is about a client mod on a vanilla server. The lists of upstream changes and the table per call were made at
+`ad37ec95`, read from its source, before the mod was written. The pin is now `d4581ace`.
 
-Merged since the last version of this file: player vitals and effects (#207), inventory writes (#205), closing a
-vanilla container (#209). Those groups are gone. In review: the key actions (#221) and the entity read (#227).
+At that pin Marrow has these, read from its contracts and not yet used by the mod:
+
+- whether a block would stay (`block_can_survive`) and what a click would place (`block_placement_state`);
+- the tags of an item or a block, and a tag's members (`entry_tags`, `Data.tag_entries`);
+- what is in a shulker box or a bundle (`item_container_slots`);
+- the view and projection matrices;
+- writing `.json`, `.txt`, `.csv` and `.png` files to `exports/psychomode/` (`Files.write_export`).
 
 ## Fields of `player.state()` without a source
 
@@ -32,47 +38,31 @@ which it confirms and breaks later, is not waited for.
 
 ## Schematics
 
-- `marrow.Files` reads only under `config/psychomode/`, whole files of at most 1 MiB, with no offset to read a part, and
-  writes none. So the schematics folder is `config/psychomode/schematics/` and `schematic.save` is `NotThere`.
+- `marrow.Files` reads only under `config/psychomode/`, whole files of at most 1 MiB, with no offset to read a part. It
+  writes only text and `.png`, to `exports/`. So the schematics folder is `config/psychomode/schematics/` and
+  `schematic.save` is `NotThere`.
 - `schematic.todo` goes over all cells in one call, and that call is one frame. In a test game: a hut of 174 blocks
   0.2 to 0.5 ms (1.4 to 2.8 ms with `ready`), a schematic of 400,000 blocks 0.35 to 0.45 s, far over the 50 ms wanted.
   Left to try: read the world by sections (`get_blocks`), order only as many candidates as `limit` takes, and, for
   `near` with `limit`, walk the cells nearest first and stop early (`left` and the item counts still need all cells).
   Keeping counts between calls can't be trusted: no mod hears of a client chunk that is loaded anew.
-- Nothing asks a block whether it would stay (`canSurvive`): `supports` of `schematic.open` is empty, and `ready`
-  only asks for something to place against.
+- The mod does not ask yet whether a block would stay: `supports` of `schematic.open` is empty, and `ready` only asks
+  for something to place against.
 
-## Smallest upstream changes still missing
+## Upstream changes once asked for
 
-"Tests" is a lower bound: the largest "Tests" number among the rows of the table that the change unblocks, out of 25.
-
-| | Change | Tests | A mod sees today | Where in the 26.4.1 client | Their `plan.md` | State | Text |
-|---|---|---|---|---|---|---|---|
-| N | The script engine. Marrow allows no native code in a mod (#212, closed), so it is ours, in pure Blood | 25 | - | no game part | - | our work | - |
-| B | Block state to name and properties, shapes, hardness, fluids, vanilla tags on a server, bulk reads | 23 | A number; water stops a ray; no vanilla tags | `Block.BLOCK_STATE_REGISTRY`, `BlockStateBase` | M2.3 names `block_state_id/name` | issue #228 | `block-facts.md` |
-| A | Press Respawn and Leave Bed; type a sign or book; set a creative slot | 23 | Nothing: these screens are no containers | `LocalPlayer.respawn()`, `InBedChatScreen`, the sign and book screens, `handleCreativeModeItemAdd` | nothing | text ready; respawn and bed are a small PR | `respawn-and-text.md` |
-| T | Chat, actionbar, titles, boss bars, sidebar as the client has them; block changes | 21 | No hook and no read | `ChatListener`, `Hud`, `BossHealthOverlay`, `Scoreboard` | M2.4 is typed event arguments, not these | text ready | `client-events.md` |
-| M | Item components (names, enchantments, durability, potions, books), anvil name | 18 | Item hash, count, damage | `ItemStack` data components, `AnvilMenu.setItemName` | nothing | text ready; anvil name is a small PR | `item-components.md` |
-| K | `InputWrite` actions for hotbar 1-9, drop, swap hands, inventory | 17 | Nine movement and click actions | `Options.keyHotbarSlots` and others | M2.3 has the nine | PR #221 | - |
-| E | Read an entity: type, position, box, health | 16 | Ids in a box; poses of players; passengers | the mirror of #188 | M2.3 `entity_get` (#101) | PR #227; name and equipment are not in it | - |
-| W | Time, weather, difficulty, heights, server address, sign text | 13 | None of it (`Admin` only writes time and weather) | `ClientLevel`, `SignBlockEntity`, `ServerData` | nothing | text ready | `world-info.md` |
-| R | The client's recipes, with inputs and station | 7 | A count of pack recipes | `ClientRecipeBook` | M3.2 is server recipes | text ready | `client-recipes.md` |
-
-## Small pull requests named, not built
-
-- A: `InputWrite.respawn()` and `InputWrite.leave_bed()`, only while dead or asleep.
-- W, a plain fault: the runtime reads `HF_WORLD_TIME_TICKS` and the 26.4.1 host never writes it. No mod call shows
-  the value, so what it costs a mod is not verified.
+Gone from the list, as the mod now uses what Marrow gives: block names and states, pressing Respawn, writing signs and
+books, boss bars, the sidebar and anvil names. Marrow can also set a creative slot (`menu_creative_apply`), which the
+mod does not use. Not checked against the pin: leaving a bed (`player.wake`), the chat lines as the client has them, and
+word of blocks that change.
 
 ## Faults found beside the list
 
-- `MenuWrite.menu_place_recipe` takes a recipe id that no mod call hands out (part of R).
-- `menu_slots` drops whether a stack has components (part of M).
+- `MenuWrite.menu_place_recipe` takes a recipe id that no mod call hands out.
+- `menu_slots` drops whether a stack has components.
 - Seen at `17c07ac4`, not looked at since: while a vanilla screen is open the cursor stack may be drawn twice, and the
   single player inventory is written by the server thread into one buffer the client reads, with no sequence count.
-- Still in no group: the weapon charge (`player.attack`) and the server's answer for `world.settled`.
-
-The issue texts named above are in `%TEMP%\opencode\marrow\issues`.
+- Still missing too: the weapon charge (`player.attack`) and the server's answer for `world.settled`.
 
 ## Named stacks in the bundled scripts
 
@@ -176,7 +166,7 @@ smelting plan with it. Not verified with named stacks, and counting them: `stash
 | `ui.status` | 9 | `Ui.surface`, `Ui.glyph_run` in Hud2d | engine | N |
 | `ui.toast` | 5 | `Ui.surface`, `Ui.glyph_run` in Hud2d | engine | N |
 | `ui.message` | 0 | a notice as `ui.toast` shows it: Marrow has no chat line that only the player sees | such a line (vanilla `ChatComponent.addClientSystemMessage`) | engine | N |
-| `ui.highlight` | 1 | outlines with `Gpu.line_draw`; with `through` dashed behind things; no fill and no label | text in the world, or the view and projection matrices | engine; entity boxes | N E |
+| `ui.highlight` | 1 | outlines with `Gpu.line_draw`; with `through` dashed behind things; no fill and no label | text in the world | engine; entity boxes | N E |
 | `ui.clear` | 0 | the mod's own | engine | N |
 | `ui.hud` | 21 | - | no title, actionbar, bossbar, sidebar | T |
 | `ui.ask` | 6 | `Ui.sense`, `Ui.text_edit`, `Ui.capture_mouse` (a screen of its own not verified) | engine | N |
