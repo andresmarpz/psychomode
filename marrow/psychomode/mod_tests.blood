@@ -645,8 +645,12 @@ test "goTo with build and place keeps what it builds with for last" {
     put(mut wanted_block, "y", num(65.0))
     put(mut wanted_block, "z", num(6.0))
     put(mut wanted_block, "state", text("stone"))
-    go(state, mut w, 1u64, record(move wanted_block), map(move options))
+    let twice = Vec.new<pm_host.Value>()
+    twice.push(record(wanted_block.clone()))
+    twice.push(record(wanted_block.clone()))
+    go(state, mut w, 1u64, pm_host.Value.List(move twice), map(move options))
     let _ = tick(state, mut w)
+    assert w.host.calls.legs.trips[0u64].spared.len() == 1u64
     provide { marrow.SimHost(w.sim) } {
         match filler_of(w.host.calls, w.host.calls.legs.trips[0u64].fill) {
             .Some(fill) => {
