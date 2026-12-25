@@ -42,22 +42,7 @@ in the panel; here the player writes the file.
 - Not verified: a remote server and a Realm.
 ## Agents
 
-No socket, but the way in and out is there: Marrow's agent (`-Dmarrow.agent=true`, port and token in
-`<game>/.marrow/control.json`). No change in Marrow is needed.
-
-- **In**: `POST /config`, 256 bytes for a value, 256 changes waiting. A request goes in pieces to a ring of keys
-  `psychomode.rpc.<n>`, then one key that names them; scripts are sent this way today.
-- **Out**: the mod logs `psychomode: rpc <id> <part>/<parts> <text>`, and the proxy polls `GET /logs?since=`. A line
-  holds 1,024 bytes and the ring 512 lines of the whole game, so long answers go a few lines each tick, and the proxy
-  asks again for a part it missed. Events (`agent.ask`, `agent.tell`, a script's end) are such lines too.
-- **`agent.ask` / `tell`**: the mod takes an agent to be there while a proxy has said hello in the last seconds; with
-  none, `ask` gives `otherwise` at once, as with agents off now.
-- **psychomode-mcp**: finds the game folder (an argument) and reads `control.json` instead of `agent.json`; carries
-  its own `agent-tools.json`, as the mod can't write it; speaks `/config` and `/logs` instead of `POST /mcp`, in a file
-  of its own on both sides; reads and writes script files itself. The tools' work (`agent/Tools.java`) is the mod's.
-  The player installs the proxy by hand.
-- **To know**: that token can do more than Psychomode's, `POST /act` runs commands as the operator of a world of one's
-  own. And the player has to add a JVM argument.
+See [MARROW-AGENTS.md](MARROW-AGENTS.md).
 
 ## Built without waiting for an answer
 
