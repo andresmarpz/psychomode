@@ -514,6 +514,8 @@ test "a pattern is right when a block without an item has its property" {
         assert awaited("world.find", only(text("wall_torh")))
             == "TypeError: \"wall_torh\" is no block; did you mean \"wall_torch\"?"
         assert awaited("world.find", only(text("somemod:press"))) == "TypeError: \"somemod:press\" is no block"
+        assert awaited("world.find", only(text("potato")))
+            == "TypeError: \"potato\" is no block but an item; its block is \"potatoes\""
     }
     marrow.sim_close(move sim)
 }

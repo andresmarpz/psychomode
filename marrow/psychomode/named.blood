@@ -184,6 +184,12 @@ fn load_blocks(mut c: Calls) needs { marrow.Core, marrow.WorldRead } {
 
 /// The refusal of a name that no block has, as the Fabric mod words it.
 pub fn no_block(mut c: Calls, id: str) -> Wrong needs { marrow.Core, marrow.WorldRead } {
+    load_catalog(mut c)
+    // An item that places a block of another name, such as potato.
+    let short: str = shortened(id, true)
+    if c.catalog.blocks.get_view(id_hash(short)) is .Some(block) {
+        if block != short { return type_wrong("\"${id}\" is no block but an item; its block is \"${block}\"") }
+    }
     load_blocks(mut c)
     let names: Vec<str> = Vec.new<str>()
     for one in c.blocks { names.push(one.name.clone()) }
