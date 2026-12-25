@@ -52,7 +52,7 @@ which it confirms and breaks later, is not waited for.
 | B | Block state to name and properties, shapes, hardness, fluids, vanilla tags on a server, bulk reads | 23 | A number; water stops a ray; no vanilla tags | `Block.BLOCK_STATE_REGISTRY`, `BlockStateBase` | M2.3 names `block_state_id/name` | issue #228 | `block-facts.md` |
 | A | Press Respawn and Leave Bed; type a sign or book; set a creative slot | 23 | Nothing: these screens are no containers | `LocalPlayer.respawn()`, `InBedChatScreen`, the sign and book screens, `handleCreativeModeItemAdd` | nothing | text ready; respawn and bed are a small PR | `respawn-and-text.md` |
 | T | Chat, actionbar, titles, boss bars, sidebar as the client has them; block changes | 21 | No hook and no read | `ChatListener`, `Hud`, `BossHealthOverlay`, `Scoreboard` | M2.4 is typed event arguments, not these | text ready | `client-events.md` |
-| M | Item components (names, enchantments, durability, potions, books), menu title, anvil name | 18 | Item hash, count, damage | `ItemStack` data components, `AnvilMenu.setItemName` | nothing | text ready; title and anvil name are a small PR | `item-components.md` |
+| M | Item components (names, enchantments, durability, potions, books), anvil name | 18 | Item hash, count, damage | `ItemStack` data components, `AnvilMenu.setItemName` | nothing | text ready; anvil name is a small PR | `item-components.md` |
 | K | `InputWrite` actions for hotbar 1-9, drop, swap hands, inventory | 17 | Nine movement and click actions | `Options.keyHotbarSlots` and others | M2.3 has the nine | PR #221 | - |
 | E | Read an entity: type, position, box, health | 16 | Ids in a box; poses of players; passengers | the mirror of #188 | M2.3 `entity_get` (#101) | PR #227; name and equipment are not in it | - |
 | W | Time, weather, difficulty, heights, server address, sign text | 13 | None of it (`Admin` only writes time and weather) | `ClientLevel`, `SignBlockEntity`, `ServerData` | nothing | text ready | `world-info.md` |
@@ -61,7 +61,6 @@ which it confirms and breaks later, is not waited for.
 ## Small pull requests named, not built
 
 - A: `InputWrite.respawn()` and `InputWrite.leave_bed()`, only while dead or asleep.
-- M: `Ui.menu_title` and `MenuWrite.menu_rename` (the anvil's text field, 50 characters).
 - W, a plain fault: the runtime reads `HF_WORLD_TIME_TICKS` and the 26.4.1 host never writes it. No mod call shows
   the value, so what it costs a mod is not verified.
 
@@ -141,7 +140,7 @@ smelting plan with it. Not verified with named stacks, and counting them: `stash
 | `inventory.read` | 1 | - | no book text (an item component) | M |
 | `inventory.write` | 1 | - | no typing into the book screen; asked for in Marrow's #344 | A |
 | `inventory.create` | 0 | - | no creative slot action | A |
-| `container.state` | 18 | `menu_info`, `menu_slots`, `menu_carried`, `menu_data`, `menu_offers`: type, ids, counts, damage, numbers, trades | title, names, enchantments | M |
+| `container.state` | 18 | `menu_info`, `menu_slots`, `menu_carried`, `menu_data`, `menu_offers`: type, ids, counts, damage, numbers, trades, `menu_title` | names, enchantments | M |
 | `container.take` | 9 | `MenuWrite.menu_click` | engine | N |
 | `container.put` | 9 | `MenuWrite.menu_click` | engine | N |
 | `container.rename` | 1 | - | no anvil text; asked for in Marrow's #344 | M |

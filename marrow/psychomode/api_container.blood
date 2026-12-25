@@ -306,6 +306,13 @@ fn offered(c: Calls, s: marrow.StackHandle) -> pm_host.Value fails { Wrong } {
     about.damage = .Some(s.aux_val.to_u32())
     item_value(c, s.key.bits, s.amount.to_u32(), about, .None)?
 }
+/// The open screen's title as it shows it, or "" without one.
+fn menu_title() -> str needs { marrow.Ui } {
+    let bytes: Vec<u8> = Vec.filled<u8>(marrow.MENU_TITLE_MAX_BYTES.to_u64(), 0u8)
+    let n: u64 = std.num.min(marrow.Ui.menu_title(mut bytes.view_of_mut()).to_u64(), bytes.len())
+    std.text.from_utf8_lossy(bytes.view_of()[0u64..n])
+}
+
 fn menu_state(mut c: Calls) -> pm_host.Answer needs { Game } {
     let .Some(info) = open_menu() else { return done(pm_host.Value.Null) }
     load_catalog(mut c)
@@ -314,6 +321,7 @@ fn menu_state(mut c: Calls) -> pm_host.Answer needs { Game } {
         let size: u64 = (info.slot_count - info.player_slot_count).to_u64()
         let out = object()
         put(mut out, "type", text(type_name))
+        put(mut out, "title", text(menu_title()))
         put(mut out, "script", flag(recall(c, "container.script") is .Number(n) && n == info.container_id.to_f64()))
         put(mut out, "size", num(size.to_f64()))
         let stacks: Vec<marrow.StackHandle> = Vec.filled<marrow.StackHandle>(MOST_SLOTS, marrow.stack_handle_empty())

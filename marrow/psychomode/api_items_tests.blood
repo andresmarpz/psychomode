@@ -316,7 +316,7 @@ test "a chest is read: its own slots only" {
     slots[26u64] = stack("iron_pickaxe", 1i64, 40u64)
     slots[27u64] = stack("oak_log", 1i64, 0u64)
     show_menu(sim, "generic_9x3", 36u32, slots, Vec.new<i32>())
-    assert asks(sim, mut h, "container.state", none()) == "{type:\"generic_9x3\",script:false,size:27,items:[{id:\"stone\",count:12,slot:2},{id:\"iron_pickaxe\",count:1,durability:210,slot:26}]}"
+    assert asks(sim, mut h, "container.state", none()) == "{type:\"generic_9x3\",title:\"\",script:false,size:27,items:[{id:\"stone\",count:12,slot:2},{id:\"iron_pickaxe\",count:1,durability:210,slot:26}]}"
     menu_asked_by(mut h.calls, 1u64, false)
     provide { marrow.SimHost(sim) } { container_tick(mut h.calls) }
     assert std.text.contains(asks(sim, mut h, "container.state", none()), "script:true")
@@ -361,7 +361,10 @@ test "a furnace says how far it is" {
     data.push(200i32)
     show_menu(sim, "furnace", 36u32, empty_slots(3u64), data)
     let h = Host.new("")
-    assert asks(sim, mut h, "container.state", none()) == "{type:\"furnace\",script:false,size:3,items:[],burning:true,progress:0.25}"
+    marrow.sim_set_menu_title(sim, "Big Chest", "container.chestDouble")
+    assert std.text.contains(asks(sim, mut h, "container.state", none()), "title:\"Big Chest\",")
+    marrow.sim_set_menu_title(sim, "", "")
+    assert asks(sim, mut h, "container.state", none()) == "{type:\"furnace\",title:\"\",script:false,size:3,items:[],burning:true,progress:0.25}"
     marrow.sim_close(move sim)
 }
 
