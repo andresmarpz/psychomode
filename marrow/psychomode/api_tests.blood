@@ -71,11 +71,11 @@ test "where the game tells of the pose, that is where the feet are" {
 
 test "a call that is not there fails and names itself" {
     let sim = player_world()
-    let state = calling("world.survey", 0u64, Vec.new<pm_host.Value>())
+    let state = calling("world.nothing", 0u64, Vec.new<pm_host.Value>())
     let h = Host.new("")
     provide { marrow.SimHost(sim) } { drive_scripted(state, mut h) }
     let after = std.sync.Mutex.into_inner(move state)
-    assert shown(after.given[0u64], 0u64) == "NotThere: world.survey is not in the Marrow version of Psychomode yet"
+    assert shown(after.given[0u64], 0u64) == "NotThere: world.nothing is not in the Marrow version of Psychomode yet"
     marrow.sim_close(move sim)
 }
 

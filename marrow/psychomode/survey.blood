@@ -1,0 +1,335 @@
+// `world.survey`: `pm_survey` is given the world, a few columns a tick, and scripts what it found. Java does this beside
+// the game on a thread of its own; here each tick gives it 2 ms, as the walk's looking round takes.
+namespace psychomode
+
+/// How long a tick may be spent on it.
+const SURVEY_NS: u64 = 2000000u64
+/// The most columns at once: more than a client ever has loaded.
+const MOST_COLUMNS: i64 = 1000000i64
+/// The blocks of a column fetched at once, going down.
+const STRIP: i32 = 32i32
+const MOST_VILLAGERS_AMONG: u64 = 65536u64
+
+const COLUMNS_PHASE: u32 = 0u32
+const THINGS_PHASE: u32 = 1u32
+const MAP_PHASE: u32 = 2u32
+
+/// One `world.survey` on its way.
+pub struct Surveying {
+    pub call: u64
+    dim: i32
+    /// Such as "the_nether": which blocks are rock goes by it.
+    dimension: str
+    with_columns: bool
+    land: pm_survey.Survey
+    phase: u32 = 0u32
+    next: u64 = 0u64
+    /// The ids of the blocks that were met, and each state's number in them.
+    names: Vec<str>
+    numbers: Map<str, u32>
+    kinds: Map<u32, pm_survey.Kind>
+    grouping: pm_survey.Grouping
+    drawing: pm_survey.Drawing
+}
+
+/// What a survey makes of a block state, as `SurveyApi.kind` does.
+fn surveyed_kind(mut v: Surveying, state: u32) -> pm_survey.Kind needs { marrow.Data, marrow.WorldRead } {
+    if v.kinds.lookup(state) is .Some(known) { return known }
+    let full: str = state_text(state) ?? "unknown".clone()
+    let id: str = block_id(full)
+    let air: bool = id == "air" || id == "cave_air" || id == "void_air"
+    let is: u32 = if air { 0u32 } else { pm_survey.nature(id, v.dimension) }
+    // Blocks of mods are in no list, but in the tags if their mod cares for others.
+    if std.text.contains(id, ":") {
+        if tagged(id, ["leaves", "overworld_natural_logs", "flowers", "saplings", "corals"]) {
+            is = pm_survey.PLANT
+        } else if tagged(id, ["dirt", "grass_blocks", "sand", "base_stone_overworld", "base_stone_nether", "nylium",
+            "ores"]) || tagged(id, ["c:ores", "c:stones"]) {
+            is = pm_survey.GROUND
+        }
+    }
+    if state != marrow.BLOCK_UNLOADED {
+        let facts: marrow.BlockFacts = facts_of(state)
+        if (facts.flags & marrow.BLOCK_FLUID_WATER) != 0u32 { is = is | pm_survey.WATER }
+        if (facts.flags & marrow.BLOCK_FLUID_LAVA) != 0u32 { is = is | pm_survey.LAVA }
+    }
+    let number: u32 = if v.numbers.lookup(id.clone()) is .Some(n) {
+        n
+    } else {
+        let n: u32 = v.names.len().to_u32()
+        v.numbers.insert(id.clone(), n)
+        v.names.push(move id)
+        n
+    }
+    let kind = pm_survey.Kind { id: number, is: is }
+    v.kinds.insert(state, kind)
+    kind
+}
+
+fn tagged(id: str, tags: [str]) -> bool needs { marrow.Data } {
+    for tag in tags {
+        if marrow.Data.tag_has(id_hash(tag), resource.key_from_bits(id_hash(id))) { return true }
+    }
+    false
+}
+
+/// Looks down one column. One in no loaded chunk stays as it is, not loaded.
+fn look_down(mut v: Surveying, i: u64, mut strip: Vec<u32>) needs { marrow.Data, marrow.WorldRead } {
+    let (x, z): (i32, i32) = v.land.column(i)
+    if !marrow.WorldRead.is_loaded(v.dim, x >> 4i32, z >> 4i32) { return }
+    let lowest: i32 = v.land.area.min_y
+    let highest: i32 = v.land.area.max_y
+    let top: i32 = marrow.WorldRead.heightmap_y(v.dim, marrow.HEIGHTMAP_WORLD_SURFACE, x, z) ?? highest
+    let y: i32 = std.num.min(top, highest)
+    if y == highest && (surveyed_kind(mut v, state_at(v.dim, x, y, z)).is & pm_survey.GROUND) != 0u32
+        && (surveyed_kind(mut v, state_at(v.dim, x, y + 1i32, z)).is & pm_survey.GROUND) != 0u32 {
+        v.land.inside(i)
+        return
+    }
+    let down = pm_survey.Down.new()
+    // The lowest cell that the strip holds.
+    let low: i32 = y + 1i32
+    while y >= lowest {
+        if y < low {
+            low = std.num.max(y - STRIP + 1i32, lowest)
+            let tall: u32 = (y - low + 1i32).to_u32()
+            let got: u32 = marrow.WorldRead.get_blocks(v.dim, x, low, z, 1u32, tall, 1u32, mut strip.view_of_mut())
+            if got != tall { return }
+        }
+        let kind: pm_survey.Kind = surveyed_kind(mut v, strip[(y - low).to_u32().to_u64()])
+        if v.land.step(mut down, i, y, kind) { return }
+        y -= 1i32
+    }
+    v.land.end(mut down, i)
+}
+
+fn corner_of(x: i32, y: i32, z: i32) -> pm_host.Value {
+    let out = object()
+    put(mut out, "x", num(x.to_f64()))
+    put(mut out, "y", num(y.to_f64()))
+    put(mut out, "z", num(z.to_f64()))
+    record(move out)
+}
+
+fn flat(x: i32, z: i32) -> pm_host.Value {
+    let out = object()
+    put(mut out, "x", num(x.to_f64()))
+    put(mut out, "z", num(z.to_f64()))
+    record(move out)
+}
+
+fn block_counts(names: Vec<str>, all: Vec<(u32, u32)>) -> pm_host.Value {
+    let out = object()
+    for one in all { put(mut out, names[one.0.to_u64()], num(one.1.to_f64())) }
+    record(move out)
+}
+
+fn built_things(v: Surveying) -> pm_host.Value {
+    let out: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    let ordered: Vec<u32> = pm_survey.order(v.grouping.things)
+    for i in ordered {
+        let at: u64 = i.to_u64()
+        let thing = object()
+        let from: (i32, i32, i32) = v.grouping.things[at].from
+        let size: (i32, i32, i32) = v.grouping.things[at].size
+        put(mut thing, "from", corner_of(from.0, from.1, from.2))
+        put(mut thing, "size", corner_of(size.0, size.1, size.2))
+        put(mut thing, "blocks", num(v.grouping.things[at].blocks.to_f64()))
+        put(mut thing, "main", block_counts(v.names, v.grouping.things[at].main))
+        if v.grouping.things[at].has.len() > 0u64 { put(mut thing, "has", block_counts(v.names, v.grouping.things[at].has)) }
+        if v.grouping.things[at].cut { put(mut thing, "cut", flag(true)) }
+        out.push(record(move thing))
+    }
+    pm_host.Value.List(move out)
+}
+
+fn gaps(v: Surveying) -> pm_host.Value {
+    let out: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    for gap in pm_survey.unloaded(v.land) {
+        let one = object()
+        put(mut one, "from", flat(gap.from_x, gap.from_z))
+        put(mut one, "to", flat(gap.to_x, gap.to_z))
+        out.push(record(move one))
+    }
+    pm_host.Value.List(move out)
+}
+
+/// A villager's `profession` and `level` go here once Marrow tells them to a client; it does not yet, so they are left
+/// out.
+fn put_trade(mut villager: Vec<pm_host.Field>, entity: ai.EntityId) {}
+
+/// The villagers that the game knows of in the area.
+fn villagers(v: Surveying) -> pm_host.Value needs { marrow.WorldRead } fails { Wrong } {
+    let a: pm_survey.Area = v.land.area
+    let found: Vec<ai.EntityId> = Vec.filled<ai.EntityId>(MOST_VILLAGERS_AMONG, ai.EntityId { bits: 0u64 })
+    let n: u64 = marrow.WorldRead.entity_query_box(
+        v.dim,
+        marrow.Vec3d { x: a.min_x.to_f64(), y: a.min_y.to_f64(), z: a.min_z.to_f64() },
+        marrow.Vec3d { x: a.max_x.to_f64() + 1.0, y: a.max_y.to_f64() + 1.0, z: a.max_z.to_f64() + 1.0 },
+        mut found[0u64..MOST_VILLAGERS_AMONG],
+    ).to_u64()
+    if n >= MOST_VILLAGERS_AMONG {
+        fail refuse("RangeError", "world.survey: too many entities in the area; survey a smaller one")
+    }
+    let out: Vec<pm_host.Value> = Vec.new<pm_host.Value>()
+    for i in 0u64..n {
+        let id: ai.EntityId = found[i]
+        let .Some(e) = marrow.WorldRead.entity_get(id) else { continue }
+        if e.type_hash != id_hash("villager") || (e.flags & marrow.ENTITY_FLAG_DEAD) != 0u32 { continue }
+        let x: i32 = std.f64.floor(e.pos.x).to_i32()
+        let y: i32 = std.f64.floor(e.pos.y).to_i32()
+        let z: i32 = std.f64.floor(e.pos.z).to_i32()
+        if x < a.min_x || x > a.max_x || y < a.min_y || y > a.max_y || z < a.min_z || z > a.max_z { continue }
+        let one = object()
+        put(mut one, "id", num(id.bits.to_f64()))
+        put(mut one, "x", num(x.to_f64()))
+        put(mut one, "y", num(y.to_f64()))
+        put(mut one, "z", num(z.to_f64()))
+        put_trade(mut one, id)
+        if (e.flags & marrow.ENTITY_FLAG_BABY) != 0u32 { put(mut one, "baby", flag(true)) }
+        if custom_name(id) is .Some(name) { put(mut one, "name", text(name)) }
+        out.push(record(move one))
+    }
+    pm_host.Value.List(move out)
+}
+
+fn surveyed(v: Surveying) -> pm_host.Value needs { marrow.WorldRead } {
+    let a: pm_survey.Area = v.land.area
+    let out = object()
+    put(mut out, "from", corner_of(a.min_x, a.min_y, a.min_z))
+    put(mut out, "to", corner_of(a.max_x, a.max_y, a.max_z))
+    put(mut out, "map", text(v.drawing.text(v.land)))
+    put(mut out, "unloaded", gaps(v))
+    put(mut out, "built", built_things(v))
+    let seen: pm_host.Value = try { villagers(v)? } catch {
+        Wrong { name, message } => return pm_host.Value.Error { name: move name, message: move message },
+    }
+    put(mut out, "villagers", move seen)
+    // Marrow has no Litematica, so there are no placements, as in the Java version without it.
+    put(mut out, "placements", pm_host.Value.List(Vec.new<pm_host.Value>()))
+    if v.with_columns {
+        let columns = object()
+        put(mut columns, "width", num(v.land.width.to_f64()))
+        put(mut columns, "kinds", text(std.text.from_utf8_lossy(v.land.kinds.view_of())))
+        put(mut columns, "ground", pm_host.Value.Ints(v.land.ground.clone()))
+        put(mut columns, "water", pm_host.Value.Ints(v.land.water.clone()))
+        put(mut columns, "bed", pm_host.Value.Ints(v.land.bed.clone()))
+        put(mut columns, "built", pm_host.Value.Ints(v.land.built.clone()))
+        put(mut out, "columns", record(move columns))
+    }
+    record(move out)
+}
+
+/// A corner: x, its height if it has one, and z.
+fn corner(v: pm_host.Value, which: u64) -> (i32, Option<f64>, i32) fails { Wrong } {
+    let (x, y, z): (pm_host.Value, pm_host.Value, pm_host.Value) = match v {
+        .Map(_) => (get(v, "x"), get(v, "y"), get(v, "z")),
+        .List(items) if items.len() == 3u64 => (items[0u64].clone(), items[1u64].clone(), items[2u64].clone()),
+        _ => (pm_host.Value.Undefined, pm_host.Value.Undefined, pm_host.Value.Undefined),
+    }
+    let height: Option<f64> = if y is .Number(n) { .Some(n) } else { .None }
+    if x is .Number(a) {
+        if z is .Number(b) {
+            if std.f64.abs(a) < WORLD_END && std.f64.abs(b) < WORLD_END {
+                return (std.f64.floor(a).to_i32(), height, std.f64.floor(b).to_i32())
+            }
+        }
+    }
+    let got: str = match v {
+        .Undefined | .Null => "nothing".clone(),
+        .Text(s) => "\"${s}\"",
+        _ => shown(v, 0u64),
+    }
+    fail refuse("TypeError",
+        "world.survey: argument ${which + 1u64} must be a corner such as { x: 1, z: 1 } or { x: 1, y: 64, z: 1 }, not ${got}")
+}
+
+/// Starts a survey, to go on in `world.survey`'s job.
+pub fn new_survey(call: u64, from: pm_host.Value, to: pm_host.Value, options: pm_host.Value) -> Surveying
+    needs { marrow.Data, marrow.WorldRead } fails { Wrong }
+{
+    let with_columns: bool = false
+    match options {
+        .Undefined | .Null => {}
+        .Map(fields) => {
+            for f in fields {
+                if f.value is .Undefined { continue }
+                if f.key != "columns" {
+                    fail refuse("TypeError", "world.survey: there is no option \"${f.key}\", only columns")
+                }
+                with_columns = f.value is .Bool(yes) && yes
+            }
+        }
+        _ => fail refuse("TypeError", "world.survey takes an object of options"),
+    }
+    let (ax, ay, az): (i32, Option<f64>, i32) = corner(from, 0u64)?
+    let (bx, by, bz): (i32, Option<f64>, i32) = corner(to, 1u64)?
+    if ay.is_some() != by.is_some() { fail refuse("TypeError", "world.survey: give both corners a y, or none") }
+    let dim: i32 = own_dim()
+    let .Some(world) = marrow.WorldRead.world_info(dim) else {
+        fail refuse("NoWorld", "the game has not told of the world yet")
+    }
+    let bottom: i32 = world.min_y
+    let ceiling: i32 = world.min_y + world.height - 1i32
+    let min_y: i32 = bottom
+    let max_y: i32 = ceiling
+    if ay is .Some(a) {
+        if by is .Some(b) {
+            min_y = std.num.max(bottom, std.f64.clamp(std.f64.floor(std.f64.min(a, b)), -100000.0, 100000.0).to_i32())
+            max_y = std.num.min(ceiling, std.f64.clamp(std.f64.floor(std.f64.max(a, b)), -100000.0, 100000.0).to_i32())
+        }
+    }
+    if min_y > max_y {
+        fail refuse("RangeError", "world.survey: the world goes from y ${bottom} to ${ceiling}")
+    }
+    let area = pm_survey.Area {
+        min_x: std.num.min(ax, bx), min_y: min_y, min_z: std.num.min(az, bz),
+        max_x: std.num.max(ax, bx), max_y: max_y, max_z: std.num.max(az, bz),
+    }
+    if (area.max_x.to_i64() - area.min_x.to_i64() + 1i64) * (area.max_z.to_i64() - area.min_z.to_i64() + 1i64) > MOST_COLUMNS {
+        fail refuse("RangeError", "world.survey: at most ${MOST_COLUMNS} columns at once")
+    }
+    let land: pm_survey.Survey = pm_survey.Survey.new(area)
+    let grouping: pm_survey.Grouping = pm_survey.Grouping.new(land)
+    let drawing: pm_survey.Drawing = pm_survey.Drawing.new(land)
+    Surveying {
+        call: call,
+        dim: dim,
+        dimension: dimension_name(dim),
+        with_columns: with_columns,
+        land: move land,
+        names: Vec.new<str>(),
+        numbers: Map.new<str, u32>(),
+        kinds: Map.new<u32, pm_survey.Kind>(),
+        grouping: move grouping,
+        drawing: move drawing,
+    }
+}
+
+/// Goes on for this tick; the result when it is all done, else `.None`.
+pub fn survey_step(mut v: Surveying) -> Option<pm_host.Value> needs { marrow.Core, marrow.Data, marrow.WorldRead } {
+    if v.dim != own_dim() {
+        return .Some(pm_host.Value.Error { name: "Changed".clone(), message: "world.survey: the player went to another dimension".clone() })
+    }
+    let began: u64 = marrow.Core.monotonic_ns()
+    let strip: Vec<u32> = Vec.filled<u32>(STRIP.to_u32().to_u64(), marrow.BLOCK_UNLOADED)
+    loop {
+        if v.phase == COLUMNS_PHASE {
+            if v.next < v.land.columns() {
+                look_down(mut v, v.next, mut strip)
+                v.next += 1u64
+            } else {
+                v.grouping = pm_survey.Grouping.new(v.land)
+                v.phase = THINGS_PHASE
+            }
+        } else if v.phase == THINGS_PHASE {
+            if v.grouping.step(v.land, v.names.view_of(), 32u64) {
+                v.drawing = pm_survey.Drawing.new(v.land)
+                v.phase = MAP_PHASE
+            }
+        } else if v.drawing.draw(v.land, 2048u64) {
+            return .Some(surveyed(v))
+        }
+        if marrow.Core.monotonic_ns() - began >= SURVEY_NS { return .None }
+    }
+}

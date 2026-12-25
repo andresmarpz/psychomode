@@ -15,5 +15,6 @@ Package {
         Dep { name: "pm_nav", caps: [] },
         Dep { name: "pm_walk", caps: [] },
         Dep { name: "pm_schematic", caps: [] },
+        Dep { name: "pm_survey", caps: [] },
     ]
 }

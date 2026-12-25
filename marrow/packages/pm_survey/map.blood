@@ -1,0 +1,224 @@
+// A survey as text with one character for each column, to be read by an agent, as `SurveyMap.java` has it. It is drawn
+// a few rows at a time.
+namespace pm_survey
+
+/// The most characters, with all that is written round it: what the log of a script gives an agent at once is a little
+/// more.
+const ROOM: i64 = 15000i64
+/// For what stands above the map.
+const HEAD: i64 = 1200i64
+
+const LEVELS: str = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+/// Water by its depth, and land that the levels don't reach.
+const SHALLOW: u8 = ','
+const MIDDLE: u8 = '-'
+const DEEP: u8 = '~'
+const LOWER: u8 = '<'
+const HIGHER: u8 = '>'
+
+/// The heights of land that are counted, from the lowest a world has.
+const BOTTOM: i32 = -2048i32
+const HEIGHTS: u64 = 4200u64
+
+fn floor_div(a: i32, b: i32) -> i32 {
+    let q: i32 = a / b
+    if a % b != 0i32 && (a < 0i32) != (b < 0i32) { q - 1i32 } else { q }
+}
+
+fn parts(length: i32, scale: i32) -> i32 { (length + scale - 1i32) / scale }
+
+pub struct Drawing {
+    /// How many land columns stand at each height, and how many there are.
+    counted: Vec<u32>
+    land: u64 = 0u64
+    at: u64 = 0u64
+    ready: bool = false
+    lowest: i32 = 0i32
+    step: i32 = 1i32
+    side: u64 = 0u64
+    scale: i32 = 1i32
+    columns: i32 = 0i32
+    rows: i32 = 0i32
+    row: i32 = 0i32
+    map: Vec<u8>
+    empty: bool = false
+    inside: bool = false
+}
+
+pub fn Drawing.new(s: Survey) -> Drawing {
+    let north: str = "${s.area.min_z}"
+    let south: str = "${s.area.min_z + s.depth - 1i32}"
+    let side: u64 = std.num.max(north.len(), south.len())
+    let scale: i32 = 1i32
+    while (parts(s.width, scale).to_i64() + side.to_u32().to_i32().to_i64() + 2i64) * (parts(s.depth, scale).to_i64() + 1i64)
+        > ROOM - HEAD { scale += 1i32 }
+    Drawing {
+        counted: Vec.filled<u32>(HEIGHTS, 0u32),
+        side: side,
+        scale: scale,
+        columns: parts(s.width, scale),
+        rows: parts(s.depth, scale),
+        map: Vec.new<u8>(),
+    }
+}
+
+/// The height of the `rank`th land column from below.
+fn height_at(d: Drawing, rank: u64) -> i32 {
+    let seen: u64 = 0u64
+    for h in 0u64..HEIGHTS {
+        seen += d.counted[h].to_u64()
+        if seen > rank { return BOTTOM + h.to_u32().to_i32() }
+    }
+    0i32
+}
+
+/// The height of the first level, and how many blocks each has. A few pits and peaks don't make all others coarse.
+fn levels(mut d: Drawing) {
+    if d.land == 0u64 { return }
+    let count: i32 = LEVELS.len().to_u32().to_i32()
+    let low: i32 = height_at(d, 0u64)
+    let high: i32 = height_at(d, d.land - 1u64)
+    if high - low >= count {
+        low = height_at(d, d.land / 100u64)
+        high = height_at(d, d.land - 1u64 - d.land / 100u64)
+    }
+    d.lowest = low
+    d.step = (high - low) / count + 1i32
+}
+
+fn character(s: Survey, d: Drawing, from_x: i32, from_z: i32) -> u8 {
+    let built: bool = false
+    let dry: bool = false
+    let lava: bool = false
+    let inside: bool = false
+    let deep: i32 = 0i32
+    let high: i32 = NONE
+    let to_x: i32 = std.num.min(from_x + d.scale, s.width)
+    let to_z: i32 = std.num.min(from_z + d.scale, s.depth)
+    for z in from_z..to_z {
+        for x in from_x..to_x {
+            let i: u64 = (z.to_i64() * s.width.to_i64() + x.to_i64()).to_u64()
+            let k: u8 = s.kinds[i]
+            if k == UNLOADED { return UNLOADED }
+            if k == BUILDING {
+                dry = true
+            } else if k == IN_WATER {
+                built = true
+            } else if k == WATERY {
+                // Without a bed it goes down to the end of the area.
+                deep = std.num.max(deep, if s.bed[i] == NONE { 2147483647i32 } else { s.water[i] - s.bed[i] })
+            } else if k == LAVA_LAKE {
+                lava = true
+            } else if k == INSIDE {
+                inside = true
+            } else {
+                high = std.num.max(high, s.ground[i])
+            }
+        }
+    }
+    if dry { return BUILDING }
+    if built { return IN_WATER }
+    if lava { return LAVA_LAKE }
+    if deep > 0i32 { return if deep == 1i32 { SHALLOW } else if deep <= 3i32 { MIDDLE } else { DEEP } }
+    if inside { return INSIDE }
+    if high == NONE { return EMPTY }
+    let level: i32 = floor_div(high - d.lowest, d.step)
+    if level < 0i32 { LOWER } else if level >= LEVELS.len().to_u32().to_i32() { HIGHER } else { LEVELS.byte(level.to_i64().to_u64()) }
+}
+
+/// Goes on by about `budget` columns; true when all is drawn.
+pub fn Drawing.draw(mut d: Drawing, s: Survey, budget: u64) -> bool {
+    let done: u64 = 0u64
+    if !d.ready {
+        while d.at < s.columns() {
+            if done >= budget { return false }
+            if s.kinds[d.at] == LAND {
+                let h: i32 = std.num.clamp(s.ground[d.at] - BOTTOM, 0i32, HEIGHTS.to_u32().to_i32() - 1i32)
+                d.counted[h.to_i64().to_u64()] += 1u32
+                d.land += 1u64
+            }
+            d.at += 1u64
+            done += 1u64
+        }
+        levels(mut d)
+        d.ready = true
+    }
+    while d.row < d.rows {
+        if done >= budget { return false }
+        for c in 0i32..d.columns {
+            let m: u8 = character(s, d, c * d.scale, d.row * d.scale)
+            if m == EMPTY { d.empty = true }
+            if m == INSIDE { d.inside = true }
+            d.map.push(m)
+        }
+        d.row += 1i32
+        done += (d.scale.to_i64() * s.width.to_i64()).to_u64()
+    }
+    true
+}
+
+fn push_char(mut out: std.bytes.Bytes, c: u8) {
+    let one: [u8; 1] = [c; 1]
+    out.push_str(std.text.from_utf8_lossy(one))
+}
+
+fn right_aligned(mut out: std.bytes.Bytes, number: i32, side: u64) {
+    let text: str = "${number}"
+    for _ in text.len()..side { push_char(mut out, ' ') }
+    out.push_str(text)
+}
+
+/// Marks at every tenth character, each at the column it names.
+fn ruler(mut out: std.bytes.Bytes, s: Survey, d: Drawing) {
+    let long: u64 = d.side + 1u64 + d.columns.to_i64().to_u64()
+    let line: Vec<u8> = Vec.filled<u8>(long, ' ')
+    for c in 0i32..d.columns {
+        let x: i32 = s.area.min_x + c * d.scale
+        let part: i32 = floor_div(x, d.scale)
+        if part - floor_div(part, 10i32) * 10i32 != 0i32 { continue }
+        let mark: str = "|${x}"
+        if c.to_i64().to_u64() + mark.len() > d.columns.to_i64().to_u64() { continue }
+        for i in 0u64..mark.len() { line[d.side + 1u64 + c.to_i64().to_u64() + i] = mark.byte(i) }
+    }
+    let end: u64 = long
+    while end > 0u64 && line[end - 1u64] == ' ' { end -= 1u64 }
+    out.push_str(std.text.from_utf8_lossy(line[0u64..end]))
+    out.push_str("\n")
+}
+
+/// The text, once `draw` is true.
+pub fn Drawing.text(d: Drawing, s: Survey) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str("x ${s.area.min_x} to ${s.area.min_x + s.width - 1i32} to the right, z ${s.area.min_z} to ${s.area.min_z + s.depth - 1i32} down, so north is up\n")
+    if d.scale == 1i32 {
+        out.push_str("each character is one column of blocks\n")
+    } else {
+        out.push_str("each character is ${d.scale} x ${d.scale} columns: ? if any of them is not loaded, or else # or = if anything is built, or else the\n")
+        out.push_str("deepest water, or else the highest land; survey a smaller area to see each column\n")
+    }
+    out.push_str("land by the height one stands at:")
+    // 0, 9, a, k, z, A, Z
+    let marked: [u64; 7] = [0u64, 9u64, 10u64, 20u64, 35u64, 36u64, 61u64]
+    for i in 0u64..7u64 {
+        out.push_str(" ")
+        push_char(mut out, LEVELS.byte(marked[i]))
+        out.push_str(" = y ${d.lowest + marked[i].to_u32().to_i32() * d.step},")
+    }
+    if d.step > 1i32 { out.push_str(" each ${d.step} blocks high,") }
+    out.push_str(" < lower, > higher\n")
+    out.push_str(", water 1 deep  - 2 or 3  ~ 4 and more  ! lava\n")
+    out.push_str("# built  = built in or over water  ? not loaded, may be anything")
+    if d.empty { out.push_str("  _ no ground") }
+    if d.inside { out.push_str("  % inside of the ground, not looked at") }
+    out.push_str("\n")
+    ruler(mut out, s, d)
+    let columns: u64 = d.columns.to_i64().to_u64()
+    for r in 0i32..d.rows {
+        right_aligned(mut out, s.area.min_z + r * d.scale, d.side)
+        push_char(mut out, ' ')
+        let from: u64 = r.to_i64().to_u64() * columns
+        out.push_str(std.text.from_utf8_lossy(d.map.view_of()[from..from + columns]))
+        out.push_str("\n")
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}

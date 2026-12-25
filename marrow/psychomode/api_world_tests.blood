@@ -593,3 +593,36 @@ test "rays that read a fetched box meet what rays that ask for each block meet" 
     }
     marrow.sim_close(move sim)
 }
+
+test "a survey tells the land, what is built, who lives there and what is not loaded" {
+    let sim = small_world()
+    let w = marrow.world_info_empty()
+    w.min_y = 60i32
+    w.height = 20i32
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.world_info.push(marrow.SimWorldInfoEntry { dim: 0i32, info: w })
+    })
+    let _ = marrow.sim_register_block_state(sim, 0u32, "minecraft:air", true, 0u32, 0.0f32, [0.0f32; 6])
+    let _ = marrow.sim_register_block_state(sim, 1u32, "minecraft:grass_block", true, 0u32, 1.0f32, [0.0f32; 6])
+    let _ = marrow.sim_register_block_state(sim, 2u32, "minecraft:cobblestone", true, 0u32, 1.0f32, [0.0f32; 6])
+    let _ = marrow.sim_register_block_state(sim, 3u32, "minecraft:chest[facing=south]", true, 0u32, 1.0f32, [0.0f32; 6])
+    provide { marrow.SimHost(sim) } {
+        let _ = marrow.WorldWrite.chunk_force(0i32, 0i32, 0i32, true)
+        for x in 0i32..16i32 {
+            for z in 0i32..16i32 { put_state(x, 63, z, 1u32) }
+        }
+        put_state(2, 64, 2, 2u32)
+        put_state(3, 64, 2, 3u32)
+        let _ = spawn(sim, 7u32, "villager", 5.5)
+        let got: str = awaited("world.survey", pair(spot(0.0, 60.0, 0.0), spot(31.0, 79.0, 15.0)))
+        assert has(got, "unloaded:[{from:{x:16,z:0},to:{x:31,z:15}}]")
+        assert has(got, "built:[{from:{x:2,y:64,z:2},size:{x:2,y:1,z:1},blocks:2,main:{chest:1,cobblestone:1},has:{chest:1}}]")
+        assert has(got, "x:5,y:64,z:0}]")
+        assert !has(got, "profession")
+        assert has(got, "placements:[]")
+        assert has(got, "x 0 to 31 to the right, z 0 to 15 down")
+        assert awaited("world.survey", pair(spot(0.0, 64.0, 0.0), pm_host.Value.Number(5.0)))
+            == "TypeError: world.survey: argument 2 must be a corner such as { x: 1, z: 1 } or { x: 1, y: 64, z: 1 }, not 5"
+    }
+    marrow.sim_close(move sim)
+}

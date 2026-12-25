@@ -1,0 +1,427 @@
+// What an area looks like from above: the land, the water and what is built, as `Survey.java` has it. It looks down each
+// column until it meets the ground and no further, so it never tells what lies under it. It knows nothing of the game,
+// and does its work in small steps, so that who drives it can stop between them.
+namespace pm_survey
+
+/// Where there is no such height.
+pub const NONE: i32 = -9999
+
+/// What a column is; the map has these too, but for `LAND` and `WATERY`.
+pub const UNLOADED: u8 = '?'
+pub const INSIDE: u8 = '%'
+pub const EMPTY: u8 = '_'
+pub const LAND: u8 = '.'
+pub const WATERY: u8 = '~'
+pub const LAVA_LAKE: u8 = '!'
+pub const BUILDING: u8 = '#'
+pub const IN_WATER: u8 = '='
+
+/// A block: the number of its id in the list of names, and what it is as `nature` has it.
+@derive(Copy)
+pub struct Kind {
+    pub id: u32
+    pub is: u32
+}
+
+/// The corners, both inside.
+@derive(Copy)
+pub struct Area {
+    pub min_x: i32
+    pub min_y: i32
+    pub min_z: i32
+    pub max_x: i32
+    pub max_y: i32
+    pub max_z: i32
+}
+
+/// Built blocks that touch each other, also at an edge or a corner. `main` are the most common ones, `has` what is
+/// worth telling of. It is `cut` when it may go on outside of the area or where nothing is loaded.
+pub struct Thing {
+    pub from: (i32, i32, i32)
+    pub size: (i32, i32, i32)
+    pub blocks: u32
+    pub main: Vec<(u32, u32)>
+    pub has: Vec<(u32, u32)>
+    pub cut: bool
+}
+
+/// Columns in rows from west to east, the northern row first.
+pub struct Survey {
+    pub area: Area
+    pub width: i32
+    pub depth: i32
+    /// Heights just above the ground, the water, what the water stands on, and what is built.
+    pub ground: Vec<i32>
+    pub water: Vec<i32>
+    pub bed: Vec<i32>
+    pub built: Vec<i32>
+    pub kinds: Vec<u8>
+    /// The built blocks, in the order they were met.
+    keys: Vec<u64>
+    cells: Vec<Kind>
+    index: Map<u64, u32>
+}
+
+pub fn Survey.new(area: Area) -> Survey {
+    let width: i32 = area.max_x - area.min_x + 1i32
+    let depth: i32 = area.max_z - area.min_z + 1i32
+    let n: u64 = (width.to_i64() * depth.to_i64()).to_u64()
+    Survey {
+        area: area,
+        width: width,
+        depth: depth,
+        ground: Vec.filled<i32>(n, NONE),
+        water: Vec.filled<i32>(n, NONE),
+        bed: Vec.filled<i32>(n, NONE),
+        built: Vec.filled<i32>(n, NONE),
+        kinds: Vec.filled<u8>(n, UNLOADED),
+        keys: Vec.new<u64>(),
+        cells: Vec.new<Kind>(),
+        index: Map.new<u64, u32>(),
+    }
+}
+
+pub fn Survey.columns(s: Survey) -> u64 { s.kinds.len() }
+
+/// Where a column is, from its number.
+pub fn Survey.column(s: Survey, i: u64) -> (i32, i32) {
+    let w: u64 = s.width.to_i64().to_u64()
+    (s.area.min_x + (i % w).to_u32().to_i32(), s.area.min_z + (i / w).to_u32().to_i32())
+}
+
+/// A column already inside of the ground where the looking would begin.
+pub fn Survey.inside(mut s: Survey, i: u64) { s.kinds[i] = INSIDE }
+
+/// One column on its way down.
+pub struct Down {
+    /// The top of the fluid that the last block was in, and whether that was one.
+    surface: i32 = -9999
+    wet: bool = false
+    lava: bool = false
+    /// Ice whose meaning hangs on what lies below it: its highest cell, how many, and its kind.
+    ice_top: i32 = 0
+    ice: i32 = 0
+    ice_kind: u32 = 0
+    ice_id: u32 = 0
+}
+
+pub fn Down.new() -> Down { Down {} }
+
+/// One cell, when it is known whether it is frozen water; true when the ground is met.
+fn cell(mut s: Survey, mut d: Down, i: u64, y: i32, k: Kind, frozen: bool) -> bool {
+    let ice: bool = (k.is & ICE) != 0u32
+    if (k.is & (WATER | LAVA)) != 0u32 || frozen {
+        if !d.wet { d.surface = y + 1i32 }
+        d.wet = true
+        // A slab with water in it is no lake by itself: it may be on a roof.
+        if s.water[i] == NONE && (k.is & BUILT) == 0u32 {
+            s.water[i] = d.surface
+            d.lava = (k.is & LAVA) != 0u32
+        }
+    } else {
+        if d.wet && s.water[i] == NONE && (k.is & GROUND) != 0u32 { s.water[i] = d.surface }
+        if s.water[i] != NONE && s.bed[i] == NONE { s.bed[i] = y + 1i32 }
+        d.wet = false
+    }
+    if (k.is & BUILT) != 0u32 {
+        if s.built[i] == NONE { s.built[i] = y + 1i32 }
+        let (x, z): (i32, i32) = s.column(i)
+        let key: u64 = place(s.area, x, y, z)
+        s.index.insert(key, s.cells.len().to_u32())
+        s.keys.push(key)
+        s.cells.push(k)
+    }
+    if (k.is & GROUND) != 0u32 || ice && !frozen {
+        s.ground[i] = y + 1i32
+        return true
+    }
+    false
+}
+
+/// The held ice, now that it is known what is under it; true when the ground is met.
+fn thaw(mut s: Survey, mut d: Down, i: u64, frozen: bool) -> bool {
+    let n: i32 = d.ice
+    d.ice = 0i32
+    for up in 0i32..n {
+        if cell(mut s, mut d, i, d.ice_top - up, Kind { id: d.ice_id, is: d.ice_kind }, frozen) { return true }
+    }
+    false
+}
+
+fn finish(mut s: Survey, d: Down, i: u64) {
+    s.kinds[i] = if s.built[i] != NONE {
+        if s.water[i] != NONE && !d.lava { IN_WATER } else { BUILDING }
+    } else if s.water[i] != NONE {
+        if d.lava { LAVA_LAKE } else { WATERY }
+    } else if s.ground[i] != NONE {
+        LAND
+    } else {
+        EMPTY
+    }
+}
+
+/// The next block of the column `i`, going down; true when the column needs no more.
+pub fn Survey.step(mut s: Survey, mut d: Down, i: u64, y: i32, k: Kind) -> bool {
+    if (k.is & ICE) != 0u32 {
+        if d.ice == 0i32 {
+            d.ice_top = y
+            d.ice_kind = k.is
+            d.ice_id = k.id
+        }
+        d.ice += 1i32
+        return false
+    }
+    if d.ice > 0i32 && thaw(mut s, mut d, i, (k.is & WATER) != 0u32) {
+        finish(mut s, d, i)
+        return true
+    }
+    if cell(mut s, mut d, i, y, k, false) {
+        finish(mut s, d, i)
+        return true
+    }
+    false
+}
+
+/// The column reached the bottom of the area without the ground.
+pub fn Survey.end(mut s: Survey, mut d: Down, i: u64) {
+    let _ = thaw(mut s, mut d, i, false)
+    finish(mut s, d, i)
+}
+
+/// One more than the distance from the corner in each direction, so that a neighbour is never below 0.
+fn place(a: Area, x: i32, y: i32, z: i32) -> u64 {
+    let dx: u64 = (x - a.min_x + 1i32).to_i64().to_u64()
+    let dy: u64 = (y - a.min_y + 1i32).to_i64().to_u64()
+    let dz: u64 = (z - a.min_z + 1i32).to_i64().to_u64()
+    (dy << 40u64) | (dz << 20u64) | dx
+}
+
+fn coords(a: Area, key: u64) -> (i32, i32, i32) {
+    let x: i32 = (key & 0xFFFFFu64).to_u32().to_i32() - 1i32 + a.min_x
+    let z: i32 = ((key >> 20u64) & 0xFFFFFu64).to_u32().to_i32() - 1i32 + a.min_z
+    let y: i32 = (key >> 40u64).to_u32().to_i32() - 1i32 + a.min_y
+    (x, y, z)
+}
+
+// ---------- what is built ----------
+
+/// The building of things out of the built cells, a few cells at a time.
+pub struct Grouping {
+    seen: Vec<bool>
+    first: u64 = 0u64
+    open: Vec<u32>
+    /// Of the thing that is being walked through: whether it is a field, and what it has so far.
+    field: bool = false
+    cut: bool = false
+    blocks: u32 = 0u32
+    low: (i32, i32, i32)
+    high: (i32, i32, i32)
+    all: Map<u32, u32>
+    notable: Map<u32, u32>
+    pub things: Vec<Thing>
+}
+
+pub fn Grouping.new(s: Survey) -> Grouping {
+    Grouping {
+        seen: Vec.filled<bool>(s.cells.len(), false),
+        open: Vec.new<u32>(),
+        low: (0i32, 0i32, 0i32),
+        high: (0i32, 0i32, 0i32),
+        all: Map.new<u32, u32>(),
+        notable: Map.new<u32, u32>(),
+        things: Vec.new<Thing>(),
+    }
+}
+
+fn edge(s: Survey, x: i32, y: i32, z: i32) -> bool {
+    let a: Area = s.area
+    if x == a.min_x || x == a.max_x || z == a.min_z || z == a.max_z || y == a.min_y || y == a.max_y { return true }
+    for dz in -1i32..2i32 {
+        for dx in -1i32..2i32 {
+            let i: i64 = (z + dz - a.min_z).to_i64() * s.width.to_i64() + (x + dx - a.min_x).to_i64()
+            if s.kinds[i.to_u64()] == UNLOADED { return true }
+        }
+    }
+    false
+}
+
+/// Compares two names byte by byte.
+fn before(a: str, b: str) -> bool {
+    let x: [u8] = a
+    let y: [u8] = b
+    let n: u64 = std.num.min(x.len(), y.len())
+    for i in 0u64..n {
+        if x[i] != y[i] { return x[i] < y[i] }
+    }
+    x.len() < y.len()
+}
+
+/// The most common first, those of a number by name; at most `limit` of them.
+fn most(all: Map<u32, u32>, names: [str], limit: u64) -> Vec<(u32, u32)> {
+    let ids: Vec<u32> = Vec.new<u32>()
+    for id in all.keys_view() { ids.push(id) }
+    let out: Vec<(u32, u32)> = Vec.new<(u32, u32)>()
+    let taken: Vec<bool> = Vec.filled<bool>(ids.len(), false)
+    while out.len() < limit && out.len() < ids.len() {
+        let best: u64 = ids.len()
+        let count: u32 = 0u32
+        for i in 0u64..ids.len() {
+            if taken[i] { continue }
+            let n: u32 = all.lookup(ids[i]) ?? 0u32
+            if best == ids.len() || n > count || n == count && before(names[ids[i].to_u64()], names[ids[best].to_u64()]) {
+                best = i
+                count = n
+            }
+        }
+        taken[best] = true
+        out.push((ids[best], count))
+    }
+    move out
+}
+
+fn close(mut g: Grouping, names: [str]) {
+    let size: (i32, i32, i32) = (g.high.0 - g.low.0 + 1i32, g.high.1 - g.low.1 + 1i32, g.high.2 - g.low.2 + 1i32)
+    let thing = Thing {
+        from: g.low,
+        size: size,
+        blocks: g.blocks,
+        main: most(g.all, names, 3u64),
+        has: most(g.notable, names, 4096u64),
+        cut: g.cut,
+    }
+    g.things.push(move thing)
+}
+
+/// Goes through at most `budget` cells; true when every thing is made. `names` are the block ids of the kinds.
+pub fn Grouping.step(mut g: Grouping, s: Survey, names: [str], budget: u64) -> bool {
+    let done: u64 = 0u64
+    while done < budget {
+        if g.open.len() == 0u64 {
+            while g.first < s.cells.len() && g.seen[g.first] { g.first += 1u64 }
+            if g.first == s.cells.len() { return true }
+            g.seen[g.first] = true
+            g.open.push(g.first.to_u32())
+            g.field = (s.cells[g.first].is & FIELD) != 0u32
+            g.cut = false
+            g.blocks = 0u32
+            g.low = (2147483647i32, 2147483647i32, 2147483647i32)
+            g.high = (-2147483647i32, -2147483647i32, -2147483647i32)
+            g.all = Map.new<u32, u32>()
+            g.notable = Map.new<u32, u32>()
+        }
+        let at: u64 = (g.open.pop() ?? 0u32).to_u64()
+        let k: Kind = s.cells[at]
+        let (x, y, z): (i32, i32, i32) = coords(s.area, s.keys[at])
+        g.blocks += 1u32
+        let had: u32 = g.all.lookup(k.id) ?? 0u32
+        g.all.insert(k.id, had + 1u32)
+        if (k.is & NOTABLE) != 0u32 {
+            let noted: u32 = g.notable.lookup(k.id) ?? 0u32
+            g.notable.insert(k.id, noted + 1u32)
+        }
+        g.low = (std.num.min(g.low.0, x), std.num.min(g.low.1, y), std.num.min(g.low.2, z))
+        g.high = (std.num.max(g.high.0, x), std.num.max(g.high.1, y), std.num.max(g.high.2, z))
+        g.cut = g.cut || edge(s, x, y, z)
+        for dy in -1i32..2i32 {
+            for dz in -1i32..2i32 {
+                for dx in -1i32..2i32 {
+                    let next: u64 = place(s.area, x + dx, y + dy, z + dz)
+                    let .Some(i) = s.index.lookup(next) else { continue }
+                    let j: u64 = i.to_u64()
+                    if g.seen[j] || ((s.cells[j].is & FIELD) != 0u32) != g.field { continue }
+                    g.seen[j] = true
+                    g.open.push(i)
+                }
+            }
+        }
+        if g.open.len() == 0u64 { close(mut g, names) }
+        done += 1u64
+    }
+    false
+}
+
+/// Whether `a` comes before `b`: the larger one, or else the one further north, or else further west.
+fn larger(a: Thing, b: Thing) -> bool {
+    if a.blocks != b.blocks { return a.blocks > b.blocks }
+    if a.from.2 != b.from.2 { return a.from.2 < b.from.2 }
+    a.from.0 < b.from.0
+}
+
+/// The order of the things, the largest first: their numbers in `things`. Those that tie stay as they were met.
+pub fn order(things: Vec<Thing>) -> Vec<u32> {
+    let out: Vec<u32> = Vec.new<u32>()
+    for i in 0u64..things.len() { out.push(i.to_u32()) }
+    let spare: Vec<u32> = out.clone()
+    let run: u64 = 1u64
+    while run < out.len() {
+        let start: u64 = 0u64
+        while start < out.len() {
+            let middle: u64 = std.num.min(start + run, out.len())
+            let end: u64 = std.num.min(start + 2u64 * run, out.len())
+            let a: u64 = start
+            let b: u64 = middle
+            for at in start..end {
+                if a < middle && (b >= end || !larger(things[out[b].to_u64()], things[out[a].to_u64()])) {
+                    spare[at] = out[a]
+                    a += 1u64
+                } else {
+                    spare[at] = out[b]
+                    b += 1u64
+                }
+            }
+            start = end
+        }
+        for i in 0u64..out.len() { out[i] = spare[i] }
+        run *= 2u64
+    }
+    move out
+}
+
+// ---------- what is not loaded ----------
+
+/// From and to, x and z, of one box.
+@derive(Copy)
+pub struct Gap {
+    pub from_x: i32
+    pub from_z: i32
+    pub to_x: i32
+    pub to_z: i32
+}
+
+/// Where nothing is loaded, as few boxes as go without much thought.
+pub fn unloaded(s: Survey) -> Vec<Gap> {
+    let out: Vec<Gap> = Vec.new<Gap>()
+    // Boxes that reach down to the row before.
+    let open: Vec<Gap> = Vec.new<Gap>()
+    let width: u64 = s.width.to_i64().to_u64()
+    for row in 0u64..s.depth.to_i64().to_u64() {
+        let z: i32 = s.area.min_z + row.to_u32().to_i32()
+        let now: Vec<Gap> = Vec.new<Gap>()
+        let used: Vec<bool> = Vec.filled<bool>(open.len(), false)
+        let x: u64 = 0u64
+        while x < width {
+            let from: u64 = x
+            while x < width && s.kinds[row * width + x] == UNLOADED { x += 1u64 }
+            if x == from {
+                x += 1u64
+                continue
+            }
+            let west: i32 = s.area.min_x + from.to_u32().to_i32()
+            let east: i32 = s.area.min_x + x.to_u32().to_i32() - 1i32
+            let north: i32 = z
+            for i in 0u64..open.len() {
+                if !used[i] && open[i].from_x == west && open[i].to_x == east {
+                    used[i] = true
+                    north = open[i].from_z
+                }
+            }
+            now.push(Gap { from_x: west, from_z: north, to_x: east, to_z: z })
+        }
+        for i in 0u64..open.len() {
+            if !used[i] { out.push(open[i]) }
+        }
+        open = move now
+    }
+    for g in open { out.push(g) }
+    move out
+}

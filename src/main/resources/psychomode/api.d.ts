@@ -413,8 +413,8 @@ interface Survey {
     /** It comes up to the edge of the area, or to where nothing is loaded, so there may be more of it. */
     cut?: true
   }[]
-  /** Those that the game knows of: a server tells only of the ones near the player. */
-  villagers: (Pos & { id: number; profession: string; level: number; baby?: true; name?: string })[]
+  /** Those that the game knows of: a server tells only of the ones near the player. Marrow gives no profession or level. */
+  villagers: (Pos & { id: number; profession?: string; level?: number; baby?: true; name?: string })[]
   /** Of Litematica, also disabled ones, that reach into the area; null when the installed version can't be asked. */
   placements: Placement[] | null
   /** Only when asked for. A column is at `(z - from.z) * width + x - from.x` of each. */

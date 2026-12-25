@@ -8,6 +8,7 @@ pub fn world_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_h
         "world.state" => .Some(block(arg(args, 0u64), name, true)),
         "world.is" => .Some(is_block(mut c, arg(args, 0u64), arg(args, 1u64))),
         "world.find" => .Some(find(mut c, arg(args, 0u64), arg(args, 1u64))),
+        "world.survey" => .Some(survey(mut c, arg(args, 0u64), arg(args, 1u64), arg(args, 2u64))),
         "world.__region" => .Some(box_of_blocks(args)),
         "world.ray" => .Some(ray(arg(args, 0u64), arg(args, 1u64), arg(args, 2u64))),
         "world.height" => .Some(height(arg(args, 0u64), arg(args, 1u64))),
@@ -28,6 +29,7 @@ pub fn world_call(mut c: Calls, name: str, args: [pm_host.Value]) -> Option<pm_h
 
 pub fn world_job(mut c: Calls, j: Job) -> Option<pm_host.Value> needs { Game } {
     if j.name == "world.settled" { return settled_job(c, j.until) }
+    if j.name == "world.survey" { return survey_job(mut c, j.call) }
     let i: u64 = 0u64
     while i < c.finds.len() && c.finds[i].call != j.call { i += 1u64 }
     if i == c.finds.len() { return .Some(pm_host.Value.Undefined) }
@@ -40,6 +42,26 @@ pub fn world_drop(mut c: Calls, j: Job) needs { Game } {
     let i: u64 = 0u64
     while i < c.finds.len() && c.finds[i].call != j.call { i += 1u64 }
     if i < c.finds.len() { let _ = c.finds.try_remove(i) }
+    let s: u64 = 0u64
+    while s < c.surveys.len() && c.surveys[s].call != j.call { s += 1u64 }
+    if s < c.surveys.len() { let _ = c.surveys.try_remove(s) }
+}
+
+fn survey_job(mut c: Calls, call: u64) -> Option<pm_host.Value> needs { Game } {
+    let i: u64 = 0u64
+    while i < c.surveys.len() && c.surveys[i].call != call { i += 1u64 }
+    if i == c.surveys.len() { return .Some(pm_host.Value.Undefined) }
+    let over: Option<pm_host.Value> = survey_step(mut c.surveys[i])
+    if over.is_some() { let _ = c.surveys.try_remove(i) }
+    move over
+}
+
+fn survey(mut c: Calls, from: pm_host.Value, to: pm_host.Value, options: pm_host.Value) -> pm_host.Answer
+    needs { marrow.Data, marrow.WorldRead }
+{
+    let started: Surveying = try { new_survey(c.call, from, to, options)? } catch { w => return as_failure(w), }
+    c.surveys.push(move started)
+    wait(mut c, pm_host.Value.Null, c.tick)
 }
 
 fn as_failure(w: Wrong) -> pm_host.Answer { fails_with(w.name, w.message) }

@@ -1,0 +1,101 @@
+// The survey of small made-up lands.
+namespace pm_survey
+
+priv const AIR_KIND: u32 = 0u32
+
+priv fn kind(id: u32, names: [str]) -> Kind { Kind { id: id, is: nature(names[id.to_u64()], "overworld") } }
+
+/// Looks down every column of `s`, whose cells `at` gives by number in `names`; a column it says 99 of is not loaded.
+priv fn look(mut s: Survey, names: [str], at: |i32, i32, i32| -> u32) {
+    for i in 0u64..s.columns() {
+        let (x, z): (i32, i32) = s.column(i)
+        if at(x, s.area.max_y, z) == 99u32 { continue }
+        let down = Down.new()
+        let y: i32 = s.area.max_y
+        let over: bool = false
+        while y >= s.area.min_y && !over {
+            over = s.step(mut down, i, y, kind(at(x, y, z), names))
+            y -= 1i32
+        }
+        if !over { s.end(mut down, i) }
+    }
+}
+
+priv fn things(s: Survey, names: [str]) -> Vec<Thing> {
+    let g = Grouping.new(s)
+    while !g.step(s, names, 1u64) {}
+    let out: Vec<Thing> = Vec.new<Thing>()
+    for i in order(g.things) {
+        let t = Thing {
+            from: g.things[i.to_u64()].from,
+            size: g.things[i.to_u64()].size,
+            blocks: g.things[i.to_u64()].blocks,
+            main: g.things[i.to_u64()].main.clone(),
+            has: g.things[i.to_u64()].has.clone(),
+            cut: g.things[i.to_u64()].cut,
+        }
+        out.push(move t)
+    }
+    move out
+}
+
+test "a block is what its id and dimension make it" {
+    assert nature("air", "overworld") == 0u32
+    assert nature("stone", "overworld") == GROUND
+    assert nature("blackstone", "the_nether") == GROUND
+    assert nature("blackstone", "overworld") == BUILT
+    assert nature("oak_log", "overworld") == PLANT
+    assert nature("stripped_oak_log", "overworld") == BUILT
+    assert nature("powered_rail", "overworld") == (BUILT | FIELD | NOTABLE)
+    assert nature("red_bed", "overworld") == (BUILT | NOTABLE)
+}
+
+test "water has a bed, ice over water is water and ice over stone is ground" {
+    let names: [str; 4] = ["air", "stone", "water", "ice"]
+    let s = Survey.new(Area { min_x: 0, min_y: 0, min_z: 0, max_x: 2, max_y: 9, max_z: 0 })
+    // A pond two deep, a frozen one, and ice that lies on stone.
+    look(mut s, names, |x: i32, y: i32, z: i32| -> u32 {
+        if y <= 2 { return 1u32 }
+        if x == 0 && y <= 4 { return 2u32 }
+        if x == 1 && y == 3 { return 2u32 }
+        if x == 1 && y == 4 || x == 2 && y == 3 { return 3u32 }
+        AIR_KIND
+    })
+    assert s.kinds[0u64] == WATERY && s.water[0u64] == 5 && s.bed[0u64] == 3
+    assert s.kinds[1u64] == WATERY && s.water[1u64] == 5 && s.bed[1u64] == 3
+    assert s.kinds[2u64] == LAND && s.ground[2u64] == 4
+}
+
+test "what touches is one thing, fields apart, the largest first" {
+    let names: [str; 5] = ["air", "stone", "cobblestone", "chest", "farmland"]
+    let s = Survey.new(Area { min_x: -5, min_y: 0, min_z: -5, max_x: 5, max_y: 5, max_z: 5 })
+    look(mut s, names, |x: i32, y: i32, z: i32| -> u32 {
+        if y == 0 { return 1u32 }
+        if y == 1 && z == 0 && x == 0 { return 2u32 }
+        // At a corner, so still the same thing.
+        if y == 2 && z == 1 && x == 1 { return 3u32 }
+        if y == 1 && z == 0 && x == 1 { return 4u32 }
+        if y == 1 && z == -3 && x == -3 { return 2u32 }
+        AIR_KIND
+    })
+    let got = things(s, names)
+    assert got.len() == 3u64
+    assert got[0u64].blocks == 2u32 && got[0u64].size.0 == 2 && got[0u64].has.len() == 1u64 && !got[0u64].cut
+    assert got[1u64].from.2 == -3 && got[2u64].from.2 == 0
+}
+
+test "unloaded columns come as boxes and the map marks them" {
+    let names: [str; 2] = ["air", "stone"]
+    let s = Survey.new(Area { min_x: 0, min_y: 0, min_z: 0, max_x: 3, max_y: 3, max_z: 1 })
+    look(mut s, names, |x: i32, y: i32, z: i32| -> u32 {
+        if x >= 2 { return 99u32 }
+        if y == 0 { return 1u32 }
+        AIR_KIND
+    })
+    let gaps = unloaded(s)
+    assert gaps.len() == 1u64
+    assert gaps[0u64].from_x == 2 && gaps[0u64].from_z == 0 && gaps[0u64].to_x == 3 && gaps[0u64].to_z == 1
+    let d = Drawing.new(s)
+    while !d.draw(s, 1u64) {}
+    assert std.text.ends_with(d.text(s), "0 00??\n1 00??\n")
+}

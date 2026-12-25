@@ -21,6 +21,11 @@ At the pinned Marrow these fields of `api.d.ts` are not in the object at all, so
 - `gliding`, `onFire`: absent while the player is not among the mirrored entities. There is no flag for gliding:
   it is worked out from a body 0.6 high in the air under an elytra.
 
+## `world.survey`
+
+Villagers come without `profession` and `level`: a client is not told them. The columns are looked at over ticks, 2 ms
+in each; the things are put in order and the answer is put together in one tick, not measured for large areas.
+
 ## `player.state().attack` is reckoned
 
 Nothing tells how charged the weapon is. It is worked out from the last click of a script's `player.attack` and the

@@ -40,6 +40,8 @@ pub struct Calls {
     pub types: TypeNames
     /// The searches of `world.find` that go on.
     pub finds: Vec<Find>
+    /// The world.survey calls that go on.
+    pub surveys: Vec<Surveying>
     /// What `container.take` or `put` is at.
     pub moving: Option<Move>
     /// What `container.trade` is at. One of the two at most.
@@ -129,6 +131,7 @@ pub fn Calls.new() -> Calls {
         catalog: Catalog.new(),
         types: TypeNames.new(),
         finds: Vec.new<Find>(),
+        surveys: Vec.new<Surveying>(),
         moving: .None,
         trading: .None,
         hands: Hands.new(),
