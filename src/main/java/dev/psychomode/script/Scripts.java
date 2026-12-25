@@ -176,6 +176,7 @@ public final class Scripts implements Engine.Host {
 		if (old != null) stop(old);
 		Run run = new Run(f.id(), f.name(), f.background(), f.internals(), args, parent);
 		run.id = Engine.start(f.file(), code, args);
+		run.code = code;
 		alive.put(run.id, run);
 		last.remove(f.id());
 		last.put(f.id(), run);

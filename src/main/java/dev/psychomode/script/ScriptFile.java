@@ -111,7 +111,7 @@ public record ScriptFile(String file, String name, String description, boolean b
 		return id(file);
 	}
 
-	static String id(String file) {
+	public static String id(String file) {
 		return file.replaceAll("\\.[tj]s$", "");
 	}
 

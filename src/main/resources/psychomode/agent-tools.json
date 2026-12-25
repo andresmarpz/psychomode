@@ -23,17 +23,18 @@
     {
       "name": "docs",
       "description": "The TypeScript declarations of everything a script can use, with notes on how scripts work, what other mods add and what the player's own libraries export. Read them before writing the first script.",
-      "inputSchema": { "type": "object", "properties": { "search": { "type": "string", "description": "Only the parts with this word" }, "script": { "type": "string", "description": "Instead, the code of a saved script or library, such as lib" } } },
+      "inputSchema": { "type": "object", "properties": { "search": { "type": "string", "description": "Only the parts with this word" }, "script": { "type": "string", "description": "Instead, the code of a saved script or library, such as lib, or of what ran under that name" } } },
       "annotations": { "readOnlyHint": true }
     },
     {
       "name": "run",
-      "description": "Runs a script in the game: code, or a saved script by name. Returns its state, log and result when it ends, or what it has logged so far after `wait` seconds, while it goes on. It returns early with news: a question of the script, something it tells you, a death, or the player taking or giving back the controls. A script that failed is no error of this tool: look at its state. Code with type errors is not run, and that is one, with what is wrong. Starting a script that runs already starts it again. Code with `// @internals` in its first comment can also use Minecraft's own classes through `java`, if the player allows it.",
+      "description": "Runs a script in the game: code, or a saved script by name. Returns its state, log and result when it ends, or what it has logged so far after `wait` seconds, while it goes on. It returns early with news: a question of the script, something it tells you, a death, or the player taking or giving back the controls. A script that failed is no error of this tool: look at its state. Code with type errors is not run, and that is one, with what is wrong. Starting a script that runs already starts it again. To change one that runs or failed, give edit instead of all its code again. Code with `// @internals` in its first comment can also use Minecraft's own classes through `java`, if the player allows it.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "code": { "type": "string", "description": "TypeScript with top-level await. What it returns is its last expression at the top level; one inside a block, such as of if, for or try, is lost. Return what you want to compare or go on with, as an object." },
           "script": { "type": "string", "description": "The name of a saved script, instead of code" },
+          "edit": { "type": "array", "description": "Instead of code: changes to what runs or last ran as name, or to the saved script. Each old, which has to be there exactly once, becomes new, and it starts again with the same args", "items": { "type": "object", "properties": { "old": { "type": "string" }, "new": { "type": "string" } }, "required": ["old", "new"] } },
           "name": { "type": "string", "description": "What to call the code in the player's overlay; scripts with different names run at the same time" },
           "args": { "type": "object", "description": "Read by the script from `args`" },
           "wait": { "type": "number", "description": "Seconds to wait for it to end; 15 when left out, at most 300" }

@@ -153,8 +153,16 @@ final class Tools {
 		return whole(Docs.of(Bundled.docs(), libraries, bundled, search), false);
 	}
 
+	/** The code of what runs under a name, or else of the saved script, or of what last ran; or null. For the client thread. */
+	private static String latest(String name) throws IOException {
+		Run run = Psychomode.scripts().byName(name);
+		if (run != null && run.alive()) return run.code;
+		String saved = Psychomode.scripts().code(name);
+		return saved != null || run == null ? saved : run.code;
+	}
+
 	private static JsonObject source(String name) throws Exception {
-		String code = game(() -> Psychomode.scripts().code(name));
+		String code = game(() -> latest(name));
 		return code == null ? text("There is no script " + name + ". Status lists them.", true) : whole(code, false);
 	}
 
@@ -170,19 +178,39 @@ final class Tools {
 	@SuppressWarnings("unchecked")
 	private static JsonObject run(JsonObject args, Told told) throws Exception {
 		Map<String, Object> given = args.has("args") ? GSON.fromJson(args.get("args"), Map.class) : null;
-		boolean code = args.has("code");
-		if (!code && !args.has("script")) return text("Give code to run, or the name of a script.", true);
 		String name = args.has("name") ? args.get("name").getAsString() : "agent";
-		JsonObject wrong = code ? wrong("run", name, args.get("code").getAsString(), given) : null;
+		String code = args.has("code") ? args.get("code").getAsString() : null;
+		if (args.has("edit")) {
+			if (code != null) return text("Give code or edit, not both.", true);
+			String of = args.has("script") ? args.get("script").getAsString() : name;
+			Before before = game(() -> before(of));
+			if (before == null) return text("Nothing has run as " + of + ", and no script has that name, so there is nothing to edit.", true);
+			code = Edit.apply(before.code, GSON.fromJson(args.get("edit"), Object.class));
+			name = before.name;
+			if (given == null) given = before.args;
+		} else if (code == null && !args.has("script")) return text("Give code to run, or the name of a script.", true);
+		JsonObject wrong = code == null ? null : wrong("run", name, code, given);
 		if (wrong != null) return wrong;
+		String asName = name, what = code;
+		Map<String, Object> with = given;
 		return await(args.has("wait") ? args.get("wait").getAsDouble() : 15, told, () -> {
-			Run r = code
-				? Psychomode.scripts().launch(name, args.get("code").getAsString(), given)
-				: Psychomode.scripts().launch(args.get("script").getAsString(), given, null);
+			Run r = what != null
+				? Psychomode.scripts().launch(asName, what, with)
+				: Psychomode.scripts().launch(args.get("script").getAsString(), with, null);
 			r.agents = true;
-			if (code && args.get("code").getAsString().stripTrailing().endsWith("}")) told.blocks.add(r);
+			if (what != null && what.stripTrailing().endsWith("}")) told.blocks.add(r);
 			return r;
 		});
+	}
+
+	/** What an edit changes: the code, the name it runs under and the args it had. */
+	private record Before(String code, String name, Map<String, Object> args) {}
+
+	private static Before before(String of) throws IOException {
+		String code = latest(of);
+		if (code == null) return null;
+		Run run = Psychomode.scripts().byName(of);
+		return run == null ? new Before(code, ScriptFile.id(of), null) : new Before(code, run.script, run.args);
 	}
 
 	/** What an agent knows already, so that nothing wakes it twice. For the client thread only. */
