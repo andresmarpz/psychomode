@@ -4,6 +4,7 @@ import dev.psychomode.engine.ScriptError;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.tags.TagKey;
 import net.minecraft.core.registries.Registries;
@@ -81,6 +82,13 @@ public final class Items {
 		if (!plain.contains("*")) return plain::equals;
 		var regex = java.util.regex.Pattern.compile(java.util.Arrays.stream(plain.split("\\*", -1)).map(java.util.regex.Pattern::quote).collect(java.util.stream.Collectors.joining(".*")));
 		return s -> regex.matcher(s).matches();
+	}
+
+	/** Whether a stack is as its item is made: nothing put on it. What a potion holds is not asked, as it always holds something. */
+	public static boolean asMade(ItemStack s) {
+		ItemStack bare = s.copy();
+		bare.set(DataComponents.POTION_CONTENTS, s.getPrototype().get(DataComponents.POTION_CONTENTS));
+		return bare.getComponentsPatch().isEmpty();
 	}
 
 	public static int find(LocalPlayer p, Predicate<ItemStack> what) {

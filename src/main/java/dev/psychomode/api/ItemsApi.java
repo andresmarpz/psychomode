@@ -67,11 +67,12 @@ final class ItemsApi {
 		now("inventory.worn", a -> items(36, 40));
 		now("inventory.count", a -> {
 			Predicate<ItemStack> what = Items.matching(a.name(0));
+			boolean plain = a.options(1, "plain").flag("plain", false);
 			LocalPlayer p = player();
 			int n = 0;
 			for (int i = 0; i < 36; i++) {
 				ItemStack s = p.getInventory().getItem(i);
-				if (what.test(s)) n += s.getCount();
+				if (what.test(s) && (!plain || Items.asMade(s))) n += s.getCount();
 			}
 			return n;
 		});
