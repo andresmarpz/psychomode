@@ -15,6 +15,7 @@ At the pinned Marrow these fields of `api.d.ts` are not in the object at all, so
   is read from the float's motion. Upstream it would need the float's owner and its biting flag.
 - `gliding`, `onFire`: absent while the player is not among the mirrored entities. There is no flag for gliding:
   it is worked out from a body 0.6 high in the air under an elytra.
+
 ## `player.state().attack` is reckoned
 
 Nothing tells how charged the weapon is. It is worked out from the last click of a script's `player.attack` and the
